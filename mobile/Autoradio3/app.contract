@@ -207,7 +207,7 @@ type LibraryVisit = { generation: number, area: string, owner: string, computer:
 type LibraryItem = { key: string, title: string, detail: string }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
 type WriteResult = { state: string, revision: string, id: string }
-type LibraryPage = { doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
+type LibraryPage = { thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
 
 type PageInfo = {
@@ -555,11 +555,28 @@ component App:
   derive ownsDraft = currentOwner != "" && draftOwner == currentOwner
   derive ownsReply = ownsDraft && question != "" && (response?.owner ?? "") == currentOwner
   derive uncertainAsk = ownsReply && ((response?.state ?? "") == "unknown" || (response?.state ?? "") == "uncertain-owner")
+  state resumedThread = ""
+  state resumedComputer = ""
+  derive mayResume = draft == "" && !pending(response) && !uncertainAsk && !pending(account)
+  action showThreads:
+    hideAsk()
+    launchPrivate("Chat")
+  action resumeChat(thread: string, computer: string):
+    if mayResume && currentOwner != "" && computer == confirmedComputer && thread != "":
+      resumedThread = thread
+      resumedComputer = computer
+      question = ""
+      draftOwner = currentOwner
+      clearSource()
+      asking = true
+      expandedAsk = false
   action pickSource:
     sourceAddress = readerOpen ? (identityOk ? revisionUrl : "") : (hasTrack ? current.route : "")
     sourceTitle = readerOpen ? (identityOk ? articleTitle : "") : (hasTrack ? current.title : "")
   action newAsk:
     if !pending(response):
+      resumedThread = ""
+      resumedComputer = ""
       question = ""
       pickSource()
   action restoreAsk:
@@ -569,7 +586,7 @@ component App:
   action startAsk:
     asking = true
     accountRequest("check")
-    if draft == "" && question == "":
+    if draft == "" && question == "" && resumedThread == "":
       pickSource()
   action hideAsk:
     asking = false
@@ -583,13 +600,16 @@ component App:
     draftOwner = currentOwner
   action postAsk:
     if ownsDraft && !uncertainAsk && draft.trim() != "" && !pending(response) && !pending(account):
-      send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : "", ownsReply ? (response?.thread ?? "") : "", "", draft.trim(), sourceAddress, sourceTitle, true)
+      send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : resumedComputer, ownsReply ? (response?.thread ?? "") : resumedThread, "", draft.trim(), sourceAddress, sourceTitle, true)
       question = draft.trim()
       draft = ""
   action checkAsk:
     if ownsReply && !pending(response) && !pending(account):
       send response = submitAsk(currentOwner, response?.computer ?? "", response?.thread ?? "", response?.id ?? "", question, sourceAddress, sourceTitle, false)
   action forgetAsk:
+    resumedThread = ""
+    resumedComputer = ""
+    response = none
     draft = ""
     question = ""
     draftOwner = ""
@@ -1919,7 +1939,7 @@ component App:
               elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
                 text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
                 button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
-              LibraryPane(edit=startEdit, editing=(editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              LibraryPane(resume=resumeChat, available=mayResume, edit=startEdit, editing=(editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         for copy in kept key=copy.address:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=copy.address, title=`${copy.title} · v${copy.revision}`, desktop=desktop, active=(frontWindow == copy.address), shown=(desktop || frontWindow == copy.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
@@ -1971,6 +1991,7 @@ component App:
           column width="100%" pointer-events="auto" padding="12px 18px" box-sizing="border-box" gap=8 background-color=theme.paper2 testId="ask-panel":
             row width="100%" align-items="center" gap=10:
               text "Ask Autoradio" class=theme.read font-size=20 flex=1 color=theme.fg
+              button "History" press=showThreads testId="ask-history" min-height=44 appearance="none" color=theme.accent
               button (expandedAsk ? "Collapse" : "Expand") press=expandAsk testId="ask-expand" min-height=44 appearance="none" color=theme.accent
               button "Close" press=hideAsk testId="ask-close" min-height=44 appearance="none" color=theme.accent
             if pending(account):
@@ -1980,6 +2001,10 @@ component App:
             elif currentOwner == "":
               text "Open Settings and sign in to ask Autoradio." color=theme.fg
             elif draftOwner == "" || ownsDraft:
+              if resumedThread != "" && question == "":
+                row width="100%" align-items="center" gap=8:
+                  text "Continuing this conversation" flex=1 color=theme.muted
+                  button "New question" press=newAsk min-height=44 appearance="none" color=theme.accent
               if sourceTitle != "":
                 row width="100%" gap=6 align-items="center":
                   text `About · ${sourceTitle}` flex=1 line-clamp=1 color=theme.muted
@@ -2416,7 +2441,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   state showingSource = false
   action toggleSource:
     showingSource = !showingSource
@@ -2471,6 +2496,8 @@ component LibraryPane(edit: action(string, string, string, string, string), edit
         elif listing.error:
           text "Could not open this item. Check your connection and computer, then refresh." color=ink
         else:
+          if listing.thread != "":
+            button (available ? "Continue conversation" : "Finish your current question first") testId="continue-thread" press=resume(listing.thread, computer) disabled=(!available) min-height=44 color=accent appearance="none"
           if listing.doc != "" || (area == "Textures" && keyNow == ""):
             if editing == "":
               button (listing.doc == "" ? "New document" : "Edit") testId=`edit-${area}` press=edit(area, listing.doc, listing.base, (listing.doc == "" ? "" : listing.title), listing.body) min-height=44 color=accent appearance="none"

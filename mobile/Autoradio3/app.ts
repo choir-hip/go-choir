@@ -305,9 +305,9 @@ export async function submitAsk(owner:string,computer:string,thread:string,id:st
 }
 
 import {workspace} from './workspace.ts'
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
   try{return {...await workspace(fetch,browserOrigin())(owner,computer,area,key),ticket,error:false}}
-  catch{return {doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+  catch{return {thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
 
 import {writeDocument} from './write.ts'
