@@ -1,3 +1,4 @@
+import {accountCheck} from './account-check.mjs'
 import {showsCheck} from './shows-check.mjs'
 import {desktopCheck,revisionCheck} from './desktop-check.mjs'
 // Failures: delayed menu, static swatches, lost choices, OS scheme ignored,
@@ -38,6 +39,7 @@ try {
  page.on('response',r=>{if(new URL(r.url()).pathname.startsWith(prefix) && r.status()>=400)errors.push('missing preview resource')})
  if(root) await page.route('**/*',r=>{
    const p=new URL(r.request().url()).pathname
+   if(p==='/auth/session')return r.fulfill({json:{authenticated:false}})
    if(p.startsWith('/api/'))return r.fulfill({json:p.includes('resolve')?{route:{bare:'/pub/test',permalink:'/pub/test/v1'},title:'Test',artifact:{render_model:[]}}:p.includes('clips')?{clips:[]}:{stories:[]}})
    if(!p.startsWith(prefix)) return r.abort()
    const file=path.resolve(root,p.slice(prefix.length)||'index.html')
@@ -49,6 +51,7 @@ try {
    if(root) await desktopCheck(page,base)
    if(root) await revisionCheck(page,base)
    if(root) await showsCheck(page,base)
+   if(root) await accountCheck(page,base)
    await page.setViewportSize({width:1440,height:900})
    await page.goto(base+'paper')
    await id('paper-radio').waitFor({timeout:15000})
