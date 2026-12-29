@@ -432,9 +432,9 @@ export async function controlComputer(owner:string,id:string,op:string):Promise<
   return computerAction(fetch,browserOrigin(),owner,id,op)
 }
 
-import {readDesk} from './desk.ts'
-export async function publicDesk(generation:number):Promise<{rows:{section:string,title:string,detail:string}[],stale:boolean,measured:string,generation:number}>{
-  return {...await readDesk(),generation}
+import {readDesk,liveDesk} from './desk.ts'
+export async function deskReading(generation:number,live:boolean,owner:string):Promise<{rows:{section:string,title:string,detail:string}[],stale:boolean,measured:string,generation:number}>{
+  return {...await (live?liveDesk(fetch,browserOrigin(),owner):readDesk()),generation}
 }
 
 import {moderate} from './listener.ts'

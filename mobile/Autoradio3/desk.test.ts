@@ -10,3 +10,32 @@ test('all public panels evaluate, stale is explicit, owner and incomplete bundle
  expect(()=>deskPage({...sample,tier:'owner'},0)).toThrow()
  expect(()=>deskPage({...sample,textures:sample.textures.slice(1)},0)).toThrow()
 })
+
+import {liveDesk} from './desk.ts'
+const reading={schemaVersion:'choir.telemetry.v0',tier:'public',measuredAt:sample.measuredAt,stale:false,
+ sources:[],computers:[],activity:[],health:{status:'ok',summary:'Public reading',newestStoryMin:4,
+ diskUsedPct:-1,walMiB:-1,pendingRoutes:-1,lastFlushAt:''}}
+test('public live telemetry has no credentials, no private tier and fails stale without time',async()=>{
+ const request=async(url,opts)=>{
+   expect(url.endsWith('/public-telemetry')).toBe(true)
+   expect(opts.credentials).toBe('omit')
+   return Response.json(reading)
+ }
+ expect((await liveDesk(request,'','')).stale).toBe(true)
+ for(const invalid of [{...reading,tier:'owner'},{...reading,health:{...reading.health,diskUsedPct:33}}]){
+   await expect(liveDesk(async()=>Response.json(invalid),'','')).rejects.toThrow()
+ }
+})
+test('owner readings require matching session on both sides, otherwise use the public route',async()=>{
+ for(const mode of ['switch','refused','ok']){
+   let checks=0
+   const request=async(url,opts)=>{
+     if(url.endsWith('/public-telemetry'))return Response.json(reading)
+     expect(opts.credentials).toBe('include')
+     if(url.endsWith('/auth/session'))return Response.json({authenticated:true,user:{id:++checks===2&&mode==='switch'?'other':'me'}})
+     return mode==='refused'?new Response('',{status:403}):Response.json({...reading,tier:'owner',health:{...reading.health,summary:'Private detail'}})
+   }
+   const result=await liveDesk(request,'https://choir.news','me')
+   expect(JSON.stringify(result).includes('Private detail')).toBe(mode==='ok')
+ }
+})

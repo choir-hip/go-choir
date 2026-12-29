@@ -1416,3 +1416,11 @@ The Textures list currently replaces itself on selection. Check that opening
 two documents preserves the list and the first draft, selecting again raises
 one existing frame, and closing cannot silently discard a draft. Check that
 mobile still uses its existing trail. No live private proof yet.
+
+### Choir Desk Live
+
+Orange, revert the Live tab and shared validator extraction together. The
+public Texture panels lack Exact 2's current reading. Check public requests
+omit cookies, owner diagnostics cannot appear after an account change,
+refusals fall back to public, unexpected tiers fail closed, and missing
+server time cannot produce a fresh reading. No live owner proof yet.

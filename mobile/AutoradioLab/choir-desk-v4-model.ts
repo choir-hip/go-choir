@@ -311,4 +311,3 @@ export function fallbackChoirDeskV4View(v4State: string, note = ''): ChoirDeskV4
     textures: bundles,
   }, v4State, note)!;
 }
-

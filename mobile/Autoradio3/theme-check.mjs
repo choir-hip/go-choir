@@ -79,6 +79,13 @@ try {
        await page.locator('[data-testid^="desk-detail-"]').first().click()
        await id('desk-expanded').waitFor()
      }
+     const live='**/api/desk/choir/public-telemetry'
+     await page.route(live,r=>r.fulfill({json:{schemaVersion:'choir.telemetry.v0',tier:'public',measuredAt:'',stale:true,
+       sources:[],computers:[],activity:[],health:{status:'ok',summary:'Live paper reading',newestStoryMin:2,diskUsedPct:-1,walMiB:-1,pendingRoutes:-1,lastFlushAt:''}}}))
+     await id('desk-Live').click()
+     await id('desk-reading').filter({hasText:'Live paper reading'}).waitFor()
+     assert.match(await id('desk-reading').innerText(),/Older reading/)
+     await page.unroute(live)
      await id('desk-close').click()
      await id('desk-reading').waitFor({state:'detached'})
      await page.unroute(endpoint)

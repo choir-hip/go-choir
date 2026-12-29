@@ -1084,7 +1084,9 @@ component App:
   state deskTick = 0
   state deskSection = "Briefing"
   state deskDetail = -1
-  resource readings = publicDesk(deskTick) when deskOpen as shape DeskPage else empty()
+  derive livePanel = deskSection == "Live"
+  derive hideReadings = livePanel && (pending(account) || page.visibilityState == "hidden" || frontWindow != "Choir Desk")
+  resource readings = deskReading(deskTick, livePanel, (livePanel ? currentOwner : "")) when deskOpen && !hideReadings as shape DeskPage else empty()
   action refreshDesk:
     deskDetail = -1
     deskTick = deskTick + 1
@@ -2274,11 +2276,13 @@ component App:
                   text "Choir Desk" class=theme.read font-size=24 color=theme.fg flex=1
                   button "Close" id="kept-Choir Desk" testId="desk-close" press=dismissWindow("Choir Desk") min-height=44 appearance="none" color=theme.accent
               row width="100%" gap=12 flex-wrap="wrap":
-                for section in ["Briefing", "Health", "Architecture"] key=section:
+                for section in ["Briefing", "Health", "Live", "Architecture"] key=section:
                   button section testId=`desk-${section}` press=chooseDesk(section) appearance="none" min-height=44 color=(section == deskSection ? theme.fg : theme.accent)
                 button "Refresh" testId="desk-refresh" press=refreshDesk disabled=pending(readings) appearance="none" min-height=44 color=theme.accent
-              if failed(readings):
-                text "Could not load public readings. Refresh to try again." testId="desk-error" color=theme.fg
+              if hideReadings:
+                text "Checking access…" color=theme.muted
+              elif failed(readings):
+                text "Could not load readings. Refresh to try again." testId="desk-error" color=theme.fg
               elif pending(readings) || readings.generation != deskTick:
                 text "Loading…" color=theme.fg
               else:
