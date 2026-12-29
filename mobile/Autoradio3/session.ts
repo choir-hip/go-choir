@@ -25,6 +25,7 @@ export async function members(origin:string,request:typeof fetch){
 }
 
 export function browserAccount(origin:string,request:typeof fetch,assertion:(options:unknown)=>Promise<unknown>,create?:(options:unknown)=>Promise<unknown>){
+  let recovered:{address:string,options:unknown}|undefined
   let attempt:{email:string,attemptId:string,binding:string}|undefined
   let offer:{token:string,email:string}|undefined
   const timed=(url:RequestInfo|URL,init?:RequestInit)=>request(url,{...init,signal:AbortSignal.timeout(init?.method==='POST'?CEREMONY_TIMEOUT_MS:8000)})
@@ -67,6 +68,21 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
       return after.email.toLowerCase()===previous.email.toLowerCase()?result('signed','Signed in to Choir',after.owner):changed()
     }
     if(before.state==='signed'||op!=='register'&&op!=='check')attempt=undefined
+    if(before.state==='signed'||op!=='replace-key'&&op!=='check')recovered=undefined
+    if(op==='cancel-code')return before.state==='signed'?changed():out
+    if(op==='check'&&attempt)return result('code','Enter the eight-digit code sent to '+attempt.email+'.')
+    if(op==='check'&&recovered)return result('replace-key','Create a passkey for '+recovered.address+'?')
+    if(op==='verify-recovery'){
+      if(before.state!=='out'||owner||!email)return changed()
+      try{
+        const res=await postPublic(env,'/auth/recovery/verify',{token:email})
+        const options=(res.body as {publicKey?:{user?:{name?:unknown}}}|null)?.publicKey
+        const address=options?.user?.name
+        if(res.status!==200||typeof address!=='string'||!address.trim())return result('out','This recovery link could not be verified. Request a new link.')
+        recovered={address,options}
+        return result('replace-key','Create a passkey for '+address+'?')
+      }catch{return result('out','Could not verify recovery. Request a new link.')}
+    }
     if(op==='mail'||op==='recover'){
       if(before.state!=='out'||owner)return changed()
       const address=email.trim()
@@ -83,22 +99,28 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
         return result('code','Enter the eight-digit code we emailed you. Existing accounts receive a recovery link instead.')
       }catch(e){return result('out',ceremonyMessage(e,'create',true))}
     }
-    if(op==='register'){
+    if(op==='register'||op==='replace-key'){
       if(before.state!=='out'||owner)return changed()
-      if(!attempt)return result('out','Request a new code.')
-      if(!/^\d{8}$/.test(email.trim()))return result('code','Enter all eight digits.')
-      const {email:address,attemptId,binding}=attempt
+      const recovery=recovered
+      if(op==='replace-key'&&!recovery)return result('out','Request a new link.')
+      if(!recovery&&!attempt)return result('out','Request a new code.')
+      if(!recovery&&!/^\d{8}$/.test(email.trim()))return result('code','Enter all eight digits.')
+      const address=recovery?.address??attempt!.email
+      const held=attempt
       attempt=undefined
+      recovered=undefined
       try{
-        const credential=await createCeremony(env,address,{attemptId,binding,code:email.trim()})
-        if((await session())?.state!=='out')return changed()
+        const credential=recovery?await env.passkeys.create({publicKey:recovery.options}):await createCeremony(env,address,{attemptId:held!.attemptId,binding:held!.binding,code:email.trim()})
+        const confirmed=await session()
+        if(!confirmed)return unknown()
+        if(confirmed.state!=='out')return changed()
         const {id,rawId,type,response}=credential as Record<string,unknown>
         const reply=await postPublic(env,'/auth/register/finish',{id,rawId,type,response}).catch(()=>null)
         if(reply&&reply.status>=400&&reply.status<500)return result('out',ceremonyMessage(refusal(reply),'create',true))
         const after=await session()
         if(after?.state!=='signed')return unknown()
         return after.email.toLowerCase()===address.toLowerCase()?result('signed','Signed in to Choir',after.owner):changed()
-      }catch(e){return result('out',ceremonyMessage(e,'create',true)+' Request a new code to try again.')}
+      }catch(e){return result('out',ceremonyMessage(e,'create',true)+(recovery?' Request a new link to try again.':' Request a new code to try again.'))}
     }
     if(op==='check')return before.state==='signed'?result('signed','Signed in to Choir',before.owner):out
     async function switchTo(id:string,expected:string){

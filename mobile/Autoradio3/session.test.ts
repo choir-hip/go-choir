@@ -175,3 +175,28 @@ test('registration binds the address, spends the attempt once and refuses owner 
  expect(calls.filter(p=>p.endsWith('/finish'))).toHaveLength(1)
  expect(calls.filter(p=>p.endsWith('/begin'))).toHaveLength(2)
 })
+test('visibility retains the code challenge, cancel forgets it and recovery requires confirmation',async()=>{
+ let verified=0,created=0,mailed=0
+ const run=browserAccount('https://choir.news',async url=>{
+   switch(new URL(url).pathname){
+     case '/auth/session':return Response.json(out)
+     case '/auth/register/mail':return Response.json({attempt_id:'attempt'})
+     case '/auth/recovery/request':mailed++;return Response.json({ok:true})
+     case '/auth/recovery/verify':verified++;return Response.json({publicKey:{user:{name:'a@example.invalid'}}})
+   }
+   throw Error('Unexpected call')
+ },async()=>null,async()=>{created++})
+ await run('mail','a@example.invalid','')
+ expect((await run('check','','')).state).toBe('code')
+ expect((await run('cancel-code','','')).state).toBe('out')
+ expect((await run('check','','')).state).toBe('out')
+ expect(mailed).toBe(0)
+ await run('recover','a@example.invalid','')
+ expect(mailed).toBe(1)
+ expect((await run('verify-recovery','fixture','')).state).toBe('replace-key')
+ expect(verified).toBe(1)
+ expect((await run('check','','')).state).toBe('replace-key')
+ await run('cancel-code','','')
+ expect((await run('replace-key','','')).state).toBe('out')
+ expect(created).toBe(0)
+})

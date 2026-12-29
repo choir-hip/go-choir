@@ -8,7 +8,7 @@ export async function accountCheck(page,base){
  const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}})
  const rpId=new URL(base).hostname
  const pattern='**/auth/**'
- let signed=false,finishes=0,current='fixture',switches=0
+ let recoveries=0,signed=false,finishes=0,current='fixture',switches=0
  await page.route(pattern,async r=>{
   const path=new URL(r.request().url()).pathname
   if(path==='/auth/session')return r.fulfill({json:signed?{authenticated:true,user:{id:current,email:'listener@example.invalid'}}:{authenticated:false}})
@@ -17,6 +17,11 @@ export async function accountCheck(page,base){
    current=r.request().postDataJSON().user_id
    switches++
    return r.fulfill({json:{authenticated:true}})
+  }
+  if(path==='/auth/recovery/verify'){
+   recoveries++
+   assert.equal(r.request().postDataJSON().token,'choir_rt_'+'x'.repeat(43))
+   return r.fulfill({json:{publicKey:{rp:{id:rpId,name:'Fixture'},challenge:Buffer.alloc(32,4).toString('base64url'),user:{id:'Aw',name:'listener@example.invalid',displayName:'Fixture'},pubKeyCredParams:[{type:'public-key',alg:-7}]}}})
   }
   if(path==='/auth/register/mail')return r.fulfill({json:{attempt_id:'registration'}})
   if(path==='/auth/register/begin')return r.fulfill({json:{publicKey:{
@@ -75,6 +80,17 @@ export async function accountCheck(page,base){
   await id('register-passkey').click()
   await id('account-logout').waitFor()
   assert.equal(signed,true)
+  signed=false
+  await page.goto(base+'recover#token=choir_rt_'+'x'.repeat(43))
+  await id('verify-recovery').waitFor()
+  assert.equal(recoveries,0)
+  assert.equal(new URL(page.url()).hash,'')
+  await id('verify-recovery').click()
+  await id('replace-key').waitFor()
+  assert.equal(signed,false)
+  await id('replace-key').click()
+  await id('account-logout').waitFor()
+  assert.equal(recoveries,1)
   console.log('ok intercepted WebAuthn assertion, switch, logout, email proof and creation')
  }finally{
   await cdp.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId})

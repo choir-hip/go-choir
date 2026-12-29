@@ -273,6 +273,7 @@ routes nav:
   home "/"
     shows "/shows"
     paper "/paper" ?section: string = "" & cursor: string = "" identity
+    recover "/recover"
     reader "/read" ?page: string = ""
 
 fn clock(seconds: number) -> string:
@@ -571,6 +572,15 @@ component App:
       accountRequest("check")
   task initialAccount when page.platform == "web" && page.visibilityState != "hidden":
     after(1, checkBrowser)
+  state linkPresented = false
+  action presentLink:
+    linkPresented = true
+    if !trayOpen:
+      toggleMenu()
+    showSettings()
+    accountOpen = true
+  task arrivedLink when !linkPresented && !pending(account) && (account?.state ?? "") == "recovery":
+    after(1, presentLink)
   action toggleAccount:
     if !accountOpen:
       accountRequest("check")
@@ -2538,11 +2548,18 @@ component App:
                     elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
                       text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg
                       button "Check again" press=accountRequest("check") min-height=44 color=theme.accent
+                    elif (account?.state ?? "") == "recovery" || (account?.state ?? "") == "replace-key":
+                      text (account?.message ?? "") color=theme.fg
+                      if (account?.state ?? "") == "recovery":
+                        button "Verify link" testId="verify-recovery" press=accountRequest("verify-recovery") color=theme.accent min-height=44
+                      else:
+                        button "Create recovery passkey" testId="replace-key" press=accountRequest("replace-key") color=theme.accent min-height=44
+                      button "Cancel" press=accountRequest("cancel-code") min-height=44 color=theme.fg
                     elif (account?.state ?? "") == "code":
                       text (account?.message ?? "") role="status" color=theme.fg
                       input type="text" value=addressInput input=editAddress aria-label="Email code" testId="registration-code" placeholder="Eight-digit code" min-height=44 width="100%" color=theme.fg background-color=theme.paper2
                       button "Create passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) press=accountRequest("register") min-height=44 color=theme.accent
-                      button "Cancel" press=accountRequest("check") min-height=44 color=theme.fg
+                      button "Cancel" press=accountRequest("cancel-code") min-height=44 color=theme.fg
                     elif (account?.state ?? "") == "deleting":
                       text (account?.message ?? "") color=theme.fg role="status"
                       button "Cancel deletion and sign in" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent

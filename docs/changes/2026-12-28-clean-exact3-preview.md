@@ -1391,3 +1391,14 @@ Keep the binding and credential out of Contract storage, strip extensions,
 and never issue a code or request recovery on page load. Exercise invalid
 codes, account drift and an intercepted virtual authenticator. Recovery
 links still need a clean handler at cutover. Revert this client change.
+
+### Email round trips
+
+A visibility check while reading an emailed code returned the sign-in form.
+The address proof now survives a signed-out session check and Cancel drops it.
+Red, account recovery. Accept the recovery fragment in the Web host alone,
+remove it from history, and verify it only on request. Show the server's
+account before creating a passkey. Confirm the same email after finish.
+Check no automatic verification, no fragment after load, explicit action,
+cancellation and session drift. Local simulation only. The canonical mail
+link stays on the current root until M3.5. Revert to undo.
