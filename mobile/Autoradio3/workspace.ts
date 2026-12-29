@@ -41,8 +41,8 @@ function markdown(source:string):Preview[]{
   }
   return output
 }
-type Item={key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
-type Page={structured:boolean,panels:Panel[],envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
+type Item={terms?:string,attached?:boolean,key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
+type Page={unreadCount?:number,structured:boolean,panels:Panel[],envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
 export function segment(id:string){
@@ -285,7 +285,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         for(const item of list.drafts){
           const draft=parseDraft(item)
           if(!draft.id||draft.status!=='draft_pending_owner_approval')return refusal()
-          result.rows.push({key:'draft:'+draft.id,title:draft.subject,detail:draft.to.join(', ')})
+          result.rows.push({key:'draft:'+draft.id,title:draft.subject||'No subject',stamp:'Draft',detail:'To '+draft.to.join(', ')})
         }
       }else if(key.startsWith('draft:')){
         const id=key.slice(6)
@@ -333,10 +333,18 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
           result.title=selected.subject
           result.rows=threadOf(selected,rows).map(m=>({key:'message:'+m.id,title:m.snippet||m.subject,detail:from(m),stamp:shortDate(m.at,Date.parse(messages.headers.get('date')||'')||0),unread:isUnread(m),snippet:''}))
         }else{
-          result.rows=threadRows(rows,Date.parse(messages.headers.get("date")||"")||0).map(r=>({
+          if(folder==='inbox' && inbox.unread>0)result.unreadCount=inbox.unread
+          const byID=new Map(rows.map(m=>[m.id,m]))
+          result.rows=threadRows(rows,Date.parse(messages.headers.get("date")||"")||0).map(r=>{
+            const top=byID.get(r.id)!
+            const members=r.count>1?threadOf(top,rows):[top]
+            return {
+            terms:members.map(m=>[m.subject,m.snippet,m.fromAddress,m.fromDisplay].join(' ')).join(' '),
+            attached:members.some(m=>m.hasAttachments),
             key:r.count>1?'thread:'+JSON.stringify({id:r.id,cursor:page,folder}):'message:'+r.id,
             title:r.subject,snippet:r.snippet,stamp:r.stamp,unread:r.unread,detail:r.sender+(r.count>1?' · '+r.count+' messages':'')
-          }))
+            }
+          })
           if(inbox.next)result.more=folder+':'+inbox.next
         }
       }
