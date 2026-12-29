@@ -369,6 +369,20 @@ func TestCertifyHoldoutRefusesForgedSelfHashedManifest(t *testing.T) {
 		{"scope_computer_development_fixture", func(s *IntakeStream) { s.Scope.ComputerID = "development_fixture" }},
 		{"rubric_uncertainty_dev_wiring_only", func(s *IntakeStream) { s.Rubric.UncertaintyMethod = "development-wiring-only" }},
 		{"unpriced_catalog_model_in_holdout_model_versions", func(s *IntakeStream) { s.ModelVersions["baseline"] = "opencode-go/step-5-preview-free" }},
+		{"cross_provider_fallback_model_in_holdout_model_versions", func(s *IntakeStream) { s.ModelVersions["baseline"] = "opencode-go/deepseek-v4.1-flash" }},
+		{"cross_provider_chatgpt_in_holdout_model_versions", func(s *IntakeStream) { s.ModelVersions["baseline"] = "chatgpt/gpt-6-luna" }},
+		{"unpriced_judge_in_holdout_judge_versions", func(s *IntakeStream) { s.JudgeVersions["event_join"] = "openrouter/jev-1.14" }},
+		{"non_provider_judge_in_holdout_judge_versions", func(s *IntakeStream) { s.JudgeVersions["event_join"] = "jev-1.14" }},
+		{"custom_invented_rate_schedule_in_holdout", func(s *IntakeStream) {
+			s.CostSchedule.Entries = append(s.CostSchedule.Entries, PriceEntry{
+				Provider: "opencode-go", Model: "step-5-preview-free",
+				InputPerMillion: 0, OutputPerMillion: 0, BillingBasis: "invented",
+			})
+			s.ModelVersions["baseline"] = "opencode-go/step-5-preview-free"
+		}},
+		{"omitted_unresolved_inventory_in_holdout", func(s *IntakeStream) {
+			s.CostSchedule.UnresolvedActiveModels = nil
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sBad := makeValid7DayIntake(t)
