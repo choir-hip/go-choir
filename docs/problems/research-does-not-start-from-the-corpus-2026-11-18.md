@@ -442,3 +442,17 @@ revision the writer actually used. Test a change between search and read,
 revoked access, a missing revision, and an original source syndicated
 through several outlets. Preserve both the evidence for an old claim
 and the correction. No change to the running search or authority.
+
+### Desk protocol failure list, December 29
+
+In the offline engine, the publisher and URL decide duplicate status
+before topic resolution. A source can update one URL with new material
+for another vertical. Conversely two publishers can answer one research
+question. Preserve separate source scheduling and topic work identities.
+A normalized question must not be requested twice by the same capture.
+A shared investigation must return each report to the exact cast that
+asked for it. The existing report builder uses the total number of casts
+for every parent. Require a distinct parent per request, even across
+beats. Refuse an edition before forecasting if its latest article
+revision has no corresponding beat selection. Preserve a valid sibling
+selection from the same incident. Use no live writer or schema migration.
