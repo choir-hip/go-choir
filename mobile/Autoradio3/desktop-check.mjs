@@ -129,9 +129,10 @@ export async function revisionCheck(page,base){
     }
     await page.goto(base+'read?page='+encodeURIComponent(bare+'/v3'))
     await id('reader-failed').waitFor()
-    assert.equal(await id('reader-share').count(),0)
+    for(const action of ['reader-share','reader-copy-link','reader-copy-text']) assert.equal(await id(action).count(),0)
     await page.setViewportSize({width:320,height:568})
     await page.addInitScript(()=>{
+      if(location.search.includes('compare%2Fv'))Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}})
       if(location.search.includes('compare%2Fv2')){
         Object.defineProperty(navigator,'share',{value:async data=>{
           window.shared=data
@@ -139,20 +140,23 @@ export async function revisionCheck(page,base){
         }})
       }else if(location.search.includes('compare%2Fv4')){
         Object.defineProperty(navigator,'share',{value:undefined})
-        Object.defineProperty(navigator,'clipboard',{value:{writeText:async url=>{window.copied=url}}})
       }
     })
     await page.goto(base+'read?page='+encodeURIComponent(bare+'/v2'))
     await id('reader-share').filter({hasText:'Share'}).waitFor()
     await id('reader-page').evaluate(e=>e.scrollTop=500)
     assert.ok(await id('reader-page').evaluate(e=>e.scrollTop>400))
-    for(const name of ['reader-close','reader-share']){
+    for(const name of ['reader-close','reader-share','reader-copy-link','reader-copy-text']){
       const b=await id(name).boundingBox()
-      assert.ok(b.y>=0 && b.y<60 && b.height>=44)
+      assert.ok(b.y>=0 && b.y<60 && b.height>=44 && b.x>=0 && b.x+b.width<=320)
     }
     await id('reader-share').click()
-    assert.deepEqual(await page.evaluate(()=>window.shared),{title:'Edition 2',url:'https://choir.news'+bare+'/v2'})
+    assert.deepEqual(await page.evaluate(()=>window.shared),{url:'https://choir.news'+bare+'/v2'})
     assert.ok(await id('reader-page').evaluate(e=>e.scrollTop>400))
+    await id('reader-copy-text').click()
+    assert.equal(await page.evaluate(()=>window.copied),'Revision 2 content. '.repeat(300))
+    await id('reader-copy-link').click()
+    assert.equal(await page.evaluate(()=>window.copied),'https://choir.news'+bare+'/v2')
     await page.setViewportSize({width:1440,height:900})
     await page.goto(base+'read?page='+encodeURIComponent(bare+'/v4'))
     await id('reader-title').filter({hasText:'Edition 4'}).waitFor()
@@ -203,7 +207,8 @@ export async function revisionCheck(page,base){
     await page.waitForFunction(()=>document.activeElement?.closest('[data-testid=frame-reader]'))
     await page.goto(base+'read?page='+encodeURIComponent(bare+'/v4'))
     await id('reader-title').waitFor()
-    await id('reader-share').filter({hasText:'Copy link'}).click()
+    await id('reader-copy-link').click()
+    assert.equal(await id('reader-share').count(),0)
     assert.equal(await page.evaluate(()=>window.copied),'https://choir.news'+bare+'/v4')
     await id('close-reader').press('Enter')
     await id('frame-reader').waitFor({state:'detached'})
