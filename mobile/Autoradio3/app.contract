@@ -240,7 +240,7 @@ type LibraryVisit = { slot: number, label: string, address: string, generation: 
 type LibraryItem = { key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
 type ProseRun = {text:string, href:string}
 type PolicyLine = { kind:string, runs:ProseRun[] }
-type LibraryBlock = { runs:ProseRun[], kind: string, level: number, text: string, href: string }
+type LibraryBlock = { slot: string, runs:ProseRun[], kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
 type RecordingView = { key: string, state: string, url: string }
 type Passage = { text: string, selected: bool, shortened: bool, visit: number }
@@ -3421,7 +3421,9 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                 if listing.preview.length > 0:
                   column width="100%" max-width=720 gap=14 testId=`body-${area}`:
                     for part, i in listing.preview key=i:
-                      if part.runs.length > 0:
+                      if part.kind == "image" && part.slot != "":
+                        box testId=part.slot width="100%" min-height=1 flex-shrink=0
+                      elif part.runs.length > 0:
                         box testId="file-prose" display="block" width="100%" class=readClass font-size=(part.kind == "h" ? (part.level == 1 ? 28 : 22) : 18) font-weight=(part.kind == "h" ? 700 : 400) line-height=1.55 color=(part.kind == "quote" ? muted : ink) overflow-wrap="anywhere":
                           for fragment, j in part.runs key=j:
                             if fragment.href == "":

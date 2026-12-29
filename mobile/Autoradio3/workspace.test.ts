@@ -2,7 +2,7 @@
 // cannot be an empty directory. Show only the selected revision/message.
 import {test,expect} from 'bun:test'
 import {workspace} from './workspace.ts'
-function fixture(routes:Record<string,unknown>,change=false){
+function fixture(routes:Record<string,unknown>,change=false,illustrate?:Parameters<typeof workspace>[2]){
  let seen=0
  const reads:string[]=[]
  const run=workspace(async(url,init)=>{
@@ -17,7 +17,7 @@ function fixture(routes:Record<string,unknown>,change=false){
    if(body instanceof Response)return body
    if(!body)throw Error('unexpected request')
    return Response.json(body)
- },'https://choir.news')
+ },'https://choir.news',illustrate)
  return {run,reads}
 }
 test('folders and text paths remain inside Files and encode names once',async()=>{
@@ -264,4 +264,23 @@ test('the writing surface restores the Markdown for this exact revision only',as
    const {run}=fixture({'/api/texture/documents/d':{doc_id:'d',current_revision_id:'r'},'/api/texture/revisions/r':{doc_id:'d',revision_id:'r',content,metadata:{editor_markdown:md}}})
    expect((await run('a','c','Textures','doc:d')).body).toBe(expected)
  }
+})
+test('chapter pictures pass only through the verified host, with fallback text for absent images',async()=>{
+ const bytes=book({chapters:[{id:'c1',file:'ch1.xhtml',xhtml:'<body><img src="a.png" alt="Harbour"/><img src="absent.jpg" alt="Boat"/></body>'}],
+   extra:[{name:'OEBPS/a.png',data:new Uint8Array([137,80,78,71,13,10,26,10])}]})
+ let calls=0
+ const open=(key:string,change=false)=>fixture({'/api/files/A.epub?disposition=inline':new Response(bytes)},change,plates=>{
+   calls++
+   expect(plates.map(p=>[p.alt,p.image.mime])).toEqual([['Harbour','image/png']])
+   return ['plate-1']
+ }).run('a','c','Files',key)
+ const index=await open('file:/A.epub')
+ const chapter=index.rows[0].key
+ await expect(open(chapter,true)).rejects.toThrow()
+ expect(calls).toBe(0)
+ const result=await open(chapter)
+ expect(calls).toBe(1)
+ expect(JSON.stringify(result.preview)).not.toContain('bytes')
+ expect(result.preview.find(b=>b.kind==='image')?.slot).toBe('plate-1')
+ expect(result.preview.some(b=>b.text.includes('Boat'))).toBe(true)
 })

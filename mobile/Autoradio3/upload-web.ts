@@ -72,3 +72,49 @@ function present(frame:HTMLImageElement|HTMLIFrameElement,bytes:Uint8Array<Array
   requestAnimationFrame(()=>attach(true))
   return slot
 }
+
+// A chapter owns a single observer and one object URL per distinct raster.
+// The shared parser supplies only signature-checked, book-local pictures.
+export function presentPlates(plates:import('./workspace.ts').Plate[]){
+  const slots=plates.map(()=>'plate-'+(++nextSlot))
+  const attach=(retry:boolean)=>{
+    const hosts=slots.map(slot=>document.querySelector<HTMLElement>('[data-testid="'+slot+'"]'))
+    if(hosts.some(host=>!host)){
+      if(retry)requestAnimationFrame(()=>attach(false))
+      return
+    }
+    const urls=new Map<Uint8Array,string>()
+    const release=()=>{
+      observer.disconnect()
+      window.removeEventListener('pagehide',release)
+      for(const url of urls.values())URL.revokeObjectURL(url)
+      urls.clear()
+    }
+    const observer=new MutationObserver(()=>{
+      if(!hosts[0]?.isConnected||hosts[0].dataset.testid!==slots[0])release()
+    })
+    try{
+      plates.forEach(({alt,image},i)=>{
+        let url=urls.get(image.bytes)
+        if(!url){
+          url=URL.createObjectURL(new Blob([image.bytes as Uint8Array<ArrayBuffer>],{type:image.mime}))
+          urls.set(image.bytes,url)
+        }
+        const host=hosts[i]!
+        const root=host.shadowRoot??host.attachShadow({mode:'open'})
+        const img=document.createElement('img')
+        img.alt=alt
+        img.loading='lazy'
+        img.decoding='async'
+        img.style.cssText='display:block;max-width:100%;max-height:75vh;margin:auto;object-fit:contain'
+        img.onerror=()=>{if(root.firstChild===img)root.replaceChildren(document.createTextNode(alt||'Image unavailable.'))}
+        img.src=url
+        root.replaceChildren(img)
+      })
+      observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-testid']})
+      window.addEventListener('pagehide',release,{once:true})
+    }catch{release()}
+  }
+  requestAnimationFrame(()=>attach(true))
+  return slots
+}

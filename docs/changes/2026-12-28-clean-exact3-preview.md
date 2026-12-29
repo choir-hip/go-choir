@@ -1778,3 +1778,10 @@ again. Afterward it recovered in one feed read. The packaged Chromium
 checks opened v2 and reloaded it via all three bookmark forms while the
 fixture offered v4 as latest. The offline suite, nine theme checks and
 129 unit tests passed. No deployed bookmark proof yet.
+
+EPUB illustrations (orange, revert). Chapter previews lost the raster
+blocks already validated by the shared book reader. A chapter should
+show its pictures in reading order after scope verification. Check a
+repeated illustration, a missing reference, another chapter and a
+changed account. No additional download, remote image, Texture write
+or file bytes in the Exact model. Revoke local URLs on chapter exit.

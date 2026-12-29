@@ -7,7 +7,7 @@ export function editorText(revision:{content:string,metadata?:{editor_markdown?:
   return typeof source==='string' && source.length<=1048576 && canon(source)===revision.content ? source : revision.content
 }
 import {readableDocument,readDocument} from './document.ts'
-import {parseEpub,EpubError} from '../AutoradioLab/epub.ts'
+import {parseEpub,EpubError,type EpubImage} from '../AutoradioLab/epub.ts'
 import {shelf} from './library.ts'
 import {takesOf,mineOf,blocksOf} from '../AutoradioLab/takes-model.ts'
 import {computerPage} from './computer.ts'
@@ -19,7 +19,7 @@ import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,th
 
 import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
 
-type Preview={runs?:{text:string,href:string}[],kind:string,text:string,level:number,href:string}
+type Preview={slot?:string,runs?:{text:string,href:string}[],kind:string,text:string,level:number,href:string}
 function markdown(source:string):Preview[]{
   const output:Preview[]=[]
   for(const block of mdBlocks(source)){
@@ -87,7 +87,8 @@ async function readText(response:Response,limit:number){
   }catch(error){await reader.cancel().catch(()=>{});throw error}
   finally{reader.releaseLock()}
 }
-export function workspace(request:typeof fetch,browserOrigin:string){
+export type Plate={alt:string,image:EpubImage}
+export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:(plates:Plate[])=>string[]){
   return async function load(owner:string,expected:string,area:string,key:string):Promise<Page>{
     if(browserOrigin!==origin||!owner)return refusal()
     let computer=''
@@ -113,6 +114,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       computer=id
     }
     await verify()
+    const illustrations:Plate[]=[]
     const result:Page={reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
     if(area==='Computers'){
@@ -363,6 +365,9 @@ export function workspace(request:typeof fetch,browserOrigin:string){
                 const other=book.chapters[i]
                 if(other)result.rows.push({key:'chapter:'+JSON.stringify([path,other.href]),title:other.title||'Chapter '+(i+1),detail:i<index?'previous':'next'})
               }
+              for(const block of chapter.blocks){
+                if(block.kind==='image')illustrations.push({alt:block.text,image:book.images[block.image]})
+              }
               result.preview=chapter.blocks.map(b=>({kind:b.kind==='heading'?'h':b.kind,level:b.level,
                 text:(b.marker?b.marker.trimEnd()+' ':'')+b.text,href:''}))
             }else{
@@ -401,6 +406,11 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       }
     }else return refusal()
     await verify()
+    if(illustrations.length && illustrate){
+      const slots=illustrate(illustrations)
+      let i=0
+      for(const part of result.preview)if(part.kind==='image')part.slot=slots[i++]||''
+    }
     return result
   }
 }

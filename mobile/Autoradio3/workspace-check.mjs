@@ -168,7 +168,10 @@ export async function workspaceCheck(page,base){
    }
    if(p==='/api/files/Imported documents/Zoo.epub'){
      const path=new URL('../AutoradioLab/test-epub.ts',import.meta.url).pathname
-     return r.fulfill({body:execFileSync('bun',['-e',`import {book} from ${JSON.stringify(path)}; process.stdout.write(book())`])})
+     return r.fulfill({body:execFileSync('bun',['-e',`import {book} from ${JSON.stringify(path)}; process.stdout.write(book({chapters:[
+       {id:'c1',file:'ch1.xhtml',xhtml:'<html><body><h1>One</h1><img src="ill.png" alt="Harbour"/><p>The harbour at dawn.</p><img src="ill.png" alt="Evening"/></body></html>'},
+       {id:'c2',file:'ch2.xhtml',xhtml:'<html><body><p>Quoted words here.</p></body></html>'}
+     ],extra:[{name:'OEBPS/ill.png',data:Buffer.from('${png.toString("base64")}','base64')}]}))`])})
    }
    if(p==='/api/texture/files/open-scoped'){
      assert.equal(r.request().postDataJSON().expected_owner,owner)
@@ -446,7 +449,16 @@ export async function workspaceCheck(page,base){
   await id('item-Imported documents-1').filter({hasText:'Second Chapter'}).click()
   await id('body-Imported documents').filter({hasText:'Quoted words here.'}).waitFor()
   await id('chapter-previous').click()
+  const plate=page.locator('img[alt="Harbour"]')
+  await plate.waitFor()
+  await plate.evaluate(img=>img.decode())
+  const local=await plate.evaluate(img=>img.src)
+  assert.ok(local.startsWith('blob:'))
+  assert.equal(await page.locator('img[alt="Evening"]').evaluate(img=>img.src),local)
+  assert.equal(await plate.evaluate(img=>img.naturalWidth),120)
   await id('chapter-next').click()
+  await plate.waitFor({state:'detached'})
+  await page.waitForFunction(url=>fetch(url).then(()=>false,()=>true),local,{timeout:3000})
   await id('body-Imported documents').filter({hasText:'Quoted words here.'}).waitFor()
   assert.equal(copies,0)
   await id('back-Imported documents').click()

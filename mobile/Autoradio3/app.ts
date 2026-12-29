@@ -421,9 +421,9 @@ import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
   return openCopy(fetch,browserOrigin())(owner,computer,area,key)
 }
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string,snippet:string,stamp:string,unread:boolean}[]}>{
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string,snippet:string,stamp:string,unread:boolean}[]}>{
   try{
-    const view=await workspace(fetch,browserOrigin())(owner,computer,area,key)
+    const view=await workspace(fetch,browserOrigin(),presentPlates)(owner,computer,area,key)
     let slot=''
     if((area==='Files'||area==='Imported documents')&&key.startsWith('pdf:')){
       const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,'file:'+key.slice(4))
@@ -438,7 +438,7 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
         view.body='Could not display this image. Try downloading the original.'
       }
     }
-    return {...view,preview:view.preview.map(part=>({runs:[],...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
+    return {...view,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
   }
   catch{return {slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
@@ -448,7 +448,7 @@ export async function commitDocument(owner:string,computer:string,doc:string,bas
   return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
 }
 
-import {chooseFile,offerDownload,presentPdf,presentImage} from './upload-host.ts'
+import {chooseFile,offerDownload,presentPdf,presentImage,presentPlates} from './upload-host.ts'
 import {upload,downloadOriginal,pdfBytes,pictureMime} from './upload.ts'
 export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
   const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
