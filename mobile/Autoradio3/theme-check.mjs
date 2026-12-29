@@ -436,21 +436,42 @@ try {
    if(!enter||getComputedStyle(sheet).transitionDuration!==(rise?'0.26s':'0.16s'))return false
    enter.pause();enter.currentTime=rise?25:60
    const start=alpha()
-   mark.click();await frame()
+   // A reversed transition can finish before the next frame. Inspect
+   // the committed CSS transition before advancing the animation clock.
+   mark.click();await Promise.resolve()
    const exit=motion()
    if(!exit||getComputedStyle(sheet).transitionDuration!==(rise?'0.2s':'0.12s')||getComputedStyle(sheet).transitionTimingFunction!=='ease-in'||!sheet.inert||start<=0||start>=1||!document.querySelector('[data-testid=ask-draft]')||indicator()!==!!document.querySelector('[data-testid=bar-play]')||notice!==!!document.querySelector('[data-testid=signedout-banner]'))return false
    const from=Number(exit.effect.getKeyframes()[0].opacity)
    exit.pause();exit.currentTime=exit.effect.getTiming().duration/2
    const mid=alpha()
-   mark.click();await frame()
+   mark.click();await Promise.resolve()
    const back=motion()
    return !sheet.inert && back && mid>0 && mid<start && Math.abs(from-start)<0.01 &&
      Math.abs(Number(back.effect.getKeyframes()[0].opacity)-mid)<0.01
  },rise)
  check(reversal,'interrupted '+(rise?'rise':'fade')+' reverses from displayed opacity and restores the bar immediately')
- await page.waitForTimeout(320)
+ await page.waitForTimeout(rise?750:320)
+ if(rise){
+   const held=await drawing()
+   const frames=await page.evaluate(async()=>{
+     // Use the original scheduler for the probe so only app calls count.
+     const raf=window.requestAnimationFrame
+     let count=0
+     window.requestAnimationFrame=cb=>{count++;return raf.call(window,cb)}
+     try{for(let i=0;i<16;i++)await new Promise(resolve=>raf.call(window,resolve))}
+     finally{window.requestAnimationFrame=raf}
+     return count
+   })
+   check(frames<8&&held===await drawing(),'stationary Simplex tray stops continuous frame requests')
+ }
  await page.keyboard.press('Escape')
  await id('appearance-menu').waitFor({state:'hidden'})
+ if(rise){
+   await page.waitForTimeout(900)
+   const awake=await drawing()
+   await page.waitForTimeout(250)
+   check(awake!==await drawing(),'closing the settled tray resumes the idle phrase')
+ }
  }
  await checkReversal(false)
  await id('bar-mark').click()

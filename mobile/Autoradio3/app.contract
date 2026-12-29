@@ -3840,7 +3840,9 @@ component SimplexMark(hero: bool, size: number, active: bool, tray: bool, closed
     previous = motion
     motion = desired
     since = now
-  task frames when !calm || tick - since < 400:
+  // The last tray blade settles at 320 + 2 × 25 ms. enterMotion
+  // restarts the clock on close. Idle and playback cycle continuously.
+  task frames when (!calm && motion != "trayOpen") || tick - since < 400:
     every(frame, frameStep)
   task transitionMark when true key=desired:
     after(1, enterMotion)

@@ -2546,3 +2546,18 @@ Add a developer-only [benchmark](../../scripts/bench-exact-ui.mjs) and
 budgets. Local Chromium and WebKit runs show earlier lead display in the
 median and higher Exact 3 idle script cost in Chromium. No runtime or
 device change. Revert this measurement change to remove it.
+
+### Let the settled Simplex tray rest
+
+The mark keeps scheduling updates with the menu open even after all
+three blades settle at 320 + 2 × 25 ms. Continuous idle and playback
+phrases are intentional. A separate WebKit reversal assertion found
+the tray inert with its controls restored and expected easing, but no
+remaining exit animation one frame after reversing a paused transition.
+The browser can shorten that transition. Capture it within the click turn
+and keep the separate real-frame reopening and retirement checks.
+
+Require a quiet open tray, unchanged blade coordinates, motion on close
+and continued idle movement. Replace the always-running open-tray task
+with a timer gated by the existing settling interval. Proof pending.
+Undo by reverting and rolling the Exact 3 preview back.
