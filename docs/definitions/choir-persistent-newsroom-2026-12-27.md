@@ -21,7 +21,7 @@ finish:
   artifact: Deployed beat and front trajectories, shared investigations, event and revision lineage, ranked editions, storage contracts and reproducible comparison and restore receipts.
   acceptance:
     - action: Freeze the N0 stream and evaluate the paired arms under the protocol below.
-      proves: Better coverage of consequential events and fewer duplicate openings at lower inference per correctly covered incident.
+      proves: Better coverage of consequential events and less redundant reader-facing coverage at lower inference per correctly covered incident.
       evidence_class: hashed input manifest, blind labels, paired replay and usage ledger
     - action: Follow one prediction through match, wake, shared investigation, revision, settlement and a changed subsequent decision on staging.
       proves: Both desks retain distinct trajectories and learn across editions.
@@ -82,7 +82,7 @@ now:
   conjecture:
     id: K27-C1
     calibration_claim: 20261227T1519Z-newsroom-shared-evidence
-    claim: Persistent desks reduce redundant openings and inference per correctly covered incident without sacrificing recall or merging unrelated events.
+    claim: Persistent desks reduce redundant reader-facing coverage and inference per correctly covered incident without sacrificing recall or merging unrelated events.
     test: Run the first frozen held-out comparison under the protocol below.
     edge: independence
     delta_o: Blind incident labels and account for every inference in both arms.
@@ -350,24 +350,28 @@ independent of any speculative database migration.
 
 ## Editorial depth and order
 
-Owner direction, December 29. The [front sample](../problems/autopaper-linux-75-triplicate-2026-12-27.md#does-shallow-coverage-extend-beyond-duplicate-openings)
-motivates a test. The unit of editorial work is a developing question.
-Follow one capture through the whole decision. Test whether missing the
-existing story divides evidence, creates competing documents and displaces
-other news. Hiding a duplicate at display time cannot pass that test.
+Owner direction, December 29. Raw articles are inputs to beat desks.
+Their number and depth can vary freely. A two-source v2 can be a useful
+input. The [front sample](../problems/autopaper-linux-75-triplicate-2026-12-27.md#does-shallow-coverage-extend-beyond-duplicate-openings)
+raises a question about what readers received. It does not establish
+that those underlying articles should be combined or rewritten.
 
-1. Capture identifies the claim, its original evidence and what changed.
-   Look for the continuing story across beats, earlier versions and cold
-   history. A retrieval timeout or an incomplete candidate list leaves the
-   match unresolved. Preserve the evidence even when it warrants no article.
-   When several captures arrive together, resolve them against each other
-   and recheck the chosen story before opening a competing route.
-2. The beat routes the evidence to a continuing account, holds it for
-   investigation, or explains what distinct question merits a new story.
-   Corroboration alone cannot justify opening a new document. Forecast which
-   unresolved question could change the account, what would settle it and
-   when to look again. Seek missing primary evidence and credible dissent
-   across outlets. Preserve a watch when evidence is insufficient.
+A reader encounters what a beat, the global front, a personal edition or
+Autoradio writes and deliberately transcludes. Each composition has an
+author, a revision and an audience. It can contribute original reporting,
+explain a disagreement, select a passage or carry a whole account. A
+reader can follow permitted references to the underlying reporting.
+Publishing a raw article alone confers no placement on any of these surfaces.
+
+1. Capture preserves the claim, origin and evidence. Route related reports
+   to responsible beats even when no individual report merits a human's
+   attention. Keep the original articles separately addressable.
+2. The beat reads across those reports, earlier versions, other beats and
+   cold history. Decide what changes a continuing account, what warrants
+   a distinct question, and what to retain without display. Incomplete
+   retrieval cannot prove absence. Reconcile concurrent arrivals before
+   starting competing accounts. Forecast which missing evidence could
+   change the account, where to seek it and when to look again.
 3. The story integrates material evidence on one stable Texture. Explain
    how we got here, what changed, and what could change our understanding
    next. Preserve the forecast made before the outcome and the versions it
@@ -399,6 +403,15 @@ later independent evidence to adjust trust and the compute it earns.
 A desk cannot validate its own choice through placement, inherit a
 source's permissions or turn two citations into two independent origins
 by endorsing them. Test a dissenting story that later proves correct.
+
+Replay the same raw library with two different authored beat revisions.
+A newly available article alone must leave the pinned edition unchanged.
+A deliberate selection must reach the intended surface at the selected
+revision, with the desk's own text intact. Verify that an original passage
+without a child article can lead. Require a personal selection to leave
+the public edition unchanged. Trace what Autoradio actually says.
+Count duplicate openings separately as a cost diagnostic. Multiple raw
+articles about one event incur no editorial penalty by themselves.
 
 Before holdout, label major developments and available evidence by cutoff,
 including stories the system missed. Group syndication by original reporting.
@@ -438,7 +451,7 @@ and backlog per day and per distinct correctly covered incident. Count
 shared work once and include model overhead even on days with no publication.
 Use comparable authorized prices. No arbitrary inference quota or pacing.
 
-For promotion require fewer redundant openings and lower total tokens per
+For promotion require less redundant reader-facing coverage and lower total tokens per
 correctly covered incident, no higher spend per such incident, no loss of
 incident recall or citation support, and no increase in false merges.
 Require higher blind top-ten consequential-event recall and fewer primary
