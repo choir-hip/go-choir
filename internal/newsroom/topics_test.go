@@ -81,6 +81,22 @@ func TestResearchPressure(t *testing.T) {
 		sc.Batches[i].Deliveries = append([]Delivery{d}, sc.Batches[i].Deliveries...)
 	}
 	replay(1)
+	// The same document arrived through geography first. Sports still
+	// sees the independent documents tagged for its own investigation.
+	for i := 0; i < 10; i++ {
+		ds := sc.Batches[i].Deliveries
+		ds[0].URL, ds[0].Questions = ds[1].URL, nil
+	}
+	replay(1)
+	// Move the first window's sports tags past the boundary. They
+	// cannot supply the previous cluster after the fact.
+	original := sc.Batches[0].Deliveries[1]
+	original.DeliveredAt = sc.Batches[0].At // later batch, old delivery stamp
+	sc.Batches[0].Deliveries = sc.Batches[0].Deliveries[:1]
+	sc.Batches[5].Deliveries = append(sc.Batches[5].Deliveries, original)
+	replay(0)
+	sc.Batches[5].Deliveries = sc.Batches[5].Deliveries[:2]
+	sc.Batches[0].Deliveries = append(sc.Batches[0].Deliveries, original)
 	for i := 0; i < 10; i++ {
 		sc.Batches[i].Deliveries = sc.Batches[i].Deliveries[1:]
 	}
