@@ -723,11 +723,13 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 	byKey := map[string][]pendingQuestion{}
 	var keyOrder []string
 	for _, pq := range bs.questions {
+		seen := map[string]bool{}
 		for _, key := range pq.questionKeys {
 			key = strings.ToLower(strings.TrimSpace(key))
-			if key == "" {
+			if key == "" || seen[key] {
 				continue
 			}
+			seen[key] = true
 			if _, ok := byKey[key]; !ok {
 				keyOrder = append(keyOrder, key)
 			}
@@ -743,13 +745,6 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 			question = key
 		}
 		run := e.latestDurableRun(key)
-		id := walkID("research", key)
-		if run != nil && run.Status == "interrupted_by_restart" {
-			// Only a new material request reaches here. Preserve the closed
-			// cast and give this batch its own run and obligation identity.
-			id = "research-attempt:" + string(mustJSON([2]string{key, bs.batch.ID}))
-			run = nil
-		}
 		if run != nil && run.Status == "completed" && run.Sufficient {
 			for _, pq := range pqs {
 				req := e.newDurableResearchRequest(key, question, pq, bs.at)
@@ -768,38 +763,50 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 			}
 			continue
 		}
-		if run != nil {
-			// Coalesce additional desk requests into the existing investigation;
-			// no duplicate precommitment and no second executor call.
-			for _, pq := range pqs {
-				req := e.newDurableResearchRequest(key, question, pq, bs.at)
-				run.Requests = append(run.Requests, req)
-				run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
-				run.Justification = joinJustifications(run.Justification, req.Justification)
-				e.noteOpenQuestion(req, run, run.Status)
-				e.attachResearchRunToIncident(req.IncidentID, req.DeskEntityID, req.QuestionKey, run.ID)
-				if ch := bs.changes[req.DeskEntityID]; ch != nil {
-					if run.Status == "completed" {
-						ch.actions = append(ch.actions, "research_completed:"+key)
-					} else {
-						ch.actions = append(ch.actions, "research_pending:"+key)
-					}
-				}
-			}
-			continue
+		// Only material deliveries enter bs.questions. A later batch is a
+		// new investigation, never an amendment to an already committed cast.
+		previous := run
+		id := walkID("research", key)
+		if previous != nil {
+			id = "research-attempt:" + string(mustJSON([2]string{key, bs.batch.ID}))
 		}
-		run = &ResearchRun{
-			ID: id, QuestionKey: key, Question: question,
-			Status: "pending", StartedAt: bs.at,
+		run = &ResearchRun{ID: id, QuestionKey: key, Question: question, Status: "pending", StartedAt: bs.at}
+		if previous != nil && previous.Status != "interrupted_by_restart" {
+			switch previous.Status {
+			case "pending":
+				previous.Status = "superseded"
+				previous.ClosedReason = "fresh material evidence opened " + id
+				delete(e.openObligations, walkID("obligation", previous.ID))
+			case "completed": // insufficient
+			default:
+				return fmt.Errorf("unexpected research status %q", previous.Status)
+			}
+			// Carry interested desks forward without overwriting earlier
+			// reports (their canonical IDs are derived from request IDs).
+			for _, req := range previous.Requests {
+				req.ID = "research-request-attempt:" + string(mustJSON([4]string{id, req.DeskEntityID, req.IncidentID, req.CaptureID}))
+				run.Requests = append(run.Requests, req)
+			}
 		}
 		for _, pq := range pqs {
-			req := e.newDurableResearchRequest(key, question, pq, bs.at)
-			run.Requests = append(run.Requests, req)
+			run.Requests = append(run.Requests, e.newDurableResearchRequest(key, question, pq, bs.at))
+		}
+		for _, req := range run.Requests {
 			run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
 			run.Justification = joinJustifications(run.Justification, req.Justification)
 		}
+		input := e.durableResearchInput(run)
+		allowed := map[string]bool{}
+		for _, ev := range input.Evidence {
+			allowed[ev.CaptureID] = true
+		}
+		for _, req := range run.Requests {
+			if !allowed[req.CaptureID] {
+				return fmt.Errorf("research request %q lacks eligible evidence", req.ID)
+			}
+		}
 		// One deduped cross-desk precommitment record for the canonical question.
-		cast := newDurableResearchCast(run, pqs, bs.at, bs.batch.ID)
+		cast := newDurableResearchCast(run, nil, bs.at, bs.batch.ID)
 		run.Casts = []types.CommitmentRecord{cast}
 		if err := e.addDurableRun(run); err != nil {
 			return err
@@ -807,9 +814,17 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 		if err := e.persistCanonicalResearchRecord(ctx, bs.batch.ID, key, "precommit", cast, bs.at); err != nil {
 			return fmt.Errorf("persist research precommit %s: %w", key, err)
 		}
-		result, err := e.researchExecutor().Execute(ctx, e.durableResearchInput(run))
+		result, err := e.researchExecutor().Execute(ctx, input)
 		if err != nil {
 			return fmt.Errorf("research executor %s: %w", key, err)
+		}
+		for _, id := range result.EvidenceCaptureIDs {
+			if !allowed[id] {
+				return fmt.Errorf("research %q cites unrequested capture %q", key, id)
+			}
+		}
+		if result.Sufficient && (result.Pending || len(result.EvidenceCaptureIDs) == 0 || strings.TrimSpace(result.Answer) == "") {
+			return fmt.Errorf("research %q has unsupported sufficient result", key)
 		}
 		if result.Pending {
 			obID := walkID("obligation", run.ID)
@@ -827,15 +842,27 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 				}
 			}
 		}
+		status := run.Status
+		if status == "completed" && !run.Sufficient {
+			status = "insufficient"
+		}
 		for _, req := range run.Requests {
-			e.noteOpenQuestion(req, run, run.Status)
+			e.noteOpenQuestion(req, run, status)
+			// The shared fixture helper only inserts the first incident
+			// question. Keep its original opening time across attempts.
+			if inc := e.incidents[req.IncidentID]; inc != nil {
+				for i := range inc.openQuestions {
+					q := &inc.openQuestions[i]
+					if q.QuestionKey == key {
+						q.ResearchRunID = run.ID
+						q.Status = status
+						break
+					}
+				}
+			}
 			e.attachResearchRunToIncident(req.IncidentID, req.DeskEntityID, req.QuestionKey, run.ID)
 			if ch := bs.changes[req.DeskEntityID]; ch != nil {
-				if run.Status == "completed" {
-					ch.actions = append(ch.actions, "research_completed:"+key)
-				} else {
-					ch.actions = append(ch.actions, "research_pending:"+key)
-				}
+				ch.actions = appendUnique(ch.actions, "research_"+status+":"+key)
 			}
 		}
 	}
@@ -856,20 +883,23 @@ func (e *Engine) newDurableResearchRequest(key, question string, pq pendingQuest
 	}
 }
 
-func newDurableResearchCast(run *ResearchRun, pqs []pendingQuestion, at time.Time, batchID string) types.CommitmentRecord {
-	atStr := at.UTC().Format(time.RFC3339Nano)
-	p := 0.7
-	desks := []string{}
-	incidents := []string{}
-	captures := []string{}
-
-	for _, pq := range pqs {
-		desks = appendUnique(desks, pq.deskID)
-		incidents = appendUnique(incidents, pq.incidentID)
-		captures = appendUnique(captures, pq.captureID)
+func researchRequestScope(requests []ResearchRequest) (desks []string, firstIncident string, captures []string) {
+	for _, req := range requests {
+		desks = appendUnique(desks, req.DeskEntityID)
+		if firstIncident == "" {
+			firstIncident = req.IncidentID
+		}
+		captures = appendUnique(captures, req.CaptureID)
 	}
 	sort.Strings(desks)
 	sort.Strings(captures)
+	return desks, firstIncident, captures
+}
+
+func newDurableResearchCast(run *ResearchRun, _ []pendingQuestion, at time.Time, batchID string) types.CommitmentRecord {
+	atStr := at.UTC().Format(time.RFC3339Nano)
+	p := 0.7
+	desks, firstIncident, captures := researchRequestScope(run.Requests)
 	subjectRefs := map[string]string{
 		"question_key":   run.QuestionKey,
 		"desk_ids":       strings.Join(desks, ","),
@@ -878,8 +908,8 @@ func newDurableResearchCast(run *ResearchRun, pqs []pendingQuestion, at time.Tim
 	if batchID != "" {
 		subjectRefs["batch_id"] = batchID
 	}
-	if len(incidents) > 0 {
-		subjectRefs["incident_id"] = incidents[0]
+	if firstIncident != "" {
+		subjectRefs["incident_id"] = firstIncident
 	}
 	return types.CommitmentRecord{
 		SchemaID: types.CommitmentRecordSchemaV1,
@@ -907,17 +937,23 @@ func newDurableResearchCast(run *ResearchRun, pqs []pendingQuestion, at time.Tim
 }
 
 func (e *Engine) durableResearchInput(run *ResearchRun) ResearchInput {
-	ids := make([]string, 0, len(e.captures))
-	for id := range e.captures {
-		ids = append(ids, id)
+	// A shared question joins the requesting desks' evidence, not
+	// every capture with a lexical overlap somewhere in the guest.
+	ids := make([]string, 0, len(run.Requests))
+	for _, req := range run.Requests {
+		c := e.captures[req.CaptureID]
+		if c == nil || c.captureID != req.CaptureID || req.QuestionKey != run.QuestionKey ||
+			req.DeskEntityID == "" || c.beatID != req.DeskEntityID || req.IncidentID == "" || c.incidentID != req.IncidentID ||
+			req.At.After(run.StartedAt) || c.deliveredAt.IsZero() || c.availableAt.IsZero() ||
+			c.deliveredAt.After(run.StartedAt) || c.availableAt.After(run.StartedAt) {
+			continue
+		}
+		ids = appendUnique(ids, req.CaptureID)
 	}
 	sort.Strings(ids)
 	evidence := make([]ResearchEvidence, 0, len(ids))
 	for _, id := range ids {
 		c := e.captures[id]
-		if c == nil {
-			continue
-		}
 		evidence = append(evidence, ResearchEvidence{
 			CaptureID: c.captureID, Publisher: c.delivery.Publisher, URL: c.delivery.URL,
 			Title: c.delivery.Title, Body: c.delivery.Body,
@@ -1047,8 +1083,14 @@ func recoverResearchReceipt(run *ResearchRun, cast types.CommitmentRecord, repor
 		if len(run.Requests) == 0 {
 			return fmt.Errorf("missing requests")
 		}
+		desks, firstIncident, captures := researchRequestScope(run.Requests)
+		if cast.RecordID != "research:cast:"+run.ID || cast.SubjectRefs["question_key"] != run.QuestionKey ||
+			cast.SubjectRefs["desk_ids"] != strings.Join(desks, ",") || cast.SubjectRefs["incident_id"] != firstIncident ||
+			!slices.Equal(captures, cast.EvidenceRefs) || cast.Observation.SourceRef != strings.Join(captures, ",") {
+			return fmt.Errorf("research cast does not match request scope")
+		}
 		for _, req := range run.Requests {
-			if req.QuestionKey != run.QuestionKey || req.ID == "" || requests[req.ID].ID != "" {
+			if req.QuestionKey != run.QuestionKey || req.ID == "" || req.CaptureID == "" || req.DeskEntityID == "" || requests[req.ID].ID != "" {
 				return fmt.Errorf("invalid request %q", req.ID)
 			}
 			requests[req.ID] = req
@@ -1062,10 +1104,20 @@ func recoverResearchReceipt(run *ResearchRun, cast types.CommitmentRecord, repor
 		refs := rep.SubjectRefs
 		if len(run.Requests) > 0 {
 			req, ok := requests[reqID]
-			if !ok || req.DeskEntityID != rep.Addressee || req.IncidentID != refs["incident_id"] || req.CaptureID != refs["capture_id"] || refs["question_key"] != run.QuestionKey {
+			if !ok || rep.ParentID != cast.RecordID || rep.RecordID != "research:report:"+reqID ||
+				refs["batch_id"] != cast.SubjectRefs["batch_id"] || rep.Provenance.ContextRef != run.ID ||
+				req.DeskEntityID != rep.Addressee || req.IncidentID != refs["incident_id"] || req.CaptureID != refs["capture_id"] || refs["question_key"] != run.QuestionKey {
 				return fmt.Errorf("mismatched report %q", rep.RecordID)
 			}
+			for _, id := range rep.EvidenceRefs {
+				if !slices.Contains(cast.EvidenceRefs, id) {
+					return fmt.Errorf("report %q cites unrequested evidence %q", rep.RecordID, id)
+				}
+			}
 			delete(requests, reqID)
+			if refs["sufficient"] == "true" && (len(rep.EvidenceRefs) == 0 || strings.TrimSpace(rep.Observation.Excerpt) == "") {
+				return fmt.Errorf("unsupported sufficient report")
+			}
 			if refs["sufficient"] != "true" && refs["sufficient"] != "false" {
 				return fmt.Errorf("missing or invalid sufficiency verdict")
 			}

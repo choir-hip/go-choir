@@ -99,3 +99,13 @@ A legacy batch digest without the original provenance may conflict on
 replay. Preserve the original and investigate rather than rewriting it.
 Undo by discarding the disposable candidate and store. No downgrade of
 persisted data or claim of deployed verification.
+
+### December 29 — shared research (red, offline only)
+
+A pending or insufficient answer previously absorbed new material without
+another investigation. Keep the prior cast immutable and open a distinct
+attempt for fresh evidence. Bind requests to eligible captures, refuse
+unsupported results and check the report against its cast on recovery.
+The combined admission and research tests passed locally with Go 1.26.10
+before the attribution merge. No live execution. Discard this candidate
+to undo.
