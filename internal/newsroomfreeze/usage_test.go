@@ -265,8 +265,9 @@ func TestAccountUsageFullCoverageSharedWorkOrderIndependentAndZeroPubDays(t *tes
 	if err != nil {
 		t.Fatalf("AccountUsage failed: %v", err)
 	}
-	if report.Schema != UsageReportSchema || !report.AcceptanceEligible || report.NonAcceptanceReason != "" || report.CommitmentSHA256 == "" || report.LabelReceiptSHA256 == "" || report.LabelAuditSHA256 == "" {
-		t.Fatalf("expected acceptance-eligible usage report with custody hashes, got: %+v", report)
+	// Single acceptance boundary rule: offline AccountUsage alone MUST NEVER assert AcceptanceEligible=true!
+	if report.Schema != UsageReportSchema || report.AcceptanceEligible || report.NonAcceptanceReason == "" || report.CommitmentSHA256 == "" || report.LabelReceiptSHA256 == "" || report.LabelAuditSHA256 == "" {
+		t.Fatalf("offline AccountUsage must withhold AcceptanceEligible (got eligible=%v reason=%q): %+v", report.AcceptanceEligible, report.NonAcceptanceReason, report)
 	}
 	// DeepSeek #5: AccountUsage MUST refuse nil blindInputs; AccountUsageDiagnostic explicitly marks non-acceptance!
 	if _, err := AccountUsage(m, canon, ledger, nil); err == nil {
@@ -377,10 +378,13 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 		t.Fatal("AccountUsage accepted tampered $0 CostSchedule in manifest")
 	}
 
-	// DeepSeek #3 & #8 regression: active catalog models with approved llmcost rows price cleanly;
-	// local embedder uses actual internal/embedder served name "embeddinggemma-2" & full ModelHash;
-	// unresolved active catalog models (e.g. opencode-go/step-5-preview-free) are explicitly listed
-	// in UnresolvedActiveModels with zero invented rates and fail closed on PriceRecord!
+	// DeepSeek #3 & exact-provider regression: active catalog models with approved
+	// EXACT-PROVIDER llmcost rows price cleanly; local embedder uses actual
+	// internal/embedder served name "embeddinggemma-2" & full ModelHash;
+	// unresolved active catalog models (including cross-provider-only models
+	// opencode-go/deepseek-v4.1-flash and chatgpt/gpt-6-luna plus unpriced models
+	// like opencode-go/step-5-preview-free) are explicitly listed in
+	// UnresolvedActiveModels with zero invented rates and fail closed on PriceRecord!
 	sched := DefaultAuthorizedCostSchedule()
 	for _, tc := range []struct {
 		provider string
@@ -390,7 +394,8 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 		{"bedrock", "us.anthropic.claude-sonnet-4-6", false},
 		{"bedrock", "us.anthropic.claude-opus-4-6-v1", false},
 		{"bedrock", "us.anthropic.claude-haiku-4-5-20251001-v1:0", false},
-		{"opencode-go", "deepseek-v4.1-flash", false},
+		{"river", "deepseek-ai/DeepSeek-V4.1-Flash-1017", false},
+		{"synthetic", "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017", false},
 		{"openrouter", "nvidia/nemotron-3.5-super-vl:free", true},
 		{"local", "embeddinggemma-2", true},
 		{"local", "embeddinggemma-2-Q8_0.gguf", true},
@@ -402,7 +407,7 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 			InputTokens: 10000, OutputTokens: 1000,
 		})
 		if err != nil || !ok {
-			t.Fatalf("DefaultAuthorizedCostSchedule failed to price active model %s/%s: ok=%v err=%v", tc.provider, tc.model, ok, err)
+			t.Fatalf("DefaultAuthorizedCostSchedule failed to price exact-provider model %s/%s: ok=%v err=%v", tc.provider, tc.model, ok, err)
 		}
 		if tc.wantZero && usd != 0 {
 			t.Fatalf("%s/%s spend = %v, want 0", tc.provider, tc.model, usd)
@@ -419,22 +424,31 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 	}); ok {
 		t.Fatal("DefaultAuthorizedCostSchedule still contains wrong model name embeddinggemma-300m")
 	}
-	// Unresolved active catalog models MUST be explicitly inventoried and MUST fail closed (no invented rate).
-	foundStepUnresolved := false
+	// Unresolved active catalog models (incl. step-5-preview-free and cross-provider-only
+	// opencode-go/deepseek-v4.1-flash & chatgpt/gpt-6-luna) MUST be explicitly inventoried
+	// and MUST fail closed (zero cross-provider borrowing, zero invented rates).
+	wantUnresolved := map[string]bool{
+		"opencode-go/step-5-preview-free": false,
+		"opencode-go/deepseek-v4.1-flash": false,
+		"chatgpt/gpt-6-luna":              false,
+	}
 	for _, u := range sched.UnresolvedActiveModels {
-		if u.Provider == "opencode-go" && u.ModelID == "step-5-preview-free" {
-			foundStepUnresolved = true
+		key := u.Provider + "/" + u.ModelID
+		if _, wanted := wantUnresolved[key]; wanted {
+			wantUnresolved[key] = true
 		}
 		if _, ok, _ := PriceRecord(sched, UsageRecord{
 			RecordID: "unres-" + u.ModelID, Provider: u.Provider,
 			RequestedModel: u.ModelID, ServedModel: u.ModelID,
 			InputTokens: 1000, OutputTokens: 100,
 		}); ok {
-			t.Fatalf("unresolved active catalog model %s/%s unexpectedly priced", u.Provider, u.ModelID)
+			t.Fatalf("unresolved active catalog model %s unexpectedly priced", key)
 		}
 	}
-	if !foundStepUnresolved {
-		t.Fatalf("UnresolvedActiveModels missing opencode-go/step-5-preview-free: %+v", sched.UnresolvedActiveModels)
+	for key, found := range wantUnresolved {
+		if !found {
+			t.Fatalf("UnresolvedActiveModels missing %s: %+v", key, sched.UnresolvedActiveModels)
+		}
 	}
 
 	// Blocker #3 / DeepSeek #5 regression: AccountUsage reconstructs directly from BlindLabelInputs
@@ -565,10 +579,11 @@ func TestAccountUsageRefusesIncompleteTamperedOrForgedInputs(t *testing.T) {
 
 func TestKnownProductionSourceGapsNonEmptyAndCited(t *testing.T) {
 	gaps := KnownProductionSourceGaps()
-	if len(gaps) < 8 {
-		t.Fatalf("expected at least 8 concrete production source gaps (incl. GAP-N0-8 unpriced catalog models), got %d", len(gaps))
+	if len(gaps) < 9 {
+		t.Fatalf("expected at least 9 concrete production source gaps (incl. GAP-N0-8 and GAP-N0-9), got %d", len(gaps))
 	}
 	foundUnpricedGap := false
+	foundCustodyGap := false
 	for _, g := range gaps {
 		if g.ID == "" || g.Title == "" || len(g.CodeRefs) == 0 || g.MissingFact == "" || g.ImpactOnN0 == "" {
 			t.Fatalf("incomplete gap record: %+v", g)
@@ -576,9 +591,12 @@ func TestKnownProductionSourceGapsNonEmptyAndCited(t *testing.T) {
 		if g.ID == "GAP-N0-8-UNPRICED-ACTIVE-CATALOG-MODELS" {
 			foundUnpricedGap = true
 		}
+		if g.ID == "GAP-N0-9-EXTERNAL-CUSTODY-ANCHOR-AUTHORITY" {
+			foundCustodyGap = true
+		}
 	}
-	if !foundUnpricedGap {
-		t.Fatal("KnownProductionSourceGaps missing GAP-N0-8-UNPRICED-ACTIVE-CATALOG-MODELS")
+	if !foundUnpricedGap || !foundCustodyGap {
+		t.Fatalf("KnownProductionSourceGaps missing GAP-N0-8 (%v) or GAP-N0-9 (%v)", foundUnpricedGap, foundCustodyGap)
 	}
 }
 
