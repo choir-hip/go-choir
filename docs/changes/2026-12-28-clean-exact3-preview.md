@@ -1120,3 +1120,16 @@ lost write. Test wrong owner, invalid address, lost save, mismatched draft,
 changed version and a separate approval press. Use fixtures only. The
 approval email is distinct from delivery to the recipient. Reverting the
 client leaves existing drafts and the server approval boundary intact.
+
+### Bind imported copies at the write
+
+Red. The proxy's computer header selects an API key target, while cookie
+requests resolve the authenticated user's desktop. A browser preflight
+cannot exclude a cookie change before dispatch. Compare expected user and
+computer with authenticated identity and the running computer before
+reading the source or creating an alias. A distinct route makes an older
+guest refuse instead of ignoring new fields. Existing clients retain the
+old route and no authority changes. Reject empty and mismatched snapshots
+before offering to read. Test wrong and missing identities, replay, lost
+response and recovery. Handler and intercepted browser evidence only.
+Roll back the client and scoped endpoint together. No automatic fallback.

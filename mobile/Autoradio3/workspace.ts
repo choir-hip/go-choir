@@ -249,16 +249,17 @@ export function openCopy(request:typeof fetch,browserOrigin:string){
     const check=()=>workspace(request,browserOrigin)(owner,computer,'scope','')
     try{
       await check()
-      const reply=await request(origin+'/api/texture/files/open',{method:'POST',credentials:'include',redirect:'error',cache:'no-store',
+      const reply=await request(origin+'/api/texture/files/open-scoped',{method:'POST',credentials:'include',redirect:'error',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Choir-Computer':computer},signal:AbortSignal.timeout(60000),
-        body:JSON.stringify({source_path:path.slice(1),title:nameOf(path),initial_content:''})})
+        body:JSON.stringify({expected_owner:owner,expected_computer:computer,source_path:path.slice(1),title:nameOf(path),initial_content:''})})
       if(reply.status!==200&&reply.status!==201)return error
       const data=await reply.json()
       const pair=[data.doc_id,data.current_revision_id]
       if(pair.some(id=>typeof id!=='string'||!id))return error
       pair.forEach(segment)
-      await check()
-      return {id:'copy:'+JSON.stringify(pair)}
+      const id='copy:'+JSON.stringify(pair)
+      await workspace(request,browserOrigin)(owner,computer,area,id)
+      return {id}
     }catch{return error}
   }
 }

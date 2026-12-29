@@ -71,9 +71,11 @@ type textureCreateDocResponse struct {
 }
 
 type textureOpenFileRequest struct {
-	SourcePath     string `json:"source_path"`
-	Title          string `json:"title"`
-	InitialContent string `json:"initial_content"`
+	ExpectedOwner    string `json:"expected_owner,omitempty"`
+	ExpectedComputer string `json:"expected_computer,omitempty"`
+	SourcePath       string `json:"source_path"`
+	Title            string `json:"title"`
+	InitialContent   string `json:"initial_content"`
 }
 
 type textureOpenFileResponse struct {
@@ -633,6 +635,14 @@ func (h *Handler) HandleTextureOpenFile(w http.ResponseWriter, r *http.Request) 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeAPIJSON(w, http.StatusBadRequest, apiError{Error: "invalid request body"})
 		return
+	}
+	// These fields can only restrict the authenticated request. Refuse
+	// before alias lookup or file access, including on an unbound runtime.
+	if r.URL.Path == "/api/texture/files/open-scoped" || req.ExpectedOwner != "" || req.ExpectedComputer != "" {
+		if req.ExpectedOwner == "" || req.ExpectedOwner != ownerID || req.ExpectedComputer == "" || h.Core == nil || req.ExpectedComputer != h.Core.TextureComputerID() {
+			writeAPIJSON(w, http.StatusConflict, apiError{Error: "account or computer changed"})
+			return
+		}
 	}
 	sourcePath := contentowner.NormalizeSourcePath(req.SourcePath)
 	if sourcePath == "" {

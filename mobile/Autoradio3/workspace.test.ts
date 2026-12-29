@@ -134,15 +134,18 @@ test('chat follows the returned after cursor and refuses a mismatched thread',as
 
 import {openCopy} from './workspace.ts'
 test('extract a Texture only on request, validate path, scope, and revision on every read',async()=>{
- for(const mode of ['ok','changed','mismatch','missing','empty','unsafe']){
+ for(const mode of ['ok','changed','mismatch','missing','empty','unsafe','lost','owner']){
   let posts=0
   const request=async(url:any,init:any)=>{
    const path=new URL(String(url)).pathname
    if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'a'}})
    if(path==='/api/compute/status')return Response.json({computers:[{computer_id:mode==='changed'&&posts?'b':'c',current:true}]})
-   if(path==='/api/texture/files/open'){
+   if(path==='/api/texture/files/open-scoped'){
+    expect(init.method).toBe('POST')
+    expect(init.headers['X-Choir-Computer']).toBe('c')
     posts++
-    expect(JSON.parse(init.body)).toEqual({source_path:'Imported documents/Book.pdf',title:'Book.pdf',initial_content:''})
+    if(mode==='lost')throw Error()
+    expect(JSON.parse(init.body)).toEqual({expected_owner:'a',expected_computer:'c',source_path:'Imported documents/Book.pdf',title:'Book.pdf',initial_content:''})
     return Response.json({doc_id:'d',current_revision_id:mode==='missing'?'':'r'},{status:201})
    }
    if(path==='/api/texture/documents/d')return Response.json({doc_id:'d',title:'Book',current_revision_id:'later'})
@@ -153,12 +156,11 @@ test('extract a Texture only on request, validate path, scope, and revision on e
   const load=workspace(request as any,'https://choir.news')
   if(mode!=='unsafe')await load('a','c','Imported documents',key)
   expect(posts).toBe(0)
-  const copy=await openCopy(request as any,'https://choir.news')('a','c','Imported documents',key)
-  expect(posts).toBe(mode==='unsafe'?0:1)
-  if(['missing','changed','unsafe'].includes(mode)){expect(copy.id).toBe('');continue}
+  const copy=await openCopy(request as any,'https://choir.news')(mode==='owner'?'other':'a','c','Imported documents',key)
+  expect(posts).toBe(['unsafe','owner'].includes(mode)?0:1)
+  if(['missing','changed','unsafe','empty','mismatch','owner','lost'].includes(mode)){expect(copy.id).toBe('');continue}
   const read=load('a','c','Imported documents',copy.id)
-  if(mode==='ok')expect((await read).body).toBe('Extracted')
-  else await expect(read).rejects.toThrow()
+  expect((await read).body).toBe('Extracted')
   expect(posts).toBe(1)
  }
 })

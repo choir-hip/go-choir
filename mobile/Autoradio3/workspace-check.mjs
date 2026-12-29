@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
  let saves=0,approvals=0
- let writes=0,owner='first',computer='c'
+ let copies=0,writes=0,owner='first',computer='c'
  const routes=['**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
@@ -51,7 +51,10 @@ export async function workspaceCheck(page,base){
      responses['/api/files/Notes'].push({name:'One 2.md',type:'file'})
      return r.fulfill({json:{status:'moved'}})
    }
-   if(p==='/api/texture/files/open'){
+   if(p==='/api/texture/files/open-scoped'){
+     assert.equal(r.request().postDataJSON().expected_owner,owner)
+     assert.equal(r.request().postDataJSON().expected_computer,computer)
+     if(++copies===1)return r.fulfill({json:{doc_id:'book',current_revision_id:'empty'}})
      assert.equal(r.request().postDataJSON().source_path,'Imported documents/Zine.pdf')
      return r.fulfill({status:201,json:{doc_id:'book',current_revision_id:'page'}})
    }
@@ -123,10 +126,13 @@ export async function workspaceCheck(page,base){
   await id('back-Imported documents').click()
   await id('item-Imported documents-1').click()
   await id('extract-copy').click()
+  await page.getByText('Could not confirm a copy.',{exact:false}).waitFor()
+  await id('extract-copy').click()
   await id('read-copy').click()
   await id('body-Imported documents').filter({hasText:'Extracted pages'}).waitFor()
   await id('back-Imported documents').click()
   await id('read-copy').waitFor()
+  assert.equal(copies,2)
   await open('mail')
   await id('item-Mail-0').filter({hasText:'2 messages'}).click()
   await id('item-Mail-0').filter({hasText:'First note'}).click()
