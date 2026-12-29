@@ -725,7 +725,7 @@ component App:
   action cardSize(width: number, height: number):
     if cardWidth != width:
       cardWidth = width
-  resource sourceLayers = fieldLayers(citation, sourceWidth, sourceHeight, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && sourceWidth > 0 as shape FieldLayer[] else empty()
+  resource sourceLayers = sourcePaint(sourceTarget, sourceQuote, sourceWidth, sourceHeight, theme.id, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && citation != "" && sourceWidth > 0 && sourceHeight > 0 as shape FieldLayer[] else empty()
   resource leadLayers = fieldLayers("front-page", cardWidth, 228, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
   resource paperRowLayers = fieldLayers("paper-row", cardWidth, 168, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
   resource prefsLayers = fieldLayers("preferences", min(viewport.width - 48, 648), 160, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && min(viewport.width - 48, 648) > 0 as shape FieldLayer[] else empty()
@@ -1157,6 +1157,12 @@ component App:
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
     frames = frames.filter(f => f.address != rect.address).concat([rect])
+  action claimWindowControl:
+    focusRequested = false
+    readerFocus = false
+    if frontWindow == "paper":
+      paperActionEntry = paperEntryId
+      returnFocus = false
   action focusWindow:
     if frontWindow == "":
       focus("simplex-button")
@@ -1329,7 +1335,11 @@ component App:
   resource sources = presentSources(resolved.references, resolved.route.bare) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
   state citation = ""
   state linked = ""
-  action toggleCitation(key:string, route:string):
+  state sourceTarget = ""
+  state sourceQuote = ""
+  action toggleCitation(key:string, route:string, url: string, quote: string):
+    sourceTarget = route != "" ? route : url
+    sourceQuote = quote
     linked = citation == key ? "" : route
     citation = citation == key ? "" : key
   resource included = resolveStory(linked) when linked != "" && readerPage != "" && identityOk && citation.startsWith(resolved.route.permalink + "|") as shape Resolved else empty()
@@ -1959,7 +1969,7 @@ component App:
 
       main inert=trayOpen z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         if homeId >= 0:
-          DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             scroll navigationKey=`${homeId}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
               column width="100%" align-items="center" padding-top=6 padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
@@ -2092,7 +2102,7 @@ component App:
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
                           column width="100%" resize=sizeUpcoming flex-shrink=0 inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":
                             if upcoming.length == 0 && hasTrack:
-                              button "Browse Paper" press=browsePaper disabled=(frontWindow != "home") id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
+                              button "Browse Paper" focus=claimWindowControl press=browsePaper disabled=(frontWindow != "home") id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
                             if upcoming.length > 7:
                               row width="100%" justify-content="flex-end":
                                 button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
@@ -2135,7 +2145,7 @@ component App:
 
         for e in stack(nav).filter(entry => entry.name != "home" && entry.name != "recover") key=e.id:
           if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
-            DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
                   column width="100%" align-items="center" padding="6px 18px 164px" box-sizing="border-box":
@@ -2272,7 +2282,7 @@ component App:
                                 if run.url == "":
                                   text run.text
                                 else:
-                                  button run.text press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) appearance="none" padding="2px 5px" color=theme.accent font-size=16
+                                  button run.text press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.excerpt) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) appearance="none" padding="2px 5px" color=theme.accent font-size=16
                             for run, i in block.runs key=i:
                               if run.url != "" && citation == `${resolved.route.permalink}|${block.id}|${i}`:
                                 column testId="reader-field-expanded" width="100%" position="relative" z-index=0 margin="12px 0" padding=18 gap=8 box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2):
@@ -2312,7 +2322,7 @@ component App:
                                 text "Previous version ↗" font-family="system-ui" font-size=16
 
         if deskOpen:
-          DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="5px 16px" box-sizing="border-box" gap=4:
               if !desktop:
                 row width="100%" align-items="center":
@@ -2343,7 +2353,7 @@ component App:
                           if deskDetail == n:
                             text item.detail class=theme.read testId="desk-expanded" color=theme.fg
         for visit in privateWindows key=`${visit.address}|${currentOwner}`:
-          DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : "Texture"), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : "Texture"), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="16px 20px" box-sizing="border-box" gap=10:
               if !desktop:
                 row width="100%" align-items="center":
@@ -2842,7 +2852,7 @@ component PaintedField(tag: string, layers: FieldLayer[], measure: action(number
       for bounds in layers.slice(0,1) key=bounds.id:
         svg testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
           for coat in layers key=coat.id:
-            path d=coat.d fill=coat.ink opacity=coat.alpha
+            path d=coat.d fill=coat.ink opacity=coat.alpha --field-ink=coat.ink
         if bounds.pigment != "":
           box testId="field-strokes" overflow="clip" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip --pigment-x=`${bounds.pw - bounds.width}px` --pigment-y=`${bounds.ph - bounds.height}px` --grain-x=`${bounds.ww - bounds.width}px` --grain-y=`${bounds.wh - bounds.height}px` pointer-events="none":
             image "pigment" alt="" object-fit="fill" color=bounds.pigment -exact-tint-color="currentColor" position="absolute" left=bounds.px top=bounds.py width=bounds.pw height=bounds.ph
@@ -2898,7 +2908,7 @@ component LauncherIcon(slug: string, name: string, tint: string, ink: string):
           circle cx=15 cy=16 r=2.2
       text name font-family="system-ui" font-size=13 color=ink text-align="center"
 
-component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
+component DeskWindow(claim: action(), drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
   slot
   derive dragging = desktop && active && drag.address == address
   derive dx = dragging ? drag.x : 0
@@ -2928,7 +2938,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row inert=(!active) height=42 flex-shrink=0 width="100%" align-items="center" border-bottom-width=1 border-bottom-style="solid" border-bottom-color=rule:
           row id=`move-${address}` tabindex=-1 testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 padding-left=16 align-items="center":
             text title line-clamp=1 font-family="system-ui" font-weight=600 color=(active ? accent : ink) pointer-events="none"
-          button "×" testId=`close-${address}` aria-label=`Close ${title}` press=dismiss(address) appearance="none" color=ink width=44 height=42 font-size=22
+          button "×" focus=claim testId=`close-${address}` aria-label=`Close ${title}` press=dismiss(address) appearance="none" color=ink width=44 height=42 font-size=22
       box position="relative" width="100%" flex=1 min-height=0 inert=(!active):
         children
       if desktop && !active:

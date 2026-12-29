@@ -256,3 +256,13 @@ test('split code and nested repeated citations follow source order, not display 
  expect(render(['x','y','First [1]','Second [1]'])).toEqual(['a1\n\na2','a3'])
  expect(render(['Literal [1]','First [1]','Second [1]'])).toEqual(['','',''])
 })
+
+test('a source field takes its color from the same host and quotation as Exact 2', async()=>{
+ const {sourcePaint}=await import('./app.ts')
+ const {fieldPaint}=await import('../AutoradioLab/rothko-field.ts')
+ const palette={id:'rothko',paper:'#37070B',paper2:'#560D13',fieldMode:'color-field',fg:'#F7ECE0'}
+ const expected=fieldPaint('source.example','Evidence',palette)
+ const coats=sourcePaint('https://source.example/page','Evidence',350,200,palette.id,palette.paper2,palette.fg+';#C9B08F;#27B2AA;#E8C67D;#000000;#008800;#880000',false,palette.paper)
+ expect(coats.at(-1)?.ink).toBe(expected.body)
+ expect(coats.at(-1)?.width).toBeGreaterThan(350)
+})

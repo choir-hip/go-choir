@@ -48,6 +48,9 @@ export function scopedHTML(input) {
 [data-testid="theme-root"] :is(input,textarea){font-size:max(16px,1rem)!important;font-family:system-ui,sans-serif!important}
 [data-testid="ask-draft"]:focus:not(:focus-visible){outline:none}
 [data-testid="reader-block-"]>button{font-family:system-ui,sans-serif!important}
+/* Source colors depend on the cited text. The shared generator supplies
+   only computed hex colors, never arbitrary author CSS. */
+[data-testid="source-paint"] path{fill:var(--field-ink)!important}
 /* Vertical list edge scrolling must not advance the horizontal Heard pager. */
 [data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}

@@ -1492,3 +1492,8 @@ The common cause is using list scaffolding and inherited reading type for
 navigation. Check the first visible content, single-line category scrolling,
 painted contours at expansion, Mail folder identity, and Settings navigation.
 Orange presentation and read-only folder navigation. Revert to undo.
+
+Tracing the first Enter after raising a window showed the pending focus
+task could move focus from Close to Radio between focusin and keydown.
+The same timing risk affected Browse and Reader. Treat a focused action
+as the user's chosen target. Verify with the first-key desktop regression.
