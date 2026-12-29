@@ -2583,3 +2583,7 @@ Require readable links while clips are delayed, no change in row positions
 when they resolve, paint on the first lead and full-window contours and
 brush strokes behind the moving mark. Proof pending. Revert the client
 and roll back the Exact 3 preview to undo.
+The same 30px shift occurred opening Reader before clips arrived.
+Keep the reservation through the Paper visit, including its Reader.
+Provisional field geometry stretches to the window until measured, so
+the painted contours can refine once, especially on a resized desktop.

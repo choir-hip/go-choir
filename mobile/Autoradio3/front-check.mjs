@@ -52,18 +52,21 @@ export async function frontCheck(browser,base,intercept){
     // Sample the first painted rows, then keep the clip request blocked.
     let release
     const gate=new Promise(resolve=>{release=resolve})
-    await page.route('**/api/platform/podcast-clips**',async r=>{
+    const clipsPattern='**/api/platform/podcast-clips**'
+    const delayClips=async r=>{
       await gate
       await r.fulfill({json:{clips:[]}})
-    })
+    }
+    await page.route(clipsPattern,delayClips)
     await page.addInitScript(()=>{
-      if(!location.pathname.endsWith('/paper'))return
+      if(!location.pathname.endsWith('/paper')||sessionStorage.firstSample)return
+      sessionStorage.firstSample='1'
       function sample(){
         const rows=[...document.querySelectorAll('[data-testid^="paper-story-"]')]
         if(rows.length<4||!rows[0].offsetHeight)return requestAnimationFrame(sample)
         window.firstPaper={bar:document.querySelector('[data-testid=bar-now]').getBoundingClientRect().top,
           tops:rows.map(e=>e.getBoundingClientRect().top),
-          painted:rows.every(e=>e.querySelector('[data-testid=field-contour]'))}
+          painted:rows.every(e=>e.querySelector('[data-testid=field-contour] [data-testid=coat-body]')?.getBoundingClientRect().width>=e.offsetWidth-10)}
       }
       requestAnimationFrame(sample)
     })
@@ -72,7 +75,7 @@ export async function frontCheck(browser,base,intercept){
       await page.waitForFunction(()=>window.firstPaper)
       assert.equal(await id('paper-read-0').isEnabled(),true)
       assert.equal(await id('paper-play-1').count(),0)
-    }finally{release()}
+    }finally{release();await page.unroute(clipsPattern,delayClips)}
     await id('paper-queue-0').waitFor()
     await id('paper-play-1').waitFor()
     const geometry=await page.evaluate(()=>({...window.firstPaper,
@@ -145,6 +148,26 @@ export async function frontCheck(browser,base,intercept){
     assert.deepEqual(reads,[...[lead,a,a,a,a,a,b,a,a,a].map(s=>s.route.permalink),b.route.bare])
     await show({...A,stories:A.stories.map(s=>s===a?{...a,route:b.route}:s)})
     assert.ok(await id('paper-read-1').isDisabled())
+    mode='normal'
+    let resume
+    const hold=new Promise(resolve=>{resume=resolve})
+    const waitForClips=async r=>{await hold;await r.fulfill({json:{clips:[]}})}
+    await page.route(clipsPattern,waitForClips)
+    const barTop=()=>id('bar-now').evaluate(el=>el.getBoundingClientRect().top)
+    try{
+      await page.goto(base)
+      await id('launch-field').getByTestId('coat-body').first().waitFor()
+      assert.deepEqual(await id('launch-field').boundingBox(),await id('radio-loading').boundingBox())
+      assert.equal(await id('launch-field').locator('[data-testid=field-strokes] svg').count(),3)
+      await show(A)
+      const top=await barTop()
+      await id('paper-read-0').click()
+      await opened(lead)
+      assert.equal(await barTop(),top,'opening Reader moved the pending bar')
+      resume()
+      await id('bar-title').waitFor()
+      assert.equal(await barTop(),top,'audio moved the Reader bar')
+    }finally{resume();await page.unroute(clipsPattern,waitForClips)}
     console.log('ok Paper preserves the displayed correction target and refuses substitution or withdrawal')
   }finally{await page.close()}
 }

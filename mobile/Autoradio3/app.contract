@@ -1945,7 +1945,7 @@ component App:
   derive hasTrack = current.id != ""
   derive radioLoading = !seeded && !failed(front) && !failed(prepared) && (!sourceReady || pending(prepared) || prepared.length > 0)
   derive audioKey = `${current.id}|${playSeq}`
-  derive titleSpace = !trayOpen && !asking && (hasTrack || (paperOpen && radioLoading))
+  derive titleSpace = !trayOpen && !asking && (hasTrack || (visitingPaper && radioLoading))
   resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive cutReady = hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
   derive cutFailed = hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
