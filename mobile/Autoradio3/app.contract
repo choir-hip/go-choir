@@ -1849,6 +1849,7 @@ component App:
   derive upcoming = tracks.slice(index + 1)
   derive shownRows = radioAll ? upcoming : upcoming.slice(0, 7)
   derive hasTrack = current.id != ""
+  derive showingTitle = !trayOpen && !asking && hasTrack
   derive radioLoading = !seeded && !failed(front) && !failed(prepared) && (!sourceReady || pending(prepared) || prepared.length > 0)
   derive audioKey = `${current.id}|${playSeq}`
   resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
@@ -3667,18 +3668,18 @@ component App:
                   button "›" testId="dock-next" aria-label="Scroll dock right" appearance="none" press=pageDock(1) disabled=(dockX + dockWidth >= dockContent - 1) opacity=(dockX + dockWidth >= dockContent - 1 ? 0.3 : 1) color=theme.accent width=44 height=52 font-size=24
 
         // The mark owns one clock for the entire app, including an empty queue.
-        column position="relative" width="100%" max-width=viewport.width flex-shrink=0 pointer-events="auto" gap=4 padding="8px 14px" box-sizing="border-box" background-color=((colorField) ? "transparent" : theme.paper) border-top-width=((colorField) ? 0 : 1) border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
+        column position="relative" width="100%" max-width=viewport.width flex-shrink=0 pointer-events="auto" gap=(showingTitle ? 0 : 4) padding=(showingTitle ? "0px 14px 14px" : "8px 14px") box-sizing="border-box" background-color=((colorField) ? "transparent" : theme.paper) border-top-width=((colorField) ? 0 : 1) border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
           if (colorField):
             PaintedField(tag="veil-bar", layers=barFieldLayers, measure=barFieldSize, body=theme.paper)
-          if !trayOpen && !asking && hasTrack:
-            row height=13 align-items="center" gap=6 padding="0px 4px" testId="page-indicator":
+          if showingTitle:
+            row height=44 align-items="center" gap=6 padding="0px 4px" testId="page-indicator":
               box width=3 height=10 background-color=(playing ? theme.accent : theme.rule) aria-hidden=true
               if hasTrack:
-                button press=launchRadio aria-label=`Open Autoradio: ${current.title}` appearance="none" flex=2 min-width=0 padding=0 text-align="left" testId="bar-title":
+                button press=launchRadio aria-label=`Open Autoradio: ${current.title}` appearance="none" flex=2 min-width=0 height=44 padding=0 text-align="left" testId="bar-title":
                   text current.title class=theme.read font-size=12 color=theme.fg line-clamp=1 width="100%"
                 text status font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 testId="bar-status"
                 text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
-          row min-height=60 align-items=(asking ? "flex-end" : "center") gap=6:
+          row min-height=(showingTitle ? 48 : 60) align-items=(asking ? "flex-end" : "center") gap=6:
             button press=toggleMenu aria-expanded=trayOpen testId="bar-mark" id="simplex-button" aria-label=(trayOpen ? "Close Simplex menu" : "Open Simplex menu") appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                 SimplexMark(hero=false, size=36, active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
