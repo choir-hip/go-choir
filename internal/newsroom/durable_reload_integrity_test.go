@@ -229,12 +229,37 @@ func TestDurableReloadRefusesSubstitutedAndCorruptedChains(t *testing.T) {
 	if got := ctrl.BuildReceipt().Digest; got != baseDigest {
 		t.Fatalf("control reopen digest %s != %s", got, baseDigest)
 	}
+	if len(ctrl.publicationOrder) < 2 {
+		t.Fatal("need two publications")
+	}
+	first, second := ctrl.publicationOrder[0], ctrl.publicationOrder[1]
+	pub := ctrl.publications[first]
 	_ = ctrl.Close()
+	alterLinks := func(change func(*durableEngineDelta)) func(*testing.T, string) {
+		return func(t *testing.T, guestDir string) {
+			tamperCommitmentRecordInDB(t, guestDir, engineRecordID(persistVer), func(rec *types.CommitmentRecord) {
+				var d durableEngineDelta
+				if err := json.Unmarshal(rec.Learning.DeskTrajectory.State, &d); err != nil {
+					t.Fatal(err)
+				}
+				change(&d)
+				raw, err := json.Marshal(d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.Learning.DeskTrajectory.State = raw
+			})
+		}
+	}
 
 	cases := []struct {
 		name   string
 		mutate func(t *testing.T, guestDir string)
 	}{
+		{"missing_publication", alterLinks(func(d *durableEngineDelta) { d.StoryByIncidentUpsert = map[string]string{pub.IncidentID: "missing"} })},
+		{"swapped_document", alterLinks(func(d *durableEngineDelta) { d.StoriesByDocUpsert = map[string]string{pub.DocID: second} })},
+		{"dropped_incident_index", alterLinks(func(d *durableEngineDelta) { d.StoryByIncidentDelete = []string{pub.IncidentID} })},
+		{"duplicate_publication_order", alterLinks(func(d *durableEngineDelta) { d.PublicationOrderAppend = []string{first} })},
 		{
 			name: "desk_points_to_other_desk_baseline",
 			mutate: func(t *testing.T, guestDir string) {

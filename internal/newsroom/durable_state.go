@@ -488,28 +488,37 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 		e.research[k] = &cp
 	}
 	e.researchOrder = append([]string(nil), s.ResearchOrder...)
+	// Replay the same index assignments as publication creation. Siblings
+	// have separate documents and the last opening owns the incident link.
+	if len(s.PublicationOrder) != len(s.Publications) {
+		return fmt.Errorf("durable newsroom: incomplete publication order")
+	}
 	e.publications = map[string]*PublicationRecord{}
-	for k, v := range s.Publications {
-		if v == nil {
-			continue
+	e.storiesByDoc = map[string]*PublicationRecord{}
+	e.storyByIncident = map[string]*PublicationRecord{}
+	for _, id := range s.PublicationOrder {
+		v := s.Publications[id]
+		if id == "" || v == nil || v.PublicationID != id || e.publications[id] != nil {
+			return fmt.Errorf("durable newsroom: missing or duplicate publication %q", id)
+		}
+		if v.DocID == "" || e.storiesByDoc[v.DocID] != nil || s.StoriesByDoc[v.DocID] != id {
+			return fmt.Errorf("durable newsroom: invalid document link for publication %q", id)
 		}
 		cp := *v
 		cp.Revisions = append([]RevisionRecord(nil), v.Revisions...)
-		e.publications[k] = &cp
+		e.publications[id] = &cp
+		e.storiesByDoc[v.DocID] = &cp
+		e.storyByIncident[v.IncidentID] = &cp
+	}
+	if len(e.storiesByDoc) != len(s.StoriesByDoc) || len(e.storyByIncident) != len(s.StoryByIncident) {
+		return fmt.Errorf("durable newsroom: inconsistent publication index sizes")
+	}
+	for incident, pub := range e.storyByIncident {
+		if s.StoryByIncident[incident] != pub.PublicationID {
+			return fmt.Errorf("durable newsroom: invalid publication link for incident %q", incident)
+		}
 	}
 	e.publicationOrder = append([]string(nil), s.PublicationOrder...)
-	e.storiesByDoc = map[string]*PublicationRecord{}
-	for doc, pubID := range s.StoriesByDoc {
-		if p := e.publications[pubID]; p != nil {
-			e.storiesByDoc[doc] = p
-		}
-	}
-	e.storyByIncident = map[string]*PublicationRecord{}
-	for inc, pubID := range s.StoryByIncident {
-		if p := e.publications[pubID]; p != nil {
-			e.storyByIncident[inc] = p
-		}
-	}
 	e.prominenceByEvent = map[string]prominenceEntry{}
 	for k, v := range s.ProminenceByEvent {
 		e.prominenceByEvent[k] = prominenceEntry{

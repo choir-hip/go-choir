@@ -97,3 +97,14 @@ go test -count=1 ./internal/{newsroom,editorial,isolatedmigration,versionfence,h
 pattern=$(git diff 7233599a9e HEAD --name-only | grep '_test.go$' | grep -E 'internal/(store|agentcore|autoputer|platform|vmctl|updater|objectgraph|siterelay)/' | xargs grep -h '^func Test' | cut -d'(' -f1 | cut -d' ' -f2 | grep -v '^TestMain$' | paste -sd '|' -)
 go test -p 2 -count=1 -run "^($pattern)$" ./internal/{store,objectgraph,agentcore,autoputer,platform,updater,vmctl,siterelay}
 ```
+
+### December 29 — cold publication index verification
+
+Four disposable cold reopens accepted broken publication links at e33c2c479b.
+Rebuild both indexes in publication creation order, preserving the latest
+sibling for an incident, and require the saved links and order to agree.
+Reject missing targets, a swapped document, a removed incident mapping and
+duplicate publication order. The four cases failed before the change and
+the full uncached newsroom and replay CLI tests passed afterward on Go
+1.26.10. This protects offline checkpoint recovery only. Discard the
+unpublished candidate to undo. No data rewrite or live proof.
