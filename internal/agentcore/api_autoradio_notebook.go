@@ -114,16 +114,7 @@ func (c *programmeCall) loadNotebook(ctx context.Context, in *programmeInput) er
 			known = ix.known
 		}
 		for _, sl := range in.nbDoc.AllLines() {
-			l := sl.Line
-			if known != nil && l.Tag != "" && !known[l.Tag] {
-				l.Tag, l.Heard, l.Of = "", 0, 0
-			}
-			ref := l.Ref()
-			if sl.Section == notebook.SecSteering && l.Tag == "" {
-				if id, ok := taps[l.Text]; ok {
-					ref = "tap:" + id
-				}
-			}
+			l, ref := notebookFilter(sl, known, taps)
 			all = append(all, nbLine{Ref: ref, Section: sl.Section, Text: l.Text, Tagged: l.Tag != "", Heard: l.Heard, Of: l.Of})
 		}
 		// The prompt copy is bounded (the listener's text is not): each line to
@@ -177,6 +168,20 @@ func (c *programmeCall) loadNotebook(ctx context.Context, in *programmeInput) er
 		}
 	}
 	return nil
+}
+
+func notebookFilter(sl notebook.SectionLine, known map[string]bool, taps map[string]string) (notebook.Line, string) {
+	l := sl.Line
+	if known != nil && l.Tag != "" && !known[l.Tag] {
+		l.Tag, l.Heard, l.Of = "", 0, 0
+	}
+	ref := l.Ref()
+	if sl.Section == notebook.SecSteering && l.Tag == "" {
+		if id, ok := taps[l.Text]; ok {
+			ref = "tap:" + id
+		}
+	}
+	return l, ref
 }
 
 // tapRefs maps the text of each Recent steering line to the sheet entry id the
@@ -1394,11 +1399,20 @@ func (h *APIHandler) learningNotebook(ctx context.Context, ownerID string, led a
 			headText = st.Head.Text
 			doc := notebook.Parse(st.Head.Text)
 			var lines []map[string]any
+			c := programmeCall{rt: h.rt, ledger: led, ownerID: ownerID}
+			taps, tapErr := c.tapRefs(ctx)
+			var known map[string]bool
+			if ix, err := c.lessonIndex(ctx); err == nil {
+				known = ix.known
+			}
 			for _, sl := range doc.AllLines() {
-				l := sl.Line
-				row := map[string]any{"ref": l.Ref(), "section": sl.Section, "text": l.Text}
+				l, ref := notebookFilter(sl, known, taps)
+				if tapErr != nil && sl.Section == notebook.SecSteering {
+					ref = ""
+				}
+				row := map[string]any{"ref": ref, "section": sl.Section, "text": l.Text}
 				if l.Tag != "" {
-					hm := counts[l.Ref()]
+					hm := counts[ref]
 					row["id"], row["heard"], row["of"] = l.Tag, l.Heard, l.Of
 					row["live_heard"], row["live_of"] = hm[0], hm[1]
 					if r, ok := live[l.Tag]; ok {
