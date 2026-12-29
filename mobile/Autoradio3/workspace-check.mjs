@@ -580,6 +580,20 @@ export async function workspaceCheck(page,base){
     const css=getComputedStyle(el)
     return css.resize==='none'&&css.fontFamily.includes('serif')&&!css.fontFamily.includes('sans-serif')&&css.borderTopWidth==='0px'
   }))
+  await page.setViewportSize({width:375,height:568})
+  await page.evaluate(()=>{
+    Object.defineProperty(visualViewport,'height',{configurable:true,value:308})
+    visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await id('bar-now').waitFor({state:'hidden'})
+  assert.ok(await id('mail-body').evaluate(el=>el.getBoundingClientRect().top+96<=visualViewport.height))
+  assert.equal(await id('attach-mail').evaluate(el=>el.getBoundingClientRect().top<50),true)
+  await page.evaluate(()=>{
+    delete visualViewport.height
+    visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await page.setViewportSize({width:320,height:440})
+  await id('bar-now').waitFor()
   await id('mail-note').scrollIntoViewIfNeeded()
   assert.ok((await id('mail-note').boundingBox()).y+(await id('mail-note').boundingBox()).height<=(await id('bar-now').boundingBox()).y)
   assert.ok(await id('mail-to').evaluate(el=>el.getBoundingClientRect().right<=innerWidth-12))

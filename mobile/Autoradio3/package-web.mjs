@@ -171,6 +171,11 @@ export function scopedHTML(input) {
   [data-testid="paper-stories"]{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px!important}
   [data-testid="paper-story-0"]{grid-column:1/-1}
 }
+@container (min-width:760px){
+  [data-testid="story-layout-0"]:has([data-testid="paper-figure-0"]){display:grid!important;grid-template-columns:minmax(0,1fr) 40%;column-gap:24px!important;align-content:center;grid-template-rows:auto auto}
+  [data-testid="paper-figure-0"]{grid-column:2;grid-row:1/3;align-self:center}
+  [data-testid="story-layout-0"]>:first-child{align-self:end}
+}
 @container (min-width:980px){
   [data-testid="paper-stories"]:has([data-testid="paper-story-3"]){grid-template-columns:repeat(3,minmax(0,1fr))}
 }
