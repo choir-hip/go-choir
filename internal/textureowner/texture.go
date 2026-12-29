@@ -210,6 +210,7 @@ const (
 // POST /api/texture/documents/{id}/revisions. The public route always creates
 // user-authored revisions.
 type textureCreateRevisionRequest struct {
+	ExpectEmpty              bool            `json:"expect_empty,omitempty"`
 	Content                  string          `json:"content"`
 	BodyDoc                  json.RawMessage `json:"body_doc,omitempty"`
 	SourceEntities           json.RawMessage `json:"source_entities,omitempty"`
@@ -1171,7 +1172,7 @@ func (h *Handler) handleTextureCreateRevision(w http.ResponseWriter, r *http.Req
 	// The editor's body save is the edit case of the one revise call.
 	receipt, err := h.reviseDocument(ownerTextContext(r.Context(), r), ReviseRequest{
 		OwnerID: ownerID, DocID: docID, ClientRequestID: strings.TrimSpace(req.IdempotencyKey),
-		BaseRevisionID: req.ParentRevisionID,
+		BaseRevisionID: req.ParentRevisionID, expectEmpty: req.ExpectEmpty,
 		Body: &ReviseBody{
 			Content: req.Content, BodyDoc: req.BodyDoc, SourceEntities: req.SourceEntities,
 			Citations: req.Citations, Metadata: req.Metadata,

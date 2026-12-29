@@ -304,3 +304,21 @@ func TestTextureRevisionAPICommitsLifecycleBoundHeadThroughReducer(t *testing.T)
 		t.Fatalf("post-terminal document edit moved accepted lifecycle head: %+v", terminalSnapshot)
 	}
 }
+
+func TestEmptyHeadWriteCannotAdoptAnotherEditorsFirstRevision(t *testing.T) {
+	_, h := testAPISetup(t)
+	w := httptest.NewRecorder()
+	h.HandleTextureCreateDocument(w, textureRequest(t, http.MethodPost, "/api/texture/documents", textureCreateDocRequest{Title: "First draft"}))
+	var created textureCreateDocResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &created); err != nil || created.DocID == "" {
+		t.Fatal("could not create document")
+	}
+	path := "/api/texture/documents/" + created.DocID + "/revisions"
+	for i, code := range []int{http.StatusCreated, http.StatusConflict} {
+		w = httptest.NewRecorder()
+		h.HandleTextureRevisions(w, textureRequest(t, http.MethodPost, path, map[string]any{"expect_empty": true, "content": []string{"First", "Second"}[i]}))
+		if w.Code != code {
+			t.Fatalf("writer %d got %d, want %d: %s", i, w.Code, code, w.Body.String())
+		}
+	}
+}
