@@ -423,3 +423,34 @@ func TestAcceptanceBoundaryRefusesDevelopmentFixtureAndBadDecisionLinkage(t *tes
 		t.Fatalf("EvaluateAcceptance accepted empty Decisions transcript! rep=%+v", rep)
 	}
 }
+
+func TestAcceptanceBindsFullInputs(t *testing.T) {
+	for _, field := range []string{"prediction", "usage ID"} {
+		t.Run(field, func(t *testing.T) {
+			in, auth := makeCompleteAcceptanceFixture(t)
+			rep, err := EvaluateAcceptance(in, auth)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if field == "prediction" {
+				in.Decisions[0].Prediction += " Revised."
+			} else {
+				in.UsageLedger.Records[0].RecordID += "-revised"
+			}
+			if _, err := EvaluateAcceptance(in, auth); err != nil {
+				t.Fatal(err)
+			}
+			if VerifyAcceptanceReport(rep, in, auth) == nil {
+				t.Fatal("different source accepted")
+			}
+		})
+	}
+}
+
+func TestHoldoutRejectsLoosePins(t *testing.T) {
+	for _, s := range []string{"~typesafe/jev-latest", "openrouter/flint-latest:free", "~typesafe/jev-1.14-anything", "bedrock/us.anthropic.claude-haiku-5-5-anything", "~deepseek/deepseek-v4.1-flash"} {
+		if validateHoldoutPinsInSchedule("judge_versions", DefaultAuthorizedCostSchedule(), map[string]string{"judge": s}) == nil {
+			t.Errorf("accepted %s", s)
+		}
+	}
+}
