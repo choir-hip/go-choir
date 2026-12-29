@@ -56,7 +56,7 @@ export function scopedHTML(input) {
   }
   let html=once(input,'<meta charset="utf-8">','<meta charset="utf-8"><base href="/exact3/">')
   html=once(html,'routeAddress=()=>location.pathname+location.search',
-    "routeAddress=()=>location.pathname.slice('/exact3'.length)+location.search")
+    "routeAddress=()=>location.pathname.slice('/exact3'.length).replace(/^[/](privacy|terms|support|recover|paper|shows|read)[/]$/,'/$1')+location.search")
   html=once(html,"(null,'',published?url:url+location.hash)", "(null,'','/exact3'+url+(published?'':location.hash))")
   // Exact intercepts same-origin History replacements as in-app links.
   // A host-only fragment scrub on the recovery page must reach the browser.
