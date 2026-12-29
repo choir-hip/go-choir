@@ -34,8 +34,9 @@ import (
 )
 
 const (
-	embeddingUsageTable = "embedding_usage_records"
-	EmbeddingUsagePath  = "/internal/platform/vectors/embedding-usage"
+	embeddingUsageTable       = "embedding_usage_records"
+	embeddingUsageScopesTable = "embedding_usage_scopes"
+	EmbeddingUsagePath        = "/internal/platform/vectors/embedding-usage"
 
 	EmbeddingStage         = "embedding"
 	EmbeddingProviderLocal = "local_embedder"
@@ -51,20 +52,24 @@ const (
 	EmbedStatusRateLimited = "rate_limited"
 	EmbedStatusCancelled   = "cancelled"
 
-	TokenCountReported = "reported"
-	TokenCountPartial  = "partial"
-	TokenCountMissing  = "missing"
+	TokenCountReported    = "reported"
+	TokenCountPartial     = "partial"
+	TokenCountMissing     = "missing"
+	TokenCountSharedBatch = "shared_batch"
 
 	embeddingUsageDefaultLimit = 100
 	embeddingUsageMaxLimit     = 1000
 	embeddingUsageQueueSize    = 1024
 	embeddingUsageWriteTimeout = 2 * time.Second
-	embeddingUsageCloseTimeout = 2 * time.Second
 )
 
-// embeddingUsageNDJSONPageSize is the per-page batch size for unbounded NDJSON
-// exports. A variable so tests can exercise multi-page streaming with few rows.
-var embeddingUsageNDJSONPageSize = embeddingUsageMaxLimit
+// Tunable shutdown/export bounds (vars so tests can exercise bounded shutdown
+// and multi-page NDJSON streaming without long sleeps or huge fixtures).
+var (
+	embeddingUsageCloseTimeout   = 2 * time.Second
+	embeddingUsageCancelGrace    = 500 * time.Millisecond
+	embeddingUsageNDJSONPageSize = embeddingUsageMaxLimit
+)
 
 const embeddingUsageDDL = `
 CREATE TABLE IF NOT EXISTS embedding_usage_records (
@@ -90,13 +95,27 @@ CREATE TABLE IF NOT EXISTS embedding_usage_records (
 	token_count_status TEXT NOT NULL DEFAULT 'missing',
 	latency_ms         BIGINT NOT NULL,
 	owner_id           TEXT NOT NULL DEFAULT '',
-	computer_id        TEXT NOT NULL DEFAULT ''
+	computer_id        TEXT NOT NULL DEFAULT '',
+	mixed_scope        BOOLEAN NOT NULL DEFAULT FALSE
 );
+ALTER TABLE embedding_usage_records
+	ADD COLUMN IF NOT EXISTS mixed_scope BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_embedding_usage_occurred
 	ON embedding_usage_records (occurred_at DESC, record_id DESC);
 CREATE INDEX IF NOT EXISTS idx_embedding_usage_scope_occurred
 	ON embedding_usage_records (owner_id, computer_id, occurred_at DESC)
 	WHERE owner_id <> '';
+CREATE TABLE IF NOT EXISTS embedding_usage_scopes (
+	record_id   TEXT NOT NULL REFERENCES embedding_usage_records(record_id) ON DELETE CASCADE,
+	owner_id    TEXT NOT NULL,
+	computer_id TEXT NOT NULL DEFAULT '',
+	item_count  INTEGER NOT NULL,
+	input_bytes BIGINT NOT NULL DEFAULT 0,
+	input_runes BIGINT NOT NULL DEFAULT 0,
+	PRIMARY KEY (record_id, owner_id, computer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_embedding_usage_scopes_owner
+	ON embedding_usage_scopes (owner_id, computer_id, record_id);
 `
 
 func (s *Store) ensureEmbeddingUsageTable(ctx context.Context) error {
@@ -136,75 +155,128 @@ func (s *Store) EmbeddingUsageDropped() int64 {
 	return s.vec.usageDropped.Load()
 }
 
+type embedUsageScopeSlice struct {
+	OwnerID    string
+	ComputerID string
+	ItemCount  int
+	InputBytes int64
+	InputRunes int64
+}
+
+type embedUsageInFlight struct {
+	id        uint64
+	startedAt time.Time
+	owners    map[string]struct{}
+	scrubbed  map[string]struct{}
+}
+
 type embeddingUsageQueueItem struct {
-	rec  *EmbeddingUsageRecord
-	done chan struct{}
+	rec      *EmbeddingUsageRecord
+	scopes   []embedUsageScopeSlice
+	inFlight *embedUsageInFlight
+	done     chan struct{}
 }
 
+// embeddingUsageWriter persists embedding_usage_records (and detachable
+// embedding_usage_scopes) asynchronously on a single goroutine without ever
+// holding a mutex across channel sends/receives or database I/O.
 type embeddingUsageWriter struct {
-	store    *Store
-	ch       chan embeddingUsageQueueItem
-	baseCtx  context.Context
-	cancel   context.CancelFunc
-	stopCh   chan struct{}
-	stopOnce sync.Once
-	doneCh   chan struct{}
+	store       *Store
+	mu          sync.Mutex // guards closed, queue, queuedRecs ONLY
+	closed      bool
+	queue       []embeddingUsageQueueItem
+	queuedRecs  int
+	notify      chan struct{} // buffered(1), signaled strictly outside mu
+	baseCtx     context.Context
+	cancel      context.CancelFunc
+	doneCh      chan struct{}
 }
 
-func (s *Store) ensureEmbeddingUsageWriter() *embeddingUsageWriter {
-	s.vec.usageWriterOnce.Do(func() {
+func (s *Store) getOrStartEmbeddingUsageWriter() *embeddingUsageWriter {
+	s.vec.usageWriterMu.Lock()
+	if s.vec.usageWriterClosed {
+		s.vec.usageWriterMu.Unlock()
+		return nil
+	}
+	w := s.vec.usageWriter
+	if w == nil {
 		baseCtx, cancel := context.WithCancel(context.Background())
-		w := &embeddingUsageWriter{
+		w = &embeddingUsageWriter{
 			store:   s,
-			ch:      make(chan embeddingUsageQueueItem, embeddingUsageQueueSize),
+			notify:  make(chan struct{}, 1),
 			baseCtx: baseCtx,
 			cancel:  cancel,
-			stopCh:  make(chan struct{}),
 			doneCh:  make(chan struct{}),
 		}
 		s.vec.usageWriter = w
 		go w.run()
-	})
-	return s.vec.usageWriter
+	}
+	s.vec.usageWriterMu.Unlock()
+	return w
+}
+
+func (w *embeddingUsageWriter) signal() {
+	select {
+	case w.notify <- struct{}{}:
+	default:
+	}
 }
 
 func (w *embeddingUsageWriter) run() {
 	defer close(w.doneCh)
-	handle := func(item embeddingUsageQueueItem) {
+	for {
+		w.mu.Lock()
+		if len(w.queue) == 0 {
+			if w.closed {
+				w.mu.Unlock()
+				return
+			}
+			w.mu.Unlock()
+			<-w.notify
+			continue
+		}
+		item := w.queue[0]
+		w.queue[0] = embeddingUsageQueueItem{}
+		w.queue = w.queue[1:]
+		if item.rec != nil {
+			w.queuedRecs--
+		}
+		if len(w.queue) == 0 {
+			w.queue = nil
+		}
+		w.mu.Unlock()
+
 		if item.rec != nil {
 			if w.baseCtx.Err() != nil {
 				w.store.vec.usageDropped.Add(1)
 			} else {
-				w.store.persistEmbeddingUsageRecord(w.baseCtx, *item.rec)
+				w.store.persistEmbeddingUsageRecord(w.baseCtx, *item.rec, item.scopes, item.inFlight)
 			}
+		}
+		if item.inFlight != nil {
+			w.store.finishEmbedUsageInFlight(item.inFlight)
 		}
 		if item.done != nil {
 			close(item.done)
 		}
 	}
-	for {
-		select {
-		case item := <-w.ch:
-			handle(item)
-		case <-w.stopCh:
-			for {
-				select {
-				case item := <-w.ch:
-					handle(item)
-				default:
-					return
-				}
-			}
-		}
-	}
 }
 
 func (s *Store) closeEmbeddingUsageWriter() {
-	if s == nil || s.vec.usageWriter == nil {
+	if s == nil {
 		return
 	}
+	s.vec.usageWriterMu.Lock()
+	s.vec.usageWriterClosed = true
 	w := s.vec.usageWriter
-	w.stopOnce.Do(func() { close(w.stopCh) })
+	s.vec.usageWriterMu.Unlock()
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
+	w.signal()
 	timer := time.NewTimer(embeddingUsageCloseTimeout)
 	defer timer.Stop()
 	select {
@@ -212,30 +284,58 @@ func (s *Store) closeEmbeddingUsageWriter() {
 		w.cancel()
 	case <-timer.C:
 		w.cancel()
-		<-w.doneCh
+		// Bounded grace wait for w.run() to observe cancellation; never block
+		// Store.Close() unboundedly if the underlying DB driver ignores cancel.
+		cancelTimer := time.NewTimer(embeddingUsageCancelGrace)
+		defer cancelTimer.Stop()
+		select {
+		case <-w.doneCh:
+		case <-cancelTimer.C:
+			w.mu.Lock()
+			if w.queuedRecs > 0 {
+				s.vec.usageDropped.Add(int64(w.queuedRecs))
+			}
+			for _, item := range w.queue {
+				if item.inFlight != nil {
+					s.finishEmbedUsageInFlight(item.inFlight)
+				}
+				if item.done != nil {
+					close(item.done)
+				}
+			}
+			w.queue = nil
+			w.queuedRecs = 0
+			w.mu.Unlock()
+		}
 	}
 }
 
 // FlushEmbeddingUsage waits until all embedding usage records queued prior to
 // this call have been processed by the async writer, bounded by ctx.
 func (s *Store) FlushEmbeddingUsage(ctx context.Context) error {
-	if s == nil || s.vec.usageWriter == nil {
+	if s == nil {
 		return nil
 	}
+	s.vec.usageWriterMu.Lock()
 	w := s.vec.usageWriter
+	s.vec.usageWriterMu.Unlock()
+	if w == nil {
+		return nil
+	}
 	done := make(chan struct{})
-	select {
-	case <-w.stopCh:
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
 		select {
 		case <-w.doneCh:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-	case <-ctx.Done():
-		return ctx.Err()
-	case w.ch <- embeddingUsageQueueItem{done: done}:
 	}
+	w.queue = append(w.queue, embeddingUsageQueueItem{done: done})
+	w.mu.Unlock()
+	w.signal()
 	select {
 	case <-done:
 		return nil
@@ -244,6 +344,179 @@ func (s *Store) FlushEmbeddingUsage(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (s *Store) beginEmbedUsageInFlight(startedAt time.Time, owners []string, parent *embedUsageInFlight) *embedUsageInFlight {
+	if s == nil {
+		return nil
+	}
+	if startedAt.IsZero() {
+		startedAt = s.clockNow()
+	}
+	ownerSet := map[string]struct{}{}
+	for _, o := range owners {
+		o = strings.TrimSpace(o)
+		if o != "" {
+			ownerSet[o] = struct{}{}
+		}
+	}
+	s.vec.usagePurgeMu.Lock()
+	defer s.vec.usagePurgeMu.Unlock()
+	s.vec.usageInFlightSeq++
+	inf := &embedUsageInFlight{
+		id:        s.vec.usageInFlightSeq,
+		startedAt: startedAt.UTC(),
+		owners:    ownerSet,
+		scrubbed:  map[string]struct{}{},
+	}
+	if parent != nil {
+		for o := range parent.scrubbed {
+			inf.scrubbed[o] = struct{}{}
+		}
+	}
+	for o := range ownerSet {
+		if s.vec.usageActivePurge[o] > 0 {
+			inf.scrubbed[o] = struct{}{}
+		}
+	}
+	if s.vec.usageInFlight == nil {
+		s.vec.usageInFlight = map[uint64]*embedUsageInFlight{}
+	}
+	s.vec.usageInFlight[inf.id] = inf
+	return inf
+}
+
+// inFlightEmbedCountBefore reports how many embedder calls (or fallback
+// batches) started strictly before until are still in flight (not yet written
+// to PostgreSQL), so exports withhold completeness when earlier calls could
+// still land behind the cursor.
+func (s *Store) inFlightEmbedCountBefore(until time.Time) int64 {
+	if s == nil {
+		return 0
+	}
+	s.vec.usagePurgeMu.Lock()
+	defer s.vec.usagePurgeMu.Unlock()
+	var n int64
+	for _, inf := range s.vec.usageInFlight {
+		if until.IsZero() || inf.startedAt.Before(until) {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Store) syncEmbedUsageParentScrub(inf, parent *embedUsageInFlight) {
+	if s == nil || inf == nil || parent == nil {
+		return
+	}
+	s.vec.usagePurgeMu.Lock()
+	for o := range parent.scrubbed {
+		inf.scrubbed[o] = struct{}{}
+	}
+	s.vec.usagePurgeMu.Unlock()
+}
+
+func (s *Store) finishEmbedUsageInFlight(inf *embedUsageInFlight) {
+	if s == nil || inf == nil {
+		return
+	}
+	s.vec.usagePurgeMu.Lock()
+	delete(s.vec.usageInFlight, inf.id)
+	s.vec.usagePurgeMu.Unlock()
+}
+
+func (s *Store) scrubEmbeddingUsageRecord(rec *EmbeddingUsageRecord, scopes *[]embedUsageScopeSlice, inf *embedUsageInFlight) {
+	if s == nil || rec == nil {
+		return
+	}
+	s.vec.usagePurgeMu.Lock()
+	defer s.vec.usagePurgeMu.Unlock()
+	isScrubbed := func(owner string) bool {
+		if owner == "" {
+			return false
+		}
+		if s.vec.usageActivePurge[owner] > 0 {
+			return true
+		}
+		if inf != nil {
+			_, ok := inf.scrubbed[owner]
+			return ok
+		}
+		return false
+	}
+	if isScrubbed(rec.OwnerID) {
+		rec.OwnerID = ""
+		rec.ComputerID = ""
+	}
+	if scopes != nil && len(*scopes) > 0 {
+		kept := (*scopes)[:0]
+		for _, sc := range *scopes {
+			if isScrubbed(sc.OwnerID) {
+				continue
+			}
+			kept = append(kept, sc)
+		}
+		*scopes = kept
+	}
+}
+
+// PurgeEmbeddingUsageOwner scrubs owner_id/computer_id from single-owner rows
+// in embedding_usage_records and deletes owner rows from embedding_usage_scopes
+// (including records currently queued in the async writer or produced by
+// in-flight embedder calls), while preserving shared host cost totals and
+// co-batched owners' attribution.
+func (s *Store) PurgeEmbeddingUsageOwner(ctx context.Context, userID string) (int64, error) {
+	if s == nil {
+		return 0, nil
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return 0, nil
+	}
+	s.vec.usagePurgeMu.Lock()
+	if s.vec.usageActivePurge == nil {
+		s.vec.usageActivePurge = map[string]int{}
+	}
+	s.vec.usageActivePurge[userID]++
+	for _, inf := range s.vec.usageInFlight {
+		if _, ok := inf.owners[userID]; ok {
+			inf.scrubbed[userID] = struct{}{}
+		}
+	}
+	s.vec.usagePurgeMu.Unlock()
+	defer func() {
+		s.vec.usagePurgeMu.Lock()
+		if n := s.vec.usageActivePurge[userID] - 1; n <= 0 {
+			delete(s.vec.usageActivePurge, userID)
+		} else {
+			s.vec.usageActivePurge[userID] = n
+		}
+		s.vec.usagePurgeMu.Unlock()
+	}()
+
+	if err := s.FlushEmbeddingUsage(ctx); err != nil {
+		return 0, fmt.Errorf("flush: %w", err)
+	}
+	var total int64
+	var regScopes *string
+	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+embeddingUsageScopesTable).Scan(&regScopes); err == nil && regScopes != nil {
+		res, err := s.corpus().ExecContext(ctx, `DELETE FROM embedding_usage_scopes WHERE owner_id = ?`, userID)
+		if err != nil {
+			return total, fmt.Errorf("scopes: %w", err)
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	var regRecs *string
+	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public."+embeddingUsageTable).Scan(&regRecs); err == nil && regRecs != nil {
+		res, err := s.corpus().ExecContext(ctx, `UPDATE embedding_usage_records SET owner_id = '', computer_id = '' WHERE owner_id = ?`, userID)
+		if err != nil {
+			return total, fmt.Errorf("records: %w", err)
+		}
+		n, _ := res.RowsAffected()
+		total += n
+	}
+	return total, nil
 }
 
 // EmbeddingUsageRecord is one durable embedder invocation (succeeded, refused,
@@ -273,6 +546,7 @@ type EmbeddingUsageRecord struct {
 	LatencyMS        int64     `json:"latency_ms"`
 	OwnerID          string    `json:"owner_id,omitempty"`
 	ComputerID       string    `json:"computer_id,omitempty"`
+	SharedBatch      bool      `json:"shared_batch,omitempty"`
 }
 
 type embedItemScope struct {
@@ -281,27 +555,74 @@ type embedItemScope struct {
 }
 
 type embedCallOpts struct {
-	BatchID    string
-	Shape      string
-	Caller     string
-	Unit       string
-	Attempt    int
-	OwnerID    string
-	ComputerID string
-	ItemScopes []embedItemScope
+	BatchID        string
+	Shape          string
+	Caller         string
+	Unit           string
+	Attempt        int
+	OwnerID        string
+	ComputerID     string
+	ItemScopes     []embedItemScope
+	parentInFlight *embedUsageInFlight
 }
 
-func homogeneousScope(scopes []embedItemScope, fallbackOwner, fallbackComp string) (string, string) {
-	if len(scopes) == 0 {
-		return strings.TrimSpace(fallbackOwner), strings.TrimSpace(fallbackComp)
-	}
-	owner, comp := strings.TrimSpace(scopes[0].OwnerID), strings.TrimSpace(scopes[0].ComputerID)
-	for _, sc := range scopes[1:] {
-		if strings.TrimSpace(sc.OwnerID) != owner || strings.TrimSpace(sc.ComputerID) != comp {
-			return "", ""
+func collectEmbedOwners(owner string, scopes []embedItemScope) []string {
+	var out []string
+	seen := map[string]struct{}{}
+	add := func(o string) {
+		o = strings.TrimSpace(o)
+		if o == "" {
+			return
 		}
+		if _, ok := seen[o]; ok {
+			return
+		}
+		seen[o] = struct{}{}
+		out = append(out, o)
 	}
-	return owner, comp
+	add(owner)
+	for _, sc := range scopes {
+		add(sc.OwnerID)
+	}
+	return out
+}
+
+// aggregateEmbedScopes determines whether a call is homogeneous (single scope,
+// stored directly on embedding_usage_records) or mixed-scope (shared host cost
+// stored once on embedding_usage_records with owner_id='', mixed_scope=true,
+// plus detachable private per-scope item/byte/rune slices for
+// embedding_usage_scopes).
+func aggregateEmbedScopes(inputs []string, scopes []embedItemScope, fallbackOwner, fallbackComp string) (ownerID, compID string, mixed bool, slices []embedUsageScopeSlice) {
+	if len(scopes) == 0 || len(scopes) != len(inputs) {
+		return strings.TrimSpace(fallbackOwner), strings.TrimSpace(fallbackComp), false, nil
+	}
+	type scopeKey struct {
+		owner, comp string
+	}
+	var order []scopeKey
+	byKey := map[scopeKey]*embedUsageScopeSlice{}
+	for i, sc := range scopes {
+		k := scopeKey{owner: strings.TrimSpace(sc.OwnerID), comp: strings.TrimSpace(sc.ComputerID)}
+		sl, ok := byKey[k]
+		if !ok {
+			sl = &embedUsageScopeSlice{OwnerID: k.owner, ComputerID: k.comp}
+			byKey[k] = sl
+			order = append(order, k)
+		}
+		sl.ItemCount++
+		sl.InputBytes += int64(len(inputs[i]))
+		sl.InputRunes += int64(utf8.RuneCountInString(inputs[i]))
+	}
+	if len(order) == 1 {
+		return order[0].owner, order[0].comp, false, nil
+	}
+	for _, k := range order {
+		if k.owner == "" {
+			continue
+		}
+		slices = append(slices, *byKey[k])
+	}
+	return "", "", true, slices
 }
 
 func newEmbedLedgerID(prefix string, at time.Time) string {
@@ -383,9 +704,23 @@ func (s *Store) embedWithUsage(ctx context.Context, emb embedder.Embedder, opts 
 	if shape == "" {
 		shape = "unknown"
 	}
+	ownerID, compID, mixed, scopeSlices := aggregateEmbedScopes(inputs, opts.ItemScopes, opts.OwnerID, opts.ComputerID)
+	callOwners := collectEmbedOwners(ownerID, opts.ItemScopes)
+	inFlight := s.beginEmbedUsageInFlight(now, callOwners, opts.parentInFlight)
+	enqueued := false
+	defer func() {
+		if !enqueued {
+			s.finishEmbedUsageInFlight(inFlight)
+		}
+	}()
+
+	batchID := strings.TrimSpace(opts.BatchID)
+	if batchID == "" {
+		batchID = newEmbedLedgerID("eb", now)
+	}
 	rec := EmbeddingUsageRecord{
 		RecordID:         newEmbedLedgerID("eu", now),
-		BatchID:          strings.TrimSpace(opts.BatchID),
+		BatchID:          batchID,
 		OccurredAt:       now,
 		Stage:            EmbeddingStage,
 		Shape:            shape,
@@ -398,14 +733,17 @@ func (s *Store) embedWithUsage(ctx context.Context, emb embedder.Embedder, opts 
 		InputBytes:       inBytes,
 		InputRunes:       inRunes,
 		TokenCountStatus: TokenCountMissing,
-		OwnerID:          strings.TrimSpace(opts.OwnerID),
-		ComputerID:       strings.TrimSpace(opts.ComputerID),
+		OwnerID:          ownerID,
+		ComputerID:       compID,
+		SharedBatch:      mixed,
 	}
 	if emb == nil {
 		rec.Status = EmbedStatusFailed
 		rec.ErrorClass = "unconfigured"
 		rec.LatencyMS = time.Since(monoStart).Milliseconds()
-		s.enqueueEmbeddingUsageRecord(rec)
+		s.syncEmbedUsageParentScrub(inFlight, opts.parentInFlight)
+		enqueued = true
+		s.enqueueEmbeddingUsageRecordWithScopes(rec, scopeSlices, inFlight)
 		return nil, fmt.Errorf("%w: no embedder configured", errEmbedderDown)
 	}
 	var (
@@ -442,30 +780,55 @@ func (s *Store) embedWithUsage(ctx context.Context, emb embedder.Embedder, opts 
 			rec.TokenCountStatus = TokenCountMissing
 		}
 	}
-	s.enqueueEmbeddingUsageRecord(rec)
+	s.syncEmbedUsageParentScrub(inFlight, opts.parentInFlight)
+	enqueued = true
+	s.enqueueEmbeddingUsageRecordWithScopes(rec, scopeSlices, inFlight)
 	return vecs, err
 }
 
 // enqueueEmbeddingUsageRecord hands rec to the bounded async writer without
-// blocking the caller (live queries never stall on Postgres). If the queue is
-// full or closing, the drop is counted via EmbeddingUsageDropped().
-func (s *Store) enqueueEmbeddingUsageRecord(rec EmbeddingUsageRecord) {
+// blocking the caller (live queries never stall on Postgres). If the writer is
+// closed or the queue is full, the drop is counted via EmbeddingUsageDropped().
+func (s *Store) enqueueEmbeddingUsageRecord(rec EmbeddingUsageRecord, inFlight *embedUsageInFlight) {
+	s.enqueueEmbeddingUsageRecordWithScopes(rec, nil, inFlight)
+}
+
+func (s *Store) enqueueEmbeddingUsageRecordWithScopes(rec EmbeddingUsageRecord, scopes []embedUsageScopeSlice, inFlight *embedUsageInFlight) {
 	if s == nil {
 		return
 	}
-	w := s.ensureEmbeddingUsageWriter()
-	cp := rec
-	select {
-	case <-w.stopCh:
+	w := s.getOrStartEmbeddingUsageWriter()
+	if w == nil {
 		s.vec.usageDropped.Add(1)
-	case w.ch <- embeddingUsageQueueItem{rec: &cp}:
-	default:
-		s.vec.usageDropped.Add(1)
-		log.Printf("corpusd embedding_usage queue full; dropped record=%s shape=%s", rec.RecordID, rec.Shape)
+		s.finishEmbedUsageInFlight(inFlight)
+		return
 	}
+	cp := rec
+	var scopesCopy []embedUsageScopeSlice
+	if len(scopes) > 0 {
+		scopesCopy = append([]embedUsageScopeSlice(nil), scopes...)
+	}
+	w.mu.Lock()
+	if w.closed {
+		w.mu.Unlock()
+		s.vec.usageDropped.Add(1)
+		s.finishEmbedUsageInFlight(inFlight)
+		return
+	}
+	if w.queuedRecs >= embeddingUsageQueueSize {
+		w.mu.Unlock()
+		s.vec.usageDropped.Add(1)
+		s.finishEmbedUsageInFlight(inFlight)
+		log.Printf("corpusd embedding_usage queue full; dropped record=%s shape=%s", rec.RecordID, rec.Shape)
+		return
+	}
+	w.queue = append(w.queue, embeddingUsageQueueItem{rec: &cp, scopes: scopesCopy, inFlight: inFlight})
+	w.queuedRecs++
+	w.mu.Unlock()
+	w.signal()
 }
 
-func (s *Store) persistEmbeddingUsageRecord(parentCtx context.Context, rec EmbeddingUsageRecord) {
+func (s *Store) persistEmbeddingUsageRecord(parentCtx context.Context, rec EmbeddingUsageRecord, scopes []embedUsageScopeSlice, inFlight *embedUsageInFlight) {
 	if s == nil {
 		return
 	}
@@ -481,6 +844,9 @@ func (s *Store) persistEmbeddingUsageRecord(parentCtx context.Context, rec Embed
 			return
 		}
 	}
+	// Apply any concurrent/in-flight account-purge scrubs immediately before
+	// writing to PostgreSQL so purged owners are never resurrected.
+	s.scrubEmbeddingUsageRecord(&rec, &scopes, inFlight)
 	if err := s.ensureEmbeddingUsageTable(writeCtx); err != nil {
 		s.vec.usageWriteErrors.Add(1)
 		log.Printf("corpusd embedding_usage ensure: %v", err)
@@ -493,19 +859,56 @@ func (s *Store) persistEmbeddingUsageRecord(parentCtx context.Context, rec Embed
 	if rec.TotalTokens != nil {
 		tt = *rec.TotalTokens
 	}
-	if _, err := s.corpus().ExecContext(writeCtx, `INSERT INTO embedding_usage_records (
-		record_id, batch_id, occurred_at, stage, shape, caller, embedder_unit, provider,
-		model_hash, served_model, attempt, status, error_class, http_status,
-		item_count, input_bytes, input_runes, prompt_tokens, total_tokens,
-		token_count_status, latency_ms, owner_id, computer_id
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT (record_id) DO NOTHING`,
-		rec.RecordID, rec.BatchID, rec.OccurredAt.UTC(), rec.Stage, rec.Shape, rec.Caller,
-		rec.EmbedderUnit, rec.Provider, rec.ModelHash, rec.ServedModel, rec.Attempt,
-		rec.Status, rec.ErrorClass, rec.HTTPStatus, rec.ItemCount, rec.InputBytes, rec.InputRunes,
-		pt, tt, rec.TokenCountStatus, rec.LatencyMS, rec.OwnerID, rec.ComputerID); err != nil {
+	insertRec := func(exec sqlExecer) error {
+		_, err := exec.ExecContext(writeCtx, `INSERT INTO embedding_usage_records (
+			record_id, batch_id, occurred_at, stage, shape, caller, embedder_unit, provider,
+			model_hash, served_model, attempt, status, error_class, http_status,
+			item_count, input_bytes, input_runes, prompt_tokens, total_tokens,
+			token_count_status, latency_ms, owner_id, computer_id, mixed_scope
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (record_id) DO NOTHING`,
+			rec.RecordID, rec.BatchID, rec.OccurredAt.UTC(), rec.Stage, rec.Shape, rec.Caller,
+			rec.EmbedderUnit, rec.Provider, rec.ModelHash, rec.ServedModel, rec.Attempt,
+			rec.Status, rec.ErrorClass, rec.HTTPStatus, rec.ItemCount, rec.InputBytes, rec.InputRunes,
+			pt, tt, rec.TokenCountStatus, rec.LatencyMS, rec.OwnerID, rec.ComputerID, rec.SharedBatch)
+		return err
+	}
+	if len(scopes) == 0 {
+		if err := insertRec(s.corpus()); err != nil {
+			s.vec.usageWriteErrors.Add(1)
+			log.Printf("corpusd embedding_usage write record=%s err=%v", rec.RecordID, err)
+		}
+		return
+	}
+	tx, err := s.corpus().BeginTx(writeCtx, nil)
+	if err != nil {
+		s.vec.usageWriteErrors.Add(1)
+		log.Printf("corpusd embedding_usage begin tx record=%s err=%v", rec.RecordID, err)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := insertRec(tx); err != nil {
 		s.vec.usageWriteErrors.Add(1)
 		log.Printf("corpusd embedding_usage write record=%s err=%v", rec.RecordID, err)
+		return
+	}
+	for _, sc := range scopes {
+		if sc.OwnerID == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(writeCtx, `INSERT INTO embedding_usage_scopes (
+			record_id, owner_id, computer_id, item_count, input_bytes, input_runes
+		) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (record_id, owner_id, computer_id) DO NOTHING`,
+			rec.RecordID, sc.OwnerID, sc.ComputerID, sc.ItemCount, sc.InputBytes, sc.InputRunes); err != nil {
+			s.vec.usageWriteErrors.Add(1)
+			log.Printf("corpusd embedding_usage write scope record=%s err=%v", rec.RecordID, err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		s.vec.usageWriteErrors.Add(1)
+		log.Printf("corpusd embedding_usage commit record=%s err=%v", rec.RecordID, err)
 	}
 }
 
@@ -522,14 +925,40 @@ type EmbeddingUsageQuery struct {
 	After      string // "<RFC3339Nano>|<record_id>"
 }
 
-// EmbeddingUsagePage holds one keyset-ordered page of EmbeddingUsageRecords.
+// EmbeddingUsagePage holds one keyset-ordered page of EmbeddingUsageRecords
+// bounded by a finite SnapshotUntil watermark. CoverageComplete is true ONLY
+// when WriteErrors == 0, DroppedRecords == 0, InFlightRecords == 0 before the
+// watermark, and the requested window is closed.
 type EmbeddingUsagePage struct {
 	Records             []EmbeddingUsageRecord `json:"records"`
 	PartialTokenRecords int                    `json:"partial_token_records"`
 	MissingTokenRecords int                    `json:"missing_token_records"`
 	WriteErrors         int64                  `json:"write_errors"`
 	DroppedRecords      int64                  `json:"dropped_records"`
+	InFlightRecords     int64                  `json:"in_flight_records"`
+	SnapshotUntil       *time.Time             `json:"snapshot_until,omitempty"`
+	CoverageComplete    bool                   `json:"coverage_complete"`
+	CoverageReason      string                 `json:"coverage_reason,omitempty"`
 	NextCursor          string                 `json:"next_cursor,omitempty"`
+}
+
+func (s *Store) usageSnapshotWatermark() time.Time {
+	// PostgreSQL TIMESTAMPTZ has microsecond precision; adding 1us past
+	// clockNow() includes rows written at clockNow() while fencing out later writes.
+	return s.clockNow().UTC().Truncate(time.Microsecond).Add(time.Microsecond)
+}
+
+func usageCoverageState(writeErrors, dropped, inFlight int64, windowNotClosed bool) (complete bool, reason string) {
+	switch {
+	case writeErrors > 0 || dropped > 0:
+		return false, "ledger_loss"
+	case inFlight > 0:
+		return false, "inflight_before_watermark"
+	case windowNotClosed:
+		return false, "window_not_closed"
+	default:
+		return true, ""
+	}
 }
 
 func validEmbedStatus(st string) bool {
@@ -576,8 +1005,20 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if err := s.FlushEmbeddingUsage(ctx); err != nil {
 		return page, fmt.Errorf("embedding usage: flush: %w", err)
 	}
+	snapshotNow := s.usageSnapshotWatermark()
+	windowNotClosed := !req.Until.IsZero() && req.Until.UTC().After(snapshotNow)
+	effectiveUntil := snapshotNow
+	if !req.Until.IsZero() && !windowNotClosed {
+		effectiveUntil = req.Until.UTC()
+	}
+	snapCopy := effectiveUntil
+	page.SnapshotUntil = &snapCopy
 	page.WriteErrors = s.EmbeddingUsageWriteErrors()
 	page.DroppedRecords = s.EmbeddingUsageDropped()
+	page.InFlightRecords = s.inFlightEmbedCountBefore(effectiveUntil)
+	page.CoverageComplete, page.CoverageReason = usageCoverageState(
+		page.WriteErrors, page.DroppedRecords, page.InFlightRecords, windowNotClosed,
+	)
 	if hook := s.vec.usageListHook; hook != nil {
 		if err := hook(); err != nil {
 			return page, err
@@ -600,57 +1041,142 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if limit > embeddingUsageMaxLimit {
 		limit = embeddingUsageMaxLimit
 	}
+	owner := strings.TrimSpace(req.OwnerID)
+	comp := strings.TrimSpace(req.ComputerID)
 	var conds []string
 	var args []any
-	if !req.Since.IsZero() {
-		conds = append(conds, `occurred_at >= ?`)
-		args = append(args, req.Since.UTC())
-	}
-	if !req.Until.IsZero() {
-		conds = append(conds, `occurred_at < ?`)
-		args = append(args, req.Until.UTC())
-	}
-	if shape := strings.TrimSpace(req.Shape); shape != "" {
-		conds = append(conds, `shape = ?`)
-		args = append(args, shape)
-	}
-	if st := strings.TrimSpace(req.Status); st != "" {
-		if !validEmbedStatus(st) {
-			return page, fmt.Errorf("embedding usage: invalid status %q", st)
-		}
-		conds = append(conds, `status = ?`)
-		args = append(args, st)
-	}
-	if owner := strings.TrimSpace(req.OwnerID); owner != "" {
-		conds = append(conds, `owner_id = ?`)
-		args = append(args, owner)
-	}
-	if comp := strings.TrimSpace(req.ComputerID); comp != "" {
-		conds = append(conds, `computer_id = ?`)
-		args = append(args, comp)
-	}
-	if strings.TrimSpace(req.After) != "" {
-		afterAt, afterID, err := decodeUsageCursor(req.After)
-		if err != nil {
-			return page, fmt.Errorf("embedding usage: %w", err)
-		}
-		conds = append(conds, `(occurred_at, record_id) > (?, ?)`)
-		args = append(args, afterAt, afterID)
-	}
-	where := ""
-	if len(conds) > 0 {
-		where = " WHERE " + strings.Join(conds, " AND ")
-	}
-	args = append(args, limit+1)
 
-	rows, err := s.corpus().QueryContext(ctx, `SELECT
-		record_id, batch_id, occurred_at, stage, shape, caller, embedder_unit, provider,
-		model_hash, served_model, attempt, status, error_class, http_status,
-		item_count, input_bytes, input_runes, prompt_tokens, total_tokens,
-		token_count_status, latency_ms, owner_id, computer_id
-		FROM embedding_usage_records`+where+`
-		ORDER BY occurred_at ASC, record_id ASC
-		LIMIT ?`, args...)
+	var query string
+	if owner != "" {
+		var hasScopes bool
+		if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('embedding_usage_scopes') IS NOT NULL`).Scan(&hasScopes); err != nil {
+			return page, fmt.Errorf("embedding usage: check scopes table: %w", err)
+		}
+		if hasScopes {
+			subCond := `owner_id = ?`
+			args = append(args, owner)
+			if comp != "" {
+				subCond += ` AND computer_id = ?`
+				args = append(args, comp)
+			}
+			singleCond := `NOT r.mixed_scope AND r.owner_id = ?`
+			args = append(args, owner)
+			if comp != "" {
+				singleCond += ` AND r.computer_id = ?`
+				args = append(args, comp)
+			}
+			conds = append(conds, `((`+singleCond+`) OR (r.mixed_scope AND s.record_id IS NOT NULL))`)
+			if !req.Since.IsZero() {
+				conds = append(conds, `r.occurred_at >= ?`)
+				args = append(args, req.Since.UTC())
+			}
+			conds = append(conds, `r.occurred_at < ?`)
+			args = append(args, effectiveUntil)
+			if shape := strings.TrimSpace(req.Shape); shape != "" {
+				conds = append(conds, `r.shape = ?`)
+				args = append(args, shape)
+			}
+			if st := strings.TrimSpace(req.Status); st != "" {
+				if !validEmbedStatus(st) {
+					return page, fmt.Errorf("embedding usage: invalid status %q", st)
+				}
+				conds = append(conds, `r.status = ?`)
+				args = append(args, st)
+			}
+			if strings.TrimSpace(req.After) != "" {
+				afterAt, afterID, err := decodeUsageCursor(req.After)
+				if err != nil {
+					return page, fmt.Errorf("embedding usage: %w", err)
+				}
+				conds = append(conds, `(r.occurred_at, r.record_id) > (?, ?)`)
+				args = append(args, afterAt, afterID)
+			}
+			args = append(args, limit+1)
+			// Project ONLY the queried owner's slice for mixed_scope batches
+			// (never exposing combined batch item_count, input_bytes, tokens,
+			// or co-batched owner/computer IDs).
+			query = `SELECT
+				r.record_id, r.batch_id, r.occurred_at, r.stage, r.shape, r.caller, r.embedder_unit, r.provider,
+				r.model_hash, r.served_model, r.attempt, r.status, r.error_class, r.http_status,
+				CASE WHEN r.mixed_scope THEN s.item_count ELSE r.item_count END,
+				CASE WHEN r.mixed_scope THEN s.input_bytes ELSE r.input_bytes END,
+				CASE WHEN r.mixed_scope THEN s.input_runes ELSE r.input_runes END,
+				CASE WHEN r.mixed_scope THEN NULL::bigint ELSE r.prompt_tokens END,
+				CASE WHEN r.mixed_scope THEN NULL::bigint ELSE r.total_tokens END,
+				CASE WHEN r.mixed_scope THEN '` + TokenCountSharedBatch + `' ELSE r.token_count_status END,
+				r.latency_ms,
+				CASE WHEN r.mixed_scope THEN s.owner_id ELSE r.owner_id END,
+				CASE WHEN r.mixed_scope THEN s.computer_id ELSE r.computer_id END,
+				r.mixed_scope
+				FROM embedding_usage_records r
+				LEFT JOIN (
+					SELECT record_id, owner_id,
+						CASE WHEN COUNT(DISTINCT computer_id) = 1 THEN MIN(computer_id) ELSE '' END AS computer_id,
+						SUM(item_count)::integer AS item_count,
+						SUM(input_bytes)::bigint AS input_bytes,
+						SUM(input_runes)::bigint AS input_runes
+					FROM embedding_usage_scopes
+					WHERE ` + subCond + `
+					GROUP BY record_id, owner_id
+				) s ON s.record_id = r.record_id
+				WHERE ` + strings.Join(conds, " AND ") + `
+				ORDER BY r.occurred_at ASC, r.record_id ASC
+				LIMIT ?`
+		} else {
+			conds = append(conds, `NOT mixed_scope`, `owner_id = ?`)
+			args = append(args, owner)
+			if comp != "" {
+				conds = append(conds, `computer_id = ?`)
+				args = append(args, comp)
+			}
+		}
+	}
+	if query == "" {
+		if !req.Since.IsZero() {
+			conds = append(conds, `occurred_at >= ?`)
+			args = append(args, req.Since.UTC())
+		}
+		conds = append(conds, `occurred_at < ?`)
+		args = append(args, effectiveUntil)
+		if shape := strings.TrimSpace(req.Shape); shape != "" {
+			conds = append(conds, `shape = ?`)
+			args = append(args, shape)
+		}
+		if st := strings.TrimSpace(req.Status); st != "" {
+			if !validEmbedStatus(st) {
+				return page, fmt.Errorf("embedding usage: invalid status %q", st)
+			}
+			conds = append(conds, `status = ?`)
+			args = append(args, st)
+		}
+		if owner == "" && comp != "" {
+			conds = append(conds, `computer_id = ?`)
+			args = append(args, comp)
+		}
+		if strings.TrimSpace(req.After) != "" {
+			afterAt, afterID, err := decodeUsageCursor(req.After)
+			if err != nil {
+				return page, fmt.Errorf("embedding usage: %w", err)
+			}
+			conds = append(conds, `(occurred_at, record_id) > (?, ?)`)
+			args = append(args, afterAt, afterID)
+		}
+		where := ""
+		if len(conds) > 0 {
+			where = " WHERE " + strings.Join(conds, " AND ")
+		}
+		args = append(args, limit+1)
+		query = `SELECT
+			record_id, batch_id, occurred_at, stage, shape, caller, embedder_unit, provider,
+			model_hash, served_model, attempt, status, error_class, http_status,
+			item_count, input_bytes, input_runes, prompt_tokens, total_tokens,
+			token_count_status, latency_ms, owner_id, computer_id, mixed_scope
+			FROM embedding_usage_records` + where + `
+			ORDER BY occurred_at ASC, record_id ASC
+			LIMIT ?`
+	}
+
+	rows, err := s.corpus().QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, fmt.Errorf("embedding usage: query: %w", err)
 	}
@@ -671,7 +1197,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 			&r.RecordID, &r.BatchID, &r.OccurredAt, &r.Stage, &r.Shape, &r.Caller,
 			&r.EmbedderUnit, &r.Provider, &r.ModelHash, &r.ServedModel, &r.Attempt,
 			&r.Status, &r.ErrorClass, &r.HTTPStatus, &r.ItemCount, &r.InputBytes, &r.InputRunes,
-			&pt, &tt, &r.TokenCountStatus, &r.LatencyMS, &r.OwnerID, &r.ComputerID,
+			&pt, &tt, &r.TokenCountStatus, &r.LatencyMS, &r.OwnerID, &r.ComputerID, &r.SharedBatch,
 		); err != nil {
 			return page, fmt.Errorf("embedding usage: scan: %w", err)
 		}
@@ -769,6 +1295,19 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 				pageReq.Limit = embeddingUsageMaxLimit
 			}
 		}
+		// Pin a finite snapshot watermark BEFORE fetching page 1 so unbounded
+		// NDJSON exports always terminate even while later writes arrive, and
+		// withhold completeness if req.Until is in the future or in-flight calls
+		// started before the watermark.
+		snapshotNow := h.service.store.usageSnapshotWatermark()
+		windowNotClosed := !req.Until.IsZero() && req.Until.UTC().After(snapshotNow)
+		snapshotUntil := snapshotNow
+		if !req.Until.IsZero() && !windowNotClosed {
+			snapshotUntil = req.Until.UTC()
+		}
+		pageReq.Until = snapshotUntil
+		startInFlight := h.service.store.inFlightEmbedCountBefore(snapshotUntil)
+
 		// Fetch page 1 BEFORE writing HTTP 200 so initial DB errors fail
 		// closed with HTTP 500 instead of an empty 200 stream.
 		first, err := h.service.store.ListEmbeddingUsage(r.Context(), pageReq)
@@ -777,12 +1316,24 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, apiError{Error: "embedding usage query failed"})
 			return
 		}
+		inFlight := max(startInFlight, first.InFlightRecords)
 		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("X-Snapshot-Until", snapshotUntil.Format(time.RFC3339Nano))
 		if bounded {
+			complete, reason := usageCoverageState(first.WriteErrors, first.DroppedRecords, inFlight, windowNotClosed)
+			w.Header().Set("X-Usage-Write-Errors", strconv.FormatInt(first.WriteErrors, 10))
+			w.Header().Set("X-Usage-Dropped-Records", strconv.FormatInt(first.DroppedRecords, 10))
+			w.Header().Set("X-Usage-In-Flight", strconv.FormatInt(inFlight, 10))
 			if first.NextCursor != "" {
 				w.Header().Set("X-Next-Cursor", first.NextCursor)
+			}
+			switch {
+			case !complete:
+				w.Header().Set("X-Stream-Status", "incomplete")
+				w.Header().Set("X-Stream-Error", reason)
+			case first.NextCursor != "":
 				w.Header().Set("X-Stream-Status", "partial")
-			} else {
+			default:
 				w.Header().Set("X-Stream-Status", "complete")
 			}
 			w.WriteHeader(http.StatusOK)
@@ -795,16 +1346,31 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Unbounded stream: declare trailers before 200 OK so consumers can
-		// require X-Stream-Status=complete and fail closed on mid-stream errors.
+		// verify zero losses and zero pre-watermark in-flight calls and require
+		// X-Stream-Status=complete, failing closed otherwise.
 		w.Header().Add("Trailer", "X-Stream-Status")
 		w.Header().Add("Trailer", "X-Stream-Error")
+		w.Header().Add("Trailer", "X-Usage-Write-Errors")
+		w.Header().Add("Trailer", "X-Usage-Dropped-Records")
+		w.Header().Add("Trailer", "X-Usage-In-Flight")
 		w.WriteHeader(http.StatusOK)
 		flusher, _ := w.(http.Flusher)
 		enc := json.NewEncoder(w)
+		maxInFlight := inFlight
+		setLossTrailers := func() (int64, int64, int64) {
+			we := h.service.store.EmbeddingUsageWriteErrors()
+			dr := h.service.store.EmbeddingUsageDropped()
+			inf := max(maxInFlight, h.service.store.inFlightEmbedCountBefore(snapshotUntil))
+			w.Header().Set("X-Usage-Write-Errors", strconv.FormatInt(we, 10))
+			w.Header().Set("X-Usage-Dropped-Records", strconv.FormatInt(dr, 10))
+			w.Header().Set("X-Usage-In-Flight", strconv.FormatInt(inf, 10))
+			return we, dr, inf
+		}
 		page := first
 		for {
 			for _, rec := range page.Records {
 				if err := enc.Encode(rec); err != nil {
+					setLossTrailers()
 					w.Header().Set("X-Stream-Status", "error")
 					w.Header().Set("X-Stream-Error", "encode_failed")
 					return
@@ -814,16 +1380,27 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 				flusher.Flush()
 			}
 			if page.NextCursor == "" {
-				w.Header().Set("X-Stream-Status", "complete")
+				we, dr, inf := setLossTrailers()
+				complete, reason := usageCoverageState(we, dr, inf, windowNotClosed)
+				if !complete {
+					w.Header().Set("X-Stream-Status", "incomplete")
+					w.Header().Set("X-Stream-Error", reason)
+				} else {
+					w.Header().Set("X-Stream-Status", "complete")
+				}
 				return
 			}
 			pageReq.After = page.NextCursor
 			page, err = h.service.store.ListEmbeddingUsage(r.Context(), pageReq)
 			if err != nil {
 				log.Printf("corpusd embedding usage ndjson mid-stream: %v", err)
+				setLossTrailers()
 				w.Header().Set("X-Stream-Status", "error")
 				w.Header().Set("X-Stream-Error", "query_failed")
 				return
+			}
+			if page.InFlightRecords > maxInFlight {
+				maxInFlight = page.InFlightRecords
 			}
 		}
 	}
