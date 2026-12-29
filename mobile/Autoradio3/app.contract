@@ -2820,7 +2820,7 @@ component App:
                             button "×" aria-label="Close Shows" focus=claimWindowControl id="shows-close" press=leaveShows min-width=44 min-height=44 font-size=23 appearance="none" color=theme.accent
                       if feed == "":
                         if videoId == "":
-                          scroll width="100%" overflow-y="hidden" overflow-x="auto" scrollbar-width="none" flex-shrink=0:
+                          scroll testId="shows-tabs" width="100%" overflow-y="hidden" overflow-x="auto" scrollbar-width="none" flex-shrink=0:
                             row gap=16 width="max-content":
                               for tab in ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"] key=tab:
                                 button tab testId=`shows-${tab}` press=selectShelf(tab) focus=claimWindowControl aria-pressed=(tab == showsTab) min-height=44 white-space="nowrap" appearance="none" color=(showsTab == tab ? theme.accent : theme.muted)
@@ -3583,7 +3583,7 @@ component App:
                       elif launcherHits.length == 0:
                         text "Nothing found." testId="launcher-nohits" color=theme.muted
               if queryText == "":
-                scroll testId="launcher-dock" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
+                scroll testId="launcher-dock" scroll-snap-type="x proximity" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                   row width="max-content" min-width="100%" padding="16px 40px" gap=16 box-sizing="border-box":
                     for tile in dockLabels key=tile.address:
                       row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
@@ -3640,7 +3640,7 @@ component App:
                     for name in pinnedApps key=name:
                       row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
                         PaintedField(tag=`dock-field-${name}`, layers=openTile, measure=extraTileSize, body=theme.paper2)
-                        button appearance="none" press=openMatch(name) testId=`dock-open-${name}` min-height=52 padding="0px 16px":
+                        button appearance="none" press=openMatch(name) testId=`dock-open-${name}` min-width=76 min-height=52 padding="0px 16px":
                           text (name == "shows" ? "Shows" : name) color=theme.fg font-family="system-ui" font-size=13
 
         // The mark owns one clock for the entire app, including an empty queue.
