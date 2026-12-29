@@ -44,7 +44,7 @@ const MinTrustSamples = 3
 
 // Typed citation kinds on Citation.Kind (cites(event, event)).
 // Only corroborating kinds (CiteDefault, CiteTranscludes, CiteSupports) are
-// traversed by UnderlyingOutlets under Law L9; structural/meta links
+// traversed by UnderlyingOutlets under Law L9; context and structural/meta links
 // (supersedes, score_of, lesson_evidence, retracts_lesson, collision_*) never
 // propagate external publisher corroboration.
 const (
@@ -63,7 +63,7 @@ const (
 )
 
 // isExplicitCiteKind reports whether kind is permitted on direct Store.Cite
-// calls (content transclusions, capture supports, default citations, and
+// calls (context pins, content transclusions, capture supports, default citations, and
 // prediction citations). Structural kinds (supersedes, score_of,
 // lesson_evidence, retracts_lesson, collision_*) are written only by their
 // dedicated Store instructions.
