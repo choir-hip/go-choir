@@ -1472,7 +1472,7 @@ component App:
       deskOpen = remembered?.desk ?? false
       order = remembered?.order ?? []
       minimized = remembered?.minimized ?? []
-      maximized = (remembered?.maximized ?? []).filter(a => visibleAddresses.indexOf(a) >= 0 || a == "Choir Desk" || (remembered?.visits ?? []).filter(v => v.address == a).length > 0)
+      maximized = (remembered?.maximized ?? []).filter(a => a != "home" && a != "paper" && a != "shows" && a != "reader" || stack(nav).filter(e => e.name == a).length > 0)
     remembered = none
   task restoreLayout when layoutStarted && !layoutReady && !pending(remembered):
     after(1, finishLayout)
