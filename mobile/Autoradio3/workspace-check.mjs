@@ -13,7 +13,7 @@ export async function workspaceCheck(page,base){
   '/api/texture/documents':{documents:[{doc_id:'n',title:'Field notes'}]},
   '/api/texture/documents/n':{document:{doc_id:'n',current_revision_id:'r',title:'Field notes'}},
   '/api/texture/revisions/r':{revision:{doc_id:'n',revision_id:'r',content:'Notebook body'}},
-  '/api/email/messages':{messages:[{id:'m',subject:'A note'}]},
+  '/api/email/messages':{messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
   '/api/email/messages/m':{message:{id:'m',subject:'A note'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
  }
  const handle=async r=>{
@@ -44,7 +44,8 @@ export async function workspaceCheck(page,base){
   await id('item-Imported documents-0').click()
   await id('body-Imported documents').filter({hasText:'Private text'}).waitFor()
   await open('mail')
-  await id('item-Mail-0').click()
+  await id('item-Mail-0').filter({hasText:'2 messages'}).click()
+  await id('item-Mail-0').filter({hasText:'First note'}).click()
   await id('body-Mail').filter({hasText:'Plain message'}).waitFor()
   assert.equal(await page.evaluate(()=>!!window.bad),false)
   owner=''

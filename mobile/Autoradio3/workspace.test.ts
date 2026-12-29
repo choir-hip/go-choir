@@ -48,3 +48,21 @@ test('mail rejects a mismatched id and never presents raw HTML',async()=>{
  detail.message.id='other'
  await expect(run('a','c','Mail','message:m')).rejects.toThrow()
 })
+test('thread membership follows Mail subject rules on the selected page and rejects a vanished thread',async()=>{
+ const path='/api/email/messages?folder=inbox&limit=100&cursor=page%202'
+ const messages=[{id:'a',subject:'Re: Hello'},{id:'b',subject:'Hello'},{id:'x',subject:''},{id:'y',subject:''}]
+ const {run}=fixture({[path]:{messages}})
+ const page=await run('a','c','Mail','cursor:page 2')
+ expect(page.rows.length).toBe(3)
+ expect(page.rows[0].detail).toContain('2 messages')
+ const key=page.rows[0].key
+ expect((await run('a','c','Mail',key)).rows.map(r=>r.key).sort()).toEqual(['message:a','message:b'])
+ messages.splice(0,2)
+ await expect(run('a','c','Mail',key)).rejects.toThrow()
+})
+test('HTML-only mail shows readable text without scripts, external content or markup',async()=>{
+ const {run}=fixture({'/api/email/messages/h':{message:{id:'h'},html_body:'<p>Read me</p><script>bad()</script><img src="https://example.invalid/">'}})
+ const page=await run('a','c','Mail','message:h')
+ expect(page.body).toContain('Read me')
+ expect(page.body).not.toMatch(/script|bad|example.invalid|<p>/)
+})

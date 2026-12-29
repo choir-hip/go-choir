@@ -2335,12 +2335,13 @@ component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: st
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
   view:
     column flex=1 width="100%" min-height=0 gap=10:
-      row width="100%" align-items="center" gap=12:
-        if history.length > 0:
-          button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
-        if listing.ticket == ticket && !listing.error && listing.title != area:
-          text listing.title font-size=18 color=ink flex=1 line-clamp=2
-        button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
+      if !checking && owner != "" && owner == visit.owner:
+        row width="100%" align-items="center" gap=12:
+          if history.length > 0:
+            button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
+          if listing.ticket == ticket && !listing.error && listing.title != area:
+            text listing.title font-size=18 color=ink flex=1 line-clamp=2
+          button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
       if checking || owner != visit.owner:
         text "Checking account…" color=muted
       elif owner == "":

@@ -935,3 +935,11 @@ computers, malformed or mismatched documents, unsafe paths and oversized
 files. Render text as text. No HTML execution. Verify the real endpoints
 before accepting private parity. Revert the client and restore the prior
 preview with scripts/deploy-exact-web --site exact3 --rollback.
+
+Inbox rows lacked the existing Mail subject grouping and HTML-only mail
+lost its readable text. Reuse Mail's subject and body models. Group within
+the current server page and resolve the selected thread on that page again
+before opening it. A vanished thread must fail instead of opening a different
+message. Keep private headings and navigation controls off screen while
+checking the account. The folder and thread reads have the same protected
+surfaces and rollback as the private windows. No send or write authority.
