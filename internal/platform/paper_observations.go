@@ -1532,7 +1532,7 @@ func (s *Service) buildPaperEditionOnTx(ctx context.Context, txOG *paperObsTxRea
 
 // collectPaperAvailabilityEventsTx queries immutable choir.publication_version
 // rows published in (windowStart, sampleClock] inside the observation's single
-// read-only transaction via idx_paper_event_clock_v2 without an updated_at
+// read-only transaction via idx_paper_event_clock_v3 without an updated_at
 // prefilter (so updated_at vs published_at skew cannot drop interval events).
 // Off-top-60 minor updates, >60-story intervals, and immutable public versions
 // whose parent was later merged are all preserved; tombstoned or unestablished
@@ -1545,8 +1545,8 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 	}
 	query := `SELECT canonical_id, owner_id, metadata, created_at, tombstone FROM og_objects
 		WHERE object_kind = 'choir.publication_version'
-		AND paper_publication_epoch_v2(metadata, created_at) > (?::bigint + ?::bigint * 0.000000001)
-		AND paper_publication_epoch_v2(metadata, created_at) <= (?::bigint + ?::bigint * 0.000000001)`
+		AND paper_publication_epoch_v3(metadata, created_at) > (?::bigint + ?::bigint * 0.000000001)
+		AND paper_publication_epoch_v3(metadata, created_at) <= (?::bigint + ?::bigint * 0.000000001)`
 	args := []any{windowStart.Unix(), windowStart.Nanosecond(), sampleClock.Unix(), sampleClock.Nanosecond()}
 	if len(owners) > 0 {
 		placeholders := make([]string, len(owners))

@@ -2477,9 +2477,9 @@ func TestPaperObservationArchiveIsolation(t *testing.T) {
 	}
 	read(paperObsDefaultEventsScanCap, 0, "")
 	plan := explainPlan(t, db, `SELECT canonical_id FROM og_objects WHERE object_kind='choir.publication_version'
-		AND paper_publication_epoch_v2(metadata,created_at)>?::bigint
-		AND paper_publication_epoch_v2(metadata,created_at)<=?::bigint AND owner_id=? LIMIT 50001`, start.Unix(), end.Unix(), "paper-owner")
-	assertPlanIndex(t, "interval events", plan, "idx_paper_event_clock_v2")
+		AND paper_publication_epoch_v3(metadata,created_at)>?::bigint
+		AND paper_publication_epoch_v3(metadata,created_at)<=?::bigint AND owner_id=? LIMIT 50001`, start.Unix(), end.Unix(), "paper-owner")
+	assertPlanIndex(t, "interval events", plan, "idx_paper_event_clock_v3")
 	read(1, 0, "")
 	var cid string
 	for i, at := range []time.Time{start, end.Add(time.Nanosecond), end, start.Add(time.Nanosecond)} {
@@ -2507,13 +2507,13 @@ func TestPaperObservationArchiveIsolation(t *testing.T) {
 
 func TestPaperObservationIndexIndependent(t *testing.T) {
 	_, store, _ := newPaperObsFixture(t)
-	if _, err := store.corpus().Exec("DROP INDEX IF EXISTS idx_paper_event_clock_v2"); err != nil {
+	if _, err := store.corpus().Exec("DROP INDEX IF EXISTS idx_paper_event_clock_v3"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.MigrateRetrieval(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := store.corpusIndexExists(context.Background(), "og_objects", "idx_paper_event_clock_v2"); err != nil || ok {
+	if ok, err := store.corpusIndexExists(context.Background(), "og_objects", "idx_paper_event_clock_v3"); err != nil || ok {
 		t.Fatalf("migration built event index: %v %v", ok, err)
 	}
 }
@@ -2522,6 +2522,9 @@ func TestPaperObservationClockParity(t *testing.T) {
 	_, store, _ := newPaperObsFixture(t)
 	created := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, raw := range []string{
+		`{"note":"\u0000","published_at":"2026-12-29T09:00:00Z"}`,
+		`{"note":"\ud800","published_at":"2026-12-29T09:00:00Z"}`,
+		`{"\uDC00":"other","published_at":"2026-12-29T09:00:00Z"}`,
 		`{"Published_At":"2026-12-29T09:00:00Z"}`,
 		`{"published_at":"\u00a0\u000b2026-12-29T09:00:00.000000001Z\u0085"}`,
 		`{"published_at":"2025-01-01T00:00:00Z","PUBLISHED_AT":"2026-12-29T09:00:00,1234567899+05:30"}`,
@@ -2542,8 +2545,25 @@ func TestPaperObservationClockParity(t *testing.T) {
 			at = created
 		}
 		var same bool
-		if err := store.corpus().QueryRow(`SELECT paper_publication_epoch_v2(?,?)=(?::bigint + ?::bigint * 0.000000001)`, raw, created, at.Unix(), at.Nanosecond()).Scan(&same); err != nil || !same {
+		if err := store.corpus().QueryRow(`SELECT paper_publication_epoch_v3(?,?)=(?::bigint + ?::bigint * 0.000000001)`, raw, created, at.Unix(), at.Nanosecond()).Scan(&same); err != nil || !same {
 			t.Errorf("clock %s want %s err=%v", raw, at, err)
 		}
+	}
+}
+
+func TestPaperObservationRestartRejectsBrokenHistory(t *testing.T) {
+	svc, _, root := newPaperObsFixture(t)
+	slot := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	svc.paperObsClock = func() time.Time { return slot }
+	dir := filepath.Join(root, PaperObservationsDirName)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-29.jsonl"), []byte("{torn\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sched := NewPaperObservationScheduler(svc, PaperObservationSchedulerOptions{})
+	if err := sched.RunSlot(context.Background(), slot); err == nil {
+		t.Fatal("edition recorded across a corrupt predecessor ledger")
 	}
 }

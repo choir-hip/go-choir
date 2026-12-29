@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS og_objects (
 -- semantics require a new function and index name. Explicit ISO date and
 -- offset only. Preserve nanoseconds outside the microsecond PostgreSQL cast.
 -- Unreadable metadata is located by creation time for Go to reject.
-CREATE OR REPLACE FUNCTION paper_publication_epoch_v2(meta text, created timestamptz)
+CREATE OR REPLACE FUNCTION paper_publication_epoch_v3(meta text, created timestamptz)
 RETURNS numeric LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $clock$
 DECLARE
     stamp text;
@@ -123,9 +123,16 @@ DECLARE
 BEGIN
     -- encoding/json matches folded field names and keeps the last
     -- non-null string. Use ordinality even for duplicate keys.
-    SELECT v INTO stamp FROM json_each_text(meta::json) WITH ORDINALITY AS kv(k,v,n)
+    -- PostgreSQL cannot materialize NUL or lone surrogates as text.
+    -- Neither they nor valid surrogate pairs can occur in a clock key,
+    -- timestamp or trim space. Substitute only in this lookup copy, keeping
+    -- escape lengths and backslashes intact even inside escaped literals.
+    IF strpos(meta, '\u') > 0 THEN
+        meta := regexp_replace(meta, '\\u(0000|[dD][89a-fA-F][0-9a-fA-F]{2})', '\\ufffd', 'g');
+    END IF;
+    SELECT v #>> '{}' INTO stamp FROM json_each(meta::json) WITH ORDINALITY AS kv(k,v,n)
       WHERE translate(k,'ABCDEFGHIJKLMNOPQRSTUVWXYZſ','abcdefghijklmnopqrstuvwxyzs') = 'published_at'
-        AND v IS NOT NULL ORDER BY n DESC LIMIT 1;
+        AND json_typeof(v) = 'string' ORDER BY n DESC LIMIT 1;
     -- The Unicode White_Space set used by strings.TrimSpace.
     stamp := btrim(stamp, U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000');
     parts := regexp_match(stamp,
