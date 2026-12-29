@@ -3,7 +3,8 @@
 import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
 import {readFileSync as readChart} from 'node:fs'
-const diagram={schema:'choir.texture_doc.v4',doc:{content:[JSON.parse(readChart(new URL('./desk-chart.test.json',import.meta.url)))]}}
+const scenario={type:'scenario',id:'s',caption:'Distance',as_of:'2026-01-01',params:[{name:'d',unit:'km',min:0,max:20,default:5,assumption:true}],outputs:[{name:'travel',unit:'km',expr:{op:'param',name:'d'}}]}
+const diagram={schema:'choir.texture_doc.v4',doc:{content:[JSON.parse(readChart(new URL('./desk-chart.test.json',import.meta.url))),scenario]}}
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
  const printing=await page.context().browser().newPage()
@@ -359,6 +360,10 @@ export async function workspaceCheck(page,base){
   await id('texture-chart').filter({hasText:'Temperature'}).waitFor()
   await id('texture-chart').getByText('Morning').click()
   await id('desk-expanded').waitFor()
+  await id('scenario-up').click()
+  await id('scenario-output').filter({hasText:'6 km'}).waitFor()
+  await id('scenario-reset').click()
+  await id('scenario-output').filter({hasText:'5 km'}).waitFor()
   await id('reader-close').click()
   await id('item-Activity-1').waitFor()
   await page.waitForFunction(()=>document.activeElement?.dataset.testid==='item-Activity-1')

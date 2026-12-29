@@ -69,3 +69,14 @@ test('public documents filter claims before building ordered graphics',()=>{
  expect(view[1].bars.length).toBe(2)
  expect(documentPanels('choir.texture_doc.v2',nodes,false).filter(v=>v.kind==='claim')).toHaveLength(2)
 })
+
+import {evaluatePanel} from './desk.ts'
+test('scenario changes stay local and only corpus image IDs render',()=>{
+ const scenario={type:'scenario',id:'s',caption:'Distance',as_of:'2026-01-01',params:[{name:'d',unit:'km',min:0,max:20,default:5,assumption:true}],outputs:[{name:'travel',unit:'km',expr:{op:'param',name:'d'}}]}
+ const figure={type:'figure',id:'f',image:'https://example.invalid',alt:'Mountain',caption:'Summit',ref:{source_entity_id:'src'}}
+ const [s,invalid,valid]=documentPanels('choir.texture_doc.v2',[scenario,figure,{...figure,id:'g',image:'img-'+'a'.repeat(64)}],true)
+ expect(evaluatePanel(s.model,[]).outs[0].text).toBe('5')
+ expect(evaluatePanel(s.model,[{key:'s/d',value:6}]).outs[0].text).toBe('6')
+ expect(invalid.image).toBe('')
+ expect(valid.image).toContain('/api/platform/images/img-')
+})

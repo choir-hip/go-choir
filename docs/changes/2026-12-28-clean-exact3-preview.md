@@ -1892,3 +1892,12 @@ apps. Notebook subpaths without a corresponding page open the notebook.
 Public charts require the full nodes omitted by the v1 paragraph shape.
 Re-read only the pinned public revision without credentials, comparing its
 version and projection before rendering. Roll back by reverting.
+
+A scenario flattened to defaults cannot answer what happens when an input
+changes. Exercise adjustment and reset against the shared evaluator. Only
+validated corpus IDs may render as figures. Structured views never post.
+
+The compiler forbids a nested row resource and a row resource depending
+on another answer. Scenario controls therefore use the defaults from the
+document and an explicit local calculation on adjustment. No dependent
+network read runs, and a missing answer retains the defaults.

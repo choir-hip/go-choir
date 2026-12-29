@@ -263,7 +263,13 @@ type PanelEdge = { from: number, to: number, path: string, relation: string }
 type PanelBar = { x: number, y: number, w: number, h: number }
 type PanelLine = { d: string }
 type PanelDot = { x: number, y: number }
-type DeskRow = { block: string, section: string, kind: string, title: string, detail: string, items: PanelItem[], edges: PanelEdge[], bars: PanelBar[], lines: PanelLine[], dots: PanelDot[] }
+type Choice = { key: string, value: number }
+type Variable = { key: string, name: string, text: string, unit: string, down: number, up: number, atMin: bool, atMax: bool, moved: bool }
+type Prediction = { name: string, text: string, unit: string, ok: bool, error: string }
+type Projection = { model: string, params: Variable[], outs: Prediction[] }
+type Forecast = { params: Variable[], outs: Prediction[] }
+type Projections = { rows: Projection[] }
+type DeskRow = { initial: Forecast, model: string, image: string, alt: string, block: string, section: string, kind: string, title: string, detail: string, items: PanelItem[], edges: PanelEdge[], bars: PanelBar[], lines: PanelLine[], dots: PanelDot[] }
 type DeskPage = { rows: DeskRow[], stale: bool, measured: string, generation: number }
 type LibraryPage = { structured: bool, panels: DeskRow[], envelope: string, slot: string, reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type MemberRow = { id: string, email: string, active: bool }
@@ -1683,6 +1689,21 @@ component App:
   resource included = resolveStory(linked) when linked != "" && readerPage != "" && identityOk && citation.startsWith(resolved.route.permalink + "|") as shape Resolved else empty()
   derive typedStory = resolved.artifact.body_doc.schema == "choir.texture_doc.v2" || resolved.artifact.body_doc.schema == "choir.texture_doc.v4"
   resource diagrams = storyPanels(resolved.artifact.body_doc.schema, resolved.route.bare, resolved.route.permalink, resolved.version.revision, resolved.version.id, resolved.version.projection_hash) when typedStory && identityOk && !pending(resolved) && !failed(resolved) as shape DeskRow[] else empty()
+  state controls: Choice[] = []
+  state controlScope = ""
+  derive inputs = controlScope == resolved.route.permalink ? controls : []
+  action adjust(name: string, value: number):
+    let next = inputs.filter(v => v.key != name).concat([Choice(key=name, value=value)])
+    send scenarios = projection(models, next)
+    controls = next
+    controlScope = resolved.route.permalink
+  action defaults(block: string):
+    let next = inputs.filter(v => !v.key.startsWith(block + "/"))
+    send scenarios = projection(models, next)
+    controls = next
+  derive models = diagrams.filter(r => r.model != "").map(r => r.model)
+  mutation scenarios as shape Projections
+  derive projected = controlScope == resolved.route.permalink && !failed(scenarios) ? (scenarios?.rows ?? []) : []
   resource blocks = presentBlocks(resolved.artifact.render_model, articleTitle, resolved.references, resolved.transclusions, resolved.route.bare, resolved.artifact.body_doc.doc?.content ?? []) when !typedStory && identityOk && !pending(resolved) && !failed(resolved) as shape DisplayBlock[] else empty()
   derive matchingHeadline = match listings.concat(tracks).filter(row => row.route == readerPage && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
   derive articleTitle = resolved.publication.title.trim() != "" ? resolved.publication.title : matchingHeadline
@@ -2794,7 +2815,7 @@ component App:
                         column width="100%" padding=(wide ? "30px 42px 44px" : "22px 20px 36px") gap=14 box-sizing="border-box":
                           text articleTitle class=theme.read font-size=((wide ? 36 : 29)) font-weight=700 line-height=1.14 color=theme.fg testId="reader-title" role="heading" aria-level=1
                           if typedStory:
-                            DocumentFlow(rows=diagrams, scope=resolved.route.permalink, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read)
+                            DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=diagrams, scope=resolved.route.permalink, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read)
                             if failed(diagrams):
                               button "Retry document" appearance="none" press=reloadDiagrams color=theme.accent min-height=44 testId="retry-document"
                             elif !pending(diagrams) && diagrams.length == 0:
@@ -3410,7 +3431,7 @@ component SimplexMark(hero: bool, size: number, active: bool, tray: bool, closed
         for blade in polys key=blade.id:
           polygon points=blade.pts fill=ink
 
-component DocumentFlow(rows: DeskRow[], scope: string, coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string):
+component DocumentFlow(predictions: Projection[], adjust: action(string, number), defaults: action(string), rows: DeskRow[], scope: string, coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string):
   state target = ""
   state focused: string[] = []
   action point(item: PanelItem):
@@ -3419,10 +3440,28 @@ component DocumentFlow(rows: DeskRow[], scope: string, coats: FieldLayer[], meas
   view:
     column width="100%" gap=24:
       for item, n in rows key=`${scope}|${n}`:
-        if item.kind == "para" || item.kind == "paragraph" || item.kind == "heading":
+        DocumentBlock(predictions=predictions, adjust=adjust, defaults=defaults, item=item, n=n, point=point, highlights=(target == scope + "|" + item.block ? focused : []), coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
+
+component DocumentBlock(predictions: Projection[], adjust: action(string, number), defaults: action(string), item: DeskRow, n: number, point: action(PanelItem), highlights: string[], coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string):
+  view:
+    column width="100%":
+        if item.model != "":
+          column position="relative" z-index=0 padding="16px 18px" box-sizing="border-box" gap=10 width="100%" testId="texture-scenario":
+            PaintedField(tag=`scenario-${n}`, layers=coats, measure=measure, body=body)
+            text item.title class=readClass color=ink font-size=20 font-weight=600
+            for prediction in predictions.filter(p => p.model == item.model).concat([Projection(model="", params=item.initial.params, outs=item.initial.outs)]).slice(0, 1) key=prediction.model:
+              for v in prediction.params key=v.key:
+                row width="100%" align-items="center" gap=4:
+                  text `${v.name} · ${v.text} ${v.unit}` flex=1 min-width=0 color=ink
+                  button "−" press=adjust(v.key, v.down) disabled=v.atMin aria-label=`Decrease ${v.name}` appearance="none" color=accent min-height=44 min-width=44
+                  button "+" testId="scenario-up" press=adjust(v.key, v.up) disabled=v.atMax aria-label=`Increase ${v.name}` appearance="none" color=accent min-height=44 min-width=44
+              for out, i in prediction.outs key=i:
+                text (out.ok ? `${out.name} · ${out.text} ${out.unit}` : out.error) testId="scenario-output" class=readClass font-size=19 color=ink
+              button "Reset" testId="scenario-reset" press=defaults(item.block) disabled=(prediction.params.filter(v => v.moved).length == 0) appearance="none" min-height=44 color=accent
+        elif item.kind == "para" || item.kind == "paragraph" || item.kind == "heading":
           text item.detail class=readClass font-size=(item.kind == "heading" ? 23 : 18) font-weight=(item.kind == "heading" ? 700 : 400) color=ink line-height=1.55 overflow-wrap="anywhere"
         else:
-          TexturePanel(block=item, highlight=point, focusIds=(target == scope + "|" + item.block ? focused : []), seed=`document-panel-${n}`, coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
+          TexturePanel(block=item, highlight=point, focusIds=highlights, seed=`document-panel-${n}`, coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
 
 component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: string[], seed: string, coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string):
   state selected = -1
@@ -3436,6 +3475,8 @@ component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: s
       PaintedField(tag=seed, layers=coats, measure=measure, body=body)
       if block.title != "":
         text block.title class=readClass font-size=20 line-height=1.22 font-weight=600 color=ink
+      if block.image != "":
+        image block.image width="100%" height=220 object-fit="contain" aria-label=block.alt
       if block.detail != "":
         text block.detail class=readClass font-size=17 line-height=1.5 color=ink white-space="pre-wrap" overflow-wrap="anywhere"
       if block.kind == "graph":
@@ -3606,6 +3647,21 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
   derive bound = owner != "" && owner == visit.owner && computer != "" && computer == visit.computer && !checking
   derive ticket = `${owner}|${computer}|${area}|${visit.generation}|${keyNow}`
   resource listing = openWorkspace(owner, visit.computer, area, keyNow, ticket) when bound && !isNew as shape LibraryPage else empty()
+  state controls: Choice[] = []
+  state controlScope = ""
+  derive inputs = controlScope == ticket ? controls : []
+  action adjust(name: string, value: number):
+    let next = inputs.filter(v => v.key != name).concat([Choice(key=name, value=value)])
+    send scenarios = projection(models, next)
+    controls = next
+    controlScope = ticket
+  action defaults(block: string):
+    let next = inputs.filter(v => !v.key.startsWith(block + "/"))
+    send scenarios = projection(models, next)
+    controls = next
+  derive models = listing.panels.filter(r => r.model != "").map(r => r.model)
+  mutation scenarios as shape Projections
+  derive projected = controlScope == ticket && !failed(scenarios) ? (scenarios?.rows ?? []) : []
   derive approvalState = match approvals.filter(v => v.owner == owner && keyNow == "draft:" + v.id && v.version == listing.approval).at(-1) { case some(value) => value.status, case none => "" }
   derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()))
   derive folder = keyNow.startsWith("sent") ? "sent" : keyNow.startsWith("quarantine") ? "quarantine" : keyNow == "drafts" ? "drafts" : "inbox"
@@ -3825,7 +3881,7 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
                     text listing.envelope testId="mail-envelope" color=muted font-size=14 line-height=1.4 white-space="pre-wrap" overflow-wrap="anywhere"
                 if listing.panels.length > 0:
                   column width="100%" max-width=720 testId=`body-${area}`:
-                    DocumentFlow(rows=listing.panels, scope=ticket, coats=coats, measure=measure, body=paper, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
+                    DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=listing.panels, scope=ticket, coats=coats, measure=measure, body=paper, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
                 elif listing.preview.length > 0:
                   column width="100%" max-width=720 gap=14 testId=`body-${area}`:
                     for part, i in listing.preview key=i:

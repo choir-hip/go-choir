@@ -471,7 +471,7 @@ export async function controlComputer(owner:string,id:string,op:string):Promise<
   return computerAction(fetch,browserOrigin(),owner,id,op)
 }
 
-import {readDesk,liveDesk,documentPanels,type Panel} from './desk.ts'
+import {evaluatePanel,readDesk,liveDesk,documentPanels,type Panel} from './desk.ts'
 export async function deskReading(generation:number,live:boolean,owner:string):Promise<{rows:Panel[],stale:boolean,measured:string,generation:number}>{
   return {...await (live?liveDesk(fetch,browserOrigin(),owner):readDesk()),generation}
 }
@@ -552,4 +552,8 @@ export async function storyPanels(schema:string,bare:string,permalink:string,rev
   const view=await response.json()
   if(view?.route?.bare!==bare||view.route.permalink!==permalink||view.version?.id!==version||view.version.revision!==revision||view.version.projection_hash!==projection||view.artifact?.body_doc?.schema!==schema)throw Error('Revision changed')
   return documentPanels(schema,view.artifact.body_doc.doc?.content,true)
+}
+
+export function projection(models:string[],values:{key:string,value:number}[]):{rows:{model:string,params:{key:string,name:string,text:string,unit:string,down:number,up:number,atMin:boolean,atMax:boolean,moved:boolean}[],outs:{name:string,text:string,unit:string,ok:boolean,error:string}[]}[]}{
+  return {rows:models.map(model=>({model,...evaluatePanel(model,values)}))}
 }

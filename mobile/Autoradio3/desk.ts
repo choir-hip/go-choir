@@ -2,9 +2,9 @@ import {normalizeChoirDeskV4Response} from '../AutoradioLab/choir-desk-v4-model.
 
 type Item={id:string,target:string,focus:string[],label:string,value:string,detail:string}
 type Edge={from:number,to:number,path:string,relation:string}
-export type Panel={block:string,section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
+export type Panel={initial:ReturnType<typeof displayScenario>,model:string,image:string,alt:string,block:string,section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
 function panel(section:string,kind:string,title:string,detail=''):Panel{
- return {block:'',section,kind,title,detail,items:[],edges:[],bars:[],lines:[],dots:[]}
+ return {initial:{params:[],outs:[]},model:'',image:'',alt:'',block:'',section,kind,title,detail,items:[],edges:[],bars:[],lines:[],dots:[]}
 }
 
 // Keep the document order. A separate return lane lets cycles and skipped
@@ -86,7 +86,7 @@ export async function liveDesk(request:typeof fetch,origin:string,owner:string){
 }
 
 
-import {publicView,toTyped,typedText,v4View,V2_SCHEMA,V4_SCHEMA,type Obj,type TypedBlock,type V4ViewOut} from '../AutoradioLab/texture-v2.ts'
+import {genericText,scenarioView,corpusImageURL,publicView,toTyped,typedText,v4View,V2_SCHEMA,V4_SCHEMA,type Obj,type TypedBlock,type V4ViewOut} from '../AutoradioLab/texture-v2.ts'
 function visualPanels(section:string,{charts,graphs,scenes}:Pick<V4ViewOut,'charts'|'graphs'|'scenes'>){
  const rows:Panel[]=[]
    for(const chart of charts){
@@ -142,7 +142,7 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean)
  }
  for(const {node,block:b} of ordered){
    if(!b){
-     const text=prose(node)
+     const text=prose(node)||genericText(node)
      if(text)rows.push(panel('',node.type==='heading'?'heading':'para','',text))
      continue
    }
@@ -154,7 +154,17 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean)
    }
    const row=panel('',b.type,'',typedText(b))
    row.block=b.id
-   if(b.matrix){
+   if(b.scenario){
+     row.title=b.scenario.caption
+     row.model=JSON.stringify(b)
+     row.initial=displayScenario(scenarioView([b],{}))
+     row.detail=''
+   }else if(b.figure){
+     row.title=b.figure.caption
+     row.image=corpusImageURL(b.figure.image)
+     row.alt=b.figure.alt
+     row.detail=row.image?'':row.alt
+   }else if(b.matrix){
      const m=b.matrix
      row.title=m.caption||''
      row.detail=''
@@ -166,4 +176,15 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean)
    rows.push(row)
  }
  return rows
+}
+
+export function evaluatePanel(model:string,values:{key:string,value:number}[]){
+ return displayScenario(scenarioView([JSON.parse(model)],Object.fromEntries(values.map(v=>[v.key,v.value]))))
+}
+
+function displayScenario({params,outs}:ReturnType<typeof scenarioView>){
+ return {
+   params:params.map(({key,name,text,unit,down,up,atMin,atMax,moved})=>({key,name,text,unit,down,up,atMin,atMax,moved})),
+   outs:outs.map(({name,text,unit,ok,error})=>({name,text,unit,ok,error})),
+ }
 }
