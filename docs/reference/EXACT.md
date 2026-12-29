@@ -2,6 +2,10 @@
 
 ## Exact 3 experiments for Autoradio 1
 
+[App Modules at the December 27 pin](../design/exact-3-app-modules-2026-12-29.md)
+traces package selection, host grants, Web source privileges and native update
+receipts. This is source research. The port experiment below remains the runtime evidence.
+
 Owner direction, 2026-12-27. [K26](../definitions/choir-exact-mobile-and-release-2026-12-27.md)
 tests clean Exact 3 at `f120c7b3c7502ea9fa2b8c393cb53da3f5bc50c8`.
 Exact 2 remains the shipping reference. Keep the adapter preview parked.

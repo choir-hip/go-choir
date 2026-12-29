@@ -359,6 +359,12 @@ table above where the two disagree.
 
 ## Programmable Textures and the client
 
+**Owner direction, December 29.** Build for Exact 3 without Svelte compatibility.
+Delete Svelte and Exact 2 as Exact 3 proves excellent across the responsibilities
+each carries. Keep the old clients as references during replacement.
+See [Exact 3 App Modules](design/exact-3-app-modules-2026-12-29.md) for the
+proposed boundary between platform releases and Texture revisions.
+
 **December 29 research.** Read the [execution and learning comparison](design/exact-texture-execution-and-learning-2026-12-29.md)
 for how to improve a versioned program through three casts and four strokes,
 [capabilities](design/exact-texture-capabilities-2026-12-29.md) for what a
