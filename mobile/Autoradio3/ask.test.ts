@@ -84,3 +84,18 @@ test('continuation validates its thread and sends only bounded prior context',as
   }
  }
 })
+
+import {articleContext} from './ask.ts'
+test('public context keeps a matching passage and the 48 KiB server limit on rune boundaries', async()=>{
+ const {run,posts}=fixture()
+ const address='https://choir.news/pub/texture/story/v2'
+ const context=articleContext(address,'A narrow passage.','narrow passage')
+ expect(context).toEqual({text:'narrow passage',selected:true,shortened:false})
+ await run({...turn,address,text:context.text},true)
+ expect(posts[0].page.text).toBe('narrow passage')
+ expect(articleContext(address,'Public words','Private words').text).toBe('Public words')
+ expect(articleContext('','Public words','').text).toBe('')
+ const long=articleContext(address,'🐝'.repeat(13000),'')
+ expect(long.shortened).toBe(true)
+ expect(long.text).toBe('🐝'.repeat(12288))
+})

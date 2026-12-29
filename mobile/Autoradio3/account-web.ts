@@ -34,3 +34,22 @@ export async function webAccount(op:string,email:string,owner:string){
   return result
 }
 export function browserOrigin(){return window.location.origin}
+
+// Inputs collapse the document selection on focus. Keep only a reader
+// selection from this press, and only until the focus action consumes it.
+let pressedText=''
+function readerSelection(){
+  const selection=window.getSelection()
+  if(!selection||selection.rangeCount!==1||selection.isCollapsed)return ''
+  const node=selection.getRangeAt(0).commonAncestorContainer
+  const parent=node instanceof Element?node:node.parentElement
+  return parent?.closest('[data-testid="reader-page"]')&&!parent.closest('[inert]')?selection.toString():''
+}
+if(typeof window!=='undefined')window.addEventListener('pointerdown',event=>{
+  pressedText=event.target instanceof Element&&event.target.closest('[data-testid="ask-draft"]')?readerSelection():''
+},true)
+export function selectedPassage(){
+  const text=pressedText||readerSelection()
+  pressedText=''
+  return text
+}

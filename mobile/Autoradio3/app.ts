@@ -385,14 +385,14 @@ export async function showEpisodes(feed:string):Promise<Track[]>{
   return episodes(feed)
 }
 
-import {browserOrigin,webAccount} from './account-host.ts'
+import {browserOrigin,webAccount,selectedPassage} from './account-host.ts'
 export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string}>{
   return webAccount(op,address,owner)
 }
 
-import {ask} from './ask.ts'
-export async function submitAsk(owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string,send:boolean):Promise<{state:string,answer:string,computer:string,thread:string,id:string,owner:string}>{
-  return ask({owner,computer,thread,id,words,address,title},send)
+import {ask,articleContext} from './ask.ts'
+export async function submitAsk(owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string,text:string,send:boolean):Promise<{state:string,answer:string,computer:string,thread:string,id:string,owner:string}>{
+  return ask({owner,computer,thread,id,words,address,title,text},send)
 }
 
 import {workspace,openCopy} from './workspace.ts'
@@ -472,4 +472,8 @@ export async function saveOriginal(owner:string,computer:string,area:string,key:
     offerDownload(file.name,file.bytes)
     return {state:'offered'}
   }catch(error){return {state:error instanceof RangeError?'large':'failed'}}
+}
+
+export function readerContext(address:string,content:string,visit:number):{text:string,selected:boolean,shortened:boolean,visit:number}{
+  return {...articleContext(address,content,selectedPassage()),visit}
 }

@@ -226,6 +226,7 @@ type LibraryItem = { key: string, title: string, detail: string }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
 type RecordingView = { key: string, state: string, url: string }
+type Passage = { text: string, selected: bool, shortened: bool, visit: number }
 type UploadResult = { state: string }
 type WriteResult = { state: string, revision: string, id: string }
 type ApprovalVisit = { owner: string, id: string, version: string, status: string }
@@ -596,6 +597,11 @@ component App:
   state question = ""
   state sourceAddress = ""
   state sourceTitle = ""
+  state sourceContent = ""
+  state sourceVisit = 0
+  resource passage = readerContext(sourceAddress, sourceContent, sourceVisit) when sourceContent != "" as shape Passage else empty()
+  derive passageReady = sourceContent == "" || (!pending(passage) && !failed(passage) && passage.visit == sourceVisit)
+  derive attachedText = sourceContent != "" && passageReady ? passage.text : ""
   mutation response as shape AskResult
   derive currentOwner = (account?.state ?? "") == "signed" ? (account?.owner ?? "") : ""
   derive ownsDraft = currentOwner != "" && draftOwner == currentOwner
@@ -624,8 +630,12 @@ component App:
       asking = true
       expandedAsk = false
   action pickSource:
-    sourceAddress = readerOpen ? (identityOk ? revisionUrl : "") : (hasTrack ? current.route : "")
-    sourceTitle = readerOpen ? (identityOk ? articleTitle : "") : (hasTrack ? current.title : "")
+    let article = frontWindow == "reader" && identityOk && !pending(resolved) && !failed(resolved) && revisionUrl != ""
+    let programme = frontWindow == "home" && hasTrack
+    sourceVisit = sourceVisit + 1
+    sourceAddress = article ? revisionUrl : (programme ? current.route : "")
+    sourceTitle = article ? articleTitle : (programme ? current.title : "")
+    sourceContent = article ? resolved.artifact.content : ""
   action newAsk:
     if !pending(response):
       resumedThread = ""
@@ -647,6 +657,7 @@ component App:
   action expandAsk:
     expandedAsk = !expandedAsk
   action clearSource:
+    sourceContent = ""
     sourceTitle = ""
     sourceAddress = ""
   action editDraft(value: string):
@@ -658,13 +669,13 @@ component App:
     else:
       startAsk()
   action postAsk:
-    if ownsDraft && !uncertainAsk && draft.trim() != "" && !pending(response) && !pending(account):
-      send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : resumedComputer, ownsReply ? (response?.thread ?? "") : resumedThread, "", draft.trim(), sourceAddress, sourceTitle, true)
+    if passageReady && ownsDraft && !uncertainAsk && draft.trim() != "" && !pending(response) && !pending(account):
+      send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : resumedComputer, ownsReply ? (response?.thread ?? "") : resumedThread, "", draft.trim(), sourceAddress, sourceTitle, attachedText, true)
       question = draft.trim()
       draft = ""
   action checkAsk:
     if ownsReply && !pending(response) && !pending(account):
-      send response = submitAsk(currentOwner, response?.computer ?? "", response?.thread ?? "", response?.id ?? "", question, sourceAddress, sourceTitle, false)
+      send response = submitAsk(currentOwner, response?.computer ?? "", response?.thread ?? "", response?.id ?? "", question, sourceAddress, sourceTitle, "", false)
   action forgetAsk:
     resumedThread = ""
     resumedComputer = ""
@@ -2426,6 +2437,10 @@ component App:
                   text `About · ${sourceTitle}` flex=1 line-clamp=1 color=theme.muted
                   if question == "":
                     button "Remove" press=clearSource appearance="none" color=theme.accent min-height=44
+                if attachedText != "" && passage.selected:
+                  text `“${attachedText}”` testId="ask-passage" line-clamp=2 color=theme.fg
+                if attachedText != "" && passage.shortened:
+                  text "Only the beginning fits in this question." color=theme.muted
               if question != "" || showPrior:
                 scroll width="100%" height=(expandedAsk ? viewport.height * 0.36 : 100):
                   column width="100%" gap=8:
@@ -2667,7 +2682,7 @@ component App:
             if page.platform == "web" && !trayOpen:
               input value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft submit=submitPrompt testId="ask-draft" placeholder="Ask Autoradio…" aria-label="Ask Autoradio" flex=1 min-width=0 height=48 padding="0px 14px" border-width=0 font-size=16 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
               if asking && currentOwner != "" && !pending(account):
-                button "Send" testId="ask-send" press=postAsk disabled=(!ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent
+                button "Send" testId="ask-send" press=postAsk disabled=(!passageReady || !ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent
             else:
               text (hasTrack ? current.title : "Autoradio") class=theme.read font-size=15 font-weight=600 color=theme.fg line-clamp=1 flex=1 min-width=0
             if hasTrack:

@@ -1471,3 +1471,11 @@ and the browser's own PDF display only on explicit request. Check no early
 file read, header and size refusal, no document creation, correct type, and
 URL disposal on Back. Keep download and Texture extraction separate. Revert
 the PDF display action to restore the download and text paths alone.
+
+### Reader context in the prompt
+
+Orange. The prompt sent the title and address alone, so the desk lacked
+the sentence the listener was asking about. Exercise selection inside the
+frontmost resolved public article, the exact revision link, removal, Unicode
+limits, and no dispatch until Send. Never capture another window's text.
+Revert the context path to return to address and title only.

@@ -96,6 +96,35 @@ export async function askCheck(page,base){
    assert.equal(body.thread_id,selected)
    assert.deepEqual(body.history,[{role:'listener',text:'Second draft'},{role:'radio',text:'A verified answer'}])
    assert.equal(posts,3)
+   const bare='/pub/texture/context',permalink=bare+'/v2'
+   const route='**/api/platform/publications/resolve**'
+   await page.route(route,r=>r.fulfill({json:{
+     route:{path:bare,bare,permalink,state:'active'},publication:{kind:'story',state:'published',id:'article',slug:'context',title:'Harbour'},
+     version:{revision:2,id:'rev2',content_hash:'a',source_revision_hash:'b',projection_hash:'c',manifest_hash:'d',published_at:'2026-12-27T20:00:00Z'},
+     citations:[],references:[],artifact:{body_doc:{schema:'choir.texture_doc.v1'},manifest_id:'test',media_type:'text/plain',render_model:[],content:'A narrow passage. More about the harbour.'}
+   }}))
+   try{
+     await page.goto(base+'read?page='+encodeURIComponent(permalink))
+     await id('reader-content').evaluate(el=>{
+       const text=el.firstChild
+       const range=document.createRange()
+       range.setStart(text,2);range.setEnd(text,16)
+       const sel=getSelection();sel.removeAllRanges();sel.addRange(range)
+     })
+     await id('ask-draft').click()
+     await id('ask-passage').filter({hasText:'narrow passage'}).waitFor()
+     assert.equal(posts,3)
+     await id('ask-draft').fill('How wide?')
+     await id('ask-send').click()
+     await id('ask-answer').waitFor()
+     assert.deepEqual(body.page,{address:'https://choir.news'+permalink,title:'Harbour',text:'narrow passage'})
+     await id('ask-new').click()
+     await page.getByRole('button',{name:'Remove',exact:true}).click()
+     await id('ask-draft').fill('Another question')
+     await id('ask-send').click()
+     await id('ask-answer').waitFor()
+     assert.deepEqual(body.page,{address:'',title:''})
+   }finally{await page.unroute(route)}
    console.log('ok Ask reconciles a lost reply, retains later typing and isolates owners')
  }finally{for(const pattern of routes)await page.unroute(pattern)}
 }

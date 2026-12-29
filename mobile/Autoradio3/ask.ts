@@ -1,4 +1,4 @@
-type Turn={continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
+type Turn={text?:string,continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
 type Outcome={state:string,answer:string,computer:string,thread:string,id:string,owner:string}
 const origin='https://choir.news'
 const target={kind:'desk',slug:'autoradio'}
@@ -63,7 +63,7 @@ export function askClient(request:typeof fetch){
       if(send){
         attempted=true
         try{
-          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',signal:AbortSignal.timeout(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,history,page:{address:t.address,title:t.title}})})
+          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',signal:AbortSignal.timeout(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,history,page:{address:t.address,title:t.title,text:t.text||undefined}})})
           if([400,401,403,404,409,413,422,429].includes(response.status)){
             await response.body?.cancel().catch(()=>{})
             return result('refused')
@@ -83,4 +83,19 @@ export function askClient(request:typeof fetch){
 export async function ask(t:Turn,send:boolean):Promise<Outcome>{
   if(typeof window==='undefined'||window.location.origin!==origin)throw Error('Browser session required')
   return askClient(fetch)(send?{...t,continuing:!!t.thread,thread:t.thread||crypto.randomUUID(),id:crypto.randomUUID()}:t,send)
+}
+
+export function articleContext(address:string,content:string,selection:string){
+  if(!/^https:\/\/choir\.news\/pub\/texture\/[\p{L}\p{N}_-]+\/v[1-9]\d*$/u.test(address))return {text:'',selected:false,shortened:false}
+  const quote=selection.trim()
+  const selected=!!quote&&content.includes(quote)
+  const source=selected?quote:content
+  let text='',length=0
+  for(const rune of source){
+    const cp=rune.codePointAt(0)!
+    length+=cp<128?1:cp<2048?2:cp<65536?3:4
+    if(length>48*1024)break
+    text+=rune
+  }
+  return {text,selected,shortened:text.length<source.length}
 }
