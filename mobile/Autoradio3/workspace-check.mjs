@@ -1,0 +1,57 @@
+// Launch every private destination in the same tab. A new session must
+// not inherit a prior reader. Untrusted mail markup must remain inert.
+import assert from 'node:assert/strict'
+export async function workspaceCheck(page,base){
+ const id=name=>page.getByTestId(name)
+ let owner='first'
+ const routes=['**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
+ const responses={
+  '/api/files':[{name:'Notes',type:'directory'}],
+  '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
+  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10}],
+  '/api/texture/edition':{found:true,doc_id:'n'},
+  '/api/texture/documents':{documents:[{doc_id:'n',title:'Field notes'}]},
+  '/api/texture/documents/n':{document:{doc_id:'n',current_revision_id:'r',title:'Field notes'}},
+  '/api/texture/revisions/r':{revision:{doc_id:'n',revision_id:'r',content:'Notebook body'}},
+  '/api/email/messages':{messages:[{id:'m',subject:'A note'}]},
+  '/api/email/messages/m':{message:{id:'m',subject:'A note'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
+ }
+ const handle=async r=>{
+   const p=decodeURIComponent(new URL(r.request().url()).pathname)
+   if(p==='/auth/session')return r.fulfill({json:owner?{authenticated:true,user:{id:owner,email:'test@example.invalid'}}:{authenticated:false}})
+   if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:'c',current:true}]}})
+   assert.equal(r.request().headers()['x-choir-computer'],'c')
+   if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
+   if(!responses[p])return r.abort()
+   return r.fulfill({json:responses[p]})
+ }
+ for(const pattern of routes)await page.route(pattern,handle)
+ try{
+  await page.goto(base)
+  const open=async name=>{await id('bar-mark').click();await id('menu-'+name).click()}
+  await open('files')
+  await id('item-Files-0').click()
+  await id('item-Files-0').filter({hasText:'One.md'}).click()
+  await id('body-Files').filter({hasText:'Private text'}).waitFor()
+  await id('back-Files').click()
+  await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
+  await open('notebook')
+  await id('body-My notebook').filter({hasText:'Notebook body'}).waitFor()
+  await open('textures')
+  await id('item-Textures-0').click()
+  await id('body-Textures').filter({hasText:'Notebook body'}).waitFor()
+  await open('imported')
+  await id('item-Imported documents-0').click()
+  await id('body-Imported documents').filter({hasText:'Private text'}).waitFor()
+  await open('mail')
+  await id('item-Mail-0').click()
+  await id('body-Mail').filter({hasText:'Plain message'}).waitFor()
+  assert.equal(await page.evaluate(()=>!!window.bad),false)
+  owner=''
+  await open('files')
+  await id('private-signin-Files').waitFor()
+  assert.equal(await id('body-Mail').count(),0)
+  assert.equal(await id('body-Textures').count(),0)
+  console.log('ok private windows, folder back, import text, notebook, Texture, plain mail and session boundary')
+ }finally{for(const pattern of routes)await page.unroute(pattern,handle)}
+}

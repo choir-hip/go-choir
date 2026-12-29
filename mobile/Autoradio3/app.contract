@@ -203,6 +203,9 @@ type Viewport = {
 }
 
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
+type LibraryVisit = { generation: number, area: string, owner: string, computer: string, trail: string[] }
+type LibraryItem = { key: string, title: string, detail: string }
+type LibraryPage = { ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
 
 type PageInfo = {
@@ -718,12 +721,25 @@ component App:
   task cancelOnLayoutChange when drag.address != "" && (!desktop || drag.address != frontWindow):
     after(1, cancelDrag)
   state kept: KeptRevision[] = []
+  state privateWindows: LibraryVisit[] = []
+  action saveVisit(next: LibraryVisit):
+    privateWindows = privateWindows.map(v => v.area == next.area ? next : v)
+  action clearVisits:
+    privateWindows = privateWindows.map(v => LibraryVisit(generation=0, area=v.area, owner=currentOwner, computer="", trail=[]))
+  task changedComputerOwner when !pending(account) && ((account?.state ?? "") == "out" || currentOwner != "") && privateWindows.filter(v => v.owner != currentOwner).length > 0:
+    after(1, clearVisits)
+  action launchPrivate(area: string):
+    closeMenu()
+    accountRequest("check")
+    raiseWindow(area)
+    if privateWindows.filter(v => v.area == area).length == 0:
+      privateWindows = privateWindows.concat([LibraryVisit(generation=0, area=area, owner=currentOwner, computer="", trail=[])])
   state order: string[] = []
   state radioHidden = false
   state closedPaper = 0
   state focusRequested = false
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(kept.map(k => k.address))
+  derive visibleAddresses = stack(nav).filter(e => (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(kept.map(k => k.address)).concat(privateWindows.map(v => v.area))
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
@@ -755,7 +771,9 @@ component App:
   action dismissWindow(address: string):
     order = recency.filter(name => name != address)
     focusRequested = true
-    if kept.filter(k => k.address == address).length > 0:
+    if privateWindows.filter(v => v.area == address).length > 0:
+      privateWindows = privateWindows.filter(v => v.area != address)
+    elif kept.filter(k => k.address == address).length > 0:
       kept = kept.filter(k => k.address != address)
     elif address == "home":
       radioHidden = true
@@ -1794,6 +1812,14 @@ component App:
                                 text `Previous version ${resolved.nav?.prev ?? 0} ↗` font-family="system-ui" font-size=16
                             text `ARTICLE · ${resolved.route.permalink != "" ? resolved.route.permalink : readerPage}` font-family="ui-monospace" font-size=11 color=theme.muted testId="reader-source"
 
+        for visit in privateWindows key=`${visit.area}|${currentOwner}`:
+          DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.area, title=visit.area, desktop=desktop, active=(frontWindow == visit.area), shown=(desktop || frontWindow == visit.area), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            column width="100%" height="100%" padding="16px 20px" box-sizing="border-box" gap=10:
+              row width="100%" align-items="center":
+                text visit.area class=theme.read font-size=24 color=theme.fg flex=1
+                button "Close" id=`kept-${visit.area}` press=dismissWindow(visit.area) min-height=44 appearance="none" color=theme.accent
+              LibraryPane(visit=visit, save=saveVisit, owner=currentOwner, checking=(pending(account) || page.visibilityState == "hidden"), check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+
         for copy in kept key=copy.address:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=copy.address, title=`${copy.title} · v${copy.revision}`, desktop=desktop, active=(frontWindow == copy.address), shown=(desktop || frontWindow == copy.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             scroll width="100%" height="100%" testId=`pinned-${copy.address}`:
@@ -1927,19 +1953,19 @@ component App:
                                 row width="100%" align-items="center":
                                   button appearance="none" press=launchRadio aria-label="Autoradio" testId="menu-radio" id="launcher-radio" flex=1 min-width=0:
                                     LauncherIcon(slug="radio", name="Autoradio", tint=theme.accent, ink=theme.fg)
-                                  link href="https://choir.news/exact/p/notebook" target="_blank" rel="noopener noreferrer" aria-label="My notebook, opens full client in a new tab" text-decoration="none" testId="menu-notebook" flex=1 min-width=0:
+                                  button press=launchPrivate("My notebook") appearance="none" aria-label="My notebook" testId="menu-notebook" flex=1 min-width=0:
                                     LauncherIcon(slug="notebook", name="My notebook", tint=theme.accent, ink=theme.fg)
                                   button appearance="none" press=launchPaper aria-label="Paper" testId="menu-paper" flex=1 min-width=0:
                                     LauncherIcon(slug="paper", name="Paper", tint=theme.accent, ink=theme.fg)
                                 row width="100%" align-items="center":
-                                  link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" aria-label="Textures, opens full client in a new tab" text-decoration="none" testId="menu-textures" flex=1 min-width=0:
+                                  button press=launchPrivate("Textures") appearance="none" aria-label="Textures" testId="menu-textures" flex=1 min-width=0:
                                     LauncherIcon(slug="textures", name="Textures", tint=theme.accent, ink=theme.fg)
-                                  link href="https://choir.news/exact/p/file" target="_blank" rel="noopener noreferrer" aria-label="Files, opens full client in a new tab" text-decoration="none" testId="menu-files" flex=1 min-width=0:
+                                  button press=launchPrivate("Files") appearance="none" aria-label="Files" testId="menu-files" flex=1 min-width=0:
                                     LauncherIcon(slug="files", name="Files", tint=theme.accent, ink=theme.fg)
-                                  link href="https://choir.news/exact/p/mailbox" target="_blank" rel="noopener noreferrer" aria-label="Mail, opens full client in a new tab" text-decoration="none" testId="menu-mail" flex=1 min-width=0:
+                                  button press=launchPrivate("Mail") appearance="none" aria-label="Mail" testId="menu-mail" flex=1 min-width=0:
                                     LauncherIcon(slug="mail", name="Mail", tint=theme.accent, ink=theme.fg)
                                 row width="100%" align-items="center":
-                                  link href="https://choir.news/exact/p/imported" target="_blank" rel="noopener noreferrer" aria-label="Imported documents, opens full client in a new tab" text-decoration="none" testId="menu-imported" flex=1 min-width=0:
+                                  button press=launchPrivate("Imported documents") appearance="none" aria-label="Imported documents" testId="menu-imported" flex=1 min-width=0:
                                     LauncherIcon(slug="imported", name="Imported documents", tint=theme.accent, ink=theme.fg)
                                   button appearance="none" press=launchShows aria-label="Shows" testId="menu-podcasts" flex=1 min-width=0:
                                     LauncherIcon(slug="podcasts", name="Shows", tint=theme.accent, ink=theme.fg)
@@ -1991,7 +2017,7 @@ component App:
                           PaintedField(tag="dock-field-textures:", layers=texturesTile, measure=texturesTileSize, body=theme.paper2)
                         else:
                           box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
-                        link href="https://choir.news/exact/p/textures" target="_blank" rel="noopener noreferrer" aria-label="Textures, opens the full client in a new tab" text-decoration="none":
+                        button appearance="none" press=launchPrivate("Textures") aria-label="Textures":
                           row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
                             text "Textures" font-family="system-ui" color=theme.fg font-size=13
               elif accountOpen:
@@ -2288,3 +2314,55 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
       if desktop && active:
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
+
+component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+  derive history = visit.trail
+  state search = ""
+  derive keyNow = match history.at(-1) { case some(value) => value, case none => "" }
+  derive ticket = `${owner}|${area}|${visit.generation}|${keyNow}`
+  resource listing = openWorkspace(owner, visit.computer, area, keyNow, ticket) when owner != "" && owner == visit.owner && !checking as shape LibraryPage else empty()
+  derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()))
+  action filterRows(value: string):
+    search = value
+  action openItem(key: string):
+    if listing.ticket == ticket && !listing.error:
+      save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])))
+      search = ""
+  action previousItem:
+    save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)))
+    search = ""
+  action loadAgain:
+    save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
+  view:
+    column flex=1 width="100%" min-height=0 gap=10:
+      row width="100%" align-items="center" gap=12:
+        if history.length > 0:
+          button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
+        if listing.ticket == ticket && !listing.error && listing.title != area:
+          text listing.title font-size=18 color=ink flex=1 line-clamp=2
+        button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
+      if checking || owner != visit.owner:
+        text "Checking account…" color=muted
+      elif owner == "":
+        text "Open Settings to sign in or check your account." testId=`private-signin-${area}` color=ink
+        button "Check again" press=check min-height=44 appearance="none" color=accent
+      elif listing.ticket != ticket:
+        text "Loading…" color=muted
+      elif listing.error:
+        text "Could not open this item. Check your connection and computer, then refresh." color=ink
+      else:
+        if listing.rows.length > 0:
+          input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
+        scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
+          column width="100%" gap=8 padding-bottom=180:
+            if listing.body != "":
+              text listing.body testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
+            elif matches.length == 0:
+              text (search == "" ? "No items here." : "No matches.") color=muted
+            for row, n in matches key=row.key:
+              button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
+                column width="100%" gap=4 align-items="flex-start":
+                  text row.title color=ink font-size=18 line-clamp=2
+                  text row.detail color=muted font-size=13 line-clamp=1
+            if listing.more != "":
+              button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent

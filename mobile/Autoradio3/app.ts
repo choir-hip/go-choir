@@ -303,3 +303,9 @@ import {ask} from './ask.ts'
 export async function submitAsk(owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string,send:boolean):Promise<{state:string,answer:string,computer:string,thread:string,id:string,owner:string}>{
   return ask({owner,computer,thread,id,words,address,title},send)
 }
+
+import {workspace} from './workspace.ts'
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
+  try{return {...await workspace(fetch)(owner,computer,area,key),ticket,error:false}}
+  catch{return {ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+}

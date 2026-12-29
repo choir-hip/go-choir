@@ -1,0 +1,119 @@
+import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
+import {parseList,parseDetail} from '../AutoradioLab/mail-model.ts'
+
+type Item={key:string,title:string,detail:string}
+type Page={computer:string,title:string,body:string,rows:Item[],more:string}
+const origin='https://choir.news'
+const refusal=():never=>{throw Error('Could not verify this item')}
+function segment(id:string){
+  if(!id||id==='.'||id==='..'||/[\\/\0]/.test(id))refusal()
+  return encodeURIComponent(id)
+}
+async function readText(response:Response,limit:number){
+  const reader=response.body?.getReader()
+  if(!reader)return refusal()
+  const decoder=new TextDecoder('utf-8',{fatal:true})
+  try{
+    if(Number(response.headers.get('content-length'))>limit)refusal()
+    let bytes=0,text=''
+    for(;;){
+      const {done,value}=await reader.read()
+      if(done)return text+decoder.decode()
+      if((bytes+=value.length)>limit)refusal()
+      text+=decoder.decode(value,{stream:true})
+    }
+  }catch(error){await reader.cancel().catch(()=>{});throw error}
+  finally{reader.releaseLock()}
+}
+export function workspace(request:typeof fetch){
+  return async function load(owner:string,expected:string,area:string,key:string):Promise<Page>{
+    if(!owner)return refusal()
+    let computer=''
+    async function get(path:string){
+      const headers:Record<string,string>={accept:'application/json'}
+      if(path!=='/auth/session'&&path!=='/api/compute/status'){
+        if(!computer)return refusal()
+        headers['X-Choir-Computer']=computer
+      }
+      const response=await request(origin+path,{credentials:'include',cache:'no-store',redirect:'error',headers,signal:AbortSignal.timeout(15000)})
+      if(!response.ok)return refusal()
+      return response
+    }
+    const json=async(path:string)=>(await get(path)).json()
+    async function verify(){
+      const s=await json('/auth/session')
+      if(s?.authenticated!==true||s.user?.id!==owner)refusal()
+      const status=await json('/api/compute/status')
+      const list=Array.isArray(status?.computers)?status.computers.filter((c:{kind?:string,computer_id?:string})=>(c?.kind??'interactive')==='interactive'&&typeof c?.computer_id==='string'&&c.computer_id):[]
+      const id=(list.find((c:{current?:boolean})=>c.current===true)??list[0])?.computer_id
+      if(!id||expected&&expected!==id||computer&&computer!==id)refusal()
+      computer=id
+    }
+    await verify()
+    const result:Page={computer,title:area,body:'',rows:[],more:''}
+    async function texture(id:string){
+      const data=await json('/api/texture/documents/'+segment(id))
+      const doc=data?.document??data
+      if(doc?.doc_id!==id||doc.archived_at||!doc.current_revision_id)return refusal()
+      const current=await json('/api/texture/revisions/'+segment(doc.current_revision_id))
+      const rev=current?.revision??current
+      if(rev?.doc_id!==id||rev.revision_id!==doc.current_revision_id||typeof rev.content!=='string')return refusal()
+      result.title=doc.title||area
+      result.body=rev.content||'Empty document'
+    }
+    const cursor=key.startsWith('cursor:')?'&cursor='+encodeURIComponent(key.slice(7)):''
+    if(area==='My notebook'){
+      const edition=await json('/api/texture/edition')
+      if(edition?.found===true)await texture(edition.doc_id)
+      else if(edition?.found===false)result.body='No notebook yet.'
+      else refusal()
+    }else if(area==='Textures'){
+      if(key.startsWith('doc:'))await texture(key.slice(4))
+      else{
+        const data=await json('/api/texture/documents?limit=500'+cursor)
+        if(!Array.isArray(data?.documents))return refusal()
+        for(const d of data.documents)if(d?.doc_id&&!d.archived_at)result.rows.push({key:'doc:'+d.doc_id,title:d.title||'Untitled',detail:d.updated_at||''})
+        if(data.next_cursor)result.more='cursor:'+data.next_cursor
+      }
+    }else if(area==='Mail'){
+      if(key.startsWith('message:')){
+        const id=key.slice(8)
+        const detail=parseDetail(await json('/api/email/messages/'+segment(id)))
+        if(detail.summary.id!==id)return refusal()
+        result.title=detail.summary.subject||'No subject'
+        result.body=detail.text||'No plain text available.'
+      }else{
+        const data=await json('/api/email/messages?folder=inbox&limit=100'+cursor)
+        if(!Array.isArray(data?.messages))return refusal()
+        const inbox=parseList(data)
+        result.rows=inbox.rows.filter(r=>r.id).map(r=>({key:'message:'+r.id,title:r.subject||'No subject',detail:r.fromDisplay||r.fromAddress}))
+        if(inbox.next)result.more='cursor:'+inbox.next
+      }
+    }else if(area==='Files'||area==='Imported documents'){
+      const root=area==='Files'?'/':'/Imported documents'
+      const file=key.startsWith('file:')
+      if(key&&!file&&!key.startsWith('folder:'))return refusal()
+      const path=key?key.slice(file?5:7):root
+      if(normalize(path)!==path||path.includes('\\')||root!=='/'&&path!==root&&!path.startsWith(root+'/'))return refusal()
+      const endpoint='/api/files'+encodePath(path)
+      if(file){
+        result.title=nameOf(path)
+        const kind=kindOf(result.title,false)
+        if(!['text','code','markdown','csv'].includes(kind))result.body='This file needs a document or media viewer.'
+        else result.body=await readText(await get(endpoint+'?disposition=inline'),maxBytes(kind))||'Empty file'
+      }else{
+        const entries=await json(endpoint)
+        if(!Array.isArray(entries))return refusal()
+        result.title=path===root?area:nameOf(path)
+        for(const entry of entries){
+          const name=entry?.name,folder=entry?.type==='directory'
+          if(typeof name!=='string'||!validName(name)||name.includes('\\')||!folder&&entry.type!=='file')continue
+          result.rows.push({key:(folder?'folder:':'file:')+join(path,name),title:name,detail:folder?'Folder':sizeLabel(entry.size)})
+        }
+        result.rows.sort((a,b)=>Number(b.key.startsWith('folder:'))-Number(a.key.startsWith('folder:'))||standardCompare(a.title,b.title))
+      }
+    }else return refusal()
+    await verify()
+    return result
+  }
+}
