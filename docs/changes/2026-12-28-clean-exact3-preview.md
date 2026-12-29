@@ -1761,3 +1761,8 @@ WebKit fixtures reached the first title, real empty result and HTTP 503
 without blocking input. Compare static brush pixels after the handoff
 retires. The offline journeys, all nine theme checks and 128 unit tests
 passed locally. Device launch and deployed behavior remain unproved.
+
+Radio launch recovery (orange, revert). A failed local queue projection
+had no Try again. Inject a one-shot projection error over a good feed,
+retry the local transformation without another download and check that
+the same headline appears. The loader’s final turn must settle upright.

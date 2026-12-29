@@ -389,7 +389,7 @@ fn tRest() -> number[]:
 fn tLaunchCamera(u: number) -> number:
   1 + u * u * u * (0.72 + u * u * (0.54 + 0.29 * u * u))
 fn tLaunch(s: number) -> number[]:
-  tpose(2.0943951 * (tsmooth(s / 1.9) - 1) + 0.025 * sin(s * 1.4), 0.32 * sin(s * 2) * (1 - tsmooth(s / 2.4)), 0.26 * cos(s * 1.6), 0.18 * sin(s), 0.85 - 0.83 * tsmooth(s / 2.4), tLaunchCamera(1 - tclamp(s / 1.8)) + 0.025 * sin(2 * s), tsmooth(s / 0.38), 0, 0, tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0))
+  tpose(2.0943951 * (tsmooth(s / 1.9) - 1), 0.32 * sin(s * 2) * (1 - tsmooth(s / 2.4)), 0.26 * cos(s * 1.6), 0.18 * sin(s), 0.85 * (1 - tsmooth(s / 2.4)), tLaunchCamera(1 - tclamp(s / 1.8)) + 0.025 * sin(2 * s), tsmooth(s / 0.38), 0, 0, tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0))
 
 // ---- the one-shot motions: a press and the tray, each blade a beat behind the one before ----
 fn tDown(ee: number) -> number:
@@ -1636,6 +1636,12 @@ component App:
   task releasePaperVisit when !visitingPaper && retainedFront.length > 0:
     after(1, releaseFront)
 
+  action retryRadio:
+    if failed(front):
+      retrySources()
+    elif failed(prepared):
+      refresh prepared
+
   action retrySources:
     // Retain the visible edition while a playback transition refills Radio.
     if visitingPaper && !holdingFront && !pending(front) && !failed(front):
@@ -2186,10 +2192,10 @@ component App:
                         circle cx=4 cy=8 r=1.2 fill=theme.accent2
                         circle cx=92 cy=8 r=1.2 fill=theme.accent2
 
-                  if failed(front):
+                  if hasTrack && (failed(front) || failed(prepared)):
                     column testId="radio-cannot" gap=8 padding=16 background-color=theme.paper2 border-radius=theme.radius:
                       text "The public paper could not be loaded." font-family="system-ui" font-size=18 color=theme.fg
-                      button "Try again" appearance="none" press=retrySources testId="radio-retry"
+                      button "Try again" appearance="none" press=retryRadio testId="radio-retry"
 
                   column width="100%" position="relative" z-index=0:
                     if colorField:
@@ -2258,6 +2264,7 @@ component App:
                       column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
                         if failed(front) || failed(prepared):
                           text "Public listening is unavailable right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-empty"
+                          button "Try again" appearance="none" press=retryRadio testId="radio-retry" color=theme.accent min-height=44
                         elif !radioLoading:
                           text "There are no front-page stories right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-no-overlap"
 

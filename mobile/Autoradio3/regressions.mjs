@@ -59,6 +59,30 @@ async function fixturePage(context) {
 
 const browser = await chromium.launch({ headless: true });
 try {
+  if(staticRoot){
+    const context=await browser.newContext({viewport:{width:390,height:844}})
+    const page=await fixturePage(context)
+    // Replace only this fixture's named export, leaving the real bundle and data intact.
+    await page.route('**/exact-app-modules/*/index.mjs',r=>r.fulfill({contentType:'text/javascript',body:`
+      import * as actual from './index.mjs?original'
+      export * from './index.mjs?original'
+      let failed=false
+      export function prepareQueue(front, clips){
+        if(front.stories.length && !failed){failed=true;throw Error('Injected projection failure')}
+        return actual.prepareQueue(front, clips)
+      }`}))
+    let reads=0
+    await page.route('**/api/platform/publications/front**',r=>{
+      reads++
+      return r.fulfill({json:{stories:[{title:'Fresh air',dek:'News',latest_revision:1,route:{bare:'/pub/texture/fresh',permalink:'/pub/texture/fresh/v1'}}]}})
+    })
+    await page.route('**/api/platform/podcast-clips**',r=>r.fulfill({json:{clips:[],generated_at:''}}))
+    await page.goto(base+prefix+'/')
+    await page.getByTestId('radio-retry').click({timeout:4000})
+    await page.getByTestId('radio-onair-title').filter({hasText:'Fresh air'}).waitFor({timeout:4000})
+    check(reads===1,'a failed projection retries the same front without fetching again')
+    await context.close()
+  }
   {
     const context = await browser.newContext({viewport:{width:390,height:844}})
     const page = await fixturePage(context)
