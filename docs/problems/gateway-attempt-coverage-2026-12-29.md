@@ -81,3 +81,13 @@ Evidence class is disposable HTTP, filesystem and verifier tests. Protected
 surfaces are shutdown sequencing and writer evidence. No provider, runtime,
 budget, auth or doctrine change. Revert this follow-up to roll back and
 exclude earlier unverified closes from acceptance.
+
+### Paid usage on failed provider streams
+
+Red. Stream completion, diagnostic attempts and paid usage have separate
+contracts. The provider can preserve usage on failure, but paidSpendProvider
+discards every error response. Count observed usage once at the provider
+wrapper, preserving the error and the existing successful-service-only
+shadow meter. Test Call and Stream with usage, empty errors and subsequent
+budget refusal. No change to grants, prices, retries or authority. Local
+evidence only. Rollback by reverting.

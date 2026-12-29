@@ -25,3 +25,9 @@ Replaced: Synchronous diagnostic writes and inferring attempt counts from succes
 billing, authorization, breaker, credential and required receipt paths remain.
 
 Undo: Revert the shutdown and verifier change together to restore prior closure semantics. Revert the writer change to restore synchronous diagnostics or revert the producer series and preserve existing journal files.
+
+Paid budget accounting now includes observed input or output on failed
+Call and Stream responses. The previous error guard dropped both. Failures
+still propagate and do not become successful calls in the served-only
+shadow meter. No new grants, pricing changes or retry. Both local regression
+cases observed zero cost before correction. Staging unproved. Revert to undo.
