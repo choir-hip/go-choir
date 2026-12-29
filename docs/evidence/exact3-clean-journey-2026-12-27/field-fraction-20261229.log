@@ -1,0 +1,22 @@
+490547fc0226bc432168a58237520d00283449e9b4e199b201219b58903c7e2f  mobile/Autoradio3/theme-check.mjs
+Package a04690110. Browser version, DOM width/height, client width/height, contour width/height without bleed, page errors
+26.4 [ 320.25, 480.25, 320, 480, 324, 484 ] []
+147.0.7727.15 [ 320.25, 480.25, 320, 480, 324, 484 ] []
+WebKit with client dimensions in the forced case
+page.waitForFunction: Timeout 3500ms exceeded.
+ 37 pass
+ 0 fail
+ 213 expect() calls
+Ran 37 tests across 6 files. [485.00ms]
+packaged webkit theme-check.mjs
+ok fractional field rounds up on both axes like Exact 2
+ok scoped assets, focus and page errors
+packaged chromium theme-check.mjs
+ok fractional field rounds up on both axes like Exact 2
+ok scoped assets, focus and page errors
+public webkit theme-check.mjs
+ok fractional field rounds up on both axes like Exact 2
+ok scoped assets, focus and page errors
+public chromium theme-check.mjs
+ok fractional field rounds up on both axes like Exact 2
+ok scoped assets, focus and page errors

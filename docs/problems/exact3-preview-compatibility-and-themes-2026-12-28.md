@@ -378,3 +378,10 @@ ResizeObserver notifications each. Empty fixtures passed. Child list
 measurements immediately change the observed parent, a depth inversion.
 Test populated loads and reloads under WebKit, then separate measurement
 from the write and repeat the public suite without suppressing errors.
+
+### Fractional on-air field measurements
+
+Two live WebKit checks at a04690110 timed out at the field geometry
+predicate. A third passed. The predicate rounds twice via clientWidth
+and clientHeight. Compare a forced 320.25 by 480.25 field with its
+actual viewBox in both browsers. The timed-out frames were not captured.

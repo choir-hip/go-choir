@@ -188,21 +188,31 @@ try {
    } finally {card.style.cssText=style}
  }),'contour, three brush pictures and playback overlay follow both axes before remeasurement')
  const originalSize=page.viewportSize()
- for(const width of [320,390,1280]){
-   await page.setViewportSize({width,height:812})
-   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-   await page.waitForFunction(()=>{
+ const waitForField = () => page.waitForFunction(()=>{
      const field=document.querySelector('[data-testid=onair-field]')
      if(!field || field.querySelectorAll('path').length!==9) return false
      const svg=field.querySelector('svg'), wash=field.querySelector('[data-testid=field-strokes]')
-     const bleed=-parseFloat(getComputedStyle(svg).left)
+     const bleed=-parseFloat(getComputedStyle(svg).left), rect=field.getBoundingClientRect()
      return wash && getComputedStyle(wash).clipPath.startsWith('polygon(') &&
        [...wash.children].length===3 && [...wash.children].every((el,i)=>el.getAttribute('mask')?.includes('/assets/brush/'+['pigment','light','dark'][i]+'.') && getComputedStyle(el).color!=='rgb(0, 0, 0)') &&
        Math.abs(svg.getBoundingClientRect().width-field.getBoundingClientRect().width-2*bleed)<1 &&
        Math.abs(svg.getBoundingClientRect().height-field.getBoundingClientRect().height-2*bleed)<1 &&
-       svg.viewBox.baseVal.width===Math.ceil(field.clientWidth/4)*4+2*bleed &&
-       svg.viewBox.baseVal.height===Math.ceil(field.clientHeight/4)*4+2*bleed
+       svg.viewBox.baseVal.width===Math.ceil(rect.width/4)*4+2*bleed &&
+       svg.viewBox.baseVal.height===Math.ceil(rect.height/4)*4+2*bleed
    })
+ // clientWidth/clientHeight round away the fraction before the four-point ceiling.
+ const fractional=await page.addStyleTag({content:'[data-testid="onair-field"]{width:320.25px!important;height:480.25px!important}'})
+ try {
+   await waitForField()
+   check(await id('onair-field').evaluate(el=>{
+     const svg=el.querySelector('svg'), bleed=-parseFloat(getComputedStyle(svg).left)
+     return svg.viewBox.baseVal.width===324+2*bleed && svg.viewBox.baseVal.height===484+2*bleed
+   }),'fractional field rounds up on both axes like Exact 2')
+ } finally { await fractional.evaluate(el=>el.remove()) }
+ for(const width of [320,390,1280]){
+   await page.setViewportSize({width,height:812})
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+   await waitForField()
    check(await id('radio-title').evaluate(title=>{
      const row=title.parentElement.parentElement
      const r=row.getBoundingClientRect(), parent=row.parentElement.getBoundingClientRect()
@@ -217,7 +227,10 @@ try {
        Math.abs(radio.getBoundingClientRect().bottom-innerHeight)<1 &&
        parseFloat(getComputedStyle(radio.firstElementChild).paddingBottom)>=innerHeight-banner.getBoundingClientRect().top
    })
-   const dims=await id('notice-field').evaluate(el=>[el.clientWidth,el.clientHeight].map(x=>Math.ceil(x/4)*4).join('x'))
+   const dims=await id('notice-field').evaluate(el=>{
+     const {width,height}=el.getBoundingClientRect()
+     return [width,height].map(x=>Math.ceil(x/4)*4).join('x')
+   })
    const ground=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("This is the public paper. Sign in to hear your own programme.|${dims}");console.log(JSON.stringify({paths:g.coats.map(c=>c.d),view:[0,0,g.fullWidth,g.fullHeight].join(" ")}))`],{cwd:path.resolve(import.meta.dirname,'../..')}))
    await page.waitForFunction(g=>{
      const svg=document.querySelector('[data-testid=notice-field] svg')

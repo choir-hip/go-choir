@@ -669,3 +669,14 @@ axis-cycle-20261228.log and the adjacent probe, run as .mjs with
 STATIC_WEB, FRONTEND and THEME_BROWSER. Both theme suites, 37 Bun
 tests and 182 Chromium checks passed. Live recheck pending. Revert
 and restore the previous verified exact3 package to undo.
+
+### Test the same fractional field sizes as Ground (yellow)
+
+Use fractional DOM bounds for the on-air and signed-out field checks.
+At 320.25 by 480.25 the previous integer check timed out in WebKit.
+Both engines produced 324 by 484 before bleed, as Exact 2 specifies.
+The new boundary case and full theme suite passed on the packaged and
+public a04690110 in WebKit and Chromium. All 37 Bun tests passed.
+See field-fraction-20261229.log and its adjacent probe. This explains
+a reproducible timeout, though the original live frames were not saved.
+Revert the test change to undo. Rendering is unchanged.
