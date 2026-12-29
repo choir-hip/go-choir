@@ -374,11 +374,31 @@ other news. Hiding a duplicate at display time cannot pass that test.
    relied on. A correction from a known source can matter more than a new
    source repeating a release. Keep the publication corroboration floor.
    Transclude distinct supporting stories at pinned revisions where useful.
-4. The front compares consequences across beats. Record why the lead
+4. Each beat writes a continuing Exact Texture. Its pastcast, nowcast
+   and precommitted forecast explain the beat's ordered transclusions,
+   their significance and consequential omissions. The front reads those
+   authored beat revisions and compares consequences across beats. Record why the lead
    outranks its strongest alternative and which important story was left
    out. Allow a continuing story to retain the lead without a cosmetic
    rewrite. Newness, coverage volume and number of outlets cannot settle
    importance on their own.
+
+The front must be able to name which beat revision supplied each story,
+including the pinned story revision and part. Multiple beats can transclude
+the same story and explain different implications without multiplying
+either front slots or independent corroboration. Retain both paths.
+A missing beat update must remain visible as missing. Never silently
+substitute a newer publication. The front can challenge an omission and
+ask the responsible beat for a revision. Replaying an edition must
+preserve the original path through both levels.
+
+Give the responsible desk greater editorial trust than an individual
+story on questions of continuity and relative importance across stories.
+A story owns its account. Score the desk's precommitted judgments against
+later independent evidence to adjust trust and the compute it earns.
+A desk cannot validate its own choice through placement, inherit a
+source's permissions or turn two citations into two independent origins
+by endorsing them. Test a dissenting story that later proves correct.
 
 Before holdout, label major developments and available evidence by cutoff,
 including stories the system missed. Group syndication by original reporting.
