@@ -743,8 +743,21 @@ component App:
   state editTitle = ""
   state editText = ""
   state confirmDiscard = false
-  mutation written as shape WriteResult then savedDocument
+  mutation written as shape WriteResult
   derive editorBound = editArea != "" && currentOwner == editOwner && confirmedComputer == editComputer && !checkingScope
+  derive confirmedWrite = (written?.state ?? "") == "saved" || (written?.state ?? "") == "created"
+  derive conflict = (written?.state ?? "") == "conflict"
+  derive editLocked = confirmedWrite || conflict || failed(written) || pending(written) || (written?.state ?? "") == "unknown"
+  derive reviewTicket = `${scopeTicket}|${editComputer}|${editDoc}|${editBase}`
+  resource latestEdit = openWorkspace(editOwner, editComputer, "Textures", "doc:" + editDoc, reviewTicket) when editorBound && conflict && editDoc != "" as shape LibraryPage else empty()
+  derive reviewReady = editorBound && conflict && !pending(latestEdit) && !failed(latestEdit) && !latestEdit.error && latestEdit.ticket == reviewTicket && latestEdit.doc == editDoc && latestEdit.base != ""
+  action acceptParent:
+    if reviewReady:
+      editBase = latestEdit.base
+      confirmDiscard = false
+      written = none
+  task applyWritten when editorBound && confirmedWrite && !pending(written) && privateWindows.filter(v => v.area == editArea && v.owner == editOwner && v.computer == editComputer).length > 0:
+    after(1, savedDocument)
   action startEdit(area: string, doc: string, base: string, title: string, words: string):
     if editArea == "" && currentOwner != "" && confirmedComputer != "":
       editOwner = currentOwner
@@ -783,7 +796,7 @@ component App:
       privateWindows = privateWindows.map(v => v.area == editArea && v.owner == editOwner && v.computer == editComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + (written?.id ?? "")] : [])) : v)
       forgetEditor()
   action saveDocument:
-    if editorBound && !pending(written) && (editDoc != "" || editTitle.trim() != "") && (written?.state ?? "") != "unknown":
+    if editorBound && !editLocked && (editDoc != "" || editTitle.trim() != ""):
       confirmDiscard = false
       send written = commitDocument(editOwner, editComputer, editDoc, editBase, editTitle, editText)
   action saveVisit(next: LibraryVisit):
@@ -1888,16 +1901,25 @@ component App:
               if editorBound && editArea == visit.area && visit.owner == editOwner && visit.computer == editComputer:
                 row width="100%" gap=16:
                   button (confirmDiscard ? "Discard draft" : "Cancel") press=cancelEdit disabled=pending(written) min-height=44 color=theme.accent appearance="none"
-                  button (editDoc == "" ? "Create" : "Save") press=saveDocument testId="save-texture" disabled=(pending(written) || failed(written) || (written?.state ?? "") == "unknown" || (editDoc == "" && editTitle.trim() == "")) min-height=44 color=theme.accent appearance="none"
+                  button (editDoc == "" ? "Create" : "Save") press=saveDocument testId="save-texture" disabled=(editLocked || (editDoc == "" && editTitle.trim() == "")) min-height=44 color=theme.accent appearance="none"
                 scroll width="100%" flex=1 min-height=0:
                   column width="100%" gap=10 padding-bottom=(desktop ? 16 : 156):
                     if editDoc == "":
-                      input value=editTitle input=changeTitle aria-label="Document title" placeholder="Document title" testId="texture-title" disabled=pending(written) min-height=44 color=theme.fg background-color=theme.paper2
+                      input value=editTitle input=changeTitle aria-label="Document title" placeholder="Document title" testId="texture-title" disabled=(pending(written) || confirmedWrite) min-height=44 color=theme.fg background-color=theme.paper2
                     else:
                       text editTitle color=theme.fg font-size=18 line-clamp=2
-                      textarea value=editText input=changeText aria-label="Markdown source" testId="texture-source" disabled=pending(written) width="100%" height=(desktop ? 240 : max(160, viewport.height - 390)) min-height=80 font-size=17 color=theme.fg background-color=theme.paper2
-                    text (pending(written) ? "Saving…" : failed(written) || (written?.state ?? "") == "unknown" ? "Could not confirm the write. Check the document before trying again." : (written?.state ?? "") == "conflict" ? "The document changed. Copy your draft before reopening." : (written?.state ?? "") == "unsupported" ? "This edit would replace structured content." : (written?.state ?? "") == "large" ? "This change exceeds the server size limit." : (written?.state ?? "") != "" ? "Could not save. Check your connection and account." : "Unsaved · kept in this tab until reload") testId="texture-state" color=theme.muted font-size=14
-              LibraryPane(edit=startEdit, editing=editArea, visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+                      textarea value=editText input=changeText aria-label="Markdown source" testId="texture-source" disabled=(pending(written) || confirmedWrite) width="100%" height=(desktop ? 240 : max(160, viewport.height - 390)) min-height=80 font-size=17 color=theme.fg background-color=theme.paper2
+                    text (pending(written) ? "Saving…" : failed(written) || (written?.state ?? "") == "unknown" ? "Could not confirm the write. Check the document before trying again." : (written?.state ?? "") == "conflict" ? "The document changed. Review the latest text before saving your draft." : (written?.state ?? "") == "unsupported" ? "This edit would replace structured content." : (written?.state ?? "") == "large" ? "This change exceeds the server size limit." : (written?.state ?? "") != "" ? "Could not save. Check your connection and account." : "Unsaved · kept in this tab until reload") testId="texture-state" color=theme.muted font-size=14
+                    if reviewReady:
+                      text "Latest version" font-weight=700 color=theme.fg
+                      text latestEdit.body testId="conflict-body" color=theme.fg white-space="pre-wrap" overflow-wrap="anywhere"
+                      button "Keep my draft and use this version as its parent" press=acceptParent testId="use-parent" color=theme.accent min-height=44 appearance="none"
+                    elif conflict && !pending(latestEdit):
+                      button "Check latest version again" press=checkBrowser min-height=44 color=theme.accent
+              elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
+                text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
+                button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
+              LibraryPane(edit=startEdit, editing=(editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         for copy in kept key=copy.address:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=copy.address, title=`${copy.title} · v${copy.revision}`, desktop=desktop, active=(frontWindow == copy.address), shown=(desktop || frontWindow == copy.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):

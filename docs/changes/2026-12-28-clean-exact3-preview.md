@@ -1020,3 +1020,12 @@ compares the parent under its lock. Earlier clients retain their existing
 semantics. An older server rejects the unknown field safely. Red, protect
 the first revision with a two-writer test. No new grant. Revert client and
 server together to undo.
+
+Three editor failures share a cause. The result of a write belongs to a
+specific editor, not the visibility of its window when the response lands.
+Hold confirmed results until the same window and computer are available,
+and disable repeated submissions. Keep drafts on a different computer
+hidden and offer an explicit discard. On conflict show the current head
+beside the retained draft and require a deliberate choice of the new base.
+Advance the head during the fixture's 409 and require the next save to
+name the replacement parent.
