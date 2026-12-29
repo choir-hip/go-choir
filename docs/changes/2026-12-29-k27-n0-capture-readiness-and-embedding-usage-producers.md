@@ -12,3 +12,10 @@ Proof: Local uncached Go test suites across `internal/embedder`, `internal/objec
 Replaced: Text-only `embed_gap` journal lines and day-granularity `vec_captures.embedded_on` as the only corpusd visibility into capture readiness and embedding work.
 
 Undo: Revert this commit and drop `capture_readiness`, `embedding_usage_scopes`, and `embedding_usage_records` in the `graph` database; existing object graph, vector tables, and guest tapes are unaffected.
+
+The usage export now intersects an explicit end with the finite snapshot
+even when repeated reads advance the logical clock. The previous calculation
+included one row at the excluded endpoint in a PostgreSQL fixture. The
+focused bounds, watermark and registration race tests passed locally.
+Red usage evidence boundary. No authority change or exception. Revert the
+bounds change alone to restore the prior behavior without touching data.
