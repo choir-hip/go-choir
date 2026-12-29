@@ -641,7 +641,7 @@ component App:
   derive priorComputer = priorAnswered ? (response?.computer ?? "") : resumedComputer
   derive priorKey = priorAnswered ? `prior:${response?.id ?? ""}:${priorThread}` : `thread:${priorThread}`
   derive priorTicket = `${currentOwner}|${priorComputer}|${priorKey}|${scopeGeneration}`
-  derive showPrior = !browsing && expandedAsk && asking && ownsDraft && !pending(account) && !pending(response) && priorThread != "" && priorComputer != "" && page.visibilityState != "hidden"
+  derive showPrior = !browsing && (expandedAsk || question == "") && asking && ownsDraft && !pending(account) && !pending(response) && priorThread != "" && priorComputer != "" && page.visibilityState != "hidden"
   resource earlierTurns = openWorkspace(currentOwner, priorComputer, "Chat", priorKey, priorTicket) when showPrior as shape LibraryPage else empty()
   derive mayResume = draft == "" && !pending(response) && !uncertainAsk && !pending(account)
   state browsing = false
@@ -714,6 +714,16 @@ component App:
   action hideAsk:
     exitThreads()
     asking = false
+  state turnTop = 0
+  state beforeReply = 0
+  action readTurns(x: number, y: number):
+    turnTop = y
+  action measureQuestion(width: number, height: number):
+    beforeReply = height
+  action revealReply:
+    scrollBy("ask-scroll", 0, beforeReply - turnTop)
+  task followReply when asking && !browsing && !pending(account) && ownsDraft && (question != "" || showPrior) key=`${beforeReply}|${pending(response)}|${pending(earlierTurns)}|${expandedAsk}|${question.length}`:
+    after(1, revealReply)
   action expandAsk:
     expandedAsk = !expandedAsk
   action clearSource:
@@ -2731,7 +2741,9 @@ component App:
               elif currentOwner != "":
                 button "History" press=showThreads testId="ask-history" min-height=44 appearance="none" color=theme.accent
               box flex=1
-              if !browsing && currentOwner != "":
+              if !browsing && currentOwner != "" && !pending(account) && (question != "" || resumedThread != ""):
+                if !pending(response) && !uncertainAsk:
+                  button "New" aria-label="New question" testId="ask-new" press=newAsk min-height=44 appearance="none" color=theme.accent
                 button (expandedAsk ? "Collapse" : "Expand") press=expandAsk testId="ask-expand" min-height=44 appearance="none" color=theme.accent
               button "×" aria-label="Close conversation" press=hideAsk testId="ask-close" min-width=44 min-height=44 font-size=24 appearance="none" color=theme.accent
             if pending(account):
@@ -2759,22 +2771,20 @@ component App:
                 if conversations.thread != "":
                   button (mayResume ? "Continue conversation" : "Finish your current question first") testId="continue-thread" press=resumeChat(conversations.thread, conversations.computer) disabled=(!mayResume) min-height=44 color=theme.accent appearance="none"
             elif draftOwner == "" || ownsDraft:
-              if resumedThread != "" && question == "":
-                row width="100%" align-items="center" gap=8:
-                  text "Continuing this conversation" flex=1 color=theme.muted
-                  button "New question" press=newAsk min-height=44 appearance="none" color=theme.accent
               if question != "" || showPrior:
-                scroll testId="ask-turns" width="100%" max-height=(expandedAsk ? min(640, (viewport.height - viewport.keyboardHeight) * 0.66) : min(320, (viewport.height - viewport.keyboardHeight) * 0.34)) flex-shrink=1 min-height=0:
+                scroll id="ask-scroll" scroll=readTurns testId="ask-turns" width="100%" max-height=(expandedAsk ? min(640, (viewport.height - viewport.keyboardHeight) * 0.66) : min(320, (viewport.height - viewport.keyboardHeight) * 0.34)) flex-shrink=1 min-height=0:
                   column width="100%" gap=8:
-                    if showPrior:
-                      if pending(earlierTurns):
-                        text "Loading earlier messages…" color=theme.muted
-                      elif failed(earlierTurns) || earlierTurns.ticket != priorTicket || earlierTurns.error || earlierTurns.thread != priorThread || earlierTurns.computer != priorComputer:
-                        text "Earlier messages are unavailable." color=theme.muted
-                      elif earlierTurns.body != "":
-                        Transcript(tag="ask-prior", turns=earlierTurns.preview, desk=earlierTurns.title, ink=theme.fg, muted=theme.muted, readClass=theme.read)
+                    column resize=measureQuestion width="100%" gap=8 flex-shrink=0:
+                      if showPrior:
+                        if pending(earlierTurns):
+                          text "Loading earlier messages…" color=theme.muted
+                        elif failed(earlierTurns) || earlierTurns.ticket != priorTicket || earlierTurns.error || earlierTurns.thread != priorThread || earlierTurns.computer != priorComputer:
+                          text "Earlier messages are unavailable." color=theme.muted
+                        elif earlierTurns.body != "":
+                          Transcript(tag="ask-prior", turns=earlierTurns.preview, desk=earlierTurns.title, ink=theme.fg, muted=theme.muted, readClass=theme.read)
+                      if question != "":
+                        text question testId="ask-question" white-space="pre-wrap" overflow-wrap="anywhere" color=theme.muted
                     if question != "":
-                      text question testId="ask-question" white-space="pre-wrap" overflow-wrap="anywhere" color=theme.muted
                       if pending(response):
                         text "Waiting for Autoradio…" color=theme.fg
                       elif failed(response) || !ownsReply:
@@ -2783,18 +2793,18 @@ component App:
                         text (response?.answer ?? "") testId="ask-answer" font-size=18 line-height=1.5 white-space="pre-wrap" overflow-wrap="anywhere" color=theme.fg class=theme.read
                       elif uncertainAsk:
                         text "Delivery is uncertain. Check this turn before sending again." color=theme.fg
-                        button "Check delivery" testId="ask-check" press=checkAsk min-height=44 appearance="none" color=theme.accent
                       elif (response?.state ?? "") == "failed":
                         text "Autoradio received the question but could not finish the reply." color=theme.fg
                       elif (response?.state ?? "") == "refused":
                         text "Choir declined the request. Check the question and your account." color=theme.fg
                       else:
                         text "Not sent. Check your account, computer and question length." color=theme.fg
-                if question != "" && !pending(response):
-                  row width="100%" gap=12:
-                    if draft == "" && !uncertainAsk && (response?.state ?? "") != "answered":
-                      button "Edit question" press=restoreAsk testId="ask-restore" min-height=44 appearance="none" color=theme.accent
-                    button (uncertainAsk ? "Leave unverified and start new" : "New question") testId="ask-new" press=newAsk min-height=44 appearance="none" color=theme.accent
+                if question != "" && !pending(response) && uncertainAsk:
+                  row width="100%" align-items="center" justify-content="space-between" flex-shrink=0:
+                    button "Check delivery" testId="ask-check" press=checkAsk min-height=44 appearance="none" color=theme.accent
+                    button "Start new" aria-label="Leave unverified and start new" testId="ask-new" press=newAsk min-height=44 appearance="none" color=theme.muted
+                elif question != "" && !pending(response) && draft == "" && (response?.state ?? "") != "answered":
+                  button "Edit question" press=restoreAsk testId="ask-restore" min-height=44 appearance="none" color=theme.accent
               if sourceTitle != "":
                 row width="100%" gap=6 align-items="center":
                   text `About · ${sourceTitle}` flex=1 line-clamp=1 color=theme.muted
@@ -2906,7 +2916,7 @@ component App:
                 text current.title class=theme.read font-size=12 color=theme.fg line-clamp=1 flex=2 min-width=0 testId="bar-title"
                 text status font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 testId="bar-status"
                 text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
-          row min-height=60 align-items="center" gap=6:
+          row min-height=60 align-items=(asking ? "flex-end" : "center") gap=6:
             button press=toggleMenu aria-expanded=trayOpen testId="bar-mark" id="simplex-button" aria-label=(trayOpen ? "Close Simplex menu" : "Open Simplex menu") appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                 SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)

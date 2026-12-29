@@ -1728,3 +1728,13 @@ cancel and repeat, another member appearing, mismatched success and lost
 delivery. Evidence is an intercepted browser and session unit fixtures.
 No credential in Contract state, server changes, authority expansion or
 root routing change. Revert this entry and its client patch to roll back.
+
+In the intercepted Chromium test a malformed link lost its account notice
+when two tasks raced. One action now resets the entry and presents Account.
+Both URL forms, no redemption on load, explicit cancel, successful redemption,
+wrong-kind rejection and the existing recovery passkey fixture passed.
+
+Chat follow-up (orange, revert). Neon reproduced clipped delivery recovery
+and answers starting below long questions. Test a short keyboard viewport,
+a long history and a long question. The first answer line and recovery
+action must be visible, without stealing focus or dropping the draft.

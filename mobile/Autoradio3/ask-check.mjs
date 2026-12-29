@@ -42,6 +42,7 @@ export async function askCheck(page,base){
      const bar=document.querySelector('[data-testid=bar-now]').getBoundingClientRect()
      return Math.abs(bar.bottom-visualViewport.height)<=12 && bar.left>=0 && bar.right<=innerWidth
    })
+   assert.equal(await id('ask-expand').count(),0)
    const prompt=id('ask-draft')
    const idle=(await prompt.boundingBox()).height
    await prompt.fill('First thought')
@@ -67,6 +68,14 @@ export async function askCheck(page,base){
    await id('ask-expand').click()
    await id('ask-check').waitFor()
    assert.equal(await id('ask-send').isDisabled(),true)
+   assert.equal(await id('ask-turns').getByTestId('ask-check').count(),0)
+   await page.setViewportSize({width:320,height:280})
+   await page.waitForFunction(()=>{
+     const check=document.querySelector('[data-testid=ask-check]').getBoundingClientRect()
+     const bar=document.querySelector('[data-testid=bar-now]').getBoundingClientRect()
+     return check.top>=0 && check.bottom<=bar.top && bar.bottom<=innerHeight
+   })
+   await page.setViewportSize({width:390,height:844})
    ready=true
    await id('ask-check').click()
    await id('ask-answer').waitFor()
@@ -115,6 +124,7 @@ export async function askCheck(page,base){
    await id('ask-history').click()
    await id('item-Chat-0').click()
    await id('continue-thread').click()
+   await id('ask-prior').filter({hasText:'Second draft'}).waitFor()
    await id('ask-expand').click()
    await id('ask-prior').filter({hasText:'Second draft'}).waitFor()
    assert.equal(posts,2)
@@ -159,10 +169,15 @@ export async function askCheck(page,base){
      assert.equal(await id('ask-passage').count(),0)
      await id('ask-new').click()
      await page.getByRole('button',{name:'Remove',exact:true}).click()
-     await id('ask-draft').fill('Another question')
+     await id('ask-draft').fill('Another question. '.repeat(80))
      await id('ask-send').click()
      await id('ask-answer').waitFor()
      assert.deepEqual(body.page,{address:'',title:''})
+     await page.waitForFunction(()=>{
+       const box=document.querySelector('[data-testid=ask-turns]').getBoundingClientRect()
+       const answer=document.querySelector('[data-testid=ask-answer]').getBoundingClientRect()
+       return answer.top>=box.top-1 && answer.top+22<=box.bottom+1
+     })
    }finally{await page.unroute(route)}
    console.log('ok Ask reconciles a lost reply, retains later typing and isolates owners')
  }finally{for(const pattern of routes)await page.unroute(pattern)}
