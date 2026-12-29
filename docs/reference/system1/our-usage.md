@@ -430,23 +430,30 @@ certify a window. Required Jev distribution writes remain synchronous.
   overflow. `synced` counts acknowledged rows. `lost` includes dropped,
   unencodable and unacknowledged rows. A failed sync can leave visible bytes.
   `last - synced - lost` is pending. Health readiness does not depend on this.
-- The worker writes opening and closing JournalBounds JSON lines to
-  `inference-attempts.jsonl.writers` and logs a separate open and close
-  acknowledgement. After HTTP drain, call
-  `h.CloseInferenceJournal(ctx)` once before reading. It seals the sequence
-  interval, drains accepted rows and waits for the close acknowledgement.
-  A deadline abandons the wait only. A later caller can wait again.
-  A seal racing an outstanding call invalidates coverage. Later offers count
-  as `after_close` outside the sealed interval and cannot extend it.
-- Require an independent inventory of process lifetimes, matching writer
-  IDs, both sidecar records and a positive close acknowledgement (successful
-  API return or matching gateway close log). A visible close line alone
-  cannot attest its own sync. Require `closed`, `writes_ok`, no outstanding
-  calls, losses, storage errors or late offers and `synced == last`. Reject
-  unknown tails, missing writers, torn lines, gaps or duplicate sequences.
-  Bounds are inclusive [1,last] across all computers. Last 0 means empty.
-  Single-computer export requires independently validated segmentation
-  before filtering. No open-writer or production window proof is implied.
+- The worker writes an opening and a provisional closing JournalBounds
+  line to `inference-attempts.jsonl.writers`. A closing line always has
+  `closed=true`, `provisional=true` and `writes_ok=false`. Visible bytes
+  cannot confirm their own sync or exclude an offer racing the write.
+- Only successful HTTP Shutdown enables the drained gateway hook. Timeout
+  leaves the segment open. Ordinary shutdown hooks still run. The drained
+  hook calls `h.CloseInferenceJournal(ctx)` to seal offers and drain the
+  queue. After success it records `gateway: attempt writer drained` with
+  the JSON acknowledgement from `h.InferenceJournalBounds()`. A cancelled
+  wait or failed sync cannot issue that acknowledgement. In disposable
+  tests stop all callers before closing and sampling the same API.
+- Supply `gatewayusage.ClosedBounds(open, proposal, ack)` with the matching
+  independently collected acknowledgement from the drained hook. Require
+  exact writer ID, opening and seal instants, counters and sequence interval.
+  Only the acknowledgement has `writes_ok=true`. Reject outstanding calls,
+  loss, storage errors, late offers, missing or duplicate processes and
+  unmatched records. Any later offer invalidates local health. Independently
+  verify producer quiescence and process inventory. Health alone, a stale
+  snapshot or a synthesized acknowledgement cannot establish provenance.
+- Bounds are inclusive [1,last] across computers. A verified idle writer
+  contributes [1,0] and no rows, including when a fresh spool has no data
+  file. Missing evidence alone never establishes idle. Validate segmentation
+  independently before selecting one computer. Open or interleaved writers
+  cannot prove production coverage through this verifier alone.
 - Diagnostic data and bounds stop growing at 512 MiB and 8 MiB respectively.
   Cooperating processes lock each size check and append. A batch that would
   exceed the budget fails as a whole. No truncation or deletion occurs.

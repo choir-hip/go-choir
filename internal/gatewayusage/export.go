@@ -122,8 +122,16 @@ func Export(src io.Reader, w Window) ([]Outcome, error) {
 		return nil, invalid
 	}
 	pending := map[string]Bounds{}
+	seenWriters := map[string]bool{}
 	for _, b := range w.Writers {
-		if !validID(b.WriterID) || !b.WritesOK || b.First == 0 || b.Last < b.First || pending[b.WriterID].First != 0 {
+		if !validID(b.WriterID) || !b.WritesOK || b.First == 0 || seenWriters[b.WriterID] {
+			return nil, invalid
+		}
+		seenWriters[b.WriterID] = true
+		if b.First == 1 && b.Last == 0 {
+			continue
+		}
+		if b.Last < b.First {
 			return nil, invalid
 		}
 		pending[b.WriterID] = b
@@ -320,18 +328,26 @@ func validUsage(r gateway.AttemptReceipt) bool {
 	return false
 }
 
-// ClosedBounds checks a nonempty writer interval. The caller must obtain
-// closeAcknowledged independently (successful drain or matching close log)
-// and account for all writers before selecting a computer's segment.
-func ClosedBounds(open, closed gateway.JournalBounds, closeAcknowledged bool) (Bounds, error) {
-	if !closeAcknowledged || !validID(open.WriterID) || open.Opened.IsZero() ||
+// ClosedBounds binds the provisional sidecar to the independently collected
+// post-drain acknowledgement. The caller verifies provenance and inventories
+// every process, including idle writers. A matching file alone cannot suffice.
+func ClosedBounds(open, proposal, ack gateway.JournalBounds) (Bounds, error) {
+	if !validID(open.WriterID) || open.Opened.IsZero() ||
 		open != (gateway.JournalBounds{WriterID: open.WriterID, Opened: open.Opened, First: 1}) ||
-		closed.WriterID != open.WriterID || !closed.Opened.Equal(open.Opened) ||
-		closed.Sealed == nil || closed.Sealed.Before(open.Opened) ||
-		!closed.Closed || !closed.WritesOK || closed.First != 1 || closed.Last == 0 ||
-		closed.Synced != closed.Last || closed.Lost != 0 || closed.AfterClose != 0 ||
-		closed.Outstanding != 0 || closed.StorageErrors != 0 {
+		!proposal.Provisional || proposal.WritesOK || proposal.Sealed == nil ||
+		ack.Provisional || !ack.Closed || !ack.WritesOK || ack.WriterID != open.WriterID ||
+		!ack.Opened.Equal(open.Opened) || ack.Sealed == nil || ack.Sealed.Before(open.Opened) ||
+		ack.First != 1 || ack.Synced != ack.Last || ack.Lost != 0 || ack.AfterClose != 0 || ack.Outstanding != 0 || ack.StorageErrors != 0 {
 		return Bounds{}, invalid
 	}
-	return Bounds{WriterID: closed.WriterID, First: closed.First, Last: closed.Last, WritesOK: true}, nil
+	// Compare timestamps by instant, not pointer or time zone identity.
+	if !proposal.Opened.Equal(ack.Opened) || !proposal.Sealed.Equal(*ack.Sealed) {
+		return Bounds{}, invalid
+	}
+	proposal.Opened, proposal.Sealed = ack.Opened, ack.Sealed
+	proposal.Provisional, proposal.WritesOK = false, true
+	if proposal != ack {
+		return Bounds{}, invalid
+	}
+	return Bounds{WriterID: ack.WriterID, First: 1, Last: ack.Last, WritesOK: true}, nil
 }

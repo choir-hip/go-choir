@@ -233,11 +233,12 @@ func TestLocalRefusalJournalRoundTrip(t *testing.T) {
 	if err := dec.Decode(&closed); err != nil {
 		t.Fatal(err)
 	}
-	b, err := ClosedBounds(open, closed, true)
+	ack := h.InferenceJournalBounds()
+	b, err := ClosedBounds(open, closed, ack)
 	if err != nil || b.Last != 2 {
 		t.Fatal("expected two acknowledged offers", err)
 	}
-	if _, err := ClosedBounds(open, closed, false); err == nil {
+	if _, err := ClosedBounds(open, closed, gateway.JournalBounds{}); err == nil {
 		t.Fatal("accepted missing close acknowledgement")
 	}
 	for _, change := range []func(*gateway.JournalBounds){
@@ -251,7 +252,7 @@ func TestLocalRefusalJournalRoundTrip(t *testing.T) {
 	} {
 		bad := closed
 		change(&bad)
-		if _, err := ClosedBounds(open, bad, true); err == nil {
+		if _, err := ClosedBounds(open, bad, ack); err == nil {
 			t.Fatal("accepted incomplete interval")
 		}
 	}
@@ -259,5 +260,55 @@ func TestLocalRefusalJournalRoundTrip(t *testing.T) {
 	got, err := Export(bytes.NewReader(raw), w)
 	if err != nil || len(got) != 1 || got[0].Status != "refused" || got[0].Dispatched || got[0].Selected != "" || got[0].CostUSD != "" {
 		t.Fatalf("local refusal round trip: %v", err)
+	}
+}
+
+func TestIdleWriterRequiresConfirmation(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GATEWAY_JEV_RECEIPT_PATH", filepath.Join(dir, "legacy"))
+	h := new(gateway.Handler)
+	h.SetInferenceJournal(gateway.NewJevTransportFromEnv(false))
+	if err := h.CloseInferenceJournal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(filepath.Join(dir, "inference-attempts.jsonl.writers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	var open, proposal gateway.JournalBounds
+	if dec.Decode(&open) != nil || dec.Decode(&proposal) != nil {
+		t.Fatal("missing inventory")
+	}
+	ack := h.InferenceJournalBounds()
+	b, err := ClosedBounds(open, proposal, ack)
+	if err != nil || b.First != 1 || b.Last != 0 || !b.WritesOK {
+		t.Fatal(b, err)
+	}
+	wrongWriter, wrongSeal := ack, ack
+	wrongWriter.WriterID = other
+	wrongSeal.Sealed = new(ack.Sealed.Add(time.Second))
+	for _, bad := range []gateway.JournalBounds{proposal, {}, wrongWriter, wrongSeal} {
+		if _, err := ClosedBounds(open, proposal, bad); err == nil {
+			t.Fatal("unbound acknowledgement")
+		}
+	}
+	w, rows := fixture()
+	w.Writers = []Bounds{b}
+	if out, err := Export(strings.NewReader(""), w); err != nil || len(out) != 0 {
+		t.Fatal(out, err)
+	}
+	rows[0].WriterID = b.WriterID
+	rows[0].Sequence = 1
+	reject(t, w, lines(rows[:1]))
+	w.Writers = append(w.Writers, b)
+	reject(t, w, "")
+	w.Writers = []Bounds{{b.WriterID, 2, 0, true}}
+	reject(t, w, "")
+	w, rows = fixture()
+	w.Writers = append(w.Writers, b)
+	if out, err := Export(strings.NewReader(lines(rows)), w); err != nil || len(out) != 2 {
+		t.Fatal(out, err)
 	}
 }

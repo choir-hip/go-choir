@@ -53,3 +53,31 @@ only a typed error and can report partial text as a final result. Independently,
 late offers during or after the closing inventory append can leave WritesOK
 true. Test these boundaries and issue opening acknowledgements only after
 a successful append.
+
+## Structural assessment at ce7a2d9109
+
+The repeated failures share a mistaken boundary. A queue knows that it
+consumed the offered rows. It cannot know that every HTTP producer stopped
+or that its own final write synced. A second snapshot cannot prove either
+fact. Holding the offer mutex across a disk write would reintroduce deadline
+coupling and still miss offers after unlock. The shared server currently
+runs hooks after both successful and timed-out shutdown. The exporter also
+treats zero activity as missing evidence even with a complete inventory.
+
+Red conjecture and failure list before implementation
+
+- Propagate the actual HTTP drain outcome to the gateway. A timed-out
+  shutdown with a handler still running must never issue a seal acknowledgement.
+  Other hooks still need their normal cleanup opportunity.
+- Keep disk metadata provisional forever. A late offer during inventory I/O
+  must return immediately, invalidate close and leave no clean sidecar.
+  A post-return offer invalidates live health. Only a quiesced producer
+  population and a matching independent acknowledgement can close a window.
+- Treat 1..0 as an evidenced empty interval. Refuse duplicate writers,
+  unexplained rows, missing or mismatched confirmation and all other reversed
+  intervals. Do not infer idle from a missing journal or a missing process.
+
+Evidence class is disposable HTTP, filesystem and verifier tests. Protected
+surfaces are shutdown sequencing and writer evidence. No provider, runtime,
+budget, auth or doctrine change. Revert this follow-up to roll back and
+exclude earlier unverified closes from acceptance.
