@@ -238,3 +238,19 @@ scenario. CLI stdout SHA-256 is
 Uncached world-machine, newsroom and replay CLI tests, focused race tests
 and vet passed locally. No live routing or storage claim. Revert and
 regenerate replay artifacts to undo.
+
+### Cross-vertical annotations and exact delivery provenance
+
+For each window, retain one source per original report and terminal beat
+using only annotations admitted by that cutoff. The earliest known report
+arrival controls age across beats. Combining all tags globally would route
+the report to only one terminal. Retagging cannot increase density within
+a beat or refresh an old report. Requests, casts and reports retain the
+delivery that asked the question. Reuse adds the requester's justification.
+
+V2 scenarios now emit v6 receipts and v5 archives. The replay CLI fixture
+SHA-256 is `57b34a59c15a204a7b2dd5da046f1f4e6e6f3b705986e4b68a5e35e7daf736f1`.
+Uncached local newsroom and CLI suites passed after reproducing the missed
+vertical and provenance failures. CI on this revision is pending. The
+archive remains a replay input with a digest, not proof of past decisions.
+Revert and regenerate disposable artifacts to undo. No live change.
