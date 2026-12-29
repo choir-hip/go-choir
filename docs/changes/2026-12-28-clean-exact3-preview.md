@@ -2356,3 +2356,12 @@ Repeated switches can put several Paper visits behind one window.
 Dismiss the whole set on explicit close, and use one focus rule for
 both routes and retained panes. Radio keeps intervening apps available
 while an article is open. The browser can still traverse app switches.
+
+### Settle Paper lead type outside the resize callback
+
+WebKit reported undelivered notifications on a live Paper load and on
+Reader reload with Paper underneath. Immediately before each, a callback
+measured 100 story fields. As with the queue, a child measurement changes
+its own parent's layout. Lead width selects the headline size, changing
+line breaks and field height. Test a multiline lead across repeated loads
+and resize. Orange client change and yellow browser check. Revert to undo.

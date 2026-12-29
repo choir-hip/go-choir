@@ -922,9 +922,18 @@ component App:
     sourceHeight = height
   state leadWidth = 0
   state leadHeight = 0
+  // Headline type depends on field width and changes field height.
+  // As with the queue, finish observer delivery before changing layout.
+  state measuredLeadWidth = 0
+  state measuredLeadHeight = 0
   action leadSize(width: number, height: number):
-    leadWidth = width
-    leadHeight = height
+    measuredLeadWidth = width
+    measuredLeadHeight = height
+  task publishLeadSize when measuredLeadWidth != leadWidth || measuredLeadHeight != leadHeight:
+    after(1, applyLeadSize)
+  action applyLeadSize:
+    leadWidth = measuredLeadWidth
+    leadHeight = measuredLeadHeight
   state rowWidth = 0
   action rowSize(width: number, height: number):
     if rowWidth != width:

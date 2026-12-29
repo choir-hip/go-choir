@@ -291,6 +291,27 @@ export async function revisionCheck(page,base){
     const front='**/api/platform/publications/front**'
     await page.route(front,r=>r.fulfill({json:{stories:[{title:'Compare',dek:'Open',latest_revision:4,route:{bare,permalink:bare+'/v4'},image_url:'https://choir.news/test-art.png',image_alt:'Harbour',image_provenance:{ai_generated:true}},
       ...['east','west'].map(title=>({title,dek:'Open',latest_revision:1,route:{bare:bare+title,permalink:bare+title+'/v1'}}))]}}))
+    // A lead width read must not change headline type in the same
+    // observer delivery. WebKit defers the resulting height notification.
+    await page.addInitScript(()=>{
+      if(!location.pathname.endsWith('/paper'))return
+      window.leadReads=0
+      window.leadReflows=0
+      window.ResizeObserver=class extends ResizeObserver{
+        constructor(callback){
+          super((entries,observer)=>{
+            const lead=entries.find(e=>e.target.dataset.testid==='paper-field-0')
+            const title=lead && document.querySelector('[data-testid=story-layout-0]')?.firstElementChild
+            const before=title && getComputedStyle(title).fontSize
+            callback(entries,observer)
+            if(title && title.isConnected){
+              window.leadReads++
+              if(getComputedStyle(title).fontSize!==before)window.leadReflows++
+            }
+          })
+        }
+      }
+    })
     await page.goto(base+'paper')
     await id('paper-art-0').waitFor()
     await id('radio-visual-stage').waitFor({state:'attached'})
@@ -301,6 +322,8 @@ export async function revisionCheck(page,base){
       const shape=n=>document.querySelector('[data-testid=paper-field-'+n+'] svg')?.getAttribute('viewBox')?.split(' ')[2]
       return Number(shape(0))>Number(shape(1))*1.5
     })
+    await page.waitForFunction(()=>window.leadReads>0 && getComputedStyle(document.querySelector('[data-testid=story-layout-0]').firstElementChild).fontSize==='36px')
+    assert.equal(await page.evaluate(()=>window.leadReflows),0)
     const joined=async (a,b,axis)=>{
       const rect=async (n,field)=> (field?id('paper-field-'+n).getByTestId('field-contour'):id('paper-story-'+n)).boundingBox()
       const end=r=>axis==='x'?r.x+r.width:r.y+r.height
