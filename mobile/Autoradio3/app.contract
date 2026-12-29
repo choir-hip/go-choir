@@ -2952,8 +2952,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   derive keyNow = match history.at(-1) { case some(value) => value, case none => "" }
   derive bound = owner != "" && owner == visit.owner && computer != "" && computer == visit.computer && !checking
   derive ticket = `${owner}|${computer}|${area}|${visit.generation}|${keyNow}`
-  derive reviewing = problem == "conflict" && documentId != ""
-  resource listing = openWorkspace(owner, visit.computer, (reviewing ? "Textures" : area), (reviewing ? "doc:" + documentId : keyNow), (reviewing ? reviewTicket : ticket)) when bound && (!isNew || reviewing) as shape LibraryPage else empty()
+  resource listing = openWorkspace(owner, visit.computer, area, keyNow, ticket) when bound && !isNew as shape LibraryPage else empty()
   derive approvalState = match approvals.filter(v => v.owner == owner && keyNow == "draft:" + v.id && v.version == listing.approval).at(-1) { case some(value) => value.status, case none => "" }
   derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()))
   derive folder = keyNow.startsWith("sent") ? "sent" : keyNow.startsWith("quarantine") ? "quarantine" : keyNow == "drafts" ? "drafts" : "inbox"
@@ -3000,8 +2999,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   derive liveDoc = (area == "Textures" || area == "My notebook") && listing.ticket == ticket && !listing.error && listing.doc != "" && !pending(listing)
   derive sheet = bound && (editingHere || isNew || liveDoc)
   derive dirty = editingHere && (documentId == "" ? words.trim() != "" : words != originalText)
-  derive reviewTicket = `${ticket}|${documentId}|${parentId}`
-  derive reviewReady = !pending(listing) && !failed(listing) && !listing.error && listing.ticket == reviewTicket && listing.doc == documentId && listing.base != "" && listing.base != parentId
+  derive reviewReady = !pending(listing) && !failed(listing) && !listing.error && listing.ticket == ticket && listing.doc == documentId && listing.base != "" && listing.base != parentId
   action changeText(value: string):
     if sheet:
       if !editingHere:
@@ -3010,6 +3008,8 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
         parentId = isNew ? "" : listing.base
         editingHere = true
       words = value
+      if problem != "conflict" && problem != "unknown":
+        problem = ""
       editSerial = editSerial + 1
       discarding = false
       leave = ""
@@ -3030,6 +3030,11 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
         parentId = written?.revision ?? ""
         published(visit.address, written?.id ?? "")
       else:
+        if resultCode == "conflict":
+          if isNew:
+            published(visit.address, written?.id ?? "")
+          else:
+            loadAgain()
         problem = resultCode
         leave = ""
         protect(visit.address, true)
@@ -3368,7 +3373,7 @@ component WritingTimers(sheet: bool, dirty: bool, sending: bool, problem: string
     focused = true
     focusBlank()
   task pauseWriting when sheet && dirty && !sending && problem == "" key=editSerial:
-    after(850, persist)
+    after((isNew ? 1500 : 1100), persist)
   task flushWriting when sheet && dirty && !sending && problem == "" && (closing || leave != ""):
     after(1, persist)
   task answered when sending && !waiting:
