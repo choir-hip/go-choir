@@ -1355,3 +1355,13 @@ no replay after an uncertain response. Reject invalid media before review.
 The microphone and temporary URL belong to the Web host. No stored audio,
 automatic submission or new credential. Revert the capture change to undo.
 Real device permissions, publication and listening remain unverified.
+
+### Library release management
+
+The remaining package workflows required the legacy shell. Red change
+to the client of the existing computer install service. Listing or reading
+must never change an install. Check the selected release, track, permissions,
+current computer and effective install again before explicit confirmation.
+Test a withdrawn installed release, changed authority, pending review,
+replaced install, and a lost reply. No change to review requirements,
+grants or package execution. Local fixtures only. Revert to undo.

@@ -2473,6 +2473,8 @@ component App:
                                 row width="100%":
                                   button press=launchPrivate("Takes") appearance="none" aria-label="Takes" testId="menu-takes" width="33.33%":
                                     LauncherIcon(slug="takes", name="Takes", tint=theme.accent, ink=theme.fg)
+                                  button press=launchPrivate("Library") appearance="none" aria-label="Library" testId="menu-library" width="33.33%":
+                                    LauncherIcon(slug="library", name="Library", tint=theme.accent, ink=theme.fg)
                         row width="100%" justify-content="center":
                           for n in [0, 1] key=n:
                             button press=turnIcons(n) aria-label=`Show page ${n + 1} of 2` aria-current=(iconPage == n ? "page" : "false") testId=`launcher-page-${n + 1}` appearance="none" width=44 height=44:
@@ -2764,6 +2766,8 @@ component LauncherIcon(slug: string, name: string, tint: string, ink: string):
           circle cx=5.5 cy=17.5 r=2.2
           circle cx=18.5 cy=17.5 r=2.2
           path d="M10.9 7.5l-4.3 8M13.1 7.5l4.3 8M7.7 17.5h8.6"
+        if slug == "library":
+          path d="M3 4h5v16H3zM8 6h5v14H8zM14 5l4-1 4 15-4 1z"
         if slug == "takes":
           rect x=9 y=2 width=6 height=13 rx=3
           path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"
@@ -2930,7 +2934,10 @@ component LibraryPane(playTake: action(string), takePlaying: string, takeFailed:
               if area == "Computers" && requestKey == ticket:
                 text (controlling ? "Requesting…" : resultState == "requested" ? "Action requested. Refresh to check progress." : resultState == "busy" ? "Your computer is busy. Refresh after it becomes idle." : resultState == "current" ? "Already up to date." : resultState == "refused" ? "Could not start. Refresh and check your account." : "Could not confirm the request. Refresh to check your computer.") testId="computer-result" color=muted role="status"
               for row, n in matches key=row.key:
-                if area == "Computers":
+                if area == "Library" && keyNow != "":
+                  for operation in [ticket] key=operation:
+                    PackageChoice(owner=owner, computer=computer, item=keyNow, op=row.key, label=row.title, ink=ink, accent=accent)
+                elif area == "Computers":
                   button row.title testId=`computer-${row.key}` press=control(row.key, ticket) disabled=(controlling || requestKey == ticket) min-height=44 appearance="none" color=accent
                 elif area == "Activity" && row.key.startsWith("note:"):
                   text row.title font-size=18 color=ink overflow-wrap="anywhere"
@@ -2990,3 +2997,23 @@ component TakeDetail(owner: string, item: string, playTake: action(string), list
         else:
           button (choice == "delete" ? "Permanently delete my take" : choice == "block" ? "Block all takes by this publisher" : choice == "unblock" ? "Unblock this publisher" : "Send report · " + choice) press=confirmChoice testId="confirm-take" min-height=44 appearance="none" color=accent
         button "Cancel" press=selectChoice("") appearance="none" min-height=44 color=accent
+
+component PackageChoice(owner: string, computer: string, item: string, op: string, label: string, ink: string, accent: string):
+  state reviewing = false
+  mutation changed as shape UploadResult
+  action review:
+    reviewing = !reviewing
+  action submit:
+    if reviewing && !pending(changed) && !failed(changed) && (changed?.state ?? "") == "":
+      send changed = requestPackage(owner, computer, item, op)
+  view:
+    if pending(changed):
+      text "Requesting…" color=ink
+    elif failed(changed) || (changed?.state ?? "") != "":
+      text ((changed?.state ?? "") == "review" ? "Management is reviewing this release. It can install if accepted." : (changed?.state ?? "") == "requested" ? "Request accepted. Return to Library to check progress." : (changed?.state ?? "") == "refused" ? "Request refused. Return to Library and check the release and computer." : "Could not confirm the request. Check installed packages before trying again.") testId="package-outcome" color=ink
+    elif reviewing:
+      text (label + " on this computer?") color=ink
+      button "Confirm" testId="package-confirm" press=submit min-height=44 appearance="none" color=accent
+      button "Cancel" press=review min-height=44 appearance="none" color=accent
+    else:
+      button label testId=`package-${op}` press=review min-height=44 appearance="none" color=accent

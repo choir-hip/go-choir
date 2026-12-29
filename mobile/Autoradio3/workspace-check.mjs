@@ -9,8 +9,10 @@ export async function workspaceCheck(page,base){
  const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
  const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
  let copies=0,writes=0,owner='first',computer='c'
+ let installs=0
+ const pkgID="a".repeat(64)
  let reports=0,publications=0
- const routes=['**/api/platform/takes**','**/api/platform/takes/**','**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
+ const routes=['**/api/catalog/**','**/api/platform/takes**','**/api/platform/takes/**','**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
@@ -29,6 +31,16 @@ export async function workspaceCheck(page,base){
  }
  const handle=async r=>{
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
+   if(p==='/api/catalog/packages')return r.fulfill({json:{packages:[{package:'Notes',track:'author',head_release_id:pkgID}]}})
+   if(p==='/api/catalog/releases/'+pkgID)return r.fulfill({json:{release_id:pkgID,listing:{record_id:pkgID,state:'listed',track:'author',seq:1},record:{track:'author',package:{name:'Notes'}},facts:{recorded:true,ceiling:[{grant:'ui.net.egress',args:['example.org']}]}}})
+   if(p==='/api/computers/c/packages/installs'){
+     if(r.request().method()==='POST'){
+       assert.deepEqual(r.request().postDataJSON(),{release_id:pkgID,action:'install'})
+       installs++
+       return r.fulfill({status:202,json:{}})
+     }
+     return r.fulfill({json:{installs:[]}})
+   }
    if(p==='/api/platform/takes/scoped'){
      assert.equal(r.request().method(),'POST')
      assert.equal(r.request().headers()['x-choir-expected-owner'],owner)
@@ -134,6 +146,16 @@ export async function workspaceCheck(page,base){
  try{
   await page.goto(base)
   const open=async name=>{await id('bar-mark').click();await id('menu-'+name).click()}
+  await id('bar-mark').click()
+  await id('launcher-page-2').click()
+  await id('menu-library').click()
+  await id('item-Library-0').click()
+  await id('body-Library').filter({hasText:'example.org'}).waitFor()
+  await id('package-install').click()
+  assert.equal(installs,0)
+  await id('package-confirm').click()
+  await id('package-outcome').filter({hasText:'review'}).waitFor()
+  assert.equal(installs,1)
   await id('bar-mark').click()
   await id('launcher-page-2').click()
   await id('menu-takes').click()

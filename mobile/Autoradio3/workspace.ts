@@ -1,3 +1,4 @@
+import {shelf} from './library.ts'
 import {takesOf,mineOf,blocksOf} from '../AutoradioLab/takes-model.ts'
 import {computerPage} from './computer.ts'
 import {publicationRoute} from './publication-route.ts'
@@ -134,6 +135,8 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         for(const d of data.documents)if(d?.doc_id&&!d.archived_at)result.rows.push({key:'doc:'+d.doc_id,title:d.title||'Untitled',detail:d.updated_at||''})
         if(data.next_cursor)result.more='cursor:'+data.next_cursor
       }
+    }else if(area==='Library'){
+      Object.assign(result,await shelf(json,owner,computer,key))
     }else if(area==='Takes'){
       const base='/api/platform/takes'
       if(key==='blocks'||key.startsWith('blocked:')){

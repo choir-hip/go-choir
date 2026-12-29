@@ -445,3 +445,8 @@ export async function listenerChoice(owner:string,key:string,op:string):Promise<
 import {capture,recordOp} from './record-host.ts'
 export async function takeCapture(key:string):Promise<{key:string,state:string,url:string}>{return capture(key)}
 export async function takeCommand(key:string,owner:string,op:string,text:string):Promise<{state:string}>{return recordOp(key,owner,op,text)}
+
+import {packageChange} from './package-change.ts'
+export async function requestPackage(owner:string,computer:string,key:string,op:string):Promise<{state:string}>{
+  return {state:await packageChange(fetch,browserOrigin(),owner,computer,key,op)}
+}
