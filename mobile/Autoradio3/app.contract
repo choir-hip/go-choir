@@ -4191,7 +4191,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
   derive formattedMail = canShowOriginal && originalMessage == ticket
   action toggleOriginal:
     originalMessage = formattedMail ? "" : ticket
-  resource formatted = originalMail(owner, computer, keyNow, ticket) when formattedMail as shape MailOriginal else empty()
+  resource formatted = originalMail(owner, computer, keyNow, ticket) when bound && web && area == "Mail" && originalMessage == ticket as shape MailOriginal else empty()
   state expandedQuotes: string[] = []
   action toggleQuote(index: number):
     let id = `${ticket}|${index}`
@@ -4473,7 +4473,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                   else:
                     column width="100%" gap=6 testId="mail-original":
                       text "Remote images and links are disabled." color=muted font-size=13
-                      box testId=formatted.slot width="100%" height=max(220, viewport.height - 390) flex-shrink=0
+                      box testId=formatted.slot width="100%" height=520 flex-shrink=0
                 elif listing.panels.length > 0:
                   column width="100%" max-width=720 testId=`body-${area}`:
                     DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=listing.panels, scope=ticket, coats=coats, measure=measure, body=paper, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
