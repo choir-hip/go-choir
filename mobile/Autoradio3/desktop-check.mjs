@@ -382,6 +382,32 @@ export async function backgroundScrollCheck(page,base){
  assert.equal(await active.evaluate(el=>el===document.activeElement),true)
  assert.equal(page.url(),address)
  assert.ok(await id('paper-page').evaluate(el=>!!el.closest('[inert]')))
+ // Place a small two-axis scroller inside the actual inactive window.
+ // A clipped sibling occupies the same rectangle but must not consume input.
+ const routed=await id('paper-page').evaluate(paper=>{
+   const shield=paper.closest('[data-testid="frame-paper"]').querySelector('[data-testid="raise-paper"]')
+   const inner=document.createElement('div')
+   inner.style.cssText='position:absolute;left:10px;top:'+(paper.scrollTop+80)+'px;width:150px;height:80px;overflow:auto;scroll-behavior:smooth'
+   const large=document.createElement('div')
+   large.style.cssText='width:500px;height:160px'
+   inner.append(large)
+   const clip=document.createElement('div')
+   clip.style.cssText='position:absolute;inset:0;width:1px;overflow:hidden'
+   const hidden=inner.cloneNode(true)
+   clip.append(hidden)
+   paper.append(inner,clip)
+   try{
+     const rect=inner.getBoundingClientRect()
+     const fire=(deltaX,deltaY)=>shield.dispatchEvent(new WheelEvent('wheel',{clientX:rect.left+60,clientY:rect.top+30,deltaX,deltaY,cancelable:true}))
+     const start=paper.scrollTop
+     fire(60,0)
+     fire(0,120)
+     const stayed=paper.scrollTop===start
+     fire(0,40)
+     return [inner.scrollLeft,inner.scrollTop,hidden.scrollLeft,hidden.scrollTop,stayed,paper.scrollTop-start]
+   }finally{clip.remove();inner.remove()}
+ })
+ assert.deepEqual(routed,[60,80,0,0,true,40])
  await id('raise-paper').click({position:{x:8,y:8}})
  await id('raise-home').waitFor()
  assert.ok(await top(id('paper-page'))>0)

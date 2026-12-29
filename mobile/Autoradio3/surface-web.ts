@@ -26,25 +26,34 @@ const wiredShields=new WeakSet<HTMLElement>()
 function scrollBehind(shield:HTMLElement){
   if(wiredShields.has(shield))return
   wiredShields.add(shield)
+  function visibleAt(pane:HTMLElement,frame:HTMLElement,x:number,y:number){
+    for(let el:HTMLElement|null=pane;el&&el!==frame;el=el.parentElement){
+      const style=getComputedStyle(el)
+      if(style.visibility==='hidden'||style.opacity==='0'||style.display==='none')return false
+      if(el!==pane&&style.overflow==='visible')continue
+      const rect=el.getBoundingClientRect()
+      if((el===pane||style.overflowX!=='visible')&&(x<rect.left||x>=rect.right))return false
+      if((el===pane||style.overflowY!=='visible')&&(y<rect.top||y>=rect.bottom))return false
+    }
+    return true
+  }
   function move(x:number,y:number,dx:number,dy:number,mode:number){
     const frame=shield.parentElement
     if(!frame||shield.closest('[inert]'))return false
     // Exact emits overflow on scroll containers. Try nested panes first,
     // then their parent when a pane has reached the end of its range.
-    const panes=frame.querySelectorAll<HTMLElement>('[style*="overflow"],textarea')
+    const vertical=Math.abs(dy)>=Math.abs(dx)
+    const panes=frame.querySelectorAll<HTMLElement>('[style*="overflow-y:"],[style*="overflow-x:"],[style*="overflow:"],textarea')
     for(let i=panes.length-1;i>=0;i--){
       const pane=panes[i]
-      const vertical=Math.abs(dy)>=Math.abs(dx)
       const axis=vertical?pane.style.overflowY:pane.style.overflowX
       if(axis!=='auto'&&axis!=='scroll'&&pane.tagName!=='TEXTAREA')continue
-      const rect=pane.getBoundingClientRect()
-      if(x<rect.left||x>=rect.right||y<rect.top||y>=rect.bottom)continue
+      if(!visibleAt(pane,frame,x,y))continue
       const style=getComputedStyle(pane)
       if(!['auto','scroll'].includes(vertical?style.overflowY:style.overflowX))continue
       const scale=mode===1?(parseFloat(style.lineHeight)||16):mode===2?(vertical?pane.clientHeight:pane.clientWidth):1
       const before=vertical?pane.scrollTop:pane.scrollLeft
-      if(vertical)pane.scrollTop+=dy*scale
-      else pane.scrollLeft+=dx*scale
+      pane.scrollBy({top:vertical?dy*scale:0,left:vertical?0:dx*scale,behavior:'instant'})
       if((vertical?pane.scrollTop:pane.scrollLeft)!==before)return true
     }
     return false

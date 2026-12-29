@@ -2441,5 +2441,9 @@ inactive controls out of the tab order intercepted scrolling as well.
 Keep activation separate from scrolling. Route deltas over visible
 content to the scrollable pane under the cursor inside that frame.
 Check both directions, focus, stacking, route, active pane position and
-subsequent first click. Proof pending. Orange Web client, yellow tests.
+subsequent first click. A 220px touch swipe preserved Radio focus in
+packaged Chromium. WebKit and Chromium also moved Paper 250px with
+the wheel on 0d8f49b7f. Ignore clipped panes and apply deltas immediately
+so smooth nested scrollers hand off only at their edge. Live proof pending.
+Orange Web client, yellow tests.
 Revert to undo.
