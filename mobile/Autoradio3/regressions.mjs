@@ -391,6 +391,22 @@ try {
     const savedTime=await pausedNode.evaluate(a=>a.currentTime)
     check(await page.getByTestId('radio-heard-read-0').evaluate(el=>getComputedStyle(el).textAlign==='left'),'radio-heard-read-0 aligns its headline with the metadata')
     await turn(true)
+    const heardViewport=page.viewportSize()
+    for(const width of [320,390,430]){
+      await page.setViewportSize({width,height:844})
+      await settledAxis()
+      const metrics=await page.getByTestId('radio-heard-0').evaluate(row=>{
+        const button=row.querySelector('button'), r=row.getBoundingClientRect(), b=button.getBoundingClientRect()
+        return {height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.width-r.width)<1,
+          name:button.getAttribute('aria-label'),border:getComputedStyle(row).borderTopWidth,
+          pane:row.parentElement.clientHeight,count:row.parentElement.children.length}
+      })
+      check(metrics.height===52 && metrics.hit===52 && metrics.inside && metrics.border==='0px' &&
+        metrics.pane===8+52*metrics.count && ['Section exclusive','Story summary','Autopaper','Played'].every(t=>metrics.name.includes(t)),
+        'Heard row geometry and accessible story at '+width+' '+JSON.stringify(metrics))
+    }
+    await page.setViewportSize(heardViewport)
+    await settledAxis()
     const heardTop=await scrollRadio.evaluate(el=>el.scrollTop)
     await page.getByTestId('radio-heard-read-0').press('Enter',{timeout:2500})
     await page.getByTestId('reader-title').waitFor({timeout:3000})

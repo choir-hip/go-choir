@@ -703,3 +703,19 @@ still follow the midpoint for input. The radio-spring-20261229 probe
 caught a dim dot after halfway and now checks both return directions.
 Default Rothko produced a 0.645833 s linear() curve in both engines.
 Other themes use their own settings with the shared resolver defaults.
+
+### Compact Heard entries in the shared queue (orange)
+
+Replace the checked, padded rows with Exact 2's kind label, semibold
+headline, outcome and chevron. Use the whole row to read the story.
+Keep the preview's show name and Read behavior. All themes use the
+same row, dropping individual borders outside Rothko as well. The
+empty state stays unchanged. Three default-size rows now occupy 164
+points including pane padding, down from 247 at 320 wide.
+
+See heard-row-20261229.log for packaged Chromium geometry and names
+at 320, 390 and 430, and the adjacent probe for chevron activation
+and Back focus in WebKit and Chromium. Run it as .mjs with FRONTEND
+and STATIC_WEB set, or omit STATIC_WEB and pass the live commit.
+It uses the public feed. Physical phones remain unverified. Revert
+and restore the previous exact3 package to undo.

@@ -397,3 +397,12 @@ edge. This cannot reconstruct Exact 2 release velocity or overscroll.
 At 045b723ec the wing kept moving after the midpoint but its dot
 dimmed to 0.25. Keep the ornament's color tied to the same settled
 edge as its displacement. Check both directions across the midpoint.
+
+### Heard uses a different row hierarchy
+
+Heard in c4943fe24 puts the check, title, show and outcome into a
+padded row with a separate button. The Exact 2 Radio pane has compact
+rows with a kind label above the title. Check the populated pane at
+320, 390 and 430 points, including the title and source announced by
+Read, and preserve paused position and focus after Back. Keep the show
+name, including Autopaper for public narration.

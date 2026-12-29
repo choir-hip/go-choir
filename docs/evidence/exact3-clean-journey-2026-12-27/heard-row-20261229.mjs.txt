@@ -1,0 +1,39 @@
+import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import path from 'node:path'
+const pnpm = path.join(process.env.FRONTEND, 'node_modules/.pnpm')
+const { chromium, webkit } = await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+import assert from 'node:assert/strict'
+const base='https://choir.news/exact3/'
+for(const engine of [chromium,webkit]){
+ const b=await engine.launch()
+ try{
+ const p=await b.newPage({viewport:{width:375,height:812}})
+ p.setDefaultTimeout(20000)
+ if(process.env.STATIC_WEB) await p.route(base+'**',r=>{
+   const local=new URL(r.request().url()).pathname.slice('/exact3/'.length)||'index.html'
+   return r.fulfill({path:path.join(process.env.STATIC_WEB,local)})
+ })
+ else assert.equal((await (await p.request.get(base+'app.version.json')).json()).commit,process.argv[2])
+ const id=t=>p.getByTestId(t)
+ await p.setViewportSize({width:320,height:844})
+ await p.goto(base)
+ await id('radio-next-1').waitFor()
+ await id('radio-play').click()
+ await p.waitForFunction(()=>document.querySelector('audio')?.currentTime>0.1)
+ await id('radio-next').click()
+ await id('radio-axis-next').click()
+ const button=id('radio-heard-read-0')
+ await button.waitFor()
+ await p.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]').clientHeight===60)
+ await button.scrollIntoViewIfNeeded()
+ const r=await button.boundingBox()
+ assert.equal(r.height,52)
+ assert.ok(r.x>=0 && r.x+r.width<=320)
+ await button.click({position:{x:r.width-8,y:26}})
+ await id('reader-title').waitFor()
+ await id('reader-back').click()
+ await p.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-heard-read-0')
+ console.log(engine.name(),b.version(),r.width,r.height,'chevron opens reader and Back restores focus')
+ }finally{await b.close()}
+}

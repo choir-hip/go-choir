@@ -1273,17 +1273,21 @@ component App:
                                         path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
 
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
-                          column width="100%" resize=sizeHeard flex-shrink=0 inert=(!showingHeard) gap=8 min-height=64 testId="radio-heard-section":
+                          column width="100%" resize=sizeHeard flex-shrink=0 inert=(!showingHeard) gap=0 min-height=(heard.length == 0 ? 64 : 0) testId="radio-heard-section":
                             if heard.length == 0:
                               text "Nothing heard yet." font-family="system-ui" font-size=14 color=theme.muted testId="radio-heard-empty"
-                            for item, n in heard key=item.id:
-                              row width="100%" align-items="center" gap=10 padding="10px 14px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : 10) testId=`radio-heard-${n}`:
-                                text "✓" font-family="system-ui" font-size=13 color=theme.accent aria-hidden=true
-                                column flex=1 min-width=0:
-                                  button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}` appearance="none" min-height=44 text-align="left" min-width=0:
-                                    text item.title class=theme.read font-size=15 color=theme.muted line-clamp=1
-                                  text item.show font-family="system-ui" font-size=11 color=theme.muted opacity=0.8
-                                text "played" font-family="system-ui" font-size=11 color=theme.accent
+                            if heard.length > 0:
+                              column width="100%" box-sizing="border-box" padding=(colorField ? "4px 6px" : "4px 14px") gap=0:
+                                for item, n in heard key=item.id:
+                                  row width="100%" align-items="center" gap=8 min-height=52 box-sizing="border-box" testId=`radio-heard-${n}`:
+                                    button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}. ${item.record == "" ? item.episodeTitle : "Excerpt"}${item.show == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
+                                      row width="100%" min-height=52 align-items="center" gap=8 pointer-events="none":
+                                        column flex=1 min-width=0 gap=2 align-items="flex-start":
+                                          text `${item.record == "" ? item.episodeTitle : "Excerpt"}${item.show == "" ? "" : " · " + item.show}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=theme.muted line-clamp=1
+                                          text item.title font-family="ui-serif" font-size="-exact-subheadline" font-weight=600 width="100%" text-align="left" color=theme.fg line-clamp=1
+                                        text "Played" font-family="system-ui" font-size="-exact-footnote" color=theme.muted flex-shrink=0
+                                        svg viewBox="0 0 16 16" width=16 height=16 aria-hidden=true pointer-events="none":
+                                          path d="M5 2 L11 8 L5 14 L4 13 L9 8 L4 3 Z" fill=theme.muted
 
           if e.name == "paper":
             scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" inert=readerOpen id="paper-scroll" testId="paper-page" opacity=(readerOpen ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):

@@ -1,0 +1,19 @@
+7bd23b0fec0b0557dc13b56d6a5a4eb14eb202ab39dc8a1ef67df1001e1a45b7  mobile/Autoradio3/app.contract
+ba262dfc05ed0e3855fb3f390eb30d22486ba8de240b4148975eb5a3cc8aba30  mobile/Autoradio3/regressions.mjs
+Base c4943fe24 packaged Chromium
+Error: regression failed: Heard row geometry and accessible story at 320 {"height":77,"hit":44,"inside":true,"name":"Read story: Section exclusive","border":"0px","pane":247,"count":3}
+Candidate packaged Chromium regressions
+ok: Heard row geometry and accessible story at 320 {"height":52,"hit":52,"inside":true,"name":"Read story: Section exclusive. Story summary · Autopaper. Played","border":"0px","pane":164,"count":3}
+ok: Heard row geometry and accessible story at 390 {"height":52,"hit":52,"inside":true,"name":"Read story: Section exclusive. Story summary · Autopaper. Played","border":"0px","pane":164,"count":3}
+ok: Heard row geometry and accessible story at 430 {"height":52,"hit":52,"inside":true,"name":"Read story: Section exclusive. Story summary · Autopaper. Played","border":"0px","pane":164,"count":3}
+ok: browser Back restores Heard focus and paused position
+ok: Back restores the same Heard story after a new row arrives
+185
+offline fixtures: PASS (live stale-response test excluded)
+ 37 pass
+ 0 fail
+ 213 expect() calls
+Ran 37 tests across 6 files. [707.00ms]
+Packaged with public feed
+chromium 147.0.7727.15 252 52 chevron opens reader and Back restores focus
+webkit 26.4 252 52 chevron opens reader and Back restores focus
