@@ -529,6 +529,7 @@ try {
     await page.getByTestId('voice-hadley').press('Enter')
     await page.waitForFunction(()=>{const a=document.querySelector('[data-testid=voice-sample]');return a&&!a.paused&&a.currentTime>0.05},null,{timeout:15000})
     check(hadleyRequests===1,'voice choice plays a real sample')
+    check(await page.evaluate(()=>!window.transport.play&&!window.transport.pause),'voice preview disarms programme transport')
     await page.getByTestId('menu-close').click()
     await page.getByTestId('voice-sample').waitFor({state:'detached'})
     check( await beforeChoice.evaluate((a,t)=>a===document.querySelector('audio') && a.paused && a.currentTime===t,beforeChoiceTime),'choosing Hadley preserves paused narration and closing Settings stops the sample')
@@ -807,6 +808,7 @@ try {
       await page.locator('audio').evaluate(a => { a.currentTime = a.duration - 0.08; });
       await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Finished', null, {timeout:5000});
     }
+    check(await page.evaluate(()=>!navigator.mediaSession.metadata && navigator.mediaSession.playbackState==='none'),'completed queue retires programme metadata')
     check(await page.locator('[data-testid="radio-heard-count"]').innerText() === '1', 'replay keeps one Heard row');
     await page.waitForSelector('[data-testid="radio-next-0"]', {timeout: 3000});
     check((await page.locator('[data-testid="radio-next-0"]').innerText()).includes('Later'), 'terminal advance discovers new supply');

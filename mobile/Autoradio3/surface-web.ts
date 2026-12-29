@@ -10,9 +10,20 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 if (typeof document !== 'undefined') {
   let retire: (() => void) | undefined
   let current: HTMLAudioElement | undefined
+  // Queued notifications can describe a command since superseded. The
+  // natural end also queues pause before ended. Let ended alone advance.
+  for (const name of ['play','pause']) window.addEventListener(name,event=>{
+    const audio=event.target
+    if (!(audio instanceof HTMLAudioElement) || audio.id !== 'radio-audio') return
+    if (name === 'play' ? audio.paused : !audio.paused || audio.ended) event.stopImmediatePropagation()
+  },true)
   document.addEventListener('play', event => {
     const audio = event.target
-    if (!(audio instanceof HTMLAudioElement) || audio.id !== 'radio-audio' || audio.paused || audio.muted || !audio.volume || audio === current) return
+    if (!(audio instanceof HTMLMediaElement) || audio.paused || audio.muted || !audio.volume || audio === current) return
+    if (!(audio instanceof HTMLAudioElement) || audio.id !== 'radio-audio') {
+      retire?.()
+      return
+    }
     retire?.()
     current = audio
     const media = navigator.mediaSession

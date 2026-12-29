@@ -63,10 +63,18 @@ async function interruptedPlayer(page){
   const position=await player.evaluate(a=>{a.pause();return a.currentTime})
   await page.waitForFunction(()=>navigator.mediaSession.playbackState==='paused'
     &&document.querySelector('[data-testid=bar-play]')?.getAttribute('aria-label')==='Play the radio',null,{timeout:2500})
+  const title=await page.evaluate(()=>navigator.mediaSession.metadata?.title)
+  assert.ok(title)
+  await player.evaluate(a=>a.dispatchEvent(new Event('play')))
+  await page.waitForTimeout(100)
+  assert.ok(await player.evaluate(a=>a.paused),'a stale play event resumed a paused programme')
   await page.evaluate(()=>window.transport.play())
   await page.waitForFunction(([a,t])=>a.isConnected&&!a.paused&&a.currentTime>t
     &&navigator.mediaSession.playbackState==='playing'
     &&document.querySelector('[data-testid=bar-play]')?.getAttribute('aria-label')==='Pause the radio',[player,position],{timeout:4000})
+  await player.evaluate(a=>a.dispatchEvent(new Event('pause')))
+  await page.waitForTimeout(100)
+  assert.ok(await player.evaluate(a=>!a.paused),'a stale pause event stopped playback')
   await page.evaluate(()=>window.transport.pause())
   await page.waitForFunction(()=>navigator.mediaSession.playbackState==='paused',null,{timeout:2500})
   assert.ok(await player.evaluate(a=>a.paused))

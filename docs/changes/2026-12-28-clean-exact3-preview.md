@@ -2603,3 +2603,8 @@ The listener also reports absent background transport controls after
 interruption. Test explicit system Pause and Play as well as an external
 pause. Keep controls bound to the current source while paused, release
 them on retirement, and keep Exact's displayed state in sync.
+An injected stale play event restarted a paused episode. Reject
+superseded notifications and leave the natural pause/ended pair to ended.
+Retire programme controls on other media playback and unmount the player
+on recording, failure or completion. Verify narrator handoff, completion
+and simulated background resume on the same element.

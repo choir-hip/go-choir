@@ -2483,8 +2483,7 @@ component App:
   action onEnded:
     if fullEpisode:
       listening = listening.filter(place => place.page != current.id)
-    // HTML media sends pause before ended at the natural boundary.
-    if playing || (sounded && status == "Paused"):
+    if playing:
       advance(true)
 
   action refuseCut:
@@ -2730,7 +2729,7 @@ component App:
       if sampleKey != "" && !pending(sample) && !failed(sample) && sample.key == sampleKey && sample.url != "":
         for ticket in [sampleKey] key=ticket:
           audio sample.url paused=false ended=stopSample error=sampleFailed testId="voice-sample" height=0 width=0 aria-label="Narrator sample"
-      if cutReady:
+      if cutReady && recordingKey == "" && status != "Failed" && status != "Finished":
         for load in [audioKey] key=load:
           audio cut.url id="radio-audio" metadata=MediaMetadata(title=current.title, artist=(fullEpisode ? "Shows" : "Autoradio"), album="Choir", artwork="") playbackRate=speed paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-label="Current programme audio"
 
