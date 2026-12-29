@@ -47,3 +47,9 @@ consume space needed by the mandatory Jev receipt. Test a blocked sink,
 overflow, concurrent closes, failed appends and retained evidence at capacity.
 Keep provider decisions, Jev transport receipts and charges unchanged.
 Disposable proof only. No doctrine change. Revert the writer change to undo.
+
+The gateway writes an error field after a partial stream. The runtime reads
+only a typed error and can report partial text as a final result. Independently,
+late offers during or after the closing inventory append can leave WritesOK
+true. Test these boundaries and issue opening acknowledgements only after
+a successful append.
