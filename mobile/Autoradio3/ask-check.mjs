@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 export async function askCheck(page,base){
  const id=name=>page.getByTestId(name)
- const routes=['**/auth/session','**/api/compute/status','**/api/chat/turns','**/api/chat/threads/*']
+ const routes=['**/auth/session','**/api/compute/status','**/api/chat/turns','**/api/chat/threads/*','**/api/chat/threads?**']
  let owner='first',posts=0,body,ready=false,offline=false,refuse=false
  await page.route(routes[0],r=>offline?r.abort():r.fulfill({json:{authenticated:true,user:{id:owner,email:'fixture@example.invalid'}}}))
  await page.route(routes[1],r=>r.fulfill({json:{computers:[{computer_id:'fixture',current:true}]}}))
@@ -13,6 +13,7 @@ export async function askCheck(page,base){
    if(refuse)return r.fulfill({status:400,body:''})
    return r.abort()
  })
+ await page.route(routes[4],r=>r.fulfill({json:{threads:[{thread_id:body.thread_id,target:body.target,title:'Earlier question',turn_count:1}]}}))
  await page.route(routes[3],r=>{
    const {thread_id,turn_id,target,words}=body
    assert.equal(new URL(r.request().url()).pathname,'/api/chat/threads/'+thread_id)
@@ -37,6 +38,13 @@ export async function askCheck(page,base){
    assert.equal(await id('ask-draft').inputValue(),'Second draft')
    assert.equal(posts,1)
    assert.equal(body.words,'https://example.invalid')
+   await id('ask-history').click()
+   await id('item-Chat-0').click()
+   await id('body-Chat').filter({hasText:'A verified answer'}).waitFor()
+   assert.equal(posts,1)
+   assert.equal(await id('continue-thread').isDisabled(),true)
+   await id('ask-open').click()
+   assert.equal(await id('ask-draft').inputValue(),'Second draft')
    await id('ask-close').click()
    offline=true
    await id('ask-open').click()
@@ -58,6 +66,19 @@ export async function askCheck(page,base){
    assert.equal(await id('ask-answer').count(),0)
    assert.equal(await id('ask-question').count(),0)
    assert.equal(await id('ask-check').count(),0)
+   owner='first'
+   refuse=false
+   await id('ask-close').click()
+   await id('ask-open').click()
+   await id('ask-history').click()
+   await id('item-Chat-0').click()
+   await id('continue-thread').click()
+   const selected=body.thread_id
+   await id('ask-draft').fill('Continue here')
+   await id('ask-send').click()
+   await id('ask-answer').waitFor()
+   assert.equal(body.thread_id,selected)
+   assert.equal(posts,3)
    console.log('ok Ask reconciles a lost reply, retains later typing and isolates owners')
  }finally{for(const pattern of routes)await page.unroute(pattern)}
 }

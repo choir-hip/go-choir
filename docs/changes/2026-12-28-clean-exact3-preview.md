@@ -1063,3 +1063,12 @@ matches the edited source. Refuse changed markers and unsupported schemas.
 The server identifies owner-literal parents from its stored record and
 still validates that condition on the write. Definite refusals explain how
 to retry. The 76 Exact 3 tests and the focused Go owner-literal test passed.
+### Reopening Chat from Ask
+
+Red. The quick composer had no way to find an older conversation.
+Use the private window scope for thread pagination, readback and return
+to the existing Autoradio target. Validate thread, computer, desk and
+owner before reusing a thread. Opening history must never send a turn or
+replace a pending question or typed draft. Show failures and truncation,
+keep other desks read only. No server or grant changes. Test with intercepted
+turns, including a mismatched thread. Revert to remove the history entry.

@@ -117,3 +117,17 @@ test('Markdown preview keeps literal source, code and tables and emits only safe
  expect(page.preview[4].text).toContain('1')
  expect(page.preview.at(-1)?.href).toBe('https://example.org/story')
 })
+test('chat follows the returned after cursor and refuses a mismatched thread',async()=>{
+ const target={kind:'desk',slug:'autoradio'}
+ const row={thread_id:'one',target,role:'user',text:'A question',turn_id:'u'}
+ const routes={'/api/chat/threads?limit=20':{threads:[],next:'opaque token'},'/api/chat/threads?limit=20&after=opaque%20token':{threads:[{thread_id:'one',target,title:'Earlier'}]},'/api/chat/threads/one':{thread_id:'one',target,rows:[row],truncated:true}}
+ const {run}=fixture(routes)
+ const first=await run('a','c','Chat','')
+ const second=await run('a','c','Chat',first.more)
+ const selected=await run('a','c','Chat',second.rows[0].key)
+ expect(selected.body).toContain('A question')
+ expect(selected.body).toContain('older')
+ expect(selected.thread).toBe('one')
+ row.thread_id='two'
+ await expect(run('a','c','Chat',second.rows[0].key)).rejects.toThrow()
+})

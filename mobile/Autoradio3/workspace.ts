@@ -22,7 +22,7 @@ function markdown(source:string):Preview[]{
   return output
 }
 type Item={key:string,title:string,detail:string}
-type Page={doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
+type Page={thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
 export function segment(id:string){
@@ -71,7 +71,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       computer=id
     }
     await verify()
-    const result:Page={doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
+    const result:Page={thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
     async function texture(id:string,snapshot=""){
       const data=await json('/api/texture/documents/'+segment(id))
@@ -114,6 +114,32 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         if(!Array.isArray(data?.documents))return refusal()
         for(const d of data.documents)if(d?.doc_id&&!d.archived_at)result.rows.push({key:'doc:'+d.doc_id,title:d.title||'Untitled',detail:d.updated_at||''})
         if(data.next_cursor)result.more='cursor:'+data.next_cursor
+      }
+    }else if(area==='Chat'){
+      if(key.startsWith('thread:')){
+        const id=key.slice(7)
+        const thread=await json('/api/chat/threads/'+segment(id))
+        if(thread?.thread_id!==id||thread.target?.kind!=='desk'||!thread.target.slug||!Array.isArray(thread.rows)||!thread.rows.length)return refusal()
+        const desk=thread.target.slug
+        const lines:string[]=thread.truncated?['Some older turns are unavailable.']:[]
+        for(const row of thread.rows){
+          if(row?.thread_id!==id||row.target?.kind!=='desk'||row.target.slug!==desk||!['user','desk'].includes(row.role)||typeof row.text!=='string')return refusal()
+          const label=row.role==='user'?'You':desk
+          const state=row.status&&row.status!=='completed'?(' · '+row.status):''
+          lines.push(label+state+'\n'+row.text)
+          if(Array.isArray(row.attachments))for(const att of row.attachments)if(att?.title)lines.push('Attachment · '+att.title)
+        }
+        result.title=desk
+        result.body=lines.join('\n\n')
+        if(desk==='autoradio')result.thread=id
+      }else{
+        const data=await json('/api/chat/threads?limit=20'+(key.startsWith('cursor:')?'&after='+encodeURIComponent(key.slice(7)):''))
+        if(!Array.isArray(data?.threads))return refusal()
+        for(const t of data.threads){
+          if(typeof t?.thread_id!=='string'||!t.thread_id||t.target?.kind!=='desk'||!t.target.slug)return refusal()
+          result.rows.push({key:'thread:'+t.thread_id,title:t.title||'Untitled conversation',detail:t.target.slug+' · '+(t.updated_at||'')})
+        }
+        if(data.next)result.more='cursor:'+data.next
       }
     }else if(area==='Mail'){
       if(key.startsWith('message:')){
