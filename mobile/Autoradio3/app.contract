@@ -12,7 +12,7 @@ type FrontRoute = {
 type FrontEntity = { id: string, label: string }
 type Edition = { state: string, rows: Track[] }
 
-type ImageCredit = { creator: string?, license: string?, source_url: string?, label: string?, ai_generated: bool? }
+type ImageCredit = { attribution: string?, creator: string?, license: string?, source_url: string?, label: string?, ai_generated: bool? }
 type FrontStory = {
   image_url: string?,
   image_alt: string?,
@@ -230,7 +230,14 @@ type ReaderSource = {
 
 type VersionNavigation = { revision: number, prev: number }
 
+type PlateInfo = { corpus_image_id: string?, image_url: string?, image_alt: string?, caption: string?, label: string?, attribution: string?, creator: string?, license: string?, source_url: string? }
+type PictureInfo = {key:string, url:string, alt:string, caption:string, credit:string, sourceUrl:string, host:string}
+type ReaderArt = {revision:string, url:string, alt:string, credit:string, pictures:PictureInfo[]}
 type Resolved = {
+  image_url: string?,
+  image_alt: string?,
+  image_provenance: ImageCredit?,
+  media_candidates: PlateInfo[]?,
   nav: VersionNavigation?,
   route: ResolvedRoute,
   publication: ResolvedPublication,
@@ -1769,6 +1776,8 @@ component App:
   derive progressPct = clipLength > 0 ? `${min(100, max(0, clampedElapsed / clipLength * 100))}%` : "0%"
   derive playLabel = playing ? "Pause the radio" : "Play the radio"
   resource resolved = resolveStory(readerPage) when readerPage != "" as shape Resolved else empty()
+  resource illustration = readerArt(resolved.route.permalink, resolved.image_url, resolved.image_alt, resolved.image_provenance, resolved.media_candidates) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderArt else empty()
+  derive artReady = !pending(illustration) && !failed(illustration) && illustration.revision == resolved.route.permalink
   resource previousUrl = previousRevision(resolved.route.bare, resolved.route.permalink, resolved.version.revision, resolved.nav) when identityOk && !pending(resolved) && !failed(resolved) as shape string else empty()
   resource revisionUrl = revisionLink(resolved.route.bare, resolved.route.permalink, resolved.version.revision) when identityOk && !pending(resolved) && !failed(resolved) as shape string else empty()
   resource sources = presentSources(resolved.references, resolved.route.bare) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
@@ -2605,6 +2614,10 @@ component App:
                           button press=cycleSpeed testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
                             text `${speed}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
 
+                        if current.imageUrl != "":
+                          image current.imageUrl testId="radio-visual-stage" width="100%" height=(viewport.height < 620 ? 124 : wide ? 220 : 164) object-fit="contain" aria-label=(current.imageAlt == "" ? current.title : current.imageAlt)
+                          if current.imageCredit != "":
+                            text current.imageCredit font-size=13 color=theme.muted testId="radio-visual-credit"
                         if current.quote != "":
                           text current.quote class=theme.read font-size=(wide ? 19 : 17) line-height=1.54 color=theme.fg testId="radio-onair-sentence"
 
@@ -2968,6 +2981,11 @@ component App:
                       else:
                         column width="100%" padding=(wide ? "30px 42px 44px" : "22px 20px 36px") gap=14 box-sizing="border-box":
                           text articleTitle class=theme.read font-size=((wide ? 36 : 29)) font-weight=700 line-height=1.14 color=theme.fg testId="reader-title" role="heading" aria-level=1
+                          if artReady && illustration.url != "":
+                            column width="100%" gap=5:
+                              image illustration.url testId="reader-art" width="100%" height=(viewport.height < 620 ? 140 : wide ? 300 : 208) object-fit="contain" aria-label=(illustration.alt == "" ? articleTitle : illustration.alt)
+                              if illustration.credit != "":
+                                text illustration.credit font-size=13 color=theme.muted testId="reader-art-credit"
                           if typedStory:
                             DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=diagrams, scope=resolved.route.permalink, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read)
                             if failed(diagrams):
@@ -3006,7 +3024,18 @@ component App:
                                     link "Open source ↗" href=run.url target="_blank" rel="noopener noreferrer" color=theme.accent
                           if newerThanClip:
                             text "This story has been updated since the clip aired." font-family="system-ui" font-size=13 font-weight=600 color=theme.accent2 testId="reader-newer"
-                          column width="100%" gap=4 margin-top=12 padding-top=12 border-top-width=1 border-top-style="solid" border-top-color=theme.rule:
+                          column width="100%" gap=4 margin-top=12 padding-top=12:
+                            if artReady && illustration.pictures.length > 0:
+                              for plate in illustration.pictures key=plate.url:
+                                column width="100%" gap=5 margin-bottom=16:
+                                  image plate.url width="100%" height=200 object-fit="contain" aria-label=plate.alt
+                                  if plate.caption != "":
+                                    text plate.caption class=theme.read font-size=16 color=theme.fg
+                                  if plate.credit != "":
+                                    text plate.credit font-size=13 color=theme.muted
+                                  if plate.sourceUrl != "":
+                                    link href=plate.sourceUrl target="_blank" rel="noopener noreferrer" color=theme.accent:
+                                      text `${plate.host} ↗` font-size=14
                             if sources.length > 0 && !pending(sources) && !failed(sources):
                               text "Sources" font-family="system-ui" font-size=(21) font-weight=700 color=theme.fg testId="reader-sources"
                               for source, n in sources key=source.url:
