@@ -2608,3 +2608,6 @@ superseded notifications and leave the natural pause/ended pair to ended.
 Retire programme controls on other media playback and unmount the player
 on recording, failure or completion. Verify narrator handoff, completion
 and simulated background resume on the same element.
+Files and Mail play media inside a shadow root. Forward an explicit
+handoff there, clear paused programme metadata and restore it on the
+same programme's next play. Exercise the real attachment player.

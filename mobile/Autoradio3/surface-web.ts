@@ -10,6 +10,16 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 if (typeof document !== 'undefined') {
   let retire: (() => void) | undefined
   let current: HTMLAudioElement | undefined
+  const titles = new WeakMap<HTMLAudioElement, MediaMetadata>()
+  document.addEventListener('choir-preview-playing',()=>{
+    if (!current) return
+    const media = navigator.mediaSession
+    if (media?.metadata) {
+      titles.set(current,media.metadata)
+      media.metadata = null
+    }
+    retire?.()
+  })
   // Queued notifications can describe a command since superseded. The
   // natural end also queues pause before ended. Let ended alone advance.
   for (const name of ['play','pause']) window.addEventListener(name,event=>{
@@ -27,6 +37,9 @@ if (typeof document !== 'undefined') {
     retire?.()
     current = audio
     const media = navigator.mediaSession
+    // The paused element can outlive a Files or Mail preview. Exact
+    // deduplicates unchanged metadata on that same element.
+    if (media && !media.metadata && titles.has(audio)) media.metadata = titles.get(audio)!
     const listeners = new AbortController()
     const options = {signal:listeners.signal}
     let claimed = false
