@@ -800,14 +800,14 @@ component App:
       launchStory(address.slice(4))
     elif address == "Settings":
       showSettings()
-    elif visibleAddresses.filter(a => a == address).length > 0:
-      resumePage(address)
     elif address == "home":
       launchRadio()
     elif address == "paper":
       launchPaper()
     elif address == "shows":
       launchShows()
+    elif visibleAddresses.filter(a => a == address).length > 0:
+      resumePage(address)
     elif address == "Choir Desk":
       launchDesk()
     else:
@@ -1583,7 +1583,7 @@ component App:
   state requestedItem = ""
   state requestedLength = 0
   action listenFrom(item: Track, seconds: number):
-    if item.id == current.id && duration > 0 && cutReady:
+    if item.id == current.id && duration > 0 && cutReady && status != "Finished" && status != "Failed":
       jumpTo(seconds)
       if !playing:
         togglePlay()
@@ -1591,7 +1591,10 @@ component App:
       requestedLine = seconds
       requestedItem = item.id
       requestedLength = speech.seconds
-      addEpisode(item, true)
+      if item.id == current.id:
+        replayHeard(item)
+      else:
+        addEpisode(item, true)
   derive follows = following.filter(row => row.feed == feed).length > 0
   derive fullEpisode = current.record.startsWith("episode:")
   action editShowQuery(value: string):

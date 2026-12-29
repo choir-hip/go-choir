@@ -424,7 +424,7 @@ try {
      const {width,height}=el.getBoundingClientRect()
      return [width,height].map(x=>Math.ceil(x/4)*4).join('x')
    })
-   const ground=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("This is the public paper. Sign in to ask Autoradio.|${dims}");console.log(JSON.stringify({paths:g.coats.map(c=>c.d),view:[0,0,g.fullWidth,g.fullHeight].join(" ")}))`],{cwd:path.resolve(import.meta.dirname,'../..')}))
+   const ground=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("Sign in to ask Autoradio.|${dims}");console.log(JSON.stringify({paths:g.coats.map(c=>c.d),view:[0,0,g.fullWidth,g.fullHeight].join(" ")}))`],{cwd:path.resolve(import.meta.dirname,'../..')}))
    await page.waitForFunction(g=>{
      const svg=document.querySelector('[data-testid=notice-field] svg')
      return svg?.getAttribute('viewBox')===g.view && JSON.stringify([...svg.querySelectorAll('path')].map(c=>c.getAttribute('d')))===JSON.stringify(g.paths)

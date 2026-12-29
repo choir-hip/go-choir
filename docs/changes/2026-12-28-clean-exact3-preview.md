@@ -1871,3 +1871,10 @@ folders, apps, stories, sections and document IDs. Use Radio as the fallback
 for unknown paths. Private entries still wait for a bound visit. Give the
 public sign-in notice a direct Account action. Unit checks cover unknown
 and malformed paths and signed-out routing. Revert to undo.
+
+DeepSeek reproduced two navigation failures in intercepted Chromium. A
+finished episode ignored the selected transcript position, and an existing
+Radio window bypassed routing from Shows search. Exercise end → line and
+Shows → search → Radio → reload. Reuse the replay path with the requested
+line and dispatch named destinations before generic window focus. Revert
+to undo. The signed-out field geometry check follows the shorter copy.

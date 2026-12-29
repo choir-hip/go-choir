@@ -146,6 +146,19 @@ export async function showsCheck(page,base){
     const a=document.querySelector('audio')
     return a&&!a.paused&&a.currentTime>=Math.floor(position)&&a.currentTime<position+1
   },saved,{timeout:6000})
+  await page.evaluate(()=>{document.querySelector('audio').currentTime=19.85})
+  await id('bar-status').filter({hasText:'Finished'}).waitFor()
+  await id('transcript-line').filter({hasText:'Garden notes'}).click()
+  await page.waitForFunction(()=>{
+    const a=document.querySelector('audio')
+    return a&&!a.paused&&a.currentTime>=7&&a.currentTime<10
+  })
+  await id('bar-mark').click()
+  await id('launcher-search').fill('Autoradio')
+  await id('launcher-hit').filter({hasText:'Autoradio'}).first().click()
+  await page.waitForURL(url=>url.pathname===new URL(base).pathname)
+  await page.reload()
+  await id('radio-page').waitFor()
   console.log('ok episode audio advances, reload stays silent, Resume seeks to saved position')
   console.log('ok Shows opens inside Exact, follows, restores, queues without playing and surfaces missing media')
  }finally{
