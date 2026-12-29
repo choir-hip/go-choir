@@ -233,6 +233,19 @@ func Run() {
 	if scratchErr != nil {
 		log.Printf("autoputer: %v", scratchErr)
 	}
+	// A boot restore swap interrupted between renames is recovered before any
+	// store open (which would otherwise create a fresh state over a missing
+	// swapped file): uncommitted restores the exact original, committed keeps
+	// the complete restored state and cleans backups.
+	doneRestoreSwap := objectgraph.BootPhase("autoputer: startup", "restore-swap-recovery")
+	recoveredRestoreSwap, restoreSwapErr := store.RecoverRestoreSwap(rtCfg.StorePath)
+	doneRestoreSwap(restoreSwapErr)
+	if restoreSwapErr != nil {
+		boot.fatalf("autoputer: recover interrupted restore swap: %v", restoreSwapErr)
+	}
+	if recoveredRestoreSwap {
+		log.Printf("autoputer: recovered an interrupted boot restore swap before store open")
+	}
 	// A compact copy staged while the computer ran is swapped in on a planned
 	// boot, before the store opens; the tape replay below brings it to the
 	// canonical head (store/compact.go). A crash between its renames is
@@ -348,6 +361,7 @@ func Run() {
 		// fileObjectDigestKey derives the file object's HMAC key from the
 		// computer's DEK in the guest; nil until the credential block sets it.
 		fileObjectDigestKey func(context.Context) ([]byte, error)
+		historyArchive      *historyArchiveRuntime
 	)
 	if credentialPath := strings.TrimSpace(os.Getenv("CHOIR_COMPUTER_CREDENTIAL_FILE")); credentialPath != "" {
 		computerID := strings.TrimSpace(os.Getenv("CHOIR_COMPUTER_ID"))
@@ -536,6 +550,20 @@ func Run() {
 			db.SetEventSource(eventClient)
 		}
 		if err == nil {
+			archive, archiveOpt, herr := historyArchiveStartupOption(HistoryCatalogPath(rtCfg.StorePath), computerID, db, eventClient, privateCipher, credentials.KeyResolver())
+			if herr != nil {
+				// Only incomplete coverage falls back to hot authority. A damaged
+				// or unopenable catalog installs a refusing reader so historical
+				// reads fail visibly without blocking boot or canonical writes.
+				coreOpts = append(coreOpts, archiveOpt)
+				log.Printf("autoputer: guest history catalog refused at startup; historical reads refuse visibly (canonical writes remain available): %v", herr)
+			} else {
+				historyArchive = archive
+				coreOpts = append(coreOpts, archiveOpt)
+				log.Printf("autoputer: guest history catalog and authorized opaque host transport wired (%s)", HistoryCatalogPath(rtCfg.StorePath))
+			}
+		}
+		if err == nil {
 			// Provisioned genesis (SA slice 0): a computer whose recovery plan
 			// was RecoveryGenesis (empty store + no platform chain — provably
 			// fresh; a wiped store leaves a chain and installs or refuses)
@@ -674,6 +702,7 @@ func Run() {
 	// batching ruling allows. A no-op when batching was never enabled.
 	// A running store composition reading ends first (it reads the store).
 	s.AddShutdownHook(func(ctx context.Context) { rt.Runtime.StopStoreComposition() })
+	s.AddShutdownHook(func(context.Context) { _ = rt.Runtime.CloseHistoryArchive() })
 	s.AddShutdownHook(func(ctx context.Context) {
 		if err := db.DrainTelemetry(ctx); err != nil {
 			log.Printf("autoputer: shutdown telemetry drain: %v", err)
@@ -757,6 +786,7 @@ func Run() {
 	bootMark("runtime_built")
 	runtimeHandler := agentcore.NewAPIHandler(rt.Runtime)
 	apiHandler := apihandler.NewHandler(rt.Runtime.Store())
+	apiHandler.SetOwnerEventReader(rt.Runtime)
 	apihandler.RegisterRoutes(s, runtimeHandler, textureHandler, apiHandler, desktopHandler, contentService, mediaHandler, rtRuntimeCfg.EnableTestAPIs)
 	// SMG: the management desk reaches the product API in-cell via
 	// choir.ProductAPI (broker ActionProductAPI); the typed
@@ -820,6 +850,15 @@ func Run() {
 		boot.setGate(gate)
 		bootMark("replay_begin")
 		go runReplayPhase(boot, gate, replayAppender, replayClient, replayCredentials, replayComputerID, rtCfg.StorePath, db, replayBootstrapCtx, replayBootstrapCancel, func() error {
+			if historyArchive != nil {
+				if startErr := historyArchive.Start(ctx, replayComputerID); startErr != nil {
+					log.Printf("autoputer: history catalog catch-up worker unavailable (hot store remains authoritative): %v", startErr)
+				} else {
+					log.Printf("autoputer: history catalog catch-up worker started (durable cursor, asynchronous)")
+				}
+			} else if startErr := rt.Runtime.BindHistoryArchiveStartContext(ctx, replayComputerID); startErr != nil {
+				log.Printf("autoputer: history catalog catch-up worker start after rematerialize refused: %v", startErr)
+			}
 			if fileSyncService != nil {
 				restored, err := fileSyncService.HydrateIfNeeded(ctx)
 				if err != nil {

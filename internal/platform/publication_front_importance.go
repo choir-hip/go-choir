@@ -13,14 +13,13 @@ package platform
 // thresholds here, at load, so a threshold change re-sorts without Jev.
 
 import (
-	"encoding/json"
 	"log"
-	"math"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/frontoverlay"
 	"github.com/yusefmosiah/go-choir/internal/sectionlist"
 )
 
@@ -34,44 +33,12 @@ const frontManifestOnlyHeader = "X-Choir-Front-Manifest-Only"
 // frontImportanceMaxAge is how old the scores file may be before it is
 // ignored: the timer rewrites it every ten minutes, so a day-old file means
 // the scorer is not running.
-const frontImportanceMaxAge = 24 * time.Hour
+const frontImportanceMaxAge = frontoverlay.MaxAge
 
-// frontImportanceFile is the scores file's schema (version 1).
-type frontImportanceFile struct {
-	Version int                           `json:"version"`
-	Scores  map[string]frontImportanceRow `json:"scores"`
-	// SectionList is the section list the rows' SectionP answer, written by
-	// the host scorer (internal/frontimportance); absent in files written
-	// before section lists.
-	SectionList *sectionlist.Published `json:"section_list,omitempty"`
-}
-
-type frontImportanceRow struct {
-	Revision int `json:"revision"`
-	// Prominence is the optional normalized multi-horizon prominence score in [0, 1].
-	Prominence *float64 `json:"prominence,omitempty"`
-	// Importance (subjective 1..10) is retired (K9 Station WM6); never attached.
-	Importance int  `json:"importance,omitempty"`
-	Promo      bool `json:"promo"`
-	// Section is the row's primary section as the scorer wrote it. With a
-	// section list it is recomputed at load from SectionP and the list's
-	// thresholds; without one it is a legacy section (frontSections).
-	Section string `json:"section,omitempty"`
-	// SectionP is P(yes) per section question, keyed by the SHA-256 of the
-	// normalized question text.
-	SectionP map[string]float64 `json:"section_p,omitempty"`
-
-	// Sections and SectionFallback are resolved at load: every section the
-	// story belongs to, and whether it was placed by its top section
-	// because none reached its threshold.
-	Sections        []string `json:"-"`
-	SectionFallback bool     `json:"-"`
-}
-
-// frontSections are the legacy sections a scores file written before section
-// lists may name. They are also still accepted as a section filter (an empty
-// page when the list does not have them), so an older client gets no error.
-var frontSections = map[string]bool{"world": true, "us_politics": true, "business": true, "tech_ai": true}
+// frontImportanceFile and frontImportanceRow alias the shared parser types so
+// the platform read path and editorial replay apply one scores-file schema.
+type frontImportanceFile = frontoverlay.File
+type frontImportanceRow = frontoverlay.Row
 
 // frontImportanceCache holds the parsed scores file, reparsed only when its
 // modification time or size changes.
@@ -82,6 +49,17 @@ type frontImportanceCache struct {
 	size    int64
 	scores  map[string]frontImportanceRow
 	list    *sectionlist.Published
+}
+
+// frontNowTime is the explicit clock the front scores overlay and its keyset
+// anchoring use. Production leaves frontClock nil (time.Now); tests pin one
+// clock to compare the production read path with editorial replay at the same
+// head and explicit witness clock.
+func (s *Service) frontNowTime() time.Time {
+	if s != nil && s.frontClock != nil {
+		return s.frontClock().UTC()
+	}
+	return time.Now()
 }
 
 // SetFrontImportancePath names the scores file the front list reads; empty
@@ -129,29 +107,10 @@ func (c *frontImportanceCache) loadWithList(now time.Time) (map[string]frontImpo
 	var list *sectionlist.Published
 	raw, err := os.ReadFile(c.path)
 	if err == nil {
-		var file frontImportanceFile
-		if err = json.Unmarshal(raw, &file); err == nil && file.Version == 1 {
-			if file.SectionList != nil && file.SectionList.Valid() {
-				list = file.SectionList
-			}
-			for id, row := range file.Scores {
-				if strings.TrimSpace(id) == "" {
-					continue
-				}
-				if row.Prominence != nil {
-					p := *row.Prominence
-					if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
-						continue
-					}
-				}
-				// Subjective 1-10 importance is retired (K9 Station WM6):
-				// never attach it onto front rows, while keeping Promo,
-				// Prominence, and Section/SectionP working seamlessly.
-				row.Importance = 0
-				scores[id] = resolveSections(row, list)
-			}
-		} else if err == nil {
-			err = errUnsupportedFrontImportanceVersion
+		var parsed map[string]frontImportanceRow
+		parsed, list, err = frontoverlay.Parse(raw)
+		if err == nil {
+			scores = parsed
 		}
 	}
 	if err != nil {
@@ -161,47 +120,6 @@ func (c *frontImportanceCache) loadWithList(now time.Time) (map[string]frontImpo
 	c.modTime, c.size, c.scores, c.list = info.ModTime(), info.Size(), scores, list
 	return scores, list
 }
-
-// resolveSections applies the list's thresholds to a row's stored
-// probabilities. Probabilities that are not in [0,1] are dropped (the file
-// is host-written, but a corrupt one must not place a story). Without a
-// list, a row keeps only a legacy section.
-func resolveSections(row frontImportanceRow, list *sectionlist.Published) frontImportanceRow {
-	row.Sections, row.SectionFallback = nil, false
-	if list == nil {
-		if !frontSections[row.Section] {
-			row.Section = ""
-		} else {
-			row.Sections = []string{row.Section}
-		}
-		return row
-	}
-	if len(row.SectionP) > 0 {
-		probs := make(map[string]float64, len(row.SectionP))
-		for h, v := range row.SectionP {
-			if v >= 0 && v <= 1 {
-				probs[h] = v
-			}
-		}
-		pl := list.Place(probs)
-		row.Section, row.Sections, row.SectionFallback = pl.Primary, pl.Sections, pl.Fallback
-		return row
-	}
-	// A legacy row under a list: it keeps its section only when the list
-	// has it; the scorer's next run asks it the list's questions.
-	if list.Has(row.Section) {
-		row.Sections = []string{row.Section}
-	} else {
-		row.Section = ""
-	}
-	return row
-}
-
-type frontImportanceVersionError struct{}
-
-func (frontImportanceVersionError) Error() string { return "unsupported scores file version" }
-
-var errUnsupportedFrontImportanceVersion error = frontImportanceVersionError{}
 
 // FrontSectionInfo is a section of the paper as the front page lists it.
 type FrontSectionInfo struct {
@@ -216,7 +134,7 @@ func (s *Service) frontSectionInfos() []FrontSectionInfo {
 	if s == nil {
 		return nil
 	}
-	list := s.frontImportance.sectionList(time.Now())
+	list := s.frontImportance.sectionList(s.frontNowTime())
 	if list == nil {
 		return nil
 	}
@@ -230,10 +148,10 @@ func (s *Service) frontSectionInfos() []FrontSectionInfo {
 // frontSectionValid reports whether id may filter the front list: a section
 // of the published list, or a legacy section.
 func (s *Service) frontSectionValid(id string) bool {
-	if frontSections[id] {
+	if frontoverlay.IsLegacySection(id) {
 		return true
 	}
-	list := s.frontImportance.sectionList(time.Now())
+	list := s.frontImportance.sectionList(s.frontNowTime())
 	return list != nil && list.Has(id)
 }
 
@@ -244,7 +162,7 @@ func (s *Service) attachFrontImportance(stories []FrontStory) {
 	if s == nil || len(stories) == 0 {
 		return
 	}
-	scores := s.frontImportance.load(time.Now())
+	scores := s.frontImportance.load(s.frontNowTime())
 	if len(scores) == 0 {
 		return
 	}

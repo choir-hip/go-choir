@@ -269,11 +269,22 @@ func projectObject(ctx context.Context, tx *sql.Tx, body json.RawMessage, derive
 	obj.Metadata = json.RawMessage(metadata)
 	obj.CreatedAt = created
 	obj.UpdatedAt = updated
+	writeObj := obj
+	if codec := objectgraph.BodyCodecFromContext(ctx); codec != nil {
+		stored, err := codec.EncodeBody(ctx, tx, obj)
+		if err != nil {
+			return fmt.Errorf("project object: encode body: %w", err)
+		}
+		if len(stored) == 0 && len(obj.Body) > 0 {
+			return fmt.Errorf("project object: %w", objectgraph.ErrMissingBody)
+		}
+		writeObj.Body = stored
+	}
 	var err error
 	if hdr, bdy := stmts.objectHeaderStmt(), stmts.objectBodyStmt(); hdr != nil && bdy != nil {
-		_, err = objectgraph.WriteObjectStmts(ctx, tx.StmtContext(ctx, hdr), tx.StmtContext(ctx, bdy), obj)
+		_, err = objectgraph.WriteObjectStmts(ctx, tx.StmtContext(ctx, hdr), tx.StmtContext(ctx, bdy), writeObj)
 	} else {
-		_, err = objectgraph.WriteObjectTx(ctx, tx, obj)
+		_, err = objectgraph.WriteObjectTx(ctx, tx, writeObj)
 	}
 	if err != nil {
 		return fmt.Errorf("project object: %w", err)

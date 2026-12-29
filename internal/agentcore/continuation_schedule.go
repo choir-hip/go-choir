@@ -179,13 +179,13 @@ func (rt *Runtime) HandleCellTerminalDeadline(ctx context.Context, ownerID, comp
 		FromAgentID: deadline.AgentID, ChannelID: deadline.ChannelID, RunID: deadline.RunID,
 		OwnerID: deadline.OwnerID, ComputerID: deadline.ComputerID, CellID: deadline.CellID, Cursor: deadline.Cursor,
 	}
-	if existing, found, err := CellFate(ctx, rt.store, scope.OwnerID, scope.RunID, scope.CellID); err != nil {
+	if existing, found, err := CellFate(ctx, rt.cursorStore(), scope.OwnerID, scope.RunID, scope.CellID); err != nil {
 		return fmt.Errorf("load cell deadline fate: %w", err)
 	} else if found {
 		_ = existing
 		return nil
 	}
-	if err := RecordCellFate(context.WithoutCancel(ctx), rt.store, scope, cellFateTimeout, "cell terminal deadline exceeded"); err != nil {
+	if err := RecordCellFate(context.WithoutCancel(ctx), rt.cursorStore(), scope, cellFateTimeout, "cell terminal deadline exceeded"); err != nil {
 		return err
 	}
 	if rec.State.Active() && rec.UpdatedAt.UTC().UnixNano() == deadline.ActivationUpdatedUnix {

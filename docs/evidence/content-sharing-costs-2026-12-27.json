@@ -1,0 +1,36 @@
+{
+  "schema": "choir.content-sharing-cost-evidence.v1",
+  "recorded_at": "2026-12-27",
+  "scope": "isolated production-schema fixture, not the Paper and not a live store",
+  "command": "GOTOOLCHAIN=go1.26.10 GOFLAGS=-mod=mod go test ./internal/store -run TestTextureContentSharingPhysicalCostMeasurement -count=1 -v",
+  "fixture": {
+    "revisions": 20,
+    "shared_paragraphs_per_revision": 8,
+    "unique_tail_per_revision": "120 repeated 8-char tokens",
+    "owner_scope": "one owner, unscoped legacy revisions in a fresh state.db"
+  },
+  "logical_derived_bytes": {
+    "inline_revision_bodies": 1105615,
+    "shared_reference_bodies_plus_unique_blocks_plus_manifests": 644668,
+    "saved": 460947,
+    "definition": "sum of stored revision body bytes before; after: reference body bytes + unique content_blocks.length + content_manifests.manifest_json length; excludes tape and SQLite page overhead"
+  },
+  "physical_packed_sqlite_pages": {
+    "inline_state_db_bytes": 1753088,
+    "shared_state_db_bytes": 1384448,
+    "inline_og_bodies_plus_content_table_page_bytes": 1150976,
+    "shared_og_bodies_plus_content_table_page_bytes": 782336,
+    "measurement": "VACUUM then PRAGMA page_count*page_size; dbstat page sizes attributed to og_bodies, content_blocks, content_manifests and content autoindexes"
+  },
+  "content_rows": {
+    "unique_blocks": 69,
+    "manifests": 20
+  },
+  "canonical_tape": "unchanged; no tape event or canonical revision body was rewritten; no production activation or deletion",
+  "remaining": [
+    "This is fixture-scale evidence, not a Paper measurement or a trend.",
+    "Raw SQL readers (witness query, vocabulary migration, residue import and offline logical measurement) still read og_bodies.body directly and are not covered by the opt-in codec.",
+    "Production boot has no activation path; EnableTextureContentSharing is explicit for an isolated copy/reviewed migration only.",
+    "Reclamation of superseded manifests/blocks and retirement execution remain separate reviewed authority; retirementplan only returns logical ledger decisions and holds unknown/live/unsupported readers."
+  ]
+}

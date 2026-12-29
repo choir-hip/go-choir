@@ -193,6 +193,18 @@ func Open(dbPath string) (*Store, error) {
 // the receiver, so a goroutine started on the scratch would read a zeroed
 // store.
 func openStore(dbPath string) (*Store, error) {
+	// A boot restore swap interrupted between renames is recovered before any
+	// state is opened or created; an uncommitted journal restores the exact
+	// original, a committed one cleans backups. Direct callers of Open get the
+	// same guarantee as the boot path's explicit pre-open recovery.
+	if _, err := RecoverRestoreSwap(dbPath); err != nil {
+		return nil, fmt.Errorf("runtime store: recover interrupted restore swap: %w", err)
+	}
+	return openStoreAfterRecovery(dbPath)
+}
+
+// Only the active swap may enter here directly. Normal opens recover first.
+func openStoreAfterRecovery(dbPath string) (*Store, error) {
 	statePath := StateDBPath(dbPath)
 	donePrepare := objectgraph.BootPhase("store: open", "prepare-path")
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
@@ -218,10 +230,23 @@ func openStore(dbPath string) (*Store, error) {
 	priorReceipt, priorFound, priorReadErr := storeschema.Read(filepath.Join(sidecar, storeschema.File))
 	priorHadData := !freshStore || workspaceHoldsData(sidecar)
 
+	// Version compatibility fence before any mutation: real store markers,
+	// prior-writer receipt and floor are read-only checked before split
+	// recovery, writable SQLite open, DDL or receipt/floor writes. Genesis passes; a
+	// legacy pre-receipt workspace and pre-split schema v1 are migratable.
+	if err := checkStoreVersionFenceBeforeOpen(statePath, sidecar); err != nil {
+		return nil, fmt.Errorf("runtime store: version compatibility fence: %w", err)
+	}
 	// The store floor (storeschema/floor.go): a binary below it never opens
 	// the store, and refuses before any DDL or receipt write.
 	if err := storeschema.CheckFloor(sidecar); err != nil {
 		return nil, err
+	}
+	// A restored or imported shared store carries the content marker; raise
+	// its permanent shared-reader floor before split recovery, writable SQLite open, or
+	// any shared reference could be read.
+	if err := ensureRequiredFloorBeforeOpen(statePath, sidecar); err != nil {
+		return nil, fmt.Errorf("runtime store: version compatibility fence: %w", err)
 	}
 	// The header/body split (header_body_split.go): an old-layout file is
 	// migrated, and a swap a crash interrupted is finished or undone, before
@@ -229,6 +254,9 @@ func openStore(dbPath string) (*Store, error) {
 	// older snapshot) and every boot pass here; a split file is a cheap check.
 	if err := migrateHeaderBodySplitIfNeeded(dbPath, nil); err != nil {
 		return nil, err
+	}
+	if err := checkStoreVersionFenceAfterSplit(statePath, sidecar); err != nil {
+		return nil, fmt.Errorf("runtime store: version compatibility fence: %w", err)
 	}
 
 	doneOpen := objectgraph.BootPhase("store: open", "workspace-open")
@@ -285,6 +313,12 @@ func openStore(dbPath string) (*Store, error) {
 	s.og = objectgraph.NewService(objectgraph.Config{
 		Durable: ogWriteStore,
 	})
+	// Explicit isolated content-sharing marker: only a copy that was
+	// deliberately activated by EnableTextureContentSharing carries it. An
+	// ordinary production store has no marker and stays inline.
+	if err := s.installContentCodecIfConfigured(context.Background()); err != nil {
+		return nil, s.closeFailedOpen(fmt.Errorf("runtime store: content sharing: %w", err))
+	}
 
 	// Persist the running build's store schema epoch beside the state file so
 	// the updater's pre-mutation state-compat gate (S2-d) can refuse a release
@@ -390,6 +424,10 @@ var reopenBeforeAdoptHook func(adoptedWorkspace string)
 // first so the state files can be replaced. Process-start copies of the same
 // *Store keep working because the pointer does not change.
 func (s *Store) Reopen(path string) error {
+	return s.reopen(path, openStore)
+}
+
+func (s *Store) reopen(path string, opener func(string) (*Store, error)) error {
 	if s == nil {
 		return fmt.Errorf("runtime store: reopen requires a store")
 	}
@@ -399,7 +437,7 @@ func (s *Store) Reopen(path string) error {
 		// Adopting new handles over open ones would orphan them.
 		return fmt.Errorf("runtime store: reopen requires a closed store")
 	}
-	live, err := openStore(path)
+	live, err := opener(path)
 	if err != nil {
 		return err
 	}
@@ -467,6 +505,7 @@ func (s *Store) Reopen(path string) error {
 	s.og = live.og
 	s.ogStore = live.ogStore
 	s.ogReadStore = live.ogReadStore
+	s.setContentCodec(live.objectBodyCodec())
 	s.storyIndexCache.reset()
 	s.resetWorldMachineSnapshotCache()
 	// The adopted store's partitions; this store's were closed by Close.

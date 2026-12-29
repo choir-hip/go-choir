@@ -32,6 +32,7 @@ type EventIndexFingerprint struct {
 // readQuerier is the part of *sql.DB and *sql.Tx the fingerprint listers use.
 type readQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // ListEventIndexFingerprints returns a fingerprint of every row of

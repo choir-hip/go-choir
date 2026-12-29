@@ -101,6 +101,28 @@ import (
 //     writer's gate must check the binary.
 const Version uint64 = 7
 
+// SharedReaderEpoch is the permanent minimum reader epoch for a store that
+// carries shared Texture content bodies (the explicit content_sharing marker
+// and content-manifest references). It is distinct from Version because epoch
+// 7 belongs to binaries that predate the shared-body reader: they parse a
+// manifest reference as inline revision JSON. A shared store writes this floor
+// before its marker, tables or first reference, so an epoch-7 binary refuses
+// at CheckFloor before touching shared data. The constant never lowers; a
+// restore must carry at least this floor into a restored workspace before the
+// first shared reference is read. Version and the writer receipt stay 7 so
+// ordinary inline stores keep their normal downgrade behaviour.
+const SharedReaderEpoch uint64 = 8
+
+// ReaderEpoch is the highest reader epoch this build understands: the general
+// schema epoch and every permanent feature floor. Keep it above or equal to
+// both; old binaries compare the floor against their compiled Version.
+func ReaderEpoch() uint64 {
+	if SharedReaderEpoch > Version {
+		return SharedReaderEpoch
+	}
+	return Version
+}
+
 // File is the receipt filename inside the store's sidecar directory
 // (deriveTextureWorkspacePath(StorePath)).
 const File = "store-schema.json"

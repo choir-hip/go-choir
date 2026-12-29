@@ -55,6 +55,7 @@ type ogObjectRow struct {
 	ownerID      string
 	computerID   string
 	versionID    string
+	contentHash  string
 	body         []byte
 	metadata     []byte
 	createdAt    string
@@ -99,6 +100,32 @@ type ogIdentityFormula struct {
 	fields []string
 	// scoped wraps the joined key with computerID\x00 when true.
 	scoped bool
+}
+
+// decodeSharedOGObjectBody returns the canonical object body when stored holds
+// a shared content-manifest reference. Inline bodies pass through unchanged;
+// an unavailable or corrupt shared manifest/block fails closed. Every raw SQL
+// reader of og_bodies.body in the vocabulary path uses this helper.
+func decodeSharedOGObjectBody(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, canonicalID, kind, ownerID, computerID, contentHash string, metadata, body []byte) ([]byte, error) {
+	if len(body) == 0 {
+		return body, nil
+	}
+	obj := objectgraph.Object{
+		CanonicalID: canonicalID,
+		ObjectKind:  objectgraph.ObjectKind(kind),
+		OwnerID:     ownerID,
+		ComputerID:  computerID,
+		ContentHash: contentHash,
+		Metadata:    json.RawMessage(metadata),
+		Body:        body,
+	}
+	decoded, err := objectgraph.DecodeContentBodyReference(ctx, q, obj, body)
+	if err != nil {
+		return nil, fmt.Errorf("decode shared body %s: %w", canonicalID, err)
+	}
+	return decoded, nil
 }
 
 // ogIdentityFormulas enumerates the identity-key formulas per kind from the
@@ -347,7 +374,7 @@ func (s *Store) planOGMigration(ctx context.Context, rep *MigrationReport, seed 
 	// retained. Loading every row's body+metadata at once OOMs the guest on
 	// real computers (observed: autoputer OOM-killed at ~3.7GB on staging).
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.version_id, b.body, h.metadata, h.created_at, h.updated_at, h.tombstone, h.superseded_by FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id`)
+		`SELECT h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.version_id, h.content_hash, b.body, h.metadata, h.created_at, h.updated_at, h.tombstone, h.superseded_by FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("og migrate scan: %w", err)
 	}
@@ -359,10 +386,16 @@ func (s *Store) planOGMigration(ctx context.Context, rep *MigrationReport, seed 
 		}
 		o := &ogObjectRow{fields: map[string]string{}}
 		var tomb int
-		if err := rows.Scan(&o.canonicalID, &o.kind, &o.ownerID, &o.computerID, &o.versionID, &o.body, &o.metadata, &o.createdAt, &o.updatedAt, &tomb, &o.supersededBy); err != nil {
+		if err := rows.Scan(&o.canonicalID, &o.kind, &o.ownerID, &o.computerID, &o.versionID, &o.contentHash, &o.body, &o.metadata, &o.createdAt, &o.updatedAt, &tomb, &o.supersededBy); err != nil {
 			rows.Close()
 			return nil, nil, fmt.Errorf("og migrate scan: %w", err)
 		}
+		decodedBody, derr := decodeSharedOGObjectBody(ctx, s.reader(), o.canonicalID, o.kind, o.ownerID, o.computerID, o.contentHash, o.metadata, o.body)
+		if derr != nil {
+			rows.Close()
+			return nil, nil, fmt.Errorf("og migrate scan: %w", derr)
+		}
+		o.body = decodedBody
 		o.tombstone = tomb != 0
 		allIDs[o.canonicalID] = true
 		hasRefs := bytes.Contains(o.body, []byte("obj:")) || bytes.Contains(o.body, []byte("edge:")) ||
@@ -659,11 +692,16 @@ func (s *Store) planOGMigration(ctx context.Context, rep *MigrationReport, seed 
 			continue
 		}
 		var liveBody, liveMeta []byte
+		var liveKind, liveOwner, liveComputer, liveHash string
 		var liveTomb int
 		var liveVer, liveSup string
 		err := s.db.QueryRowContext(ctx,
-			`SELECT b.body, h.metadata, h.tombstone, h.version_id, h.superseded_by FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`,
-			o.newID).Scan(&liveBody, &liveMeta, &liveTomb, &liveVer, &liveSup)
+			`SELECT h.object_kind, h.owner_id, h.computer_id, h.content_hash, b.body, h.metadata, h.tombstone, h.version_id, h.superseded_by FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`,
+			o.newID).Scan(&liveKind, &liveOwner, &liveComputer, &liveHash, &liveBody, &liveMeta, &liveTomb, &liveVer, &liveSup)
+		if err != nil {
+			return nil, nil, fmt.Errorf("og migrate: external convergence check %s → %s: %w", o.canonicalID, o.newID, err)
+		}
+		liveBody, err = decodeSharedOGObjectBody(ctx, s.reader(), o.newID, liveKind, liveOwner, liveComputer, liveHash, liveMeta, liveBody)
 		if err != nil {
 			return nil, nil, fmt.Errorf("og migrate: external convergence check %s → %s: %w", o.canonicalID, o.newID, err)
 		}
@@ -728,10 +766,14 @@ func (s *Store) ogResolveLiveCollision(ctx context.Context, rep *MigrationReport
 	}
 	var liveNotOlder bool
 	var origBody, origMeta []byte
-	var liveUpdated string
-	err := s.db.QueryRowContext(ctx, `SELECT live.updated_at >= old.updated_at, live.updated_at, ob.body, old.metadata
+	var oldKind, oldOwner, oldComputer, oldHash, liveUpdated string
+	err := s.db.QueryRowContext(ctx, `SELECT live.updated_at >= old.updated_at, live.updated_at, old.object_kind, old.owner_id, old.computer_id, old.content_hash, ob.body, old.metadata
 		FROM og_objects live, og_objects old LEFT JOIN og_bodies ob ON ob.obj_id = old.obj_id WHERE live.canonical_id = ? AND old.canonical_id = ?`,
-		o.newID, o.canonicalID).Scan(&liveNotOlder, &liveUpdated, &origBody, &origMeta)
+		o.newID, o.canonicalID).Scan(&liveNotOlder, &liveUpdated, &oldKind, &oldOwner, &oldComputer, &oldHash, &origBody, &origMeta)
+	if err != nil {
+		return fmt.Errorf("og migrate: live collision check %s → %s: %w", o.canonicalID, o.newID, err)
+	}
+	origBody, err = decodeSharedOGObjectBody(ctx, s.reader(), o.canonicalID, oldKind, oldOwner, oldComputer, oldHash, origMeta, origBody)
 	if err != nil {
 		return fmt.Errorf("og migrate: live collision check %s → %s: %w", o.canonicalID, o.newID, err)
 	}
@@ -777,7 +819,20 @@ func (s *Store) applyOGMigration(ctx context.Context, objs []*ogObjectRow, edges
 			s.derivedKeys().Drop(ctx, tx, o.canonicalID)
 			continue
 		}
-		if err := updateObjectRow(ctx, tx, o.canonicalID, o.newID, o.newHash, o.body, string(o.metadata), o.versionID, o.supersededBy); err != nil {
+		storedBody := o.body
+		if codec := s.objectBodyCodec(); codec != nil {
+			encoded, err := codec.EncodeBody(ctx, tx, objectgraph.Object{
+				CanonicalID: o.newID, ObjectKind: objectgraph.ObjectKind(o.kind),
+				OwnerID: o.ownerID, ComputerID: o.computerID, VersionID: o.versionID,
+				ContentHash: o.newHash, Metadata: json.RawMessage(o.metadata), Body: o.body,
+			})
+			if err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("og migrate encode %s: %w", o.canonicalID, err)
+			}
+			storedBody = encoded
+		}
+		if err := updateObjectRow(ctx, tx, o.canonicalID, o.newID, o.newHash, storedBody, string(o.metadata), o.versionID, o.supersededBy); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("og migrate write %s: %w", o.canonicalID, err)
 		}
@@ -937,7 +992,7 @@ func (s *Store) servingOGRoleFields(ctx context.Context, progress func()) ([]voc
 func (s *Store) servingRoleFieldsOf(ctx context.Context, t objectRowTable, progress func(), fields *[]vocabmigrate.Field) error {
 	table := t.Header
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT h.canonical_id, h.object_kind, b.body, h.metadata FROM `+t.Header+` h LEFT JOIN `+t.Body+` b ON b.`+t.Key+` = h.`+t.Key)
+		`SELECT h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.content_hash, b.body, h.metadata FROM `+t.Header+` h LEFT JOIN `+t.Body+` b ON b.`+t.Key+` = h.`+t.Key)
 	if err != nil {
 		return fmt.Errorf("vocab fence %s scan: %w", table, err)
 	}
@@ -946,13 +1001,17 @@ func (s *Store) servingRoleFieldsOf(ctx context.Context, t objectRowTable, progr
 		if progress != nil {
 			progress()
 		}
-		var id, kind string
+		var id, kind, ownerID, computerID, contentHash string
 		var body, meta []byte
-		if err := rows.Scan(&id, &kind, &body, &meta); err != nil {
+		if err := rows.Scan(&id, &kind, &ownerID, &computerID, &contentHash, &body, &meta); err != nil {
+			return fmt.Errorf("vocab fence %s scan: %w", table, err)
+		}
+		decoded, err := decodeSharedOGObjectBody(ctx, s.reader(), id, kind, ownerID, computerID, contentHash, meta, body)
+		if err != nil {
 			return fmt.Errorf("vocab fence %s scan: %w", table, err)
 		}
 		ogRoleFieldsFromJSON(kind, meta, "metadata.", fields)
-		ogRoleFieldsFromJSON(kind, body, "body.", fields)
+		ogRoleFieldsFromJSON(kind, decoded, "body.", fields)
 	}
 	return rows.Err()
 }
@@ -1035,12 +1094,17 @@ func (s *Store) revertOGMigration(ctx context.Context, rep *MigrationReport) err
 		return fmt.Errorf("og revert tx: %w", err)
 	}
 	for _, entry := range rep.OGObjects {
-		var kind, ownerID, computerID, versionID, supersededBy string
+		var kind, ownerID, computerID, versionID, supersededBy, contentHash string
 		var body, meta []byte
 		var tomb int
 		err := tx.QueryRowContext(ctx,
-			`SELECT h.object_kind, h.owner_id, h.computer_id, h.version_id, h.superseded_by, b.body, h.metadata, h.tombstone FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`,
-			entry.NewCanonicalID).Scan(&kind, &ownerID, &computerID, &versionID, &supersededBy, &body, &meta, &tomb)
+			`SELECT h.object_kind, h.owner_id, h.computer_id, h.version_id, h.superseded_by, h.content_hash, b.body, h.metadata, h.tombstone FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`,
+			entry.NewCanonicalID).Scan(&kind, &ownerID, &computerID, &versionID, &supersededBy, &contentHash, &body, &meta, &tomb)
+		if err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("og revert load %s: %w", entry.NewCanonicalID, err)
+		}
+		body, err = decodeSharedOGObjectBody(ctx, tx, entry.NewCanonicalID, kind, ownerID, computerID, contentHash, meta, body)
 		if err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("og revert load %s: %w", entry.NewCanonicalID, err)
@@ -1085,7 +1149,20 @@ func (s *Store) revertOGMigration(ctx context.Context, rep *MigrationReport) err
 				return fmt.Errorf("og revert %s: restored content does not re-derive recorded ID", entry.NewCanonicalID)
 			}
 		}
-		if err := updateObjectRow(ctx, tx, entry.NewCanonicalID, entry.OldCanonicalID, hash, newBody, string(newMeta), versionID, supersededBy); err != nil {
+		storedBody := newBody
+		if codec := s.objectBodyCodec(); codec != nil {
+			encoded, err := codec.EncodeBody(ctx, tx, objectgraph.Object{
+				CanonicalID: entry.OldCanonicalID, ObjectKind: objectgraph.ObjectKind(kind),
+				OwnerID: ownerID, ComputerID: computerID, VersionID: versionID,
+				ContentHash: hash, Metadata: json.RawMessage(newMeta), Body: newBody,
+			})
+			if err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("og revert encode %s: %w", entry.NewCanonicalID, err)
+			}
+			storedBody = encoded
+		}
+		if err := updateObjectRow(ctx, tx, entry.NewCanonicalID, entry.OldCanonicalID, hash, storedBody, string(newMeta), versionID, supersededBy); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("og revert write %s: %w", entry.NewCanonicalID, err)
 		}

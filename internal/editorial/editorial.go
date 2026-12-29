@@ -158,10 +158,16 @@ func (c Cursor) Expectation() *CursorExpectation {
 
 // Projection is a SQLite incremental editorial read model.
 type Projection struct {
-	db   *sql.DB
-	path string
-	now  func() time.Time
+	db       *sql.DB
+	path     string
+	now      func() time.Time
+	batchTx  *sql.Tx
+	batchCur Cursor
 }
+
+// ErrScopeMismatch means an editorial projection path is already bound to a
+// different owner/computer/epoch/scenario scope.
+var ErrScopeMismatch = errors.New("editorial: projection scope mismatch")
 
 const projectionDDL = `
 CREATE TABLE IF NOT EXISTS editorial_meta (
@@ -285,10 +291,132 @@ func (p *Projection) Close() error {
 	if p == nil || p.db == nil {
 		return nil
 	}
+	if p.batchTx != nil {
+		_ = p.batchTx.Rollback()
+		p.batchTx = nil
+	}
 	return p.db.Close()
 }
 
 func (p *Projection) Path() string { return p.path }
+
+// BindScope records/checks the owner+computer+epoch+scenario scope of this
+// editorial projection path. Reusing one projection file for a different
+// scope is refused instead of mixing another computer's events or cursor.
+func (p *Projection) BindScope(ctx context.Context, scope string) error {
+	if p == nil || p.db == nil {
+		return errors.New("editorial: nil projection")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	scope = strings.TrimSpace(scope)
+	if scope == "" {
+		return fmt.Errorf("%w: empty scope", ErrScopeMismatch)
+	}
+	var existing string
+	err := p.db.QueryRowContext(ctx, `SELECT value FROM editorial_meta WHERE key='scope'`).Scan(&existing)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err := p.db.ExecContext(ctx, `INSERT INTO editorial_meta(key, value) VALUES ('scope', ?)`, scope); err != nil {
+			return fmt.Errorf("editorial: bind scope: %w", err)
+		}
+		return nil
+	case err != nil:
+		return fmt.Errorf("editorial: read scope: %w", err)
+	case existing != scope:
+		return fmt.Errorf("%w: projection %s is bound to %s, not %s", ErrScopeMismatch, p.path, existing, scope)
+	}
+	return nil
+}
+
+func (p *Projection) queryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if p.batchTx != nil {
+		return p.batchTx.QueryContext(ctx, query, args...)
+	}
+	return p.db.QueryContext(ctx, query, args...)
+}
+
+// Events returns the applied production projection event log in canonical
+// (sequence, event_id) order. It is a read-only resume helper: a durable caller
+// can rebuild earlier witnesses from the persisted log without replaying input
+// batches or guessing the order.
+func (p *Projection) Events(ctx context.Context) ([]Event, error) {
+	return p.EventsSince(ctx, 0)
+}
+
+// EventsSince returns applied production projection events with sequence >= minSeq
+// in canonical (sequence, event_id) order using idx_editorial_events_sequence.
+// When minSeq == 0 it returns all applied events.
+func (p *Projection) EventsSince(ctx context.Context, minSeq uint64) ([]Event, error) {
+	return p.readEvents(ctx, minSeq, nil)
+}
+
+// VerifiedEvents checks the full ordered event log against a caller-held
+// checkpoint. A self-consistent subset is not a complete history.
+func (p *Projection) VerifiedEvents(ctx context.Context, expected Cursor) ([]Event, error) {
+	return p.readEvents(ctx, 0, &expected)
+}
+
+func (p *Projection) readEvents(ctx context.Context, minSeq uint64, expected *Cursor) ([]Event, error) {
+	if p == nil || p.db == nil {
+		return nil, errors.New("editorial: nil projection")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var rows *sql.Rows
+	var err error
+	if minSeq == 0 {
+		rows, err = p.queryContext(ctx, `SELECT event_hash, event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
+	} else {
+		rows, err = p.queryContext(ctx, `SELECT event_hash, event_json FROM editorial_events WHERE sequence >= ? ORDER BY sequence ASC, event_id ASC`, minSeq)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	h := sha256.New()
+	var out []Event
+	for rows.Next() {
+		var storedHash, raw string
+		if err := rows.Scan(&storedHash, &raw); err != nil {
+			return nil, err
+		}
+		var ev Event
+		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
+			return nil, fmt.Errorf("editorial: decode event: %w", err)
+		}
+		if err := ev.Validate(); err != nil {
+			return nil, fmt.Errorf("editorial: stored event invalid: %w", err)
+		}
+		gotHash, err := ev.canonicalHash()
+		if err != nil {
+			return nil, fmt.Errorf("editorial: hash stored event: %w", err)
+		}
+		if gotHash != storedHash {
+			return nil, fmt.Errorf("editorial: stored event %s hash %s does not match recorded %s", ev.EventID, gotHash, storedHash)
+		}
+		if expected != nil {
+			fmt.Fprintf(h, "%d\x00%s\x00%s\n", ev.Sequence, ev.EventID, gotHash)
+		}
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if expected != nil {
+		var head uint64
+		if len(out) > 0 {
+			head = out[len(out)-1].Sequence
+		}
+		if len(out) != expected.EventCount || head != expected.HeadSequence ||
+			(len(out) > 0 || expected.HeadDigest != "") && hex.EncodeToString(h.Sum(nil)) != expected.HeadDigest {
+			return nil, errors.New("editorial: event history disagrees with checkpoint")
+		}
+	}
+	return out, nil
+}
 
 // SetClock sets the clock used only for Cursor.UpdatedAt. It never changes the
 // reducer or witness; witnesses take an explicit clock in WitnessOptions.
@@ -299,6 +427,12 @@ func (p *Projection) SetClock(now func() time.Time) {
 }
 
 func (p *Projection) Cursor(ctx context.Context) (Cursor, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if p.batchTx != nil {
+		return readCursorTx(ctx, p.batchTx)
+	}
 	var c Cursor
 	var updated string
 	err := p.db.QueryRowContext(ctx, `SELECT epoch, head_sequence, head_digest, event_count, batch_count, digest, updated_at FROM editorial_cursor WHERE id=1`).Scan(
@@ -339,7 +473,20 @@ func (p *Projection) Apply(ctx context.Context, events []Event) (Cursor, error) 
 // cursor cannot double-apply or skip. Duplicate delivery with identical
 // content is a no-op; a conflicting duplicate is refused and rolls back
 // everything.
+//
+// Inside BeginBatch/CommitBatch, applies participate in the caller's one open
+// SQLite transaction; a crash before CommitBatch rolls the whole batch back.
 func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, expected *CursorExpectation, events []Event) (Cursor, error) {
+	cur, err := p.applyWithExpectation(ctx, epoch, expected, events)
+	// An error anywhere in Apply, including validation before SQL, must
+	// prevent earlier staged events from being committed on their own.
+	if err != nil && p != nil && p.batchTx != nil {
+		return Cursor{}, errors.Join(err, p.RollbackBatch())
+	}
+	return cur, err
+}
+
+func (p *Projection) applyWithExpectation(ctx context.Context, epoch string, expected *CursorExpectation, events []Event) (Cursor, error) {
 	if p == nil || p.db == nil {
 		return Cursor{}, errors.New("editorial: nil projection")
 	}
@@ -354,6 +501,14 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 			return Cursor{}, fmt.Errorf("event %d: %w", i, err)
 		}
 	}
+	if p.batchTx != nil {
+		cur, err := p.applyEventsTx(ctx, p.batchTx, p.batchCur, epoch, expected, events)
+		if err != nil {
+			return Cursor{}, err
+		}
+		p.batchCur = cur
+		return cur, nil
+	}
 	tx, err := p.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Cursor{}, err
@@ -363,6 +518,89 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 	if err != nil {
 		return Cursor{}, err
 	}
+	cur, err = p.applyEventsTx(ctx, tx, cur, epoch, expected, events)
+	if err != nil {
+		return Cursor{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Cursor{}, err
+	}
+	return cur, nil
+}
+
+// BeginBatch opens one SQLite write transaction for a whole newsroom batch so
+// its projection events, affected publications and cursor commit together (or
+// roll back together on crash). It refuses a stale cursor or wrong epoch.
+func (p *Projection) BeginBatch(ctx context.Context, epoch string, expected *CursorExpectation) error {
+	if p == nil || p.db == nil {
+		return errors.New("editorial: nil projection")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if p.batchTx != nil {
+		return errors.New("editorial: batch transaction already open")
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	cur, err := readCursorTx(ctx, tx)
+	if err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	epoch = strings.TrimSpace(epoch)
+	if expected != nil {
+		if err := checkExpectation(cur, epoch, expected); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if epoch != "" {
+		if cur.Epoch == "" && cur.EventCount == 0 {
+			cur.Epoch = epoch
+		} else if cur.Epoch != epoch {
+			_ = tx.Rollback()
+			return fmt.Errorf("%w: cursor epoch %q, this batch epoch %q", ErrEpochMismatch, cur.Epoch, epoch)
+		}
+	}
+	p.batchTx = tx
+	p.batchCur = cur
+	return nil
+}
+
+// CommitBatch commits the open batch transaction.
+func (p *Projection) CommitBatch(ctx context.Context) error {
+	if p == nil || p.batchTx == nil {
+		return errors.New("editorial: no open batch transaction")
+	}
+	tx := p.batchTx
+	p.batchTx = nil
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// RollbackBatch rolls back the open batch transaction, discarding every
+// uncommitted projection event and cursor change.
+func (p *Projection) RollbackBatch() error {
+	if p == nil || p.batchTx == nil {
+		return nil
+	}
+	tx := p.batchTx
+	p.batchTx = nil
+	return tx.Rollback()
+}
+
+func (p *Projection) applyEventsTx(ctx context.Context, tx *sql.Tx, cur Cursor, epoch string, expected *CursorExpectation, events []Event) (Cursor, error) {
 	epoch = strings.TrimSpace(epoch)
 	if expected != nil {
 		if err := checkExpectation(cur, epoch, expected); err != nil {
@@ -376,7 +614,7 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 			return Cursor{}, fmt.Errorf("%w: cursor epoch %q, this batch epoch %q", ErrEpochMismatch, cur.Epoch, epoch)
 		}
 	}
-	added := 0
+	inserted := make(map[string]bool)
 	scope := newApplyScope()
 	for i := range events {
 		ev := events[i]
@@ -406,9 +644,9 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 		if err := applyEventObjectsTx(ctx, tx, ev, scope); err != nil {
 			return Cursor{}, fmt.Errorf("event %s: %w", ev.EventID, err)
 		}
-		added++
+		inserted[ev.EventID] = true
 	}
-	if added > 0 {
+	if len(inserted) > 0 {
 		if scope.all {
 			ids, err := allPublicationIDsTx(ctx, tx)
 			if err != nil {
@@ -438,10 +676,11 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 				return Cursor{}, fmt.Errorf("publication %s: %w", pubID, err)
 			}
 		}
-		cur, err = refreshCursorTx(ctx, tx, cur, added)
+		nextCur, err := refreshCursorTx(ctx, tx, cur, inserted)
 		if err != nil {
 			return Cursor{}, err
 		}
+		cur = nextCur
 		cur.BatchCount++
 		cur.UpdatedAt = p.now().UTC()
 		if _, err := tx.ExecContext(ctx, `UPDATE editorial_cursor SET epoch=?, head_sequence=?, head_digest=?, event_count=?, batch_count=?, digest=?, updated_at=? WHERE id=1`,
@@ -452,9 +691,6 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 		// Unreachable: epoch mismatch was refused above; keep the invariant
 		// explicit for empty duplicate batches.
 		return Cursor{}, fmt.Errorf("%w: cursor epoch %q, this batch epoch %q", ErrEpochMismatch, cur.Epoch, epoch)
-	}
-	if err := tx.Commit(); err != nil {
-		return Cursor{}, err
 	}
 	return cur, nil
 }
@@ -481,7 +717,7 @@ func checkExpectation(cur Cursor, epoch string, expected *CursorExpectation) err
 	return nil
 }
 
-func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cursor, error) {
+func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, inserted map[string]bool) (Cursor, error) {
 	var head uint64
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sequence),0), COUNT(*) FROM editorial_events`).Scan(&head, &count); err != nil {
@@ -491,6 +727,10 @@ func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cu
 	if err != nil {
 		return Cursor{}, err
 	}
+	// Reuse the ordered scan to verify the exact pre-insert log. Filtering
+	// by inserted IDs also handles backdated events and duplicate deliveries.
+	prior := sha256.New()
+	var priorHead uint64
 	h := sha256.New()
 	for rows.Next() {
 		var id, hash string
@@ -499,6 +739,10 @@ func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cu
 			rows.Close()
 			return Cursor{}, err
 		}
+		if !inserted[id] {
+			fmt.Fprintf(prior, "%d\x00%s\x00%s\n", seq, id, hash)
+			priorHead = seq
+		}
 		fmt.Fprintf(h, "%d\x00%s\x00%s\n", seq, id, hash)
 	}
 	if err := rows.Err(); err != nil {
@@ -506,6 +750,10 @@ func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cu
 		return Cursor{}, err
 	}
 	rows.Close()
+	if count-len(inserted) != cur.EventCount || priorHead != cur.HeadSequence ||
+		(cur.EventCount != 0 || cur.HeadDigest != "") && hex.EncodeToString(prior.Sum(nil)) != cur.HeadDigest {
+		return Cursor{}, fmt.Errorf("%w: prior event log disagrees with cursor", ErrStaleCursor)
+	}
 	headDigest := hex.EncodeToString(h.Sum(nil))
 	stateRows, err := tx.QueryContext(ctx, `SELECT publication_id, state_hash FROM editorial_publications ORDER BY publication_id ASC`)
 	if err != nil {
@@ -674,29 +922,10 @@ func MigrateRebuildDerived(ctx context.Context, path string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_event_docs`); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT event_id, event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
+	events, err := (&Projection{db: db, batchTx: tx}).VerifiedEvents(ctx, cur)
 	if err != nil {
 		return err
 	}
-	var events []Event
-	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			rows.Close()
-			return err
-		}
-		var ev Event
-		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-			rows.Close()
-			return fmt.Errorf("editorial migration: decode event %s: %w", id, err)
-		}
-		events = append(events, ev)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	for _, ev := range events {
 		scope := newApplyScope()
 		if err := applyEventObjectsTx(ctx, tx, ev, scope); err != nil {
@@ -716,7 +945,7 @@ func MigrateRebuildDerived(ctx context.Context, path string) error {
 			return err
 		}
 	}
-	cur, err = refreshCursorTx(ctx, tx, cur, 0)
+	cur, err = refreshCursorTx(ctx, tx, cur, nil)
 	if err != nil {
 		return err
 	}

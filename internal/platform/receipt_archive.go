@@ -672,6 +672,16 @@ func rehydrateReceiptArchive(ctx context.Context, db *sql.DB, fetch tapestore.Co
 // computer, its place in [min_seq, max_seq], strictly rising sequences and a
 // complete row. visit, when set, sees each row. It returns the row count.
 func scanReceiptArchiveObject(file string, a receiptArchiveRow, visit func(receiptArchiveLine) error) (int64, error) {
+	return scanReceiptArchiveObjectContext(context.Background(), file, a, visit)
+}
+
+// scanReceiptArchiveObjectContext is scanReceiptArchiveObject checking ctx
+// before each row decode and after each visit, so a cancelled archived receipt
+// lookup stops decoding and returns the context error instead of reading on.
+func scanReceiptArchiveObjectContext(ctx context.Context, file string, a receiptArchiveRow, visit func(receiptArchiveLine) error) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	f, err := os.Open(file)
 	if err != nil {
 		return 0, fmt.Errorf("receipt rehydrate: open object: %w", err)
@@ -686,10 +696,16 @@ func scanReceiptArchiveObject(file string, a receiptArchiveRow, visit func(recei
 	dec.DisallowUnknownFields()
 	var count, prev int64
 	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		var l receiptArchiveLine
 		if err := dec.Decode(&l); err == io.EOF {
 			break
 		} else if err != nil {
+			if cerr := ctx.Err(); cerr != nil {
+				return 0, cerr
+			}
 			return 0, fmt.Errorf("receipt rehydrate: object %s row %d: %w", a.s3Key, count+1, err)
 		}
 		switch {
@@ -706,6 +722,9 @@ func scanReceiptArchiveObject(file string, a receiptArchiveRow, visit func(recei
 			if err := visit(l); err != nil {
 				return 0, err
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return 0, err
 		}
 	}
 	return count, nil

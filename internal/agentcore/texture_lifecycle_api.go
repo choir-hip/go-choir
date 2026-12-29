@@ -244,7 +244,10 @@ func (rt *Runtime) LatestTextureActorMemorySourceRun(ctx context.Context, ownerI
 	if ownerID == "" || agentID == "" {
 		return "", false, nil
 	}
-	sourceRunID, _, err := rt.store.LatestActorRunMemoryEntries(ctx, ownerID, rt.TextureComputerID(), agentID, "")
+	// Carry-source selection reads the verified run-record and run-memory
+	// archive when runtime coverage is complete and falls back to the held hot
+	// store only on incomplete coverage.
+	sourceRunID, _, err := rt.LatestActorRunMemoryEntries(ctx, ownerID, rt.TextureComputerID(), agentID, "")
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return "", false, nil

@@ -532,12 +532,19 @@ func (e *Engine) reconcileNomination(nom NominationRecord, at time.Time) {
 // WitnessEdition reproduces an earlier edition at its recorded head and clock
 // by rebuilding the projection prefix from the sealed projection event log.
 func (e *Engine) WitnessEdition(ctx context.Context, idx int) (editorial.Witness, error) {
+	if e.reopenErr != nil {
+		return editorial.Witness{}, e.reopenErr
+	}
 	if idx < 0 || idx >= len(e.witnessStates) || idx >= len(e.editions) {
 		return editorial.Witness{}, fmt.Errorf("edition index %d out of range", idx)
 	}
 	st := e.witnessStates[idx]
-	prefix := make([]editorial.Event, 0, len(e.projEvents))
-	for _, ev := range e.projEvents {
+	allEvents, err := e.ReadProjectionEvents(ctx)
+	if err != nil {
+		return editorial.Witness{}, fmt.Errorf("load projection events for witness: %w", err)
+	}
+	prefix := make([]editorial.Event, 0, len(allEvents))
+	for _, ev := range allEvents {
 		if ev.Sequence <= st.head {
 			prefix = append(prefix, ev)
 		}
@@ -560,6 +567,9 @@ func (e *Engine) WitnessEdition(ctx context.Context, idx int) (editorial.Witness
 // same recorded head and clock (for example one freshly rebuilt from the full
 // projection event log).
 func (e *Engine) WitnessOn(ctx context.Context, proj *editorial.Projection, idx int) (editorial.Witness, error) {
+	if e.reopenErr != nil {
+		return editorial.Witness{}, e.reopenErr
+	}
 	if idx < 0 || idx >= len(e.witnessStates) {
 		return editorial.Witness{}, fmt.Errorf("edition index %d out of range", idx)
 	}

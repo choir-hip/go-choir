@@ -77,7 +77,11 @@ func (s *Store) CommitmentRecordExists(ctx context.Context, ownerID, computerID,
 	if s == nil || s.ogStore == nil {
 		return false, fmt.Errorf("commitment record lookup: object graph not initialized")
 	}
-	obj, err := s.ogStore.GetObject(ctx, canonicalID)
+	var reader objectgraph.Store = s.ogStore
+	if stage := inboxStage(ctx); stage != nil {
+		reader = stage
+	}
+	obj, err := reader.GetObject(ctx, canonicalID)
 	if errors.Is(err, objectgraph.ErrNotFound) {
 		return false, nil
 	}
@@ -153,6 +157,35 @@ func (s *Store) ListCommitmentRecordsBySubjectRef(ctx context.Context, ownerID, 
 		records = append(records, rec)
 	}
 	return records, nil
+}
+
+// ListCommitmentRecordsBySubjectRefPage lists live commitment records for one
+// owner/computer whose subject_refs[key] equals value in ascending obj_id
+// order using keyset pagination, with strict decoding and no silent total cap.
+// next is "" when the final page has been read.
+func (s *Store) ListCommitmentRecordsBySubjectRefPage(ctx context.Context, ownerID, computerID, key, value, after string, limit int) (records []types.CommitmentRecord, next string, err error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	ownerID, computerID, value = strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(value)
+	if ownerID == "" || computerID == "" || value == "" || !subjectRefKeyRe.MatchString(key) {
+		return nil, "", fmt.Errorf("commitment record page by subject ref requires owner, computer, a key and a value")
+	}
+	afterID, err := calibrationCursor(after)
+	if err != nil {
+		return nil, "", err
+	}
+	return s.calibrationBodyPage(ctx, objectgraph.BodyPageQuery{
+		Kind:       string(ogKindCommitmentRecord),
+		OwnerID:    ownerID,
+		ComputerID: computerID,
+		Matches: []objectgraph.JSONFieldMatch{
+			{JSONPath: "$.subject_refs." + key, Value: value},
+		},
+		AfterObjID: afterID,
+		Descending: false,
+		Limit:      limit,
+	})
 }
 
 // ListCommitmentRecordsBySubjectRefOfComputer is ListCommitmentRecordsBySubjectRef

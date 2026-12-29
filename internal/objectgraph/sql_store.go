@@ -332,6 +332,9 @@ type SQLStore struct {
 	readDB    *sql.DB
 	intercept MutationInterceptor
 	validate  WriteValidator
+	// bodyCodec, when set, is the opt-in derived body representation for
+	// selected object kinds (see body_codec.go). Absent means inline bodies.
+	bodyCodec atomic.Pointer[bodyCodecSlot]
 	// derived is the state of the og_key_index side table (derived_keys.go),
 	// shared by the write and read stores of one database.
 	derived *DerivedKeys
@@ -651,7 +654,11 @@ func (s *SQLStore) PutObject(ctx context.Context, obj Object) error {
 		return fmt.Errorf("objectgraph sql: put object: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := WriteObjectTx(ctx, tx, obj); err != nil {
+	writeObj, err := s.encodeObjectBody(ctx, tx, obj)
+	if err != nil {
+		return fmt.Errorf("objectgraph sql: put object: encode body: %w", err)
+	}
+	if _, err := WriteObjectTx(ctx, tx, writeObj); err != nil {
 		return fmt.Errorf("objectgraph sql: put object: %w", err)
 	}
 	s.derived.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
@@ -767,6 +774,9 @@ func (s *SQLStore) GetObject(ctx context.Context, id string) (Object, error) {
 	if err := checkReadKind(ctx, obj.ObjectKind); err != nil {
 		return Object{}, err
 	}
+	if err := s.decodeObjectBody(ctx, s.db, &obj); err != nil {
+		return Object{}, err
+	}
 	return obj, nil
 }
 
@@ -815,6 +825,9 @@ func (s *SQLStore) ListObjects(ctx context.Context, filter ListFilter) ([]Object
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("objectgraph sql: iterate objects: %w", err)
 	}
+	if err := s.decodeObjectBodies(ctx, s.db, out); err != nil {
+		return nil, err
+	}
 	if filter.Kind == "" {
 		return readableObjects(ctx, out), nil
 	}
@@ -852,6 +865,9 @@ func (s *SQLStore) ReadObjectSnapshot(ctx context.Context, ownerID, computerID s
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("objectgraph sql: iterate snapshot: %w", err)
+	}
+	if err := s.decodeObjectBodies(ctx, tx, objects); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("objectgraph sql: snapshot commit: %w", err)
@@ -943,6 +959,9 @@ func (s *SQLStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, comp
 	// Phase 2: the survivors' bodies by obj_id, in phase 1's order.
 	objects, err := attachBodies(ctx, tx, kept)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, tx, objects); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1059,6 +1078,9 @@ func (s *SQLStore) ReadTrajectorySnapshot(ctx context.Context, ownerID, computer
 		}
 	}
 	sort.Slice(objects, func(i, j int) bool { return objects[i].CanonicalID < objects[j].CanonicalID })
+	if err := s.decodeObjectBodies(ctx, tx, objects); err != nil {
+		return nil, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, fmt.Errorf("objectgraph sql: trajectory snapshot commit: %w", err)
 	}
@@ -1222,6 +1244,27 @@ func (s *SQLStore) putBatch(ctx context.Context, conditions []ObjectCondition, b
 
 // putBatchChecked is putBatch after the write gate has passed.
 func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondition, batch Batch) error {
+	return s.putBatchCheckedEdges(ctx, conditions, batch, nil)
+}
+
+func readEdgeObservation(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id string) (edgeObservation, error) {
+	e, err := scanEdge(db.QueryRowContext(ctx, "SELECT edge_id, from_id, to_id, kind, metadata, created_at, tombstone FROM og_edges WHERE edge_id = ?", id))
+	if err == ErrNotFound {
+		return edgeObservation{id: id}, nil
+	}
+	if err != nil {
+		return edgeObservation{}, err
+	}
+	return observedEdge(e), nil
+}
+
+func (s *SQLStore) putBatchCheckedEdges(ctx context.Context, conditions []ObjectCondition, batch Batch, checks []edgeObservation) error {
+	if len(checks) > 0 && s != nil && s.intercept != nil {
+		return fmt.Errorf("staged edge conditions cannot be forwarded through projection")
+	}
+
 	if s == nil || s.db == nil {
 		return fmt.Errorf("objectgraph sql: nil store")
 	}
@@ -1261,7 +1304,17 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 		return err
 	}
 
-	if err := putBatchTx(ctx, tx, batch, s.derived); err != nil {
+	for _, want := range checks {
+		got, err := readEdgeObservation(ctx, tx, want.id)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return fmt.Errorf("%w: edge %s changed", ErrConflict, want.id)
+		}
+	}
+
+	if err := s.putBatchTx(ctx, tx, batch, s.derived); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1271,7 +1324,7 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 	return nil
 }
 
-func putBatchTx(ctx context.Context, tx *sql.Tx, batch Batch, derived *DerivedKeys) error {
+func (s *SQLStore) putBatchTx(ctx context.Context, tx *sql.Tx, batch Batch, derived *DerivedKeys) error {
 	if len(batch.Objects) > 1 {
 		headerStmt, err := tx.PrepareContext(ctx, ObjectHeaderUpsertSQL)
 		if err != nil {
@@ -1284,14 +1337,22 @@ func putBatchTx(ctx context.Context, tx *sql.Tx, batch Batch, derived *DerivedKe
 		}
 		defer bodyStmt.Close()
 		for _, obj := range batch.Objects {
-			if _, err := WriteObjectStmts(ctx, headerStmt, bodyStmt, obj); err != nil {
+			writeObj, err := s.encodeObjectBody(ctx, tx, obj)
+			if err != nil {
+				return fmt.Errorf("objectgraph sql: batch put object %s: encode body: %w", obj.CanonicalID, err)
+			}
+			if _, err := WriteObjectStmts(ctx, headerStmt, bodyStmt, writeObj); err != nil {
 				return fmt.Errorf("objectgraph sql: batch put object %s: %w", obj.CanonicalID, err)
 			}
 			derived.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
 		}
 	} else {
 		for _, obj := range batch.Objects {
-			if _, err := WriteObjectTx(ctx, tx, obj); err != nil {
+			writeObj, err := s.encodeObjectBody(ctx, tx, obj)
+			if err != nil {
+				return fmt.Errorf("objectgraph sql: batch put object %s: encode body: %w", obj.CanonicalID, err)
+			}
+			if _, err := WriteObjectTx(ctx, tx, writeObj); err != nil {
 				return fmt.Errorf("objectgraph sql: batch put object %s: %w", obj.CanonicalID, err)
 			}
 			derived.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
@@ -1341,10 +1402,17 @@ func (s *SQLStore) GetObjectByMetadata(ctx context.Context, kind, jsonPath, valu
 	if err := checkReadKind(ctx, ObjectKind(kind)); err != nil {
 		return Object{}, err
 	}
-	return scanObject(s.db.QueryRowContext(ctx,
+	obj, err := scanObject(s.db.QueryRowContext(ctx,
 		objectSelectSQL+`
 		 WHERE h.object_kind = ? AND `+jsonTextSQL(`h.metadata`, `?`)+` = ?
 		 LIMIT 1`, append(append([]any{kind}, jsonTextArgs(jsonPath)...), value)...))
+	if err != nil {
+		return Object{}, err
+	}
+	if err := s.decodeObjectBody(ctx, s.db, &obj); err != nil {
+		return Object{}, err
+	}
+	return obj, nil
 }
 
 // metadataListSQL is ListObjectsByMetadata's query: the indexed generated
@@ -1413,7 +1481,13 @@ func (s *SQLStore) ListObjectsByMetadata(ctx context.Context, kind, jsonPath, va
 		}
 		out = append(out, obj)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, s.db, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // objectsPageSQL is ListObjectsPage's query.
@@ -1444,7 +1518,13 @@ func (s *SQLStore) ListObjectsPage(ctx context.Context, kind, afterCanonicalID s
 		}
 		out = append(out, obj)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, s.db, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ObjectsByKindOwnerComputerPageSQL is one keyset page of the objects of one
@@ -1484,7 +1564,13 @@ func (s *SQLStore) ListObjectsByKindOwnerComputerPage(ctx context.Context, kind,
 		}
 		out = append(out, obj)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, s.db, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ListObjectsByMetadataPage finds objects by kind + a metadata JSON path
@@ -1524,7 +1610,13 @@ func (s *SQLStore) ListObjectsByMetadataPage(ctx context.Context, kind, jsonPath
 		}
 		out = append(out, obj)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, s.db, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // objectsByEdgeToSQL is ListObjectsByEdgeTo's query: the edge lookup, the
@@ -1562,7 +1654,13 @@ func (s *SQLStore) ListObjectsByEdgeTo(ctx context.Context, toID string, edgeKin
 		}
 		out = append(out, obj)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, s.db, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // countObjectsByEdgeToSQL is CountObjectsByEdgeTo's query: header-only.
@@ -1656,7 +1754,13 @@ func (s *SQLStore) ListObjectsByOwnerAndBodySince(ctx context.Context, kind, own
 		}
 		out = append(out, obj)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, s.db, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ownerBodySQL is ListObjectsByOwnerAndBody's scan: the owner's headers of
@@ -1790,7 +1894,13 @@ func (s *SQLStore) queryObjects(ctx context.Context, query string, args ...any) 
 		}
 		out = append(out, obj)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, s.db, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // HeaderRow is one og_objects header: the object without its body (Body is
@@ -1944,6 +2054,9 @@ func (s *SQLStore) ListObjectsByKindOwnerWhere(ctx context.Context, kind, ownerI
 	rows.Close()
 	objects, err := attachBodies(ctx, tx, kept)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.decodeObjectBodies(ctx, tx, objects); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -2165,6 +2278,9 @@ func (s *SQLStore) DeleteObject(ctx context.Context, id string) error {
 			if errors.Is(err, ErrNotFound) {
 				return nil
 			}
+			return err
+		}
+		if err := s.decodeObjectBody(ctx, s.readerDB(), &obj); err != nil {
 			return err
 		}
 		// The tombstone carries the whole object, so it is admitted only

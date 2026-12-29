@@ -106,15 +106,23 @@ func WriteFloor(workspacePath string, version uint64, reason string) error {
 	return nil
 }
 
-// CheckFloor refuses a store whose floor is above this build's epoch, or
-// whose floor cannot be read.
+// CheckFloor refuses a store whose floor is above this build's readable
+// epoch, or whose floor cannot be read. A build that knows the shared-body
+// reader accepts the permanent shared-reader floor even when Version stays 7.
 func CheckFloor(workspacePath string) error {
+	return CheckFloorForEpoch(workspacePath, ReaderEpoch())
+}
+
+// CheckFloorForEpoch is CheckFloor at an explicit reader epoch. An epoch-7
+// binary's compiled check is CheckFloorForEpoch(workspace, Version): it
+// refuses a shared-reader floor before opening SQLite.
+func CheckFloorForEpoch(workspacePath string, readerEpoch uint64) error {
 	floor, found, err := ReadFloor(filepath.Join(workspacePath, FloorFile))
 	if err != nil {
 		return fmt.Errorf("runtime store: %w (refusing to open: the floor cannot be proven)", err)
 	}
-	if found && floor.Version > Version {
-		return fmt.Errorf("runtime store: store floor %d is above this build's epoch %d (%s); refusing to open", floor.Version, Version, floor.Reason)
+	if found && floor.Version > readerEpoch {
+		return fmt.Errorf("runtime store: store floor %d is above this build's epoch %d (%s); refusing to open", floor.Version, readerEpoch, floor.Reason)
 	}
 	return nil
 }

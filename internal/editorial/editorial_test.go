@@ -1017,3 +1017,166 @@ func witnessOfCopy(t *testing.T, path string, opts WitnessOptions, epoch string)
 	}
 	return w
 }
+
+func TestProjectionEventsSinceBoundedRangeAndHashCheck(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "editorial.db")
+	p, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	const total = 10
+	for i := 1; i <= total; i++ {
+		ev := publishStep(t, uint64(i), fmt.Sprintf("ev-%02d", i), fmt.Sprintf("pub-%02d", i), fmt.Sprintf("doc-%02d", i), 1, fmt.Sprintf("Title %d", i), floatPtr(0.5), nil, nil, testClock(i), "Body words for event")
+		if _, err := p.Apply(ctx, []Event{ev}); err != nil {
+			t.Fatalf("apply %d: %v", i, err)
+		}
+	}
+	all, err := p.EventsSince(ctx, 0)
+	if err != nil || len(all) != total {
+		t.Fatalf("EventsSince(0) len=%d err=%v, want %d", len(all), err, total)
+	}
+	tail, err := p.EventsSince(ctx, 8)
+	if err != nil || len(tail) != 3 || tail[0].Sequence != 8 || tail[2].Sequence != 10 {
+		t.Fatalf("EventsSince(8) = %+v err=%v", tail, err)
+	}
+	headOnly, err := p.EventsSince(ctx, 10)
+	if err != nil || len(headOnly) != 1 || headOnly[0].Sequence != 10 {
+		t.Fatalf("EventsSince(10) = %+v err=%v", headOnly, err)
+	}
+	empty, err := p.EventsSince(ctx, 11)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("EventsSince(11) len=%d err=%v, want 0", len(empty), err)
+	}
+	// Tampering event_json without matching event_hash must be refused.
+	if _, err := p.db.ExecContext(ctx, `UPDATE editorial_events SET event_hash = '0000' WHERE sequence = 10`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EventsSince(ctx, 10); err == nil {
+		t.Fatalf("EventsSince accepted mismatched event_hash")
+	}
+}
+
+func TestCursorCannotEndorseMissingPrefix(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "editorial.db")
+	p, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := func(i int) Event {
+		return publishStep(t, uint64(i), fmt.Sprintf("ev-%d", i), fmt.Sprintf("pub-%d", i), fmt.Sprintf("doc-%d", i), 1, "Title", floatPtr(0.5), nil, nil, testClock(i), "Body")
+	}
+	cur, err := p.Apply(ctx, []Event{event(1), event(3)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, err = p.ApplyWithExpectation(ctx, cur.Epoch, cur.Expectation(), []Event{event(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.ExecContext(ctx, "DELETE FROM editorial_events WHERE sequence=1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, err := p.ApplyWithExpectation(ctx, cur.Epoch, cur.Expectation(), []Event{event(4)}); err == nil {
+		t.Fatal("endorsed missing prefix")
+	}
+	got, err := p.Cursor(ctx)
+	if err != nil || got.HeadDigest != cur.HeadDigest {
+		t.Fatal("cursor advanced after failed write", err)
+	}
+	if err := p.BeginBatch(ctx, cur.Epoch, cur.Expectation()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Apply(ctx, []Event{event(4)}); err == nil {
+		t.Fatal("batch accepted missing prefix")
+	}
+	if err := p.CommitBatch(ctx); err == nil {
+		t.Error("failed batch committed")
+	}
+	if err := MigrateRebuildDerived(ctx, path); err == nil {
+		t.Error("migration endorsed missing prefix")
+	}
+
+}
+
+func TestReplaySelectsEarliestLiveManifest(t *testing.T) {
+	for _, deleted := range []bool{true, false} {
+		p, err := Open(filepath.Join(t.TempDir(), "editorial.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		v, m, bundle := versionAndManifest(t, "pub", "p", "d", 1, "Live", nil, nil, testClock(2), "body")
+		good := decodeCombinedEdges(t, bundle)[1]
+		bad := good
+		bad.EdgeID = "obsolete"
+		bad.ToID = "absent"
+		bad.Tombstone = deleted
+		bad.CreatedAt = testClock(3)
+		if deleted {
+			bad.CreatedAt = testClock(1)
+		}
+		_, err = p.Apply(t.Context(), []Event{makeEvent(t, 1, "edges", testClock(4), m, combineEdges(bad, good))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := p.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		vs := versionState{CanonicalID: v.CanonicalID}
+		var max uint64
+		err = attachManifestTx(t.Context(), tx, &vs, &max)
+		tx.Rollback()
+		if err != nil || !vs.ManifestOK || vs.Manifest.Title != "Live" {
+			t.Errorf("failed live manifest selection deleted=%v err=%v", deleted, err)
+		}
+	}
+}
+
+func TestBatchPreflightFailureDiscardsStagedEvents(t *testing.T) {
+	for _, cause := range []string{"invalid", "cancelled"} {
+		t.Run(cause, func(t *testing.T) {
+			p, err := Open(filepath.Join(t.TempDir(), "editorial.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			ctx := t.Context()
+			if err := p.BeginBatch(ctx, "", nil); err != nil {
+				t.Fatal(err)
+			}
+			ev := publishStep(t, 1, "ev", "pub", "doc", 1, "Title", floatPtr(0.5), nil, nil, testClock(1), "Body")
+			if _, err := p.Apply(ctx, []Event{ev}); err != nil {
+				t.Fatal(err)
+			}
+			call, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if cause == "cancelled" {
+				cancel()
+			} else {
+				ev = Event{}
+			}
+			if _, err := p.Apply(call, []Event{ev}); err == nil {
+				t.Fatal("accepted failed preflight")
+			}
+			if err := p.CommitBatch(ctx); err == nil {
+				t.Error("committed partial batch")
+			}
+			cur, err := p.Cursor(ctx)
+			if err != nil || cur.EventCount != 0 {
+				t.Fatalf("cursor after failure %+v %v", cur, err)
+			}
+		})
+	}
+}

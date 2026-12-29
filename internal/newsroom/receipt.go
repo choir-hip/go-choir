@@ -2,6 +2,7 @@ package newsroom
 
 import (
 	"context"
+	"sort"
 	"strconv"
 	"time"
 
@@ -21,7 +22,7 @@ func receiptTrustValue(v float64) float64 {
 // BuildReceipt assembles the deterministic receipt from the engine state.
 // A failed active batch invalidates the engine and yields a zero receipt.
 func (e *Engine) BuildReceipt() Receipt {
-	if e.batchFailure != nil {
+	if e.reopenErr != nil {
 		return Receipt{}
 	}
 	snap, _ := e.wm.Snapshot(context.Background())
@@ -35,6 +36,16 @@ func (e *Engine) BuildReceipt() Receipt {
 		head.WorldMachineSources = len(snap.Sources)
 		head.WorldMachineEntities = len(snap.Entities)
 		head.WorldMachineDigest = shaHex(mustJSON(worldSnapshotDigest(snap)))
+	}
+	var noops []NoOpRecord
+	if e.durable != nil && e.noOpInbox != "" {
+		loaded, err := e.loadDurableNoOps(context.Background())
+		if err != nil {
+			return Receipt{}
+		}
+		noops = loaded
+	} else {
+		noops = append([]NoOpRecord(nil), e.noops...)
 	}
 	r := Receipt{
 		Schema:           ReceiptSchema,
@@ -52,9 +63,24 @@ func (e *Engine) BuildReceipt() Receipt {
 		Scores:           append([]ScoreRecord(nil), e.scores...),
 		DeliveryOutcomes: append([]DeliveryOutcome(nil), e.deliveryOutcomes...),
 		Conflicts:        append([]ConflictRecord(nil), e.conflicts...),
-		NoOps:            append([]NoOpRecord(nil), e.noops...),
+		NoOps:            noops,
 		Editions:         append([]EditionRecord(nil), e.editions...),
 		Restart:          e.restart,
+		InterruptedBatches: func() []InterruptedBatchRecord {
+			if len(e.interruptedBatches) == 0 {
+				return nil
+			}
+			ids := make([]string, 0, len(e.interruptedBatches))
+			for id := range e.interruptedBatches {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			out := make([]InterruptedBatchRecord, 0, len(ids))
+			for _, id := range ids {
+				out = append(out, e.interruptedBatches[id])
+			}
+			return out
+		}(),
 	}
 	r.Costs = e.buildCostLedger()
 	r.Digest = ""

@@ -90,7 +90,7 @@ const Scope = "one isolated sealed SQLite main database file only, in one read-o
 // ReadingNotes are fixed statements about what the numbers mean.
 var ReadingNotes = []string{
 	"physical table/index bytes are page allocations including overflow; they are not a kind's size",
-	"logical per-kind payload counts stored column bytes only: no page, cell or index overhead",
+	"logical per-kind payload counts header stored column bytes plus body logical bytes: stored bytes for inline bodies and verified reconstructed canonical bytes for shared content-manifest references; no page, cell or index overhead",
 	"one reading cannot measure growth or a trend; take another at a different snapshot head",
 	"no row content, metadata, body or key is copied into this report; only schema names, counts and sizes",
 	"every tree is complete and the physical page reconciliation is exact; there are no floors",
@@ -146,7 +146,7 @@ type Snapshot struct {
 	ReducerVersion            int       `json:"reducer_version"`
 	CredentialRevocationEpoch uint64    `json:"credential_revocation_epoch,omitempty"`
 	ContentSHA256             string    `json:"content_sha256"`
-	File                      FileStamp `json:"file"`
+	File                      FileStamp `json:"file,omitzero"`
 }
 
 // FileStamp identifies the exact file measured.
@@ -246,16 +246,17 @@ type Logical struct {
 // actually covered. A successful report always has Complete true; a missing
 // required table or unpaired half is an error, never a partial report.
 type LogicalCoverage struct {
-	Complete        bool     `json:"complete"`
-	RequiredTables  []string `json:"required_tables"`
-	PresentTables   []string `json:"present_tables"`
-	ObjectsPaired   bool     `json:"objects_paired"`
-	EventsPaired    bool     `json:"events_paired"`
-	RunMemoryTable  bool     `json:"run_memory_table"`
-	ShadowTables    []string `json:"shadow_tables"`
-	Unclassified    []string `json:"unclassified_tables"`
-	RefusalPolicy   string   `json:"refusal_policy"`
-	SourceTableList string   `json:"source_table_list"`
+	Complete             bool     `json:"complete"`
+	RequiredTables       []string `json:"required_tables"`
+	PresentTables        []string `json:"present_tables"`
+	ObjectsPaired        bool     `json:"objects_paired"`
+	EventsPaired         bool     `json:"events_paired"`
+	RunMemoryTable       bool     `json:"run_memory_table"`
+	ShadowTables         []string `json:"shadow_tables"`
+	Unclassified         []string `json:"unclassified_tables"`
+	ContentSharingMarker string   `json:"content_sharing_marker,omitempty"`
+	RefusalPolicy        string   `json:"refusal_policy"`
+	SourceTableList      string   `json:"source_table_list"`
 }
 
 // Denominator names the explicit denominator for logical kind shares. Shadow
@@ -275,12 +276,14 @@ type Denominator struct {
 
 // LogicalObjects is a header table joined to its body table by kind.
 type LogicalObjects struct {
-	HeaderTable string        `json:"header_table"`
-	BodyTable   string        `json:"body_table"`
-	Complete    bool          `json:"complete"`
-	Kinds       []LogicalKind `json:"kinds"`
-	Total       LogicalKind   `json:"total"`
-	Note        string        `json:"note"`
+	HeaderTable        string        `json:"header_table"`
+	BodyTable          string        `json:"body_table"`
+	Complete           bool          `json:"complete"`
+	Kinds              []LogicalKind `json:"kinds"`
+	Total              LogicalKind   `json:"total"`
+	SharedBodies       int64         `json:"shared_bodies,omitempty"`
+	SharedLogicalBytes int64         `json:"shared_logical_bytes,omitempty"`
+	Note               string        `json:"note"`
 }
 
 // LogicalKind is one kind's logical payload estimate. Bytes are stored column
@@ -303,7 +306,7 @@ type LogicalKind struct {
 	TombstonedBytes     int64  `json:"tombstoned_bytes"`
 }
 
-const logicalNote = "logical payload is stored column bytes only (text/blob length, integer/real 8, null 0); it is not physical page or index size; body bytes are joined to the header row"
+const logicalNote = "logical payload is header stored column bytes plus the body logical bytes (stored blob length for inline bodies, reconstructed canonical length for verified shared content-manifest references); it is not physical page or index size; body bytes are joined to the header row"
 
 // Run performs one complete offline reading of a sealed SQLite copy.
 func Run(ctx context.Context, opts Options) (*Report, error) {
@@ -376,10 +379,12 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	snapshot, err := readSnapshotHead(ctx, tx, snapshotID, before)
+	snapshot, err := readSnapshotHead(ctx, tx, snapshotID)
 	if err != nil {
 		return nil, err
 	}
+	dev, ino := sysIdentity(before)
+	snapshot.File = FileStamp{Device: dev, Inode: ino, Bytes: before.Size(), ModifiedAt: before.ModTime().UTC()}
 	snapshot.ContentSHA256 = contentSHA
 	if err := checkExpected(snapshot, opts); err != nil {
 		return nil, err
@@ -493,7 +498,7 @@ func sealedDSN(abs string) string {
 	return u.String()
 }
 
-func readSnapshotHead(ctx context.Context, tx *sql.Tx, snapshotID string, before os.FileInfo) (Snapshot, error) {
+func readSnapshotHead(ctx context.Context, tx *sql.Tx, snapshotID string) (Snapshot, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT computer_id, sequence, canonical_event_head, desired_event_head, effective_event_head, reducer_version, credential_revocation_epoch FROM computer_event_projection_heads ORDER BY computer_id`)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("storeoffline: read projection head: %w", err)
@@ -524,7 +529,6 @@ func readSnapshotHead(ctx context.Context, tx *sql.Tx, snapshotID string, before
 	if strings.TrimSpace(h.computer) == "" || strings.TrimSpace(h.canonical) == "" {
 		return Snapshot{}, errors.New("storeoffline: projection head row has no computer or canonical head")
 	}
-	dev, ino := sysIdentity(before)
 	return Snapshot{
 		ID:                        snapshotID,
 		ComputerID:                h.computer,
@@ -534,12 +538,6 @@ func readSnapshotHead(ctx context.Context, tx *sql.Tx, snapshotID string, before
 		EffectiveEventHead:        h.effective,
 		ReducerVersion:            h.reducerVersion,
 		CredentialRevocationEpoch: h.credentialRevocationEpoch,
-		File: FileStamp{
-			Device:     dev,
-			Inode:      ino,
-			Bytes:      before.Size(),
-			ModifiedAt: before.ModTime().UTC(),
-		},
 	}, nil
 }
 
@@ -645,6 +643,12 @@ func ValidateReport(rep *Report) error {
 	if rep.Schema != SchemaName || rep.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("storeoffline: report schema %q version %d is not %q version %d", rep.Schema, rep.SchemaVersion, SchemaName, SchemaVersion)
 	}
+	return validateReportBody(rep, rep.Snapshot.File.Bytes)
+}
+
+// validateReportBody checks the common accounting and digest after the
+// caller validates the schema and supplies its independently bound byte size.
+func validateReportBody(rep *Report, inputBytes int64) error {
 	if rep.State != StateComplete || !rep.Bounds.Complete || !rep.Bounds.InputUnchanged || !rep.Bounds.SidecarsAbsent {
 		return fmt.Errorf("storeoffline: report is not complete: state=%q bounds=%+v", rep.State, rep.Bounds)
 	}
@@ -657,7 +661,7 @@ func ValidateReport(rep *Report) error {
 	rebuilt, err := buildPhysical(&storetables.Reading{
 		Header: storetables.Header{PageSize: p.PageSize, PageCount: p.PageCount, FileBytes: p.FileBytes, AutoVacuum: p.AutoVacuum, FreelistCount: p.FreelistPages, FreeBytes: p.FreelistBytes},
 		Trees:  p.Trees, Tables: storetables.TableTotals(p.Trees), UnattributedBytes: p.OtherBytes,
-	}, rep.Snapshot.File.Bytes)
+	}, inputBytes)
 	if err != nil {
 		return err
 	}
@@ -691,6 +695,9 @@ func ValidateReport(rep *Report) error {
 	}
 	if rep.Logical.Objects == nil || !rep.Logical.Objects.Complete || rep.Logical.Events == nil || !rep.Logical.Events.Complete || rep.Logical.RunMemory == nil || !rep.Logical.RunMemory.Complete {
 		return errors.New("storeoffline: logical kind coverage is incomplete")
+	}
+	if err := validateReportDeep(rep); err != nil {
+		return err
 	}
 	want, err := CanonicalReportSHA256(rep)
 	if err != nil {

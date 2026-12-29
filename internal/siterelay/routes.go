@@ -88,6 +88,7 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/computers/events/head", "GET"),
 		exact("/internal/computers/events/replay", "GET"),
 		exact("/internal/computers/events/payload", "GET"),
+		exact("/internal/computers/events/history", "GET"),
 		exact("/internal/computers/events/append", "POST"),
 		exact("/internal/computers/events/pin", "POST"),
 		// running

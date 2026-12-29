@@ -1239,6 +1239,9 @@ func (s *Store) lifecycleGraph() objectgraph.Store {
 
 func (s *Store) lifecycleGetObject(ctx context.Context, kind objectgraph.ObjectKind, ownerID, computerID, key string) (objectgraph.Object, error) {
 	graph := s.lifecycleGraph()
+	if stage := inboxStage(ctx); stage != nil {
+		graph = stage
+	}
 	if graph == nil {
 		return objectgraph.Object{}, fmt.Errorf("store: object graph not initialized")
 	}
@@ -4026,6 +4029,12 @@ func (s *Store) QueueLifecycleUpdate(ctx context.Context, req types.QueueLifecyc
 				}
 				after = page.NextCursor
 			}
+			// Dependency hold: this lifecycle transition is an atomic store
+			// transaction validating the source run's memory tail and authenticated
+			// delivery set. Moving it to the archive would put a host lookup inside a
+			// canonical write lock without a transactional head/tail precondition, so
+			// it stays on the complete hot store and is an explicit audited reader
+			// hold (run_memory.lifecycle_source).
 			memoryEntries, memoryErr := s.ListRunMemoryEntries(ctx, ownerID, req.SourceRunID)
 			if memoryErr != nil {
 				return types.LifecycleResult{}, memoryErr

@@ -65,6 +65,13 @@ func (s *Store) resetWorldMachineSnapshotCache() {
 	}
 }
 
+// ResetWorldMachineSnapshotCache invalidates the shared world-machine snapshot
+// cache after a writer commits through the raw conditional batch primitive
+// (for example the newsroom staged guest transaction).
+func (s *Store) ResetWorldMachineSnapshotCache() {
+	s.resetWorldMachineSnapshotCache()
+}
+
 // ResetWorldMachineSnapshotCacheForTests puts the store back in its just-booted
 // state, with no world-machine snapshot loaded. It is a test seam only.
 func (s *Store) ResetWorldMachineSnapshotCacheForTests() {

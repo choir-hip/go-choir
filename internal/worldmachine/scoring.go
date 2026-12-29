@@ -191,9 +191,15 @@ func DeskCalibrationSummary(snap *Snapshot, deskEntityID string) DeskCalibration
 		return out
 	}
 
+	ids := make([]string, 0, len(snap.Events))
+	for id := range snap.Events {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
 	var brierSum, diffSum float64
 	var outcomes []float64
-	for id, ev := range snap.Events {
+	for _, id := range ids {
+		ev := snap.Events[id]
 		if ev.Envelope.AuthorEntityID != deskEntityID || ev.Envelope.Stroke != StrokeForecast {
 			continue
 		}

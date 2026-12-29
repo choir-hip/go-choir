@@ -198,6 +198,10 @@ type Record struct {
 	// replay resumes with the event after StoreHeadSequence.
 	StoreHeadSequence uint64 `json:"store_head_sequence"`
 	StoreHead         string `json:"store_head"`
+	// StoreFloor is the source store's persisted floor when the snapshot was
+	// captured (0 when the store had no floor / is a legacy record). Restore
+	// refuses a snapshot whose captured floor is above the reader epoch.
+	StoreFloor uint64 `json:"store_floor,omitempty"`
 	// PlaintextSize is the size of the SQLite file in bytes.
 	PlaintextSize int64 `json:"plaintext_size"`
 	// PageSize, PageCount and PagesPerChunk describe the page-range cut of a
@@ -390,6 +394,10 @@ type Config struct {
 	Cipher     *computerevent.PrivateArtifactCipher
 	Chunks     ChunkStore
 	Appender   Appender
+	// StoreFloor is the source store's persisted floor at capture (0 absent).
+	// It is recorded in the snapshot record so restore can refuse a snapshot
+	// whose source needed a newer reader than the restoring binary.
+	StoreFloor uint64
 	// MaxDuration, when positive, bounds the whole capture: the copy (which pins
 	// the WAL), the witness and the uploads. The capture aborts with
 	// ErrTimeBudget, which leaves no root and no event.
@@ -477,6 +485,7 @@ func TakeSnapshot(ctx context.Context, cfg Config) (Ref, error) {
 		Version:       VersionPageDigest,
 		ComputerID:    cfg.ComputerID,
 		CreatedAt:     now().UTC().Format(time.RFC3339Nano),
+		StoreFloor:    cfg.StoreFloor,
 		PlaintextSize: entry.Size,
 		PageSize:      got.pageSize,
 		PageCount:     got.pageCount,
@@ -1629,10 +1638,7 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (rec Record
 	if err := json.Unmarshal(plaintext, &record); err != nil {
 		return Record{}, fmt.Errorf("decode record: %w", err)
 	}
-	if (record.Version != Version && record.Version != VersionPageDigest) || record.ComputerID != cfg.ComputerID {
-		return Record{}, fmt.Errorf("record is version %d of computer %q", record.Version, record.ComputerID)
-	}
-	if err := checkRecordForm(record); err != nil {
+	if err := record.CheckForm(cfg.ComputerID); err != nil {
 		return Record{}, err
 	}
 	// The head tie of a page-digest record is Verify's (the install does not
@@ -1643,30 +1649,11 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (rec Record
 	if cfg.MaxSequence != 0 && record.StoreHeadSequence > cfg.MaxSequence {
 		return Record{}, fmt.Errorf("snapshot head %d is above the restore point %d", record.StoreHeadSequence, cfg.MaxSequence)
 	}
-	if err := record.Manifest.VerifyRoot(); err != nil {
-		return Record{}, fmt.Errorf("manifest: %w", err)
-	}
-	if len(record.Manifest.Files) != 1 || record.Manifest.Files[0].Path != StateFileName || record.Manifest.ComputerID != cfg.ComputerID {
-		return Record{}, errors.New("manifest does not describe one state file of this computer")
+	chunkBytes, err := record.StateChunkBytes()
+	if err != nil {
+		return Record{}, err
 	}
 	entry := record.Manifest.Files[0]
-	if entry.Size != record.PlaintextSize {
-		return Record{}, errors.New("manifest size does not match the record")
-	}
-	// A page-cut record states its geometry: the chunks are page ranges of
-	// pagesPerChunk pages and the file is pageCount pages. A record from the
-	// VACUUM INTO era states none; its chunks are ChunkSize byte cuts, the
-	// same cut, and are checked by the manifest size alone.
-	chunkBytes := int64(ChunkSize)
-	if record.PageSize != 0 || record.PageCount != 0 || record.PagesPerChunk != 0 {
-		if record.PageSize <= 0 || record.PageCount <= 0 || record.PagesPerChunk <= 0 ||
-			int64(record.PageSize)*record.PageCount != record.PlaintextSize ||
-			int64(record.PageSize)*int64(record.PagesPerChunk) > 2*ChunkSize ||
-			int64(len(entry.Chunks)) != (record.PageCount+int64(record.PagesPerChunk)-1)/int64(record.PagesPerChunk) {
-			return Record{}, errors.New("record page geometry does not describe its manifest")
-		}
-		chunkBytes = int64(record.PageSize) * int64(record.PagesPerChunk)
-	}
 
 	// The deadline is the snapshot's own: known now, before anything is
 	// downloaded. A shorter caller context still wins.
@@ -1769,12 +1756,46 @@ func restoreOne(ctx context.Context, cfg RestoreConfig, f Candidate) (rec Record
 	return record, nil
 }
 
-// checkRecordForm refuses a record whose form disagrees with its version, or
+// StateChunkBytes verifies the state manifest and its page cut. Call CheckForm
+// first. Neither check authenticates the envelope, chunks or projection head.
+func (record Record) StateChunkBytes() (int64, error) {
+	if err := record.Manifest.VerifyRoot(); err != nil {
+		return 0, fmt.Errorf("manifest: %w", err)
+	}
+	if len(record.Manifest.Files) != 1 || record.Manifest.Files[0].Path != StateFileName || record.Manifest.ComputerID != record.ComputerID {
+		return 0, errors.New("manifest does not describe one state file of this computer")
+	}
+	entry := record.Manifest.Files[0]
+	if entry.Size != record.PlaintextSize {
+		return 0, errors.New("manifest size does not match the record")
+	}
+	// A page-cut record states its geometry: the chunks are page ranges of
+	// pagesPerChunk pages and the file is pageCount pages. A record from the
+	// VACUUM INTO era states none; its chunks are ChunkSize byte cuts, the
+	// same cut, and are checked by the manifest size alone.
+	chunkBytes := int64(ChunkSize)
+	if record.PageSize != 0 || record.PageCount != 0 || record.PagesPerChunk != 0 {
+		if record.PageSize <= 0 || record.PageCount <= 0 || record.PagesPerChunk <= 0 ||
+			int64(record.PageSize)*record.PageCount != record.PlaintextSize ||
+			int64(record.PageSize)*int64(record.PagesPerChunk) > 2*ChunkSize ||
+			int64(len(entry.Chunks)) != (record.PageCount+int64(record.PagesPerChunk)-1)/int64(record.PagesPerChunk) {
+			return 0, errors.New("record page geometry does not describe its manifest")
+		}
+		chunkBytes = int64(record.PageSize) * int64(record.PagesPerChunk)
+	}
+
+	return chunkBytes, nil
+}
+
+// CheckForm refuses a record whose form disagrees with its version, or
 // that carries neither form: a Version record holds the logical witness and no
 // page digest, a VersionPageDigest record holds the page digest, its geometry
 // and no witness. It is the install's own check, so it does not depend on
 // RestoreConfig.Verify, which may be absent.
-func checkRecordForm(record Record) error {
+func (record Record) CheckForm(computerID string) error {
+	if (record.Version != Version && record.Version != VersionPageDigest) || record.ComputerID != computerID {
+		return fmt.Errorf("record is version %d of computer %q", record.Version, record.ComputerID)
+	}
 	switch record.Version {
 	case Version:
 		if record.PageDigest != "" {

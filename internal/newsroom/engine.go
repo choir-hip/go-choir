@@ -16,6 +16,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/editorial"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	choirstore "github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
@@ -24,12 +25,22 @@ type evidenceWriter interface {
 	Learn(context.Context, worldmachine.Event, []string) error
 }
 
+// Resolve at write time because durable batches swap wm for a staged store.
+// An explicit writer allows replay tests to inject evidence refusals.
+func (e *Engine) evidenceSink() evidenceWriter {
+	if e.evidence != nil {
+		return e.evidence
+	}
+	return e.wm
+}
+
 // Engine is one deterministic replay instance. It owns no background work,
 // performs no network calls, and writes only the local editorial projection
 // file chosen by the caller.
 type Engine struct {
-	sc   Scenario
-	opts RunOptions
+	reopenErr error // A failed active batch invalidates replay until a fresh open.
+	sc        Scenario
+	opts      RunOptions
 
 	wm        *worldmachine.Store
 	evidence  evidenceWriter
@@ -43,7 +54,6 @@ type Engine struct {
 	emitted    map[string]string
 
 	processedBatches int
-	batchFailure     error
 	lastBatchAt      time.Time
 
 	desks     map[string]*deskState
@@ -58,9 +68,10 @@ type Engine struct {
 	predictions     map[string]*PredictionRecord
 	predictionOrder []string
 
-	wakes         []WakeRecord
-	research      map[string]*ResearchRun
-	researchOrder []string
+	wakes            []WakeRecord
+	research         map[string]*ResearchRun
+	researchOrder    []string
+	latestByQuestion map[string]*ResearchRun // derived from durable receipt order
 
 	publications     map[string]*PublicationRecord
 	publicationOrder []string
@@ -88,7 +99,33 @@ type Engine struct {
 	openObligations map[string]Obligation
 	obligationOrder []string
 
-	restart *RestartRecord
+	restart            *RestartRecord
+	interruptedBatches map[string]InterruptedBatchRecord
+	// Derived from validated retained intents on every reopen. These identities
+	// prevent replay but cannot be cited as committed world evidence.
+	interruptedCaptures map[string]*captureState
+	interruptedSources  map[string]string
+
+	// Durable guest-store adapter state (nil for the original in-memory
+	// offline replay). guest is the disposable or persisted internal/store
+	// SQLite state.db; durable owns paths/executor/trajectory indexes.
+	guest          *choirstore.Store
+	durable        *durableRuntime
+	currentBatch   string
+	processedIDs   map[string]bool
+	batchDigests   map[string]string
+	persistVer     uint64
+	intentInbox    string
+	intentInboxSeq int64
+	noOpInbox       string
+	noOpInboxSeq    int64
+	noOpAuditDigest string
+	batchIndexRoot  string
+	batchIndexCount uint64
+	commitmentIDs   map[string]bool
+	// batchWakeStart indexes wakes appended in the current batch so durable
+	// learning records do not scan the full wake history on each wake.
+	batchWakeStart int
 }
 
 // LoadScenarioFile reads and validates one sealed scenario JSON file.
@@ -111,6 +148,10 @@ func LoadScenarioFile(path string) (Scenario, error) {
 }
 
 func normalizeScenario(sc Scenario) (Scenario, error) {
+	return normalizeScenarioWithHistory(sc, false)
+}
+
+func normalizeScenarioWithHistory(sc Scenario, haveDelivery bool) (Scenario, error) {
 	if sc.Research == nil {
 		sc.Research = []ResearchFixture{}
 	}
@@ -191,7 +232,6 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 	}
 	seenBatch := map[string]bool{}
 	var lastClock time.Time
-	haveDelivery := false
 	for i := range sc.Batches {
 		b := &sc.Batches[i]
 		b.ID = strings.TrimSpace(b.ID)
@@ -238,6 +278,23 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 			} else {
 				d.AvailableAt = d.AvailableAt.UTC()
 			}
+			if d.DeliveredAt.After(b.At) || d.AvailableAt.After(d.DeliveredAt) {
+				return Scenario{}, fmt.Errorf("batch %s needs availability <= delivery <= batch time", b.ID)
+			}
+			if d.PublishedAt != "" {
+				published, err := parseCaptureTime(d.PublishedAt)
+				if err != nil || published.After(d.AvailableAt) {
+					return Scenario{}, fmt.Errorf("batch %s invalid publication time", b.ID)
+				}
+				d.PublishedAt = published.Format(time.RFC3339Nano)
+			}
+			d.ProvenanceLabels = normalizeStrings(d.ProvenanceLabels)
+			for _, label := range d.ProvenanceLabels {
+				if strings.Contains(label, ",") || worldmachine.IsOwnerPrivateLabel(label) {
+					return Scenario{}, fmt.Errorf("batch %s invalid public provenance", b.ID)
+				}
+			}
+			sort.Strings(d.ProvenanceLabels)
 			d.Entities = normalizeStrings(d.Entities)
 			d.Questions = normalizeStrings(d.Questions)
 			for q := range d.Questions {
@@ -333,7 +390,6 @@ func Open(ctx context.Context, sc Scenario, opts RunOptions) (*Engine, error) {
 		sc:                sc,
 		opts:              opts,
 		wm:                wm,
-		evidence:          wm,
 		proj:              proj,
 		projPath:          opts.ProjectionPath,
 		projEpoch:         sc.Epoch,
@@ -353,6 +409,9 @@ func Open(ctx context.Context, sc Scenario, opts RunOptions) (*Engine, error) {
 		front:             newFrontState(),
 		openObligations:   map[string]Obligation{},
 		lessonSeen:        map[string]bool{},
+		processedIDs:      map[string]bool{},
+		batchDigests:      map[string]string{},
+		commitmentIDs:     map[string]bool{},
 	}
 	policies := map[string]BeatPolicy{}
 	for _, p := range sc.Policies {
@@ -415,21 +474,32 @@ func RunOffline(ctx context.Context, sc Scenario, opts RunOptions) (Receipt, err
 }
 
 func (e *Engine) Close() error {
-	if e == nil || e.proj == nil {
+	if e == nil {
 		return nil
 	}
-	err := e.proj.Close()
-	e.proj = nil
+	var err error
+	if e.proj != nil {
+		err = e.proj.Close()
+		e.proj = nil
+	}
+	if e.guest != nil {
+		if gerr := e.guest.Close(); err == nil {
+			err = gerr
+		}
+		e.guest = nil
+	}
 	return err
 }
 
 func (e *Engine) scenario() Scenario { return e.sc }
 
-// ProcessBatch validates the index before starting. A failed active batch
-// can leave partial effects. Discard the engine and replay from clean inputs.
-func (e *Engine) ProcessBatch(ctx context.Context, idx int) (result error) {
-	if e.batchFailure != nil {
-		return e.batchFailure
+// ProcessBatch processes one scenario batch in order. Batches are atomic at
+// the replay boundary: all deliveries, coalesced research, desk decisions,
+// due mechanical settlements, front inbox intake and an optional edition are
+// applied before processedBatches advances.
+func (e *Engine) ProcessBatch(ctx context.Context, idx int) error {
+	if e.reopenErr != nil {
+		return e.reopenErr
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -440,9 +510,51 @@ func (e *Engine) ProcessBatch(ctx context.Context, idx int) (result error) {
 	if idx < 0 || idx >= len(e.sc.Batches) {
 		return fmt.Errorf("batch index %d out of range", idx)
 	}
-	defer func() { e.batchFailure = result }()
-	batch := e.sc.Batches[idx]
+	return e.processScenarioBatch(ctx, e.sc.Batches[idx])
+}
+
+// processScenarioBatch is ProcessBatch's body split out so the durable
+// adapter can process an incremental production-shaped batch through the same
+// deterministic policy and persistence boundary. Durable batches run inside
+// the staged guest + editorial transaction wrapper; offline batches keep the
+// original in-memory path.
+func (e *Engine) processScenarioBatch(ctx context.Context, batch Batch) error {
+	if e.reopenErr != nil {
+		return e.reopenErr
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if batch.ID != "" {
+		prev, found, err := e.lookupAcceptedBatchDigest(ctx, batch.ID)
+		if err != nil {
+			return err
+		}
+		if found {
+			if prev != "" && prev != shaHex(mustJSON(batch)) {
+				return fmt.Errorf("newsroom batch %q conflicts with already accepted batch content", batch.ID)
+			}
+			return nil
+		}
+	}
+	if e.durable != nil {
+		return e.processDurableBatchRun(ctx, batch)
+	}
+	err := e.processScenarioBatchCore(ctx, batch)
+	e.reopenErr = err
+	return err
+}
+
+func (e *Engine) processScenarioBatchCore(ctx context.Context, batch Batch) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if batch.ID != "" && e.processedIDs[batch.ID] {
+		return nil
+	}
 	at := batch.At.UTC()
+	e.currentBatch = batch.ID
+	e.batchWakeStart = len(e.wakes)
 	bs := &batchState{batch: batch, at: at, changes: map[string]*batchDesk{}}
 
 	for _, d := range batch.Deliveries {
@@ -495,14 +607,25 @@ func (e *Engine) ProcessBatch(ctx context.Context, idx int) (result error) {
 			Reason: "batch had no material delivery, tick or edition",
 		})
 	}
-	e.processedBatches = idx + 1
+	e.processedBatches++
 	e.lastBatchAt = at
+	if batch.ID != "" && e.durable == nil {
+		if e.processedIDs == nil {
+			e.processedIDs = map[string]bool{}
+		}
+		e.processedIDs[batch.ID] = true
+		if e.batchDigests == nil {
+			e.batchDigests = map[string]string{}
+		}
+		e.batchDigests[batch.ID] = shaHex(mustJSON(batch))
+	}
+	e.currentBatch = ""
 	return nil
 }
 
 // Archive returns the durable resume state, or a zero archive after a batch failure.
 func (e *Engine) Archive() Archive {
-	if e.batchFailure != nil {
+	if e.reopenErr != nil {
 		return Archive{}
 	}
 	arc := Archive{
@@ -598,7 +721,11 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	digest := deliveryDigest(d)
 	sourceKey := d.Publisher + "|" + normalizeURL(d.URL)
 
-	if existing, ok := e.captures[d.CaptureID]; ok {
+	existing := e.captures[d.CaptureID]
+	if existing == nil {
+		existing = e.interruptedCaptures[d.CaptureID]
+	}
+	if existing != nil {
 		if existing.digest != digest {
 			e.conflicts = append(e.conflicts, ConflictRecord{
 				DeliveryID: d.DeliveryID, CaptureID: d.CaptureID,
@@ -627,7 +754,15 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 		})
 		return nil
 	}
-	if priorID, ok := e.sourceKeys[sourceKey]; ok {
+	priorID, seenSource := e.sourceKeys[sourceKey]
+	if !seenSource {
+		// A URL can be a rolling page. Only the same normalized content under
+		// a fresh capture ID is an interrupted repost.
+		copy := d
+		copy.CaptureID = ""
+		priorID, seenSource = e.interruptedSources[deliveryDigest(copy)]
+	}
+	if seenSource {
 		prior := e.captures[priorID]
 		e.noops = append(e.noops, NoOpRecord{
 			BatchID: bs.batch.ID, At: bs.at, Kind: "duplicate_source", Ref: priorID,
@@ -715,17 +850,34 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	}
 
 	sourceID := worldmachine.CaptureSourceID(d.CaptureID)
+	metadata := map[string]string{
+		"url": d.URL, "available_at": availableAt.Format(time.RFC3339Nano), "delivery_id": d.DeliveryID,
+	}
+	bodyRef := d.BodyRef
+	if bodyRef == "" {
+		bodyRef = "offline:" + d.CaptureID
+	}
+	if e.durable != nil || len(d.ProvenanceLabels) > 0 {
+		labels := normalizeStrings(append([]string{worldmachine.WorldUntrustedLabel}, d.ProvenanceLabels...))
+		sort.Strings(labels)
+		metadata["provenance_labels"] = strings.Join(labels, ",")
+	}
+	if d.DocHash != "" {
+		metadata["doc_hash"] = d.DocHash
+	}
+	if d.SourceFeedID != "" {
+		metadata["source_feed_id"] = d.SourceFeedID
+	}
+	if d.PublishedAt != "" {
+		metadata["published_at"] = d.PublishedAt
+	}
 	if err := e.wm.Arrive(ctx, worldmachine.Source{
 		ID:              sourceID,
 		ArrivedAt:       deliveredAt,
-		BodyRef:         "offline:" + d.CaptureID,
+		BodyRef:         bodyRef,
 		OriginPublisher: d.Publisher,
 		Mentions:        d.Entities,
-		Metadata: map[string]string{
-			"url":          d.URL,
-			"available_at": availableAt.Format(time.RFC3339Nano),
-			"delivery_id":  d.DeliveryID,
-		},
+		Metadata:        metadata,
 	}); err != nil {
 		return err
 	}
@@ -1258,7 +1410,7 @@ func (e *Engine) writeLesson(ctx context.Context, lesson LessonRecord, inc *inci
 			},
 		},
 	}
-	if err := e.evidence.Learn(ctx, ev, lesson.CitedEvents); err != nil {
+	if err := e.evidenceSink().Learn(ctx, ev, lesson.CitedEvents); err != nil {
 		return err
 	}
 	e.lessonSeen[lesson.EventID] = true
@@ -1329,6 +1481,9 @@ func (e *Engine) processFrontInbox(at time.Time) {
 }
 
 func (e *Engine) currentBatchID() string {
+	if e.currentBatch != "" {
+		return e.currentBatch
+	}
 	if e.processedBatches >= 0 && e.processedBatches < len(e.sc.Batches) {
 		return e.sc.Batches[e.processedBatches].ID
 	}
@@ -1353,14 +1508,20 @@ func deliveryDigest(d Delivery) string {
 	// Content identity for duplicate/conflict detection; delivery and observed
 	// timestamps are excluded so an identical redelivery is a duplicate.
 	payload := struct {
-		CaptureID string   `json:"capture_id"`
-		Publisher string   `json:"publisher"`
-		URL       string   `json:"url"`
-		Title     string   `json:"title"`
-		Body      string   `json:"body"`
-		Entities  []string `json:"entities"`
-		Kind      string   `json:"kind"`
+		BodyRef          string   `json:"body_ref,omitempty"`
+		SourceFeedID     string   `json:"source_feed_id,omitempty"`
+		DocHash          string   `json:"doc_hash,omitempty"`
+		ProvenanceLabels []string `json:"provenance_labels,omitempty"`
+		PublishedAt      string   `json:"published_at,omitempty"`
+		CaptureID        string   `json:"capture_id"`
+		Publisher        string   `json:"publisher"`
+		URL              string   `json:"url"`
+		Title            string   `json:"title"`
+		Body             string   `json:"body"`
+		Entities         []string `json:"entities"`
+		Kind             string   `json:"kind"`
 	}{
+		BodyRef: d.BodyRef, SourceFeedID: d.SourceFeedID, DocHash: d.DocHash, ProvenanceLabels: d.ProvenanceLabels, PublishedAt: d.PublishedAt,
 		CaptureID: d.CaptureID, Publisher: d.Publisher, URL: normalizeURL(d.URL),
 		Title: d.Title, Body: d.Body, Entities: normalizeStrings(d.Entities),
 		Kind: d.Kind,

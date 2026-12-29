@@ -197,14 +197,38 @@ func TestOnlyTheLeaseWriterMintsTheCapability(t *testing.T) {
 // the untrust marker is written before the receipt.
 func TestOpenReadsTheReceiptThenWritesTheMarkerThenTheReceipt(t *testing.T) {
 	file := storeSourceFiles(t, func(name string) bool { return name == "open.go" })["open.go"]
-	var open *ast.FuncDecl
+	functions := map[string]*ast.FuncDecl{}
 	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "openStore" {
-			open = fn
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+			functions[fn.Name.Name] = fn
 		}
 	}
-	if open == nil {
-		t.Fatal("Open not found")
+	entry, wrapper, open := functions["Open"], functions["openStore"], functions["openStoreAfterRecovery"]
+	if entry == nil || wrapper == nil || open == nil {
+		t.Fatal("missing Open, recovery wrapper or receipt helper")
+	}
+	calls := selectorCalls(entry.Body)
+	if !calls["openStore"] || calls["openStoreAfterRecovery"] {
+		t.Fatal("Open must use the recovery wrapper")
+	}
+	for _, fn := range []*ast.FuncDecl{entry, wrapper} {
+		for call := range selectorCalls(fn.Body) {
+			if strings.HasPrefix(call, "storeschema.") {
+				t.Fatalf("%s must leave receipt operations to openStoreAfterRecovery", fn.Name.Name)
+			}
+		}
+	}
+	body := wrapper.Body.List
+	if len(body) != 2 {
+		t.Fatal("review the recovery wrapper before changing its two-step sequence")
+	}
+	guard, ok := body[0].(*ast.IfStmt)
+	if !ok || guard.Init == nil || !selectorCalls(guard.Init)["RecoverRestoreSwap"] {
+		t.Fatal("openStore must first check restore recovery")
+	}
+	ret, ok := body[1].(*ast.ReturnStmt)
+	if !ok || !selectorCalls(ret)["openStoreAfterRecovery"] {
+		t.Fatal("openStore must return the result of openStoreAfterRecovery")
 	}
 	positions := map[string]token.Pos{}
 	ast.Inspect(open.Body, func(n ast.Node) bool {

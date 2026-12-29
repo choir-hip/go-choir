@@ -14,6 +14,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/computerversion"
+	"github.com/yusefmosiah/go-choir/internal/historyread"
 	"github.com/yusefmosiah/go-choir/internal/recoveryplan"
 	"github.com/yusefmosiah/go-choir/internal/routeledger"
 	"github.com/yusefmosiah/go-choir/internal/selfdev"
@@ -21,6 +22,7 @@ import (
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/storeschema"
 	"github.com/yusefmosiah/go-choir/internal/updater"
+	"github.com/yusefmosiah/go-choir/internal/versionfence"
 )
 
 var ErrRematerializeUnavailable = errors.New("tape rematerialize unavailable")
@@ -32,6 +34,7 @@ type RematerializeReport struct {
 	QuarantineDir        string `json:"quarantine_dir"`
 	QuarantinedMarker    string `json:"quarantined_marker"`
 	QuarantinedWorkspace string `json:"quarantined_workspace"`
+	QuarantinedCatalog   string `json:"quarantined_catalog,omitempty"`
 	WitnessMatched       bool   `json:"witness_matched"`
 	OriginalDenied       bool   `json:"original_denied"`
 	FrontendRestaged     bool   `json:"frontend_restaged"`
@@ -89,6 +92,27 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 	originalWorkspace := strings.TrimSpace(rt.store.TexturePath())
 	if originalMarker == "" || originalWorkspace == "" {
 		return report, fmt.Errorf("%w: original realization paths are required", ErrRematerializeUnavailable)
+	}
+	// Version compatibility fence before staging or flipping anything: the
+	// live state markers/receipt/floor must be compatible with this reader;
+	// the restored snapshot is fenced inside VerifySnapshotFile before the
+	// staged file is installed.
+	fenceReg, err := versionfence.ProductionStoreRegistry()
+	if err != nil {
+		return report, err
+	}
+	if err := versionfence.CheckStorePath(ctx, rt.store.StatePath(), originalWorkspace, fenceReg); err != nil {
+		return report, fmt.Errorf("rematerialize: live store version fence: %w", err)
+	}
+	// Fail closed before staging or restaging anything if an active history
+	// archive reader has no lifecycle controller (no rename under a live
+	// handle) or if the lifecycle's computer/catalog binding disagrees with
+	// this store's authority. Re-checked under runHistoryMu.Lock() before flip.
+	rt.runHistoryMu.RLock()
+	_, preflightArchiveErr := rt.validateHistoryArchiveForRematerializeLocked(computerID, choirstore.HistoryCatalogPath(rt.store.StatePath()))
+	rt.runHistoryMu.RUnlock()
+	if preflightArchiveErr != nil {
+		return report, preflightArchiveErr
 	}
 	stagingRoot := filepath.Join(filepath.Dir(originalMarker), "rematerialize-staging-"+time.Now().UTC().Format("20060102T150405.000000000Z"))
 	stagedMarker := filepath.Join(stagingRoot, filepath.Base(originalMarker))
@@ -229,41 +253,151 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 		_ = updater.RestagePinnedReleaseBestEffort(rt.selfdevUpdaterRoot, priorReleaseDigest)
 	}()
 
+	// Quiesce every in-flight archive-backed read on Runtime and serialize the
+	// archive pause, store close, reversible realization flip (including
+	// history-catalog.db and its WAL/SHM/journal), store reopen, and archive
+	// reopen (or rollback) under runHistoryMu.Lock().
+	rt.runHistoryMu.Lock()
+	defer rt.runHistoryMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		_ = os.RemoveAll(stagingRoot)
+		return report, err
+	}
+	originalState := rt.store.StatePath()
+	originalCatalog := choirstore.HistoryCatalogPath(originalState)
+	lifecycle, err := rt.validateHistoryArchiveForRematerializeLocked(computerID, originalCatalog)
+	if err != nil {
+		_ = os.RemoveAll(stagingRoot)
+		return report, err
+	}
+	if lifecycle != nil {
+		if err := lifecycle.PauseForRematerialize(computerID); err != nil {
+			// A failed pause/close may leave a live catalog handle; refuse
+			// before closing rt.store or renaming any file, and fail archive
+			// reads closed instead of leaving a half-closed reader live.
+			rt.runHistory = historyread.NewRefusingHistoryReader(err)
+			_ = os.RemoveAll(stagingRoot)
+			return report, fmt.Errorf("rematerialize: pause history archive: %w", err)
+		}
+	}
+	failHistoryAfterPause := func(cause error) {
+		if lifecycle == nil {
+			return
+		}
+		if refusal := lifecycle.FailRematerialize(computerID, cause); refusal != nil {
+			rt.runHistory = refusal
+			return
+		}
+		rt.runHistory = historyread.NewRefusingHistoryReader(cause)
+	}
+	resumeHistoryAfterRollback := func() error {
+		if lifecycle == nil {
+			return nil
+		}
+		restoredReader, rerr := lifecycle.ResumeAfterRollback(computerID)
+		if restoredReader != nil {
+			rt.runHistory = restoredReader
+		} else if rerr != nil {
+			rt.runHistory = historyread.NewRefusingHistoryReader(rerr)
+		}
+		return rerr
+	}
+
 	quarantineDir := filepath.Join(filepath.Dir(originalMarker), "rematerialize-quarantine-"+time.Now().UTC().Format("20060102T150405.000000000Z"))
 	if err := rt.store.Close(); err != nil {
+		rbErr := resumeHistoryAfterRollback()
 		_ = os.RemoveAll(stagingRoot)
+		if rbErr != nil {
+			return report, errors.Join(
+				fmt.Errorf("rematerialize: close original realization: %w", err),
+				fmt.Errorf("rematerialize: resume history archive after rollback: %w", rbErr),
+			)
+		}
 		return report, fmt.Errorf("rematerialize: close original realization: %w", err)
+	}
+	rollbackClosedStore := func(cause error) (RematerializeReport, error) {
+		errs := []error{cause}
+		if reopenErr := rt.store.Reopen(originalMarker); reopenErr != nil {
+			errs = append(errs, fmt.Errorf("rematerialize: reopen original realization after rollback: %w", reopenErr))
+			failHistoryAfterPause(reopenErr)
+			return report, errors.Join(errs...)
+		}
+		if rebindErr := rt.eventAppender.RebindProjection(rt.store); rebindErr != nil {
+			errs = append(errs, fmt.Errorf("rematerialize: rebind original event projection after rollback: %w", rebindErr))
+			failHistoryAfterPause(rebindErr)
+			return report, errors.Join(errs...)
+		}
+		if rbErr := resumeHistoryAfterRollback(); rbErr != nil {
+			errs = append(errs, fmt.Errorf("rematerialize: resume history archive after rollback: %w", rbErr))
+		}
+		return report, errors.Join(errs...)
 	}
 	if err := os.Mkdir(quarantineDir, 0o755); err != nil {
 		_ = os.RemoveAll(stagingRoot)
-		return report, fmt.Errorf("rematerialize: create quarantine: %w", err)
+		return rollbackClosedStore(fmt.Errorf("rematerialize: create quarantine: %w", err))
 	}
 	quarantinedMarker := filepath.Join(quarantineDir, filepath.Base(originalMarker))
 	quarantinedWorkspace := filepath.Join(quarantineDir, filepath.Base(originalWorkspace))
-	originalState, stagedState := rt.store.StatePath(), choirstore.StateDBPath(stagedMarker)
+	stagedState := choirstore.StateDBPath(stagedMarker)
 	quarantinedState := filepath.Join(quarantineDir, filepath.Base(originalState))
-	// The original realization goes to quarantine, the staged one takes its
-	// place. A source that does not exist (the legacy marker, a workspace
-	// directory the store no longer keeps) is skipped; a failure undoes every
-	// rename already made.
+	quarantinedCatalog := filepath.Join(quarantineDir, filepath.Base(originalCatalog))
+	// The original realization (including its guest history catalog and SQLite
+	// sidecars) goes to quarantine, and the staged realization takes its place.
+	// A source that does not exist is skipped; a failure undoes every rename
+	// already made so rollback preserves both the original store and catalog.
 	flip := []renameStep{
 		{originalMarker, quarantinedMarker}, {originalWorkspace, quarantinedWorkspace},
 		{originalState, quarantinedState}, {originalState + "-wal", quarantinedState + "-wal"}, {originalState + "-shm", quarantinedState + "-shm"},
+		{originalCatalog, quarantinedCatalog}, {originalCatalog + "-wal", quarantinedCatalog + "-wal"}, {originalCatalog + "-shm", quarantinedCatalog + "-shm"}, {originalCatalog + "-journal", quarantinedCatalog + "-journal"},
 		{stagedMarker, originalMarker}, {stagedWorkspace, originalWorkspace},
 		{stagedState, originalState}, {stagedState + "-wal", originalState + "-wal"}, {stagedState + "-shm", originalState + "-shm"},
 	}
-	if err := applyRenames(flip); err != nil {
+	doneRenames, flipErr, undoErr := applyRenamesRecorded(flip)
+	if flipErr != nil {
+		if undoErr != nil {
+			failHistoryAfterPause(undoErr)
+			return report, errors.Join(
+				fmt.Errorf("rematerialize: flip staged realization: %w", flipErr),
+				fmt.Errorf("rematerialize: undo realization flip: %w", undoErr),
+			)
+		}
+		_ = os.Remove(quarantineDir)
 		_ = os.RemoveAll(stagingRoot)
-		return report, fmt.Errorf("rematerialize: flip staged realization: %w", err)
+		return rollbackClosedStore(fmt.Errorf("rematerialize: flip staged realization: %w", flipErr))
+	}
+
+	var reopenErr error
+	if rt.rematerializeBeforeReopenHook != nil {
+		reopenErr = rt.rematerializeBeforeReopenHook()
+	}
+	if reopenErr == nil {
+		reopenErr = rt.store.Reopen(originalMarker)
+	}
+	if reopenErr != nil {
+		undoErr := undoRenames(doneRenames)
+		if undoErr != nil {
+			failHistoryAfterPause(undoErr)
+			return report, errors.Join(
+				fmt.Errorf("rematerialize: reopen flipped realization: %w", reopenErr),
+				fmt.Errorf("rematerialize: undo realization flip: %w", undoErr),
+			)
+		}
+		_ = os.Remove(quarantineDir)
+		_ = os.RemoveAll(stagingRoot)
+		return rollbackClosedStore(fmt.Errorf("rematerialize: reopen flipped realization: %w", reopenErr))
 	}
 	_ = os.RemoveAll(stagingRoot)
 
-	if err := rt.store.Reopen(originalMarker); err != nil {
-		return report, fmt.Errorf("rematerialize: reopen flipped realization: %w", err)
-	}
 	if err := rt.eventAppender.RebindProjection(rt.store); err != nil {
+		failHistoryAfterPause(err)
 		return report, fmt.Errorf("rematerialize: rebind event projection: %w", err)
 	}
+	// The restored store is open and bound: keep the restaged SPA aligned with
+	// the flipped realization from this point on.
+	keepRestaged = true
+	// PM27: `current` now names the restored release, which this process
+	// does not run; no migration moves it before the restart into it.
+	rt.restoreRestaged.Store(true)
 	// The restored store has its own newest snapshot and head: the producer
 	// reads them again rather than believing the pre-restore ones.
 	rt.snapshots.forget()
@@ -273,22 +407,36 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 			operations.BindProjectionSink(rt.store)
 		}
 	}
-
 	report.ComputerID = computerID
 	report.CheckpointDigest = checkpoint.Digest
 	report.QuarantineDir = quarantineDir
 	report.QuarantinedMarker = quarantinedMarker
 	report.QuarantinedWorkspace = quarantinedWorkspace
+	for _, step := range doneRenames {
+		if step.to == quarantinedCatalog || strings.HasPrefix(step.to, quarantinedCatalog+"-") {
+			report.QuarantinedCatalog = quarantinedCatalog
+			break
+		}
+	}
 	report.WitnessMatched = true
 	report.OriginalDenied = true
 	report.FrontendRestaged = true
 	report.StoreClosed = false
 	report.PinCheckoutUsed = false
 	report.ExecChanged = rt.restoreExecChanged(checkpoint.Request.ReleaseDigest)
-	keepRestaged = true
-	// PM27: `current` now names the restored release, which this process
-	// does not run; no migration moves it before the restart into it.
-	rt.restoreRestaged.Store(true)
+
+	if lifecycle != nil {
+		freshReader, reopenArchiveErr := lifecycle.ReopenAfterRematerialize(computerID)
+		if reopenArchiveErr != nil {
+			if freshReader != nil {
+				rt.runHistory = freshReader
+			} else {
+				rt.runHistory = historyread.NewRefusingHistoryReader(reopenArchiveErr)
+			}
+			return report, fmt.Errorf("rematerialize: reopen history archive: %w", reopenArchiveErr)
+		}
+		rt.runHistory = freshReader
+	}
 	return report, nil
 }
 
@@ -820,32 +968,40 @@ func pinnedFrontendIdentity(root, releaseDigest string) (selfdevprotocol.Fronten
 	return identity, nil
 }
 
+// rematerializeRename is os.Rename, a seam for testing rename rollback paths.
+var rematerializeRename = os.Rename
+
 // renameStep is one rename of the realization flip.
 type renameStep struct{ from, to string }
 
-// applyRenames performs the steps in order, skipping a source that does not
-// exist, and undoes the ones already made when a step fails.
-func applyRenames(steps []renameStep) error {
+// applyRenamesRecorded performs the steps in order, skipping a source that
+// does not exist, returning the executed steps on success or undoing them when
+// a step fails.
+func applyRenamesRecorded(steps []renameStep) ([]renameStep, error, error) {
 	var done []renameStep
 	for _, step := range steps {
 		if _, err := os.Lstat(step.from); err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
-			undoRenames(done)
-			return err
+			undoErr := undoRenames(done)
+			return nil, err, undoErr
 		}
-		if err := os.Rename(step.from, step.to); err != nil {
-			undoRenames(done)
-			return err
+		if err := rematerializeRename(step.from, step.to); err != nil {
+			undoErr := undoRenames(done)
+			return nil, err, undoErr
 		}
 		done = append(done, step)
 	}
-	return nil
+	return done, nil, nil
 }
 
-func undoRenames(done []renameStep) {
+func undoRenames(done []renameStep) error {
+	var errs []error
 	for i := len(done) - 1; i >= 0; i-- {
-		_ = os.Rename(done[i].to, done[i].from)
+		if err := rematerializeRename(done[i].to, done[i].from); err != nil {
+			errs = append(errs, fmt.Errorf("undo rename %s -> %s: %w", done[i].to, done[i].from, err))
+		}
 	}
+	return errors.Join(errs...)
 }

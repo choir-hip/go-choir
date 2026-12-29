@@ -285,6 +285,14 @@ func (s *Store) snapshotResidueObjects(ctx context.Context, ownerID, computerID 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: iterate residue objects: %w", err)
 	}
+	rows.Close()
+	for i := range out {
+		decoded, err := decodeStoredRevisionBody(ctx, s.reader(), out[i], out[i].Body)
+		if err != nil {
+			return nil, fmt.Errorf("store: decode residue object %s: %w", out[i].CanonicalID, err)
+		}
+		out[i].Body = decoded
+	}
 	return out, nil
 }
 
