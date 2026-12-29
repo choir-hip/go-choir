@@ -637,17 +637,8 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("list durable batch intents: %w", err)
 		}
-		if headSeq > 0 {
-			foundHead := false
-			for _, rec := range legacyIntents {
-				if rec.Inbox == wantIntentInbox && rec.InboxSeq == headSeq {
-					foundHead = true
-					break
-				}
-			}
-			if !foundHead {
-				return fmt.Errorf("durable newsroom: missing intent inbox head record seq %d in legacy recovery", headSeq)
-			}
+		if err := checkLegacyIntentRange(legacyIntents, wantIntentInbox, headSeq); err != nil {
+			return err
 		}
 		sort.Slice(legacyIntents, func(i, j int) bool {
 			if legacyIntents[i].Observation.ObservedAt != legacyIntents[j].Observation.ObservedAt {
@@ -1296,6 +1287,25 @@ func recoverResearchReceipt(run *ResearchRun, cast types.CommitmentRecord, repor
 			return fmt.Errorf("conflicting research reports")
 		}
 		run.Attributions = append(run.Attributions, ResearchAttribution{DeskID: rep.Addressee, DeskEntityID: rep.Addressee, IncidentID: refs["incident_id"], CaptureID: refs["capture_id"], RequestID: reqID, ResultID: run.ResultID})
+	}
+	return nil
+}
+
+// The legacy scan may mix unsequenced records and post-upgrade intents.
+// Unique positions inside [1, head] with cardinality head prove continuity.
+func checkLegacyIntentRange(rows []types.CommitmentRecord, inbox string, head int64) error {
+	seen := make(map[int64]bool)
+	for _, r := range rows {
+		if r.Inbox == "" && r.InboxSeq == 0 {
+			continue
+		}
+		if r.Inbox != inbox || r.InboxSeq <= 0 || r.InboxSeq > head || seen[r.InboxSeq] {
+			return fmt.Errorf("durable newsroom: invalid legacy intent sequence %d at head %d", r.InboxSeq, head)
+		}
+		seen[r.InboxSeq] = true
+	}
+	if int64(len(seen)) != head {
+		return fmt.Errorf("durable newsroom: incomplete legacy intent range at head %d", head)
 	}
 	return nil
 }

@@ -885,12 +885,25 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 		d.Schema = legacyDeskDeltaSchema
 		rec.Learning.DeskTrajectory.State, _ = json.Marshal(d)
 	})
-	// Clear intent inbox head so legacy mode matches a true pre-patch store.
-	db := openTestStateSQL(t, guestDir)
+	// A mixed upgrade can have sequenced intents before the first cursor.
+	// Deleting only the head leaves those intents stranded and must fail.
+	broken := t.TempDir()
+	copyDirContents(t, dir, broken)
+	brokenGuest := filepath.Join(broken, "guest")
+	db := openTestStateSQL(t, brokenGuest)
 	if _, err := db.Exec(`DELETE FROM og_objects WHERE object_kind = 'choir.inbox_head' AND canonical_id LIKE '%newsroom-intents%'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`DELETE FROM og_objects WHERE object_kind = 'choir.inbox_head' AND json_extract(metadata, '$.inbox') = ?`, newsroomIntentInbox(sc.OwnerID, sc.ComputerID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := OpenDurable(ctx, sc, DurableOptions{GuestStorePath: brokenGuest, ProjectionPath: filepath.Join(broken, "editorial.db")}); err == nil {
+		bad.Close()
+		t.Fatal("accepted sequenced intents after head reset")
+	} else if !strings.Contains(err.Error(), "invalid legacy intent sequence") {
 		t.Fatal(err)
 	}
 	// Append a legacy uncommitted intent directly via AppendCommitmentRecord (no inbox).
@@ -1008,5 +1021,40 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 	conflictInt.Captures[0].Title = "mutated interrupted batch"
 	if err := after.Adapter().Submit(ctx, conflictInt); err == nil || !strings.Contains(err.Error(), "conflicts") {
 		t.Fatalf("conflicting interrupted batch err=%v want conflict", err)
+	}
+}
+
+func TestIntentUpgradeContinuity(t *testing.T) {
+	const box = "newsroom-intents:a:b"
+	one := types.CommitmentRecord{Inbox: box, InboxSeq: 1}
+	two := types.CommitmentRecord{Inbox: box, InboxSeq: 2}
+	if err := checkLegacyIntentRange([]types.CommitmentRecord{two, {}, one}, box, 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		head int64
+		rows []types.CommitmentRecord
+	}{
+		{2, []types.CommitmentRecord{two}}, {0, []types.CommitmentRecord{one}}, {1, []types.CommitmentRecord{two}},
+		{2, []types.CommitmentRecord{two, two}}, {0, []types.CommitmentRecord{{Inbox: "newsroom-intents:c:d", InboxSeq: 1}}},
+	} {
+		if checkLegacyIntentRange(tc.rows, box, tc.head) == nil {
+			t.Fatalf("accepted invalid range %+v", tc)
+		}
+	}
+	rec := types.CommitmentRecord{RecordID: "intent", Inbox: box}
+	good := types.InboxRecordReceipt{RecordID: "intent", Inbox: box, InboxSeq: 2}
+	if _, err := nextIntentSequence([]types.InboxRecordReceipt{good}, rec, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, seq := range []int64{0, 1, 3} {
+		bad := good
+		bad.InboxSeq = seq
+		if _, err := nextIntentSequence([]types.InboxRecordReceipt{bad}, rec, 1); err == nil {
+			t.Fatalf("accepted %d", seq)
+		}
+	}
+	if _, err := nextIntentSequence(nil, rec, 0); err == nil {
+		t.Fatal("accepted empty receipt")
 	}
 }
