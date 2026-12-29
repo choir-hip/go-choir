@@ -1,15 +1,15 @@
 import {localHits,type Hit} from '../AutoradioLab/launcher-model.ts'
 import {searchPaper,corpusRows,corpusNote,normalizeQuery} from '../AutoradioLab/archive-search.ts'
-import {publicationRoute} from './publication-route.ts'
+import {publicationRoute,verifiedRevision} from './publication-route.ts'
 
 type Page={address:string,title:string}
-type Story={route:{bare:string},title:string,dek:string,section?:string|null,entities?:{label:string}[]|null}
+type Story={route:{bare:string,permalink:string},latest_revision:number,title:string,dek:string,section?:string|null,entities?:{label:string}[]|null}
 const apps=['Autoradio','Autopaper','Shows','Mail','Files','Textures','My notebook','Imported documents','Choir Desk','Settings']
 const address=(name:string)=>name==='Autoradio'?'home':name==='Autopaper'?'paper':name==='Shows'?'shows':name
 const places=apps.map(name=>({name,address:address(name),slug:name,line:name==='Shows'?'Podcasts':name==='Autopaper'?'Paper':''}))
 export function localPages(q:string,open:Page[],recent:Page[],stories:Story[]){
- return localHits(q,open,places,recent,stories.filter(s=>publicationRoute.test(s.route.bare)).map(s=>({
-   title:s.title,route:s.route.bare,dek:s.dek||'',section:s.section||'',entities:(s.entities??[]).map(e=>e.label)
+ return localHits(q,open,places,recent,stories.filter(s=>verifiedRevision(s.route.bare,s.route.permalink,s.latest_revision)>0).map(s=>({
+   title:s.title,route:s.route.permalink,dek:s.dek||'',section:s.section||'',entities:(s.entities??[]).map(e=>e.label)
  })))
 }
 

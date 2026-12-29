@@ -32,7 +32,7 @@ export function paperSections(feed: FrontFeed): PaperSection[] {
 }
 
 export function paperStories(feed: FrontFeed): Track[] {
-  return storyRows(feed);
+  return prepareQueue(feed, { generated_at: '', clips: [] });
 }
 
 function picture(story: FrontStory) {
@@ -131,7 +131,7 @@ function prepareClips(front: FrontFeed, clips: ClipFeed): Track[] {
       dek: story.dek || "",
       route,
       clipVersion: clip.story.version || 0,
-      articleRevision: story.latest_revision || 0,
+      articleRevision: verifiedRevision(route, story.route.permalink, story.latest_revision),
       show: clip.show || "",
       episodeTitle: clip.episode_title || "",
       quote: clip.quote || "",
@@ -269,27 +269,20 @@ export async function verifiedCut(record: string, key: string, words: string, vo
 
 export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   const usable = clips.clips.filter(row => playableClip(JSON.stringify(row)) !== null);
-  return storyRows(front, new Map(prepareClips(front, { ...clips, clips: usable }).map(t => [t.route, t])));
-}
-
-// Paper needs a verified revision even when there is no audio. Zero keeps
-// the row in place but disables opening it instead of guessing latest.
-function storyRows(front: FrontFeed, audio?: Map<string, Track>): Track[] {
+  const matched = new Map(prepareClips(front, { ...clips, clips: usable }).map(t => [t.route, t]));
   const seen = new Set<string>();
   const rows: Track[] = [];
   for (const story of front.stories) {
     const route = story.route?.bare;
     if (!route || seen.has(route) || !story.title?.trim()) continue;
     seen.add(route);
-    const clip = audio?.get(route);
+    const clip = matched.get(route);
     if (clip) {
       rows.push(clip);
       continue;
     }
-    const revision = audio || revisionLink(route, story.route.permalink, story.latest_revision)
-      ? story.latest_revision || 0 : 0;
     rows.push({...picture(story),id:'summary:' + route, title:story.title, dek:story.dek || '', route,
-      clipVersion:0, articleRevision:revision, show:'Autopaper',
+      clipVersion:0, articleRevision:verifiedRevision(route, story.route.permalink, story.latest_revision), show:'Autopaper',
       episodeTitle:story.dek ? 'Story summary' : 'Headline', quote:story.dek || '',
       record:'', start:0, end:0, durationSeconds:0});
   }
@@ -299,7 +292,7 @@ function storyRows(front: FrontFeed, audio?: Map<string, Track>): Track[] {
 type ArticleReference = { id?: string|null; route?: string | null; excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
 type ReaderSource = { excerpt: string; numbers: string; url: string; host: string; title: string };
 
-import {publicationRoute} from './publication-route.ts'
+import {publicationRoute,verifiedRevision} from './publication-route.ts'
 
 export function presentSources(refs: ArticleReference[] | null, readerPage = ""): ReaderSource[] {
   const pages = new Map<string, { url: string; host: string; title: string; excerpt: string; marks: Set<number> }>();
@@ -331,9 +324,7 @@ export function presentSources(refs: ArticleReference[] | null, readerPage = "")
 
 // Match the public producer's versionPermalink for a single canonical slug.
 export function revisionLink(bare: string, permalink: string, revision: number): string {
-  if (!Number.isSafeInteger(revision) || revision < 1 ||
-      !publicationRoute.test(bare) ||
-      permalink !== bare + '/v' + revision) return '';
+  if (!verifiedRevision(bare, permalink, revision)) return '';
   return 'https://choir.news' + permalink;
 }
 

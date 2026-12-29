@@ -848,7 +848,7 @@ component App:
   resource nearby = pageMatches(activeQuery, pageTitles, visitedPages, displayedFront, (firstFront ? displayedFront : category)) as shape LauncherResult else empty()
   resource archiveRows = archiveMatches(activeQuery) as shape LauncherResult else empty()
   derive localRows = !pending(nearby) && nearby.query == activeQuery ? nearby.hits : []
-  derive launcherHits = localRows.concat(!pending(archiveRows) && archiveRows.query == activeQuery ? archiveRows.hits.filter(h => localRows.filter(l => l.address == h.address).length == 0) : [])
+  derive launcherHits = localRows.concat(!pending(archiveRows) && archiveRows.query == activeQuery ? archiveRows.hits.filter(h => localRows.filter(l => l.address == h.address || l.address.startsWith(h.address + "/v")).length == 0) : [])
   action rememberPage:
     let address = `pub:${readerPage}`
     visitedPages = [LauncherPage(address=address, title=articleTitle)].concat(visitedPages.filter(p => p.address != address)).slice(0, 12)
@@ -2067,7 +2067,8 @@ component App:
   action launchStory(page: string):
     closeMenu()
     if paperOpen:
-      readFront(page, page)
+      let origin = match listings.filter(row => page == row.route || page.startsWith(row.route + "/v")).at(0) { case some(row) => row.route, case none => "" }
+      readFront(origin, page)
     else:
       openReader(page, 0)
 

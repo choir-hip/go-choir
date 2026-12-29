@@ -2,10 +2,11 @@
 // archive paths, stale delayed query, local matches disappearing on failure.
 import {test,expect} from 'bun:test'
 import {localPages,archive} from './launcher.ts'
-const story={title:'Tonight',dek:'Concert at dusk',section:'Music',entities:[{label:'Cello'}],route:{bare:'/pub/texture/dusk'}}
+const story={title:'Tonight',dek:'Concert at dusk',section:'Music',entities:[{label:'Cello'}],latest_revision:2,route:{bare:'/pub/texture/dusk',permalink:'/pub/texture/dusk/v2'}}
 test('search includes open and recent pages, places, decks and entities',()=>{
  const find=(q:string)=>localPages(q,[{address:'document-2',title:'Concert notes'}],[{address:'pub:/pub/texture/early',title:'Early hour'}],[story])
- expect(find('concert').map(h=>h.address)).toEqual(['document-2','pub:/pub/texture/dusk'])
+ expect(find('concert').map(h=>h.address)).toEqual(['document-2','pub:/pub/texture/dusk/v2'])
+ expect(localPages('Tonight',[],[],[{...story,latest_revision:3}])).toEqual([])
  expect(find('cello')[0].title).toBe('Tonight')
  expect(find('early')[0].detail).toBe('Recent')
  expect(find('podcasts')[0].title).toBe('Shows')

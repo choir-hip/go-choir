@@ -2518,3 +2518,10 @@ Chromium and WebKit opened A, the private selection from A and B with
 the expected versions and refused withdrawal and substitution. The
 private selection made no new front request. The offline regressions
 and 168 unit tests passed. Deployed proof pending.
+
+Review found that Simplex still sent a bare front hit and could restore
+focus to the Radio link after reopening a recent revision. Carry the
+validated permalink in local hits, suppress duplicate bare archive
+results and restore focus by the row's bare identity. Check the
+unchanged lead as well as the corrected story, recent and local search,
+and invalid Share metadata for a bare route.

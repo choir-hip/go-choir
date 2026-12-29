@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs'
 
 export async function frontCheck(browser,base,intercept){
   const [A,B]=JSON.parse(readFileSync(new URL('../../docs/evidence/k27-front-pair.json',import.meta.url))).editions
-  const a=A.stories[1], b=B.stories[0]
+  const lead=A.stories[0], a=A.stories[1], b=B.stories[0]
   assert.equal(a.route.bare,b.route.bare)
   assert.notEqual(a.revision_id,b.revision_id)
   const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'})
@@ -23,9 +23,9 @@ export async function frontCheck(browser,base,intercept){
       const route=new URL(r.request().url()).searchParams.get('route')
       reads.push(route)
       if(mode==='withdrawn')return r.fulfill({status:404,json:{}})
-      const s=mode==='substitute'?b:current.stories.find(x=>x.route.bare===route)??[a,b].find(x=>x.route.permalink===route)
+      const s=mode==='substitute'?b:current.stories.find(x=>x.route.bare===route)??[lead,a,b].find(x=>x.route.permalink===route)
       if(!s)return r.abort()
-      return r.fulfill({json:{route:{...s.route,path:s.route.bare,state:'active'},
+      return r.fulfill({json:{route:{...s.route,permalink:mode==='inconsistent'?a.route.permalink:s.route.permalink,path:s.route.bare,state:'active'},
         publication:{kind:'story',state:'published',id:s.publication_id,title:s.title,slug:s.route.bare.split('/').pop()},
         version:{id:s.revision_id,revision:s.latest_revision,content_hash:s.content_digest,source_revision_hash:'fixture',projection_hash:'fixture',manifest_hash:'fixture',published_at:s===a?A.clock:B.clock},
         artifact:{body_doc:{schema:'choir.texture_doc.v1'},manifest_id:'fixture',media_type:'text/plain',render_model:[],content:s.body},references:[],citations:[]}})
@@ -47,6 +47,20 @@ export async function frontCheck(browser,base,intercept){
     }
     await show(A)
     current=B
+    await id('paper-read-0').click()
+    await opened(lead)
+    await page.goBack()
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-0')
+    for(const recent of [false,true]){
+      await id('bar-mark').click()
+      await id('launcher-search').fill('112-108')
+      const hit=id('launcher-hit').filter({hasText:a.title})
+      if(recent)await hit.filter({hasText:'Recent'}).waitFor()
+      await hit.click()
+      await opened(a)
+      await page.goBack()
+      await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-1')
+    }
     await id('paper-read-1').click()
     await opened(a)
     await page.goBack()
@@ -78,7 +92,12 @@ export async function frontCheck(browser,base,intercept){
       await id('reader-failed').waitFor()
       assert.equal(await id('reader-title').count()+await id('reader-share').count(),0)
     }
-    assert.deepEqual(reads,[a,a,b,a,a,a].map(s=>s.route.permalink))
+    mode='inconsistent'
+    await page.goto(base+'read?page='+encodeURIComponent(b.route.bare))
+    await id('reader-title').waitFor()
+    await id('reader-page').getByText(b.body,{exact:true}).waitFor()
+    assert.equal(await id('reader-share').count(),0)
+    assert.deepEqual(reads,[...[lead,a,a,a,a,b,a,a,a].map(s=>s.route.permalink),b.route.bare])
     await show({...A,stories:A.stories.map(s=>s===a?{...a,route:b.route}:s)})
     assert.ok(await id('paper-read-1').isDisabled())
     console.log('ok Paper preserves the displayed correction target and refuses substitution or withdrawal')

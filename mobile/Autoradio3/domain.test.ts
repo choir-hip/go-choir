@@ -336,6 +336,8 @@ test('Paper keeps the first displayed row but cannot open a missing or inconsist
     {...good,latest_revision:1.5,route:{bare,permalink:bare+'/v1.5'}},
     ...['',bare+'/v1',bare+'/v02','/pub/texture/another/v2'].map(permalink=>({...good,route:{bare,permalink}}))
   ]){
+    expect(prepareQueue({stories:[row]},clips(1,bare))[0].articleRevision).toBe(0)
+    expect(prepareQueue({stories:[row]},clips(1,'/other'))[0].articleRevision).toBe(0)
     expect(paperStories({stories:[row,good]}).map(s=>[s.route,s.articleRevision])).toEqual([[bare,0]])
   }
   expect(paperStories({stories:[good]})[0]).toMatchObject({route:bare,articleRevision:2,clipVersion:0})
