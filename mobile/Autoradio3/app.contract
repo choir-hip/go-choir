@@ -3114,7 +3114,7 @@ component App:
                                 text "Transcript" padding="16px 0 8px" font-size=16 font-weight=600 color=theme.fg
                                 input type="search" value=transcriptFilter input=filterSpeech placeholder="Find in transcript" aria-label="Find in transcript" testId="find-transcript" position="relative" z-index=1 margin-bottom=12 min-height=44 width="100%" box-sizing="border-box" font-size=17 color=theme.fg
                                 if !canSeekSpeech:
-                                  text "Times may differ from this recording." color=theme.muted
+                                  text "Times may differ from this recording." position="relative" z-index=1 color=theme.muted
                                 if spokenMatches.length == 0:
                                   text "Nothing in the transcript matches that." color=theme.muted
                                 for line in spokenMatches key=line.ordinal:

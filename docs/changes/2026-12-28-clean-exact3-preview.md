@@ -2397,7 +2397,9 @@ Use the same playback clock and duration check as seeking. Mark the
 current timestamp in accent and bold and expose it to assistive technology.
 Phone testing showed that changing paragraph weight moved subsequent rows
 by up to 49px and adjacent washes veiled paragraph endings. Hold prose
-metrics fixed and place row contents above the overlapping paint.
+metrics fixed. The overlap belongs to the background, so place row
+contents, search and the recording mismatch notice above it. The phone
+test on ee7dc29abb measured no movement through ten transitions.
 Keep the reader in control of scrolling. Check first playback, a filter
 that hides the current line, seeking, resume and completion. Proof pending.
 Orange client, yellow tests. Revert to undo.
