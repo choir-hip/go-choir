@@ -193,6 +193,7 @@ func writeProviderQuota(w http.ResponseWriter, q *provider.QuotaExhaustedError, 
 
 // Handler provides HTTP handlers for the gateway service.
 type Handler struct {
+	attempts     *attemptJournal
 	registry     *IdentityRegistry
 	provider     provider.Provider        // single provider mode (backward compat)
 	providers    *provider.MultiProvider  // multi-provider mode (may be nil)
@@ -524,6 +525,7 @@ func (h *Handler) HandleInference(w http.ResponseWriter, r *http.Request) {
 		computerID, p.Name(), logModelField(req.Model), len(req.Messages), len(req.Tools), logModelField(req.ToolChoice), len(req.System), req.MaxTokens, logModelField(req.ReasoningEffort), req.Stream, callerDesk, callerRun, provider.SummarizeMedia(req.Messages))
 	h.calls.Call(computerID, p.Name()) // a failed call stays with the provider it was admitted to (call_tally.go)
 
+	p = h.observeInference(p, r, computerID, req.Model, "inference")
 	ctx, cancel := context.WithTimeout(r.Context(), inferenceTimeout)
 	defer cancel()
 

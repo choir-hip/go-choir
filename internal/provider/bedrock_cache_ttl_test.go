@@ -151,6 +151,9 @@ func TestAnthropicUsageCacheWriteSplit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if resp.UnsplitWriteTokens != 300 || !resp.CacheReadUnknown {
+		t.Fatal("write-only usage lost its provenance")
+	}
 	if resp.Usage.CacheWrite1hTokens != 300 || resp.Usage.CacheWrite5mTokens != 0 {
 		t.Fatalf("unsplit usage = %+v", resp.Usage)
 	}

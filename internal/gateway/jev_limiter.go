@@ -365,18 +365,21 @@ func sanitizeJevSite(raw string) string {
 	return raw
 }
 
-// withJevSite carries the request's site, desk and run to the log line only.
+// withJevSite carries the request's site, desk and run to diagnostics only.
 func withJevSite(ctx context.Context, r *http.Request) context.Context {
+	ctx = context.WithValue(ctx, jevAttemptCaller{}, [2]string{r.Header.Get("X-Choir-Desk"), r.Header.Get("X-Choir-Run")})
 	desk, run := modelCaller(r)
 	ctx = context.WithValue(ctx, jevCallerKey{}, [2]string{desk, run})
 	return context.WithValue(ctx, jevSiteKey{}, sanitizeJevSite(r.Header.Get(JevSiteHeader)))
 }
 
 type jevCallerKey struct{}
+type jevAttemptCaller struct{}
 
 // withHostDesk says the call is host code's, whatever the request's headers
 // claim: the host judgment route is not a desk (first design, F0).
 func withHostDesk(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, jevAttemptCaller{}, [2]string{"host", ""})
 	_, run := jevCallerFrom(ctx)
 	return context.WithValue(ctx, jevCallerKey{}, [2]string{"host", run})
 }

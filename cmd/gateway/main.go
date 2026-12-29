@@ -183,7 +183,9 @@ func main() {
 	// The Jev Decisions route is independently gated. Its OpenRouter key stays
 	// in the gateway environment; disabled transport never falls back to an
 	// unpinned model or a direct TypeSafe endpoint.
-	handler.SetJevTransport(gateway.NewJevTransportFromEnv(cfg.JevJudgmentsEnabled))
+	judgments := gateway.NewJevTransportFromEnv(cfg.JevJudgmentsEnabled)
+	handler.SetJevTransport(judgments)
+	handler.SetInferenceJournal(judgments)
 
 	// M22b / C20: wire per-service health checkers so GET /health/{service}
 	// can probe the live host dependencies (gateway.DefaultServiceHealthURLs)
