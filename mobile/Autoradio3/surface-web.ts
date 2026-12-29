@@ -10,7 +10,7 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 const lists=['item-','latest-episode-','show-','subscription-','followed-','transcript-line','skill-','notebook-line-','switch-member-','launcher-hit','theme-','voice-','computer-','chapter-']
 // Settings uses ordinary projected grounds. Keep the shared contour's
 // undercoat and halo distinct even when two rows have identical paper.
-const settingsRow='[data-testid="settings-page"] button:not([data-testid="settings-back"],[data-testid="launcher-back"],[data-testid="menu-close"])'
+const settingsRow='[data-testid="settings-page"] button:is([data-testid="account-open"],[data-testid="settings-appearance"],[data-testid^="voice-"],[data-testid^="theme-"],[data-testid^="mode-"],[data-testid^="switch-member-"],[data-testid="account-login"],[data-testid="registration-mail"],[data-testid="recover-mail"],[data-testid="account-logout"],[data-testid="account-delete"])'
 const rowSelector=settingsRow+','+lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="computer-refresh"])').join(',')+',button[data-testid^="package-"]:not([data-testid="package-confirm"])'
 const queueSelector='[data-testid^="radio-next-"]:has(>button[data-testid^="radio-next-play-"]),[data-testid^="radio-heard-"]:has(>button)'
 const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="file-actions"],[data-testid="mail-fields"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
