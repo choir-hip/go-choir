@@ -401,6 +401,7 @@ export async function workspaceCheck(page,base){
   await active.getByTestId('texture-state').filter({hasText:'unconfirmed'}).waitFor()
   assert.equal(await wouldWarn(),true)
   await active.getByTestId('check-writing').click()
+  await active.getByTestId('use-parent').filter({hasText:'Already saved'}).click()
   await active.getByTestId('texture-state').filter({hasText:'Saved'}).waitFor()
   assert.equal(await wouldWarn(),false)
   assert.equal(lateWrites,1)

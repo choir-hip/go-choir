@@ -34,7 +34,7 @@ test('slow-host decision runs before the first application script',()=>{
  expect(scripts).toHaveLength(2)
  const flags=new Set<string>()
  const document={documentElement:{setAttribute:(k:string)=>flags.add(k),hasAttribute:(k:string)=>flags.has(k)}}
- const w={navigator:{deviceMemory:4},document} as any
+ const w={navigator:{deviceMemory:4},document,addEventListener(){}} as any
  new Function('window','document',scripts[0].slice(8,-9))(w,document)
  expect(w.choirWeb.slow()).toBe(true)
 })

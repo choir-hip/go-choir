@@ -3073,11 +3073,6 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   action checkWriting:
     if bound && reviewing && record.doc != "" && !sending:
       save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history), false)
-  task confirmedAfterCheck when bound && reviewing && reviewReady && listing.body == words:
-    after(1, acceptMatching)
-  action acceptMatching:
-    if bound && reviewing && reviewReady && listing.body == words:
-      retryEdit()
   action retryEdit:
     if reviewing && reviewReady && bound:
       write(Writing(address=visit.address, owner=owner, computer=computer, doc=record.doc, base=listing.base, words=words, synced=listing.body, problem="", leave=""))
@@ -3135,7 +3130,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                   button "Retry" press=retryEdit color=accent min-height=44 appearance="none"
                 button (discarding ? "Discard draft" : "Discard…") press=discard testId="discard-writing" color=accent min-height=44 appearance="none"
               if reviewing && reviewReady:
-                button "Keep my draft over this version" press=retryEdit testId="use-parent" color=accent min-height=44 appearance="none"
+                button (listing.body == words ? "Already saved · Continue" : "Keep my draft over this version") press=retryEdit testId="use-parent" color=accent min-height=44 appearance="none"
                 text listing.body class=readClass testId="conflict-body" color=ink white-space="pre-wrap" overflow-wrap="anywhere"
         textarea markup="markdown" overflow-y="auto" overflow-x="hidden" id=`writing-${visit.address}` class=readClass value=(editingHere ? words : isNew ? "" : listing.body) input=changeText focus=claim aria-label="Document" placeholder="Start writing…" testId="texture-source" width="100%" flex=1 min-height=0 box-sizing="border-box" padding="8px 4px 24px" border-width=0 font-size=18 line-height=1.55 color=ink background-color="transparent"
     elif editingHere && computer != "" && owner == visit.owner && computer != visit.computer && protectedDraft:
