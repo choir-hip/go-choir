@@ -83,3 +83,11 @@ the host. Retain deterministic replay order on ties.
 The isolated projection migration had a separate full-log decoder and could
 certify a truncated log even after normal Apply refused it. A caller could
 also commit a failed batch unless it explicitly rolled back. Test both paths.
+
+### Batch error ownership
+
+The prior rollback fix covered SQL failures but preflight cancellation and
+invalid events could leave earlier writes committable. Treat the entire
+ApplyWithExpectation call as a single failure boundary while a batch is open.
+Test both early exits after one successful staged event, including persisted
+event count after a caller attempts to commit. Red, projection only.

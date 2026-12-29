@@ -207,3 +207,8 @@ or history deletion. Local fixture measurements separate anchor bytes from
 reads and retained interruptions. Growing editorial state and retained
 interruptions remain unbounded. No staging or Paper scale proof. Discard
 before activation. After use, retain compatible readers for the new cursors.
+
+Batch rollback now covers preflight as well as SQL errors. Both cancelled
+and malformed second applies reproduced a committed first event before
+the fix. Local test checks that CommitBatch refuses and the cursor stays
+empty. Same projection boundary and rollback as above.
