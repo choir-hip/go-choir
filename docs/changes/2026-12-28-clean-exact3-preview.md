@@ -2478,3 +2478,9 @@ desktop Escape, account title, and phone focus on return to Apps.
 Twice Chromium compared the compact 18px inset with the regular 28px
 inset across a dock swipe. Both sizes fit without overflow. Wait for the
 390×667 sheet geometry after resize before measuring horizontal movement.
+
+Settings painted Account and Appearance as single-ink washes on a shared
+field and omitted Voice. Give each row its own ordinary Rothko ground
+with separate halo, undercoat and body. Keep neighboring rows touching.
+Check distinct rendered path colors and adjacency, including the Voice
+picker, mode controls and theme previews. Revert the row change to undo.
