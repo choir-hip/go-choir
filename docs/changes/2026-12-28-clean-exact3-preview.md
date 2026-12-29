@@ -2293,3 +2293,19 @@ Chromium and WebKit restored Choir Desk without reopening signed-out Mail.
 The browser check in de17145a49 clears the preceding Desk snapshot before
 opening Mail to prove that a fresh save succeeds. The deployed client ran
 with intercepted private responses. No live member data was used.
+
+### Maximized desktop windows
+
+On a 1440 by 900 desktop, reloading the Science section shrank maximized
+Paper from 1416 to 694 pixels wide. The window kept its zoom locally while
+the desktop saved its other layout state. Keep maximized addresses with
+the tab layout and preserve the original frame for Restore. Filter addresses
+through the saved window order. Test reload and Restore as well as dragging
+out of zoom. Device proof pending. Orange client change and yellow checks.
+Revert this change to restore the prior behavior.
+
+Browser Back and switching listeners originally retained zoom in a reopened
+app. Clear zoom when a window leaves the desktop or its private scope changes.
+Chromium and WebKit checks on the packaged build preserved the Science
+section's full frame on reload, restored its original size, and reopened
+Paper and a different listener's Mail at normal size. Mail used fixtures.

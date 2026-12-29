@@ -1,11 +1,11 @@
 // A reload hint carries addresses only. Never serialize a LibraryVisit:
 // labels, file paths, mail keys and arbitrary navigation trails are private.
 export type Visit={slot:number,label:string,address:string,generation:number,area:string,owner:string,computer:string,trail:string[]}
-export type Desktop={owner:string,computer:string,visits:Visit[],order:string[],minimized:string[],desk:boolean,serial:number}
+export type Desktop={owner:string,computer:string,visits:Visit[],order:string[],minimized:string[],maximized:string[],desk:boolean,serial:number}
 const roots=['Mail','Files','My notebook','Textures','Imported documents']
 const limit=16384
 export function emptyDesktop():Desktop{
-  return {owner:'',computer:'',visits:[],order:[],minimized:[],desk:false,serial:0}
+  return {owner:'',computer:'',visits:[],order:[],minimized:[],maximized:[],desk:false,serial:0}
 }
 export function unpackDesktop(raw:string,owner:string):Desktop{
   if(!raw||raw.length>limit)return emptyDesktop()
@@ -31,18 +31,19 @@ export function unpackDesktop(raw:string,owner:string):Desktop{
     const allowed=(list:unknown)=>Array.isArray(list)?Array.from(new Set<string>(list.filter(n=>names.has(n)))):[]
     result.order=allowed(data.order)
     result.minimized=allowed(data.minimized)
+    result.maximized=allowed(data.maximized).filter(name=>result.order.includes(name))
     return result
   }catch{return emptyDesktop()}
 }
-export function packDesktop(owner:string,computer:string,windows:Visit[],order:string[],minimized:string[],desk:boolean){
+export function packDesktop(owner:string,computer:string,windows:Visit[],order:string[],minimized:string[],desk:boolean,maximized:string[]=[]){
   if(!owner&&windows.some(v=>v.owner!=="" || v.computer!==""))return ''
   const visits=windows.filter(v=>v.owner===owner&&v.computer===computer&&roots.includes(v.area))
     .map(v=>({area:v.area,slot:v.slot,doc:v.slot?v.trail[0]:''}))
-  const clean=unpackDesktop(JSON.stringify({owner,computer,visits,order,minimized,desk}),owner)
+  const clean=unpackDesktop(JSON.stringify({owner,computer,visits,order,minimized,desk,maximized}),owner)
   if(!clean.visits.length){
     // Public frames have no dependency on a private computer selection.
     clean.computer=''
-    if(!clean.desk&&!clean.minimized.length&&clean.order.length<2)return ''
+    if(!clean.desk&&!clean.minimized.length&&!clean.maximized.length&&clean.order.length<2)return ''
   }
   return JSON.stringify({...clean,visits:clean.visits.map(({area,slot,trail})=>({area,slot,doc:trail[0]}))})
 }

@@ -23,7 +23,12 @@ export async function desktopCheck(page, base) {
   const home=await box('home'), paper=await box('paper')
   assert.ok(home.x+home.width<=paper.x)
   await id('zoom-paper').click()
-  assert.ok((await box('paper')).width>paper.width)
+  const full=await box('paper')
+  assert.ok(full.width>paper.width)
+  await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('choir.exact3.desktop.v1'))?.maximized?.includes('paper'))
+  await page.reload()
+  await page.waitForFunction(()=>document.querySelector('[data-testid="zoom-paper"]')?.getAttribute('aria-label')==='Restore window')
+  assert.deepEqual(await box('paper'),full)
   await id('zoom-paper').click()
   assert.deepEqual(await box('paper'),paper)
   await drag('east-paper',-50,0)
@@ -97,6 +102,18 @@ export async function desktopCheck(page, base) {
   await id('bar-mark').click()
   await id('menu-radio').click()
   await id('move-home').waitFor()
+  await page.goto(base)
+  const launchPaper=async()=>{
+    await id('bar-mark').click()
+    await id('menu-paper').click()
+    await id('move-paper').waitFor()
+  }
+  await launchPaper()
+  await id('zoom-paper').click()
+  await page.goBack()
+  await id('frame-paper').waitFor({state:'detached'})
+  await launchPaper()
+  await id('size-paper').waitFor()
   console.log('ok desktop move, resize, focus, restoration, last close and reopen')
 }
 

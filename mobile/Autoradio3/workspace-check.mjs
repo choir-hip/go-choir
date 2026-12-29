@@ -309,6 +309,16 @@ export async function workspaceCheck(page,base){
   owner='first'
   computer='c'
   await page.goto(base)
+  await open('mail')
+  await id('item-Mail-0').waitFor()
+  await id('zoom-Mail').click()
+  owner='other'
+  await open('files')
+  await id('item-Files-0').waitFor()
+  await open('mail')
+  await id('size-Mail').waitFor()
+  owner='first'
+  await page.goto(base)
   await open('textures')
   const list=id('frame-Textures'),first=id('frame-document-1'),second=id('frame-document-2')
   const select=async n=>list.getByTestId('item-Textures-'+n).click()
