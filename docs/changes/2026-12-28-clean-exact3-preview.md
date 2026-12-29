@@ -1037,3 +1037,9 @@ live Distrobox article repeats [1] with different quotes. Bind public
 snapshots to the paragraph's source_ref anchor, never the last quote for
 a whole source. The initial Web background compressed the bleed into its
 control. Give the paint a larger drawing area without enlarging hit targets.
+
+A pointer trace captured motion starting normally, then edge-scrolling
+the horizontal pager over to Heard and cancelling when Up next became
+inert. While the grip is engaged only, prevent horizontal scroll on that
+pager. Retain vertical scrolling and ordinary swiping at rest. Keep the
+outer wash around button content outside the hit box.

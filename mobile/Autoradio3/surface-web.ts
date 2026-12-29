@@ -38,7 +38,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const g=groundPaint(palette.seed+'|'+w+'x'+h)
     const body=selected?accent:frame?paper:palette.body
     const under=frame?(g.warm?tones.deepWarm:tones.deep):palette.undercoat
-    const inset=Math.max(0,g.bleed-(frame?2:1))
+    const inset=Math.max(0,g.bleed-(frame?9:4))
     const box=[inset,inset,g.fullWidth-2*inset,g.fullHeight-2*inset].join(' ')
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
     for(const c of g.coats){

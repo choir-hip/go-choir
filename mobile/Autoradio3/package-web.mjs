@@ -39,10 +39,12 @@ export function scopedHTML(input) {
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')}</script>`)
   // Match FieldGround while the observer is still measuring the new box.
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
+/* Vertical list edge scrolling must not advance the horizontal Heard pager. */
+[data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}
 [data-rothko]{background-color:transparent!important;background-image:var(--control-image)!important;background-size:100% 100%!important;background-repeat:no-repeat!important;border-color:transparent!important;border-radius:0!important;box-shadow:none!important}
 button[data-rothko]{position:relative;isolation:isolate;overflow:visible!important;background-image:none!important}
-button[data-rothko]::before{content:"";position:absolute;inset:-3px -5px;pointer-events:none;background:var(--control-image) center/100% 100% no-repeat;z-index:-1}
+button[data-rothko]::before{content:"";position:absolute;inset:-7px -9px;pointer-events:none;background:var(--control-image) center/100% 100% no-repeat;z-index:-1}
 [data-rothko]:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
 [data-testid="field-contour"],[data-testid="field-contour"]~[data-testid="field-strokes"]{
  width:calc(100% + var(--field-extra))!important;
