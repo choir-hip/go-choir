@@ -520,3 +520,37 @@ a demonstrated cause of this distribution. Trace matched and missed
 candidates, actual feed, writer context, holds, revision and placement
 before assigning cause. Compare available follow-ups at equal story ages,
 including events never opened. See the [K27 test](../definitions/choir-persistent-newsroom-2026-12-27.md#editorial-depth-and-order).
+
+### One routing failure can thin coverage and crowd the front
+
+The December 29 owner diagnosis is that a missed continuing story splits
+its sources and produces competing articles. Inspect the first divergent
+routing decision. The public front at 22:51:48 UTC (same endpoint, SHA-256
+`fb60dfb93913479b9ee8485fd0082e54d10a2f81eba95051414d6ae3b00e1b8d`)
+provided two concrete replay candidates. Each displayed two sources.
+
+- Positions 18 and 60, route suffixes `pub81c63f5b8/v2` and
+  `pube1e711878/v2`, describe the same judge, audit bodies, bonus order
+  and 15-day deadline. Test one evolving account.
+- Positions 3 and 37, `pubb108ddc5f/v2` and `pubc79ee3594/v4`, describe
+  December 29 strikes in Zaporizhzhia. Reconcile location, incident scope
+  and changing injury reports before deciding whether to combine accounts.
+  Preserve competing claims and their observation times.
+
+Similar ransomware headlines naming different victims provide a control
+against merging by wording. Headlines and summaries identify cases only.
+The recent-story path in `story_match.go` at 8852cb82b5 offers up to 60
+eligible stories from a scan of 240 over 72 hours. The event layer also
+uses vector neighbours. Recover the actual supplied candidates, prior
+dispositions, concurrent opens and decision records before attributing
+either pair to a particular path. Check whether the same story would have
+acquired both evidence sets, then compare the resulting front order.
+
+[Controlled routing replay](../evidence/origin-materiality-20261229.go.txt)
+at fd6bb786e passed using the agentcore overlay recipe above with
+`origin-materiality-20261229.go.txt` and `TestOriginMateriality`.
+With two members already assigned to one story, both a repeated headline
+and its explicit correction received `attach_quiet` for a known origin
+and `feed` for a new origin, in both orders. This isolates the action
+after matching. It does not exercise upstream clustering, prove that a
+feed caused a revision or explain why any live story opened.
