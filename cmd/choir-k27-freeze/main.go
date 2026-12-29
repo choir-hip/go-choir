@@ -390,9 +390,9 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 	armsPath := fs.String("arms", "", "arm edition outputs JSON array")
 	saltHex := fs.String("salt", "", "hex blinding salt (>=32 hex chars; prefer --salt-file to avoid argv exposure)")
 	saltFile := fs.String("salt-file", "", "file containing hex blinding salt (>=32 hex chars)")
-	packetOut := fs.String("packet-out", "", "blind packet output path")
+	packetOut := fs.String("packet-out", "", "blind packet output path (must not exist)")
 	keyOut := fs.String("key-out", "", "sealed unblind key output path (must not exist; created exclusively mode 0600)")
-	commitmentOut := fs.String("commitment-out", "", "external pre-labeling custody commitment output path")
+	commitmentOut := fs.String("commitment-out", "", "external pre-labeling custody commitment output path (must not exist)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -404,12 +404,23 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "blind-pack: --manifest, --arms, --packet-out, --key-out, and --commitment-out are required")
 		return 2
 	}
-	if _, err := os.Lstat(*keyOut); err == nil {
-		fmt.Fprintf(stderr, "blind-pack: REFUSED: key output %q already exists (never overwrite sealed key or inherit permissions)\n", *keyOut)
-		return 1
-	} else if !os.IsNotExist(err) {
-		fmt.Fprintf(stderr, "blind-pack: stat %s: %v\n", *keyOut, err)
-		return 1
+	// Refuse any pre-existing output (regular file, symlink, or directory) across
+	// all three coupled artifacts so existing files are never overwritten or removed.
+	for _, out := range []struct {
+		label string
+		path  string
+	}{
+		{"key", *keyOut},
+		{"commitment", *commitmentOut},
+		{"packet", *packetOut},
+	} {
+		if _, err := os.Lstat(out.path); err == nil {
+			fmt.Fprintf(stderr, "blind-pack: REFUSED: %s output %q already exists (never overwrite existing blind-pack outputs)\n", out.label, out.path)
+			return 1
+		} else if !os.IsNotExist(err) {
+			fmt.Fprintf(stderr, "blind-pack: stat %s: %v\n", out.path, err)
+			return 1
+		}
 	}
 	salt := *saltHex
 	if *saltFile != "" {
@@ -464,17 +475,6 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 	// exclusive 0600 key file (refusing existing paths and symlinks) and commit
 	// commitment and packet with full rollback of all newly created outputs on
 	// ANY partial failure so zero orphans remain and retry is never blocked.
-	if st, err := os.Lstat(*packetOut); err == nil && st.IsDir() {
-		fmt.Fprintf(stderr, "blind-pack: REFUSED: packet output %q is a directory\n", *packetOut)
-		return 1
-	}
-	if st, err := os.Lstat(*commitmentOut); err == nil && st.IsDir() {
-		fmt.Fprintf(stderr, "blind-pack: REFUSED: commitment output %q is a directory\n", *commitmentOut)
-		return 1
-	}
-	_, commStatErr := os.Lstat(*commitmentOut)
-	commExisted := commStatErr == nil
-
 	packetTmp, err := stageAtomicFile(*packetOut, packetRaw, 0o644)
 	if err != nil {
 		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *packetOut, err)
@@ -502,9 +502,7 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 	if err := renameFile(packetTmp, *packetOut); err != nil {
 		_ = os.Remove(packetTmp)
 		_ = os.Remove(*keyOut)
-		if !commExisted {
-			_ = os.Remove(*commitmentOut)
-		}
+		_ = os.Remove(*commitmentOut)
 		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *packetOut, err)
 		return 1
 	}
@@ -681,13 +679,13 @@ func runAccountUsage(args []string, stdout, stderr io.Writer) int {
 	intakePath := fs.String("intake", "", "exact canonical intake JSON file")
 	devScenario := fs.String("dev-scenario", "", "development fixture scenario JSON")
 	usagePath := fs.String("usage", "", "usage ledger JSON file")
-	packetPath := fs.String("packet", "", "blind packet JSON file (required for acceptance report)")
-	keyPath := fs.String("key", "", "sealed unblind key JSON file (required for acceptance report)")
-	commitmentPath := fs.String("commitment", "", "external blind custody commitment JSON file (required for acceptance report)")
-	receiptPath := fs.String("receipt", "", "external pre-unblinding label custody receipt JSON file (required for acceptance report)")
-	labelsPath := fs.String("labels", "", "blind label submission JSON file (required for acceptance report)")
-	diagnosticWithoutLabels := fs.Bool("diagnostic-without-labels", false, "emit explicit non-acceptance diagnostic totals without blind label denominator")
-	outPath := fs.String("out", "", "usage report output path (default stdout)")
+	packetPath := fs.String("packet", "", "blind packet JSON file (offline denominator report; never asserts acceptance eligibility)")
+	keyPath := fs.String("key", "", "sealed unblind key JSON file (offline denominator report; never asserts acceptance eligibility)")
+	commitmentPath := fs.String("commitment", "", "external blind custody commitment JSON file (offline denominator report)")
+	receiptPath := fs.String("receipt", "", "external pre-unblinding label custody receipt JSON file (offline denominator report)")
+	labelsPath := fs.String("labels", "", "blind label submission JSON file (offline denominator report)")
+	diagnosticWithoutLabels := fs.Bool("diagnostic-without-labels", false, "emit explicit denominator-free diagnostic totals (acceptance_eligible=false)")
+	outPath := fs.String("out", "", "offline usage report output path (default stdout; use evaluate-acceptance for acceptance)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -704,7 +702,7 @@ func runAccountUsage(args []string, stdout, stderr io.Writer) int {
 		}
 	} else {
 		if !hasAllBlind {
-			fmt.Fprintln(stderr, "account-usage: REFUSED: acceptance usage report requires --packet, --key, --commitment, --receipt, and --labels (or pass --diagnostic-without-labels for explicit non-acceptance diagnostic totals)")
+			fmt.Fprintln(stderr, "account-usage: REFUSED: offline denominator usage report requires --packet, --key, --commitment, --receipt, and --labels (or pass --diagnostic-without-labels for denominator-free diagnostic totals; offline account-usage always emits acceptance_eligible=false)")
 			return 2
 		}
 	}
