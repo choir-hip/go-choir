@@ -46,9 +46,20 @@ export function presentMedia(name:string,bytes:Uint8Array<ArrayBuffer>,mime:stri
   player.setAttribute('aria-label',name)
   return present(player,bytes,mime)
 }
-function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes:Uint8Array<ArrayBuffer>,mime:string){
+// Exact Web has no srcdoc binding. Keep the original in an opaque,
+// scriptless frame with no URL, remote loads or persisted copy.
+import {sanitized} from '../AutoradioLab/mail-sanitize.ts'
+export function presentOriginal(html:string){
+  const frame=document.createElement('iframe')
+  frame.title='Original message'
+  frame.setAttribute('sandbox','')
+  frame.referrerPolicy='no-referrer'
+  frame.srcdoc=sanitized(html)
+  return present(frame,null,'text/html')
+}
+function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes:Uint8Array<ArrayBuffer>|null,mime:string){
   const player=frame instanceof HTMLMediaElement?frame:null
-  const slot=(player?'media-slot-':mime==='application/pdf'?'pdf-slot-':'picture-slot-')+(++nextSlot)
+  const slot=(!bytes?'mail-slot-':player?'media-slot-':mime==='application/pdf'?'pdf-slot-':'picture-slot-')+(++nextSlot)
   const selector='[data-testid="'+slot+'"]'
   const attach=(retry:boolean)=>{
     const host=document.querySelector<HTMLElement>(selector)
@@ -58,8 +69,8 @@ function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes
     }
     if('referrerPolicy' in frame)frame.referrerPolicy='no-referrer'
     frame.style.cssText='display:block;border:0;width:100%;height:100%;object-fit:contain'
-    const url=URL.createObjectURL(new Blob([bytes],{type:mime}))
-    frame.src=url
+    const url=bytes?URL.createObjectURL(new Blob([bytes],{type:mime})):''
+    if(url)frame.src=url
     const pausePlayer=()=>player?.pause()
     const guard=()=>{
       if(player && (!document.hasFocus() || document.hidden || host.closest('[inert]')))player.pause()
@@ -77,7 +88,7 @@ function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes
       observer.disconnect()
       window.removeEventListener('pagehide',release)
       frame.remove()
-      URL.revokeObjectURL(url)
+      if(url)URL.revokeObjectURL(url)
     }
     const observer=new MutationObserver(()=>{
       if(!host.isConnected||!host.matches(selector))release()
@@ -86,7 +97,7 @@ function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes
     try{
       const root=host.shadowRoot??host.attachShadow({mode:'open'})
       frame.onerror=()=>{
-        if(host.isConnected)root.replaceChildren(document.createTextNode('Preview unavailable. Download the original.'))
+        if(host.isConnected)root.replaceChildren(document.createTextNode(bytes?'Preview unavailable. Download the original.':'Original unavailable. Return to plain text.'))
         release()
       }
       if(player){

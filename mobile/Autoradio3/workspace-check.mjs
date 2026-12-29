@@ -44,7 +44,7 @@ export async function workspaceCheck(page,base){
   '/api/texture/revisions/v2':{doc_id:'n',revision_id:'v2',version_number:2,content:'Previous text'},
   '/api/email/aliases':{aliases:[{address:'me@example.invalid'}]},
   '/api/email/messages':{unread:5,messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
-  '/api/email/messages/m':{message:{id:'m',subject:'A note',from_address:'sender@example.invalid'},text_body:'Plain message\n\n> Older reply\n\nLast paragraph',recipients:{cc:[{address:'desk@example.invalid'}]},html_body:'<img src=x onerror="window.bad=true">'}
+  '/api/email/messages/m':{message:{id:'m',subject:'A note',from_address:'sender@example.invalid'},text_body:'Plain message\n\n> Older reply\n\nLast paragraph',recipients:{cc:[{address:'desk@example.invalid'}]},html_body:'<table><tr><td><strong>Formatted alternative</strong></td></tr></table><a href="https://mail-tracker.invalid/link">Invoice</a><img src="https://mail-tracker.invalid/open" onerror="window.bad=true"><script>parent.bad=true</script>' }
  }
  const freshText='Fresh document\n\n**With a body** and [link](https://example.invalid/hello)'
  const firstSent=delay(),acknowledge=delay()
@@ -628,7 +628,29 @@ export async function workspaceCheck(page,base){
   await id('mail-quote-1').click()
   await older.waitFor({state:'detached'})
   await id('mail-envelope').filter({hasText:'sender@example.invalid'}).waitFor()
+  const mailFrame=id('mail-original').locator('iframe')
+  assert.equal(await mailFrame.count(),0)
+  let tracked=0
+  await page.route('https://mail-tracker.invalid/**',r=>{tracked++;return r.abort()})
+  await id('toggle-original').click()
+  await mailFrame.waitFor()
+  assert.equal(await mailFrame.getAttribute('sandbox'),'')
+  assert.equal(await mailFrame.getAttribute('referrerpolicy'),'no-referrer')
+  const doc=mailFrame.contentFrame()
+  await doc.locator('table td strong').filter({hasText:'Formatted alternative'}).waitFor()
+  assert.equal(await doc.locator('script, [onerror], img[src], a[href]').count(),0)
+  assert.match(await doc.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content'),/default-src 'none'/)
+  assert.equal(await page.evaluate(()=>!!window.bad),false)
+  assert.equal(tracked,0)
+  await id('toggle-original').click()
+  await mailFrame.waitFor({state:'detached'})
+  await id('body-Mail').getByText('Last paragraph').waitFor()
+  await id('toggle-original').click()
+  await mailFrame.waitFor()
   await id('reply-mail').click()
+  await mailFrame.waitFor({state:'detached'})
+  assert.equal(tracked,0)
+  await page.unroute('https://mail-tracker.invalid/**')
   await page.setViewportSize({width:320,height:440})
   await id('mail-body').fill('A private reply')
   assert.ok(await id('mail-body').evaluate(el=>{

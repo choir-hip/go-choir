@@ -2231,3 +2231,13 @@ The same-track test raced a 5.1-second narration. Three runs stopped
 at resume, Back and section selection. A probe measured 2.28 seconds
 already played before the second navigation sequence. Give that fixture
 a longer spoken summary. Retain real audio, timeouts and identity checks.
+
+### Show original in Mail
+
+The Web message view flattened tables and emphasis even when the sender
+supplied a formatted alternative. Exact 2 already has a bounded sanitizer.
+Offer a second view on request and keep plain reading as the default.
+Check for mismatched messages, identity changes, sender scripts, tracking
+images, active links and a frame that survives navigation. No new mail
+write, local file or remote content load. Orange UI and yellow tests.
+Undo by reverting the change. Live private mail is unproved.

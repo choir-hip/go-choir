@@ -2,7 +2,7 @@
 // cannot be an empty directory. Show only the selected revision/message.
 import {test,expect} from 'bun:test'
 import {workspace} from './workspace.ts'
-function fixture(routes:Record<string,unknown>,change=false,illustrate?:Parameters<typeof workspace>[2]){
+function fixture(routes:Record<string,unknown>,change=false,illustrate?:Parameters<typeof workspace>[2],original?:Parameters<typeof workspace>[3]){
  let seen=0
  const reads:string[]=[]
  const run=workspace(async(url,init)=>{
@@ -17,7 +17,7 @@ function fixture(routes:Record<string,unknown>,change=false,illustrate?:Paramete
    if(body instanceof Response)return body
    if(!body)throw Error('unexpected request')
    return Response.json(body)
- },'https://choir.news',illustrate)
+ },'https://choir.news',illustrate,original)
  return {run,reads}
 }
 test('folders and text paths remain inside Files and encode names once',async()=>{
@@ -363,4 +363,20 @@ test('Activity groups interleaved events, ages by response date, marks only unse
  expect(view.rows.map(r=>r.snippet)).toEqual(['Your computer','Your computer','The desk','The paper and you'])
  expect(view.rows.map(r=>r.unread)).toEqual([false,false,true,true])
  expect(view.rows[0].detail).toContain('5 min ago')
+})
+
+test('formatted mail is released only after final identity and message checks',async()=>{
+ const html='<p>Formatted alternative</p>'
+ const route='/api/email/messages/m'
+ const payload=(id:string,html_body:string)=>({[route]:{message:{id},text_body:'Plain message',html_body}})
+ const received:string[]=[]
+ const open=(id='m',change=false,body=html)=>fixture(payload(id,body),change,undefined,source=>received.push(source)).run('a','c','Mail','message:m')
+ await expect(open('wrong')).rejects.toThrow()
+ await expect(open('m',true)).rejects.toThrow()
+ expect((await open('m',false,'')).hasOriginal).toBe(false)
+ expect(received).toEqual([])
+ const result=await open()
+ expect(result.hasOriginal).toBe(true)
+ expect(JSON.stringify(result)).not.toContain('Formatted alternative')
+ expect(received).toEqual([html])
 })

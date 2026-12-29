@@ -6,3 +6,5 @@ export function presentImage(_name:string,_bytes:Uint8Array,_mime:string){throw 
 // A host without inline raster slots keeps the chapter's alternative text.
 export function presentPlates():string[]{return []}
 export function presentMedia(_name:string,_bytes:Uint8Array,_mime:string){throw Error('Media requires a platform player')}
+
+export function presentOriginal(_html:string):string{throw Error('Formatted mail needs an isolated browser frame')}

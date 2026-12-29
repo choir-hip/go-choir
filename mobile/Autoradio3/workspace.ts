@@ -45,7 +45,7 @@ function markdown(source:string):Preview[]{
   return output
 }
 type Item={canCopy?:boolean,bytes?:number,modified?:number,format?:string,terms?:string,attached?:boolean,key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
-type Page={unreadCount?:number,structured:boolean,panels:Panel[],envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
+type Page={hasOriginal?:boolean,unreadCount?:number,structured:boolean,panels:Panel[],envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
 export function segment(id:string){
@@ -92,7 +92,7 @@ async function readText(response:Response,limit:number){
   finally{reader.releaseLock()}
 }
 export type Plate={alt:string,image:EpubImage}
-export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:(plates:Plate[])=>string[]){
+export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:(plates:Plate[])=>string[],original?:(html:string)=>void){
   return async function load(owner:string,expected:string,area:string,key:string):Promise<Page>{
     if(browserOrigin!==origin||!owner)return refusal()
     let computer=''
@@ -118,6 +118,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
       computer=id
     }
     await verify()
+    let formatted=""
     const illustrations:Plate[]=[]
     const result:Page={structured:false,panels:[],reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
@@ -374,6 +375,8 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         const fromLine=display&&display!==sender?display+' <'+sender+'>':sender
         result.envelope=[fromLine,detail.to.length?'To '+detail.to.join(', '):'',detail.cc.length?'Cc '+detail.cc.join(', '):'',longDate(detail.summary.at),
           detail.summary.trust==='quarantined'?'Quarantined · This sender could not be trusted.':detail.summary.trust==='unverified'?'Unverified sender':''].filter(Boolean).join('\n')
+        result.hasOriginal=detail.html.trim()!==''
+        if(original&&result.hasOriginal)formatted=detail.html
         const readable=blocks(detail.text,detail.html)
         const note=detail.attachments.length?'Attachments · '+detail.attachments.map(a=>safeFilename(a.filename)).join(', ')+'\nInbound download unavailable.':''
         const footer=[readable.cut?'Message shortened.':'',note].filter(Boolean).join('\n\n')
@@ -496,6 +499,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
       }
     }else return refusal()
     await verify()
+    if(formatted)original?.(formatted)
     if(illustrations.length){
       const slots=illustrate?.(illustrations)??[]
       let i=0
