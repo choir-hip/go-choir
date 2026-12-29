@@ -2332,3 +2332,13 @@ moved Reader only 6px in both browsers. Raising the window removed the
 gesture target on the first move. Keep the lift target through the gesture
 and change routes after committing geometry. Retire the active desktop
 visit as well so Forward cannot reopen an explicitly closed Reader.
+
+### Phone Reader across app switches
+
+At 320px on 793ed6a8d4, Paper and Radio removed the Reader dock tile.
+Textures and Files returned at zero after reading to 620px. Shows kept
+620px. The first pair replaced or reset navigation and the second pair
+focused the offscreen close button. Treat switching as retaining the
+Reader, and return focus to the reading pane when partway down. Keep
+the original close focus for a fresh article. Verify the five paths on a
+historical article. Orange client, yellow tests. Revert to undo.

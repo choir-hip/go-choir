@@ -1517,7 +1517,7 @@ component App:
     elif desktop:
       focus(`move-${frontWindow}`)
     else:
-      focus(frontWindow == "shows" ? "shows-close" : frontWindow == "home" ? "simplex-button" : (frontWindow == "paper" ? "paper-radio" : (frontWindow == "reader" ? "reader-close" : `kept-${frontWindow}`)))
+      focus(frontWindow == "shows" ? "shows-close" : frontWindow == "home" ? "simplex-button" : (frontWindow == "paper" ? "paper-radio" : (frontWindow == "reader" ? (readerScrollTop > 0 ? "reader-scroll" : "reader-close") : `kept-${frontWindow}`)))
     focusRequested = false
   task focusAfterMount when focusRequested && !trayOpen:
     after(1, focusWindow)
@@ -1998,7 +1998,7 @@ component App:
     radioHidden = false
     raiseWindow("home")
     closeMenu()
-    if desktop && top(nav).name != "home":
+    if (desktop || readerPage != "") && top(nav).name != "home":
       nav = push(nav, path("home"))
     elif !desktop && (paperOpen || readerOpen || showsOpen):
       returnToRadio()
@@ -2028,12 +2028,9 @@ component App:
     returnFocus = true
     if desktop && visitingPaper && !paperOpen:
       closeMenu()
-    elif visitingPaper:
+    elif visitingPaper && (paperOpen || readerPage == ""):
       closeMenu()
-      if readerOpen:
-        nav = replace(back(nav), path("paper"))
-      else:
-        nav = replace(nav, path("paper"))
+      nav = replace(nav, path("paper"))
     else:
       openPaper()
 
@@ -2492,10 +2489,7 @@ component App:
 
   action openPaper:
     closeMenu()
-    if readerOpen && !desktop:
-      nav = replace(nav, path("paper"))
-    else:
-      nav = push(nav, path("paper"))
+    nav = push(nav, path("paper"))
 
   action returnToRadio:
     nav = reset(nav, path("home"))
@@ -3187,7 +3181,7 @@ component App:
                         button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
 
               if e.name == "reader":
-                scroll navigationKey=`${e.id}` id="reader-scroll" user-select="text" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
+                scroll navigationKey=`${e.id}` id="reader-scroll" tabindex=-1 user-select="text" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
                   column width="100%" align-items="center" padding-top=(wide ? 12 : 4) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                     column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
                       if !desktop:
