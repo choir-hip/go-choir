@@ -178,16 +178,16 @@ Use the [full release inventory](../design/autoradio-1.md#release-inventory) as 
 | Area | Evidence and open work |
 |---|---|
 | Simplex | Live `f8a653298f` at `/exact3/`. Chromium on desktop Paper returned to the same 1440 × 530 pixels with no exit copy at five seconds when the queue had loaded. The first comparison caught queue insertion. Keep resize, Safari and phone checks open. |
-| Windows | Browser fixtures cover moving, resizing, keyboard focus, saved frames and a pinned revision. Restore open documents, independent history, selection, scroll, drafts and account boundaries. |
+| Windows | Browser fixtures cover pointer movement and resizing, focus and saved frames. The owner dropped keyboard adjustment and the Keep control. Restore open documents, independent history, selection, scroll, drafts and account boundaries. |
 | Shows | Fixtures cover search plumbing, following, queueing, unavailable media and seeking after reload. Verify real publishers, video, feeds, sync and account changes. |
 | Account and Settings | Intercepted passkey and sign-out flow only. Verify registration, recovery, switching, real credentials, offline return, onboarding, model settings and voice previews. |
-| Chat | Quick Ask has intercepted turn checks. Finish thread browser, durable draft recovery, selection context, files, macros, dictation, live voice and real replies. |
+| Chat | The visible bar prompt has intercepted turn checks. Finish thread browser, durable draft recovery, selection context, files, macros, dictation, live voice and real replies. |
 | Notebook and Textures | Fixtures cover filtering, opening heads and following parent revisions. Verify live. Build create, edit, save, reopen, Markdown, references, visibility and interrupted drafts. |
 | Files and Imports | Fixtures cover folders, plain text, missing Imports root and session recovery. Verify live. Build upload, attach, import, PDF and EPUB with resume. |
 | Mail | Fixtures cover Inbox, subject grouping within a page and HTML converted to text. Verify live. Build compose, reply, attachments, drafts, send approval and delivery confirmation. |
 | Takes | Build permissions, recording, review, discard, submission, reporting, blocking and moderation. |
 | Library and computer | Complete packages, Activity, Computers, Health, Live and Choir Desk with existing access boundaries. |
-| Radio, Paper and public Web | Prove full playback, personal edition, topics, revisions, share, nested returns, public landing, history, bookmarks and script-free HTML. Keep legacy clients until M3 acceptance, then M3.5, live polish and mobile releases. |
+| Radio, Paper and public Web | Check arbitrary queue drops and public source expansion live. Prove full playback, personal edition, topics, revisions, share, nested returns, public landing, history, bookmarks and script-free HTML. Keep legacy clients until M3 acceptance, then M3.5, live polish and mobile releases. |
 
 - **Simplex and Rothko.** On desktop Paper, open and close with the same mark repeatedly. Verify the rendered tray and its exit copy disappear and the page accepts input. Check actual pixels for sharp rectangles during dismissal and resize. Preserve Exact 2 motion and shared field mathematics.
 - **[Desktop windowed mode](../design/autoradio-1.md#phone-web-and-windows).** Open two documents beside a draft. Move, resize, raise, close and restore windows. Verify independent addresses, revisions, history, scroll, selection, caret and focus across narrow and wide layouts. Test account isolation and unsaved work. Keep Simplex reachable after the last close, with no automatic tiling. Closing Radio pauses and minimizes it. Reopening restores queue and position. Other windows leave playback alone.

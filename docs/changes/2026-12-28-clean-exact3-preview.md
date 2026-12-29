@@ -1053,3 +1053,8 @@ full SVG and a CSS border image with its measured outset. Buttons on cards
 use the paper ground. Retain the distinct source-field palette for evidence.
 Compare rendered pixels beyond Play with and without its paint, keeping the
 layout unchanged. The previous local crop is not a release candidate.
+
+Chromium on the local release build showed a repeatable rim beyond Play,
+and identical desktop Paper pixels after dismissal. Center the reorder grip,
+leave space for neighboring fields and use the Exact 2 playback symbols.
+The public preview still needs the corresponding deployed checks.
