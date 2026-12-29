@@ -2351,3 +2351,8 @@ notification on the live journey, also seen on the prior preview.
 Phone checks on the packaged build retained a 620px offset through all
 five switches in Chromium and WebKit at 320px. Fixtures used signed-out
 accounts. Physical devices remain unverified.
+
+Repeated switches can put several Paper visits behind one window.
+Dismiss the whole set on explicit close, and use one focus rule for
+both routes and retained panes. Radio keeps intervening apps available
+while an article is open. The browser can still traverse app switches.

@@ -160,10 +160,24 @@ export async function revisionCheck(page,base){
       await id('bar-mark').click()
       await id('dock-open-reader').click()
       await id('appearance-menu').waitFor({state:'hidden'})
-      await page.waitForFunction(()=>document.activeElement?.closest('[data-testid=reader-page]'))
+      await page.waitForFunction(()=>document.activeElement?.dataset.testid==='reader-page' && !document.activeElement.closest('[inert]'))
       await page.waitForFunction(()=>Math.abs(document.querySelector('[data-testid=reader-page]')?.scrollTop-620)<2)
       assert.equal(new URL(page.url()).searchParams.get('page'),bare+'/v2',app)
     }
+    // Several visits share a single Paper window. Close it once.
+    for(let visit=0;visit<2;visit++){
+      await id('bar-mark').click()
+      await id('menu-paper').click()
+      await id('appearance-menu').waitFor({state:'hidden'})
+      await id('bar-mark').click()
+      await id(visit===0?'dock-open-reader':'dock-dismiss-paper').click()
+      await id('appearance-menu').waitFor({state:'hidden'})
+    }
+    await id('frame-paper').waitFor({state:'detached'})
+    await id('reader-close').click()
+    await id('frame-reader').waitFor({state:'detached'})
+    await page.waitForURL(base)
+    assert.equal(await id('frame-paper').count(),0)
     await page.addInitScript(()=>{
       if(location.search.includes('compare%2Fv'))Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}})
       if(location.search.includes('compare%2Fv2')){
