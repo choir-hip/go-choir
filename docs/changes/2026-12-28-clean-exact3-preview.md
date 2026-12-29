@@ -1356,6 +1356,12 @@ The microphone and temporary URL belong to the Web host. No stored audio,
 automatic submission or new credential. Revert the capture change to undo.
 Real device permissions, publication and listening remain unverified.
 
+A focus change can clear the recording resource and restore its key
+before the cleanup task. The Web host now consumes each numbered Record
+press once, including denied access. An interrupted visit cannot acquire
+the microphone again. The previous browser proof covered review, discard
+and one intercepted publication. Lost reply and live access remain open.
+
 ### Library release management
 
 The remaining package workflows required the legacy shell. Red change
