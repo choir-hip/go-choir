@@ -537,3 +537,8 @@ export function presentVideo(id:string,start:number){
  mountVideo(src??'')
  return watchUrl(id,start)??''
 }
+
+import {latestEpisodes} from './shows.ts'
+export async function followedEpisodes(following:{feed:string,title:string,author:string}[],active:boolean){
+ return latestEpisodes(active?following:[])
+}

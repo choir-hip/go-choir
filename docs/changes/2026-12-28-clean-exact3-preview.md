@@ -1857,3 +1857,10 @@ routes. Only submit a search on Go. Reuse the Exact 2 decoders and fixed
 embed origin, keeping the web iframe confined to an active selection.
 Exercise account changes, links, paged search and playlist selection with
 intercepted fixtures. Live library unproved. Revert to remove these tabs.
+
+Latest reads podcast feeds without starting their enclosures. Sort by
+publication date across subscriptions and retain other results on failure.
+On owner switch, retire the previous YouTube query, list and cursor before
+another owner can load them. The initial browser test caught disabled
+video results because a playable video has a video id and no list id.
+Use either, keeping removed videos disabled. Revert to undo.

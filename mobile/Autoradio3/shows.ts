@@ -89,3 +89,24 @@ export async function readTranscript(feed:string,key:string,get:typeof fetch=fet
   const transcript=decodeTranscript(JSON.parse(await readPublisher(response)))
   return transcript?{seconds:transcript.durationSeconds??0,rows:transcript.blocks.map(({start,text})=>({start,text}))}:empty
 }
+
+let latestRead:AbortController|undefined
+export async function latestEpisodes(followed:{feed:string}[],get:typeof fetch=fetch){
+ latestRead?.abort()
+ const controller=latestRead=new AbortController()
+ const items:{id:string,feed:string,title:string,show:string,at:number}[]=[]
+ let failed=0
+ // Parse one publisher at a time so a large subscription list never
+ // buffers all its XML documents at once.
+ for(const row of followed){
+   if(controller.signal.aborted)break
+   const feed=publicURL(row.feed)
+   if(!feed)continue
+   try{
+     const response=await get(feed,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])})
+     const parsed=parseFeed(await readPublisher(response),feed,0)
+     for(const e of parsed.episodes)items.push({id:episodeKey(feed,e.id),feed,title:e.title,show:parsed.show.title,at:e.published??0})
+   }catch{failed++}
+ }
+ return {items:items.sort((a,b)=>b.at-a.at),failed}
+}

@@ -39,6 +39,8 @@ type FrontFeed = {
 type VideoRow = { key: string, id: string, title: string, detail: string, video: string }
 type VideoShelf = { owner: string, rows: VideoRow[], note: string, next: string, channel: string, stale: bool, connected: bool, tick: number }
 type VideoInput = { id: string, start: number, query: string }
+type LatestItem = { id: string, title: string, feed: string, show: string, at: number }
+type RecentEpisodes = { items: LatestItem[], failed: number }
 type EpisodeFeed = { rows: Track[], summary: string, author: string }
 type SpokenLine = { start: number, text: string }
 type EpisodeText = { key: string, owner: string, seconds: number, rows: SpokenLine[] }
@@ -1471,6 +1473,11 @@ component App:
         nav = back(nav)
       else:
         returnToRadio()
+  state shelfOwner = ""
+  resource recentEpisodes = followedEpisodes(following, showsOpen && feed == "" && showsTab == "Latest") as shape RecentEpisodes else empty()
+  action openRecent(item: LatestItem):
+    selectShow(item.feed, item.show)
+    selectEpisode(item.id)
   state showsTab = "Podcasts"
   state videoText = ""
   state videoTerm = ""
@@ -1481,7 +1488,11 @@ component App:
   state videoStart = 0
   state videoOwner = ""
   state videoProblem = ""
-  derive videoActive = showsOpen && feed == "" && showsTab != "Podcasts" && page.visibilityState != "hidden" && !pending(account)
+  task forgetShelf when !pending(account) && showsTab != "Podcasts" && shelfOwner != currentOwner:
+    after(1, resetShelf)
+  action resetShelf:
+    selectShelf("Podcasts")
+  derive videoActive = shelfOwner == currentOwner && showsOpen && feed == "" && showsTab != "Podcasts" && page.visibilityState != "hidden" && !pending(account)
   derive videoCursor = videoPages.at(-1) ?? ""
   resource videos = listVideos(currentOwner, showsTab, videoTerm, videoList, videoCursor, videoTick) when videoActive as shape VideoShelf else empty()
   derive visibleVideo = videoActive && frontWindow == "shows" && !trayOpen && videoOwner == currentOwner && !playing && videoId != ""
@@ -1491,6 +1502,7 @@ component App:
     videoStart = 0
   action selectShelf(tab: string):
     closeVideo()
+    shelfOwner = currentOwner
     showsTab = tab
     videoTerm = ""
     videoText = ""
@@ -1600,6 +1612,8 @@ component App:
       following = following.filter(row => row.feed != feed)
     else:
       following = following.concat([ShowEntry(feed=feed, title=showTitle, author="")])
+  action retryRecent:
+    refresh recentEpisodes
   action retryEpisodes:
     refresh publisher
   action leaveShows:
@@ -2095,8 +2109,8 @@ component App:
 
   action onTime(seconds: number):
     if fullEpisode && seconds > 0 && floor(seconds) != floor(savedTop(listening, current.id)):
-      let recentEpisodes = listening.filter(place => place.page != current.id).concat([ReaderPlace(page=current.id, top=seconds)])
-      listening = recentEpisodes.length > 12 ? recentEpisodes.slice(recentEpisodes.length - 12) : recentEpisodes
+      let savedEpisodes = listening.filter(place => place.page != current.id).concat([ReaderPlace(page=current.id, top=seconds)])
+      listening = savedEpisodes.length > 12 ? savedEpisodes.slice(savedEpisodes.length - 12) : savedEpisodes
     elapsed = seconds
 
   action onDuration(seconds: number):
@@ -2562,7 +2576,18 @@ component App:
                               text videoProblem color=theme.muted
                           if videoList != "":
                             button "‹ Back to lists" press=openVideoList("") testId="video-list-back" appearance="none" min-height=44 color=theme.accent
-                          elif showsTab == "Subscriptions" || showsTab == "Latest":
+                          elif showsTab == "Latest":
+                            if pending(recentEpisodes):
+                              text "Checking followed shows…" color=theme.muted
+                            elif !failed(recentEpisodes):
+                              for episode, i in recentEpisodes.items key=episode.id:
+                                button testId=`latest-episode-${i}` press=openRecent(episode) appearance="none" min-height=48 width="100%":
+                                  column width="100%" align-items="start" gap=4 padding="6px 0":
+                                    text episode.title class=theme.read font-size=19 color=theme.fg text-align="left"
+                                    text episode.show font-size=14 color=theme.muted
+                              if recentEpisodes.failed > 0:
+                                button "Some shows couldn’t be read · Retry" press=retryRecent appearance="none" min-height=44 color=theme.accent
+                          elif showsTab == "Subscriptions":
                             for show, i in following key=show.feed:
                               button show.title press=selectShow(show.feed, show.title) testId=`subscription-${i}` appearance="none" min-height=48 text-align="left" color=theme.fg
                           if pending(videos) || !videoActive:
@@ -2570,6 +2595,8 @@ component App:
                           elif failed(videos):
                             button "Couldn’t read your library · Retry" appearance="none" press=reloadVideos min-height=44 color=theme.accent
                           elif videos.owner == currentOwner && videos.tick == videoTick:
+                            if showsTab == "Latest" && videos.rows.length > 0:
+                              text "YouTube" font-size=16 font-weight=600 color=theme.fg
                             if videos.note != "":
                               text videos.note color=theme.muted
                             elif videos.rows.length == 0:

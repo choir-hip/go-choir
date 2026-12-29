@@ -60,3 +60,14 @@ test('publisher description and episode notes remain separate, transcript keys u
  expect(calls).toBe(1)
  expect((await readTranscript(feed,key,async()=>new Response(null,{status:404}))).rows).toEqual([])
 })
+
+import {latestEpisodes} from './shows.ts'
+test('latest episodes use dates, never enclosures, and retain healthy shows on partial failure',async()=>{
+ const rows=await latestEpisodes([{feed:'https://example.org/a'},{feed:'https://example.org/b'}],async url=>{
+   if(url==='https://example.org/b')throw Error('offline')
+   expect(url).toBe('https://example.org/a')
+   return new Response('<rss><channel><title>Birds</title><item><title>April</title><pubDate>2026-04-01</pubDate></item><item><title>May</title><pubDate>2026-05-01</pubDate></item></channel></rss>')
+ })
+ expect(rows.items.map(r=>r.title)).toEqual(['May','April'])
+ expect(rows.failed).toBe(1)
+})
