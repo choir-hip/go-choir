@@ -361,6 +361,7 @@ export async function workspaceCheck(page,base){
   const prose=id('body-Files')
   assert.equal((await prose.innerText()).split('Harbour').length,2)
   assert.equal(await prose.locator('a').count(),1)
+  assert.ok(await prose.locator('a').evaluate(a=>[...a.parentElement.children].every(el=>getComputedStyle(el).display==='inline')))
   assert.equal(await prose.locator('a').getAttribute('href'),'https://example.invalid/port')
   await id('back-Files').click()
   await id('item-Files-0').filter({hasText:'One.md'}).waitFor()

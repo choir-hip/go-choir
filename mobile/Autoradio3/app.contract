@@ -3169,7 +3169,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
             if !desktop && area != "Takes" && keyNow == "":
               text area font-weight=600 font-size=20 color=ink flex=1 min-width=0 line-clamp=1
             elif listing.ticket == ticket && !listing.error && listing.title != area && area != "Mail":
-              text listing.title font-size=16 font-weight=600 color=ink flex=1 min-width=0 line-clamp=1
+              text listing.title testId="library-title" font-size=16 font-weight=600 color=ink flex=1 min-width=0 line-clamp=1
             else:
               box flex=1
             if listing.ticket == ticket && !listing.error:
@@ -3259,7 +3259,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                   column width="100%" max-width=720 gap=14 testId=`body-${area}`:
                     for part, i in listing.preview key=i:
                       if part.runs.length > 0:
-                        box display="block" width="100%" class=readClass font-size=(part.kind == "h" ? (part.level == 1 ? 28 : 22) : 18) font-weight=(part.kind == "h" ? 700 : 400) line-height=1.55 color=(part.kind == "quote" ? muted : ink) overflow-wrap="anywhere":
+                        box testId="file-prose" display="block" width="100%" class=readClass font-size=(part.kind == "h" ? (part.level == 1 ? 28 : 22) : 18) font-weight=(part.kind == "h" ? 700 : 400) line-height=1.55 color=(part.kind == "quote" ? muted : ink) overflow-wrap="anywhere":
                           for fragment, j in part.runs key=j:
                             if fragment.href == "":
                               text fragment.text
