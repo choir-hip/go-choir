@@ -1,5 +1,5 @@
 import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
-import {parseList,parseDetail} from '../AutoradioLab/mail-model.ts'
+import {blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
 
 type Item={key:string,title:string,detail:string}
 type Page={computer:string,title:string,body:string,rows:Item[],more:string}
@@ -81,13 +81,27 @@ export function workspace(request:typeof fetch){
         const detail=parseDetail(await json('/api/email/messages/'+segment(id)))
         if(detail.summary.id!==id)return refusal()
         result.title=detail.summary.subject||'No subject'
-        result.body=detail.text||'No plain text available.'
+        const readable=blocks(detail.text,detail.html)
+        result.body=readable.blocks.map(block=>block.text).join('\n\n')+(readable.cut?'\n\nMessage shortened.':'')
       }else{
-        const data=await json('/api/email/messages?folder=inbox&limit=100'+cursor)
+        const thread=key.startsWith('thread:')?JSON.parse(key.slice(7)):null
+        const page=thread?thread.cursor:key.startsWith('cursor:')?key.slice(7):''
+        const data=await json('/api/email/messages?folder=inbox&limit=100'+(page?'&cursor='+encodeURIComponent(page):''))
         if(!Array.isArray(data?.messages))return refusal()
         const inbox=parseList(data)
-        result.rows=inbox.rows.filter(r=>r.id).map(r=>({key:'message:'+r.id,title:r.subject||'No subject',detail:r.fromDisplay||r.fromAddress}))
-        if(inbox.next)result.more='cursor:'+inbox.next
+        const rows=inbox.rows.filter(r=>r.id)
+        if(thread){
+          const selected=rows.find(r=>r.id===thread.id)
+          if(!selected)return refusal()
+          result.title=selected.subject
+          result.rows=threadOf(selected,rows).map(m=>({key:'message:'+m.id,title:from(m)||m.subject,detail:m.snippet||m.at}))
+        }else{
+          result.rows=threadRows(rows,Date.now()).map(r=>({
+            key:r.count>1?'thread:'+JSON.stringify({id:r.id,cursor:page}):'message:'+r.id,
+            title:r.subject,detail:r.sender+(r.count>1?' · '+r.count+' messages':'')
+          }))
+          if(inbox.next)result.more='cursor:'+inbox.next
+        }
       }
     }else if(area==='Files'||area==='Imported documents'){
       const root=area==='Files'?'/':'/Imported documents'
