@@ -12,7 +12,7 @@ export function chooseFile():Promise<File|null>{
 
 // Object URLs and download dispositions are browser-only. Do not navigate
 // the page to user-controlled HTML or pass the bytes through Exact state.
-export function offerDownload(name:string,bytes:Uint8Array){
+export function offerDownload(name:string,bytes:Uint8Array<ArrayBuffer>){
   const href=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
   try{
     const a=document.createElement('a')
