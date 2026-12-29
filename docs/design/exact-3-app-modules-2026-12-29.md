@@ -45,6 +45,13 @@ The [upstream demo](https://github.com/expo/exact/blob/f120c7b3c7502ea9fa2b8c393
 
 ## What would count as learning?
 
+For the first front page, attach the editor’s own comparative forecast to
+the edition before publication. Pin the ordered story revisions, competing
+omissions, pastcast, nowcast and layout source. Preserve each contributor’s
+forecast by reference. The [four port forecasts](../learning-engine.md#one-port-closure-at-four-scales)
+illustrate why a story’s accuracy and the editor’s judgment of importance
+need independent settlement. The following test concerns presentation.
+
 The [three casts and four strokes](../learning-engine.md) answer different questions. The pastcast explains prior editorial judgments and what later evidence changed. The nowcast identifies today’s stakes. The forecast states what the editor expects to matter next. The story makes that judgment visible.
 
 For example, a desk believes that an ongoing port closure deserves the lead ahead of a newly announced tariff. **Forecast** before publication which placement will better prepare readers to explain the consequential change by the following edition, with a probability, horizon and comparison. Freeze both orders against identical available stories and design. **Outcome** uses later independent reporting and blind assessment of what each edition equipped the reader to understand. Preserve unresolved cases. **Lesson** records which supply constraints mattered and proposes one reusable change. **Trust** adjusts how much compute or editorial weight to invest in that desk’s next judgment. A higher score gives no additional access to Mail or publication rights.

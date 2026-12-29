@@ -82,6 +82,47 @@ transclusions for finer detail. Keep earlier editions intact when later
 evidence changes the interpretation. The factors can inform a short answer,
 a chart or a film without appearing as three headings.
 
+### How interpretations earn trust
+
+Owner direction, 2026-12-29. The pastcast and nowcast help calibrate a
+forecast. **The precommitted forecast is how an interpretation puts itself
+to the test.** Capture, each story Texture, each beat and the front page
+all predict what comes next. Each is responsible for its own judgment,
+even when they share evidence.
+
+Before acting, bind the forecast to the exact pastcast and nowcast revisions,
+the evidence cutoff and the dependencies used. Record the observable claim,
+probability, deadline and independent settlement rule. A revision can issue
+a new forecast while the old one remains due on its original terms. A later
+pastcast can explain a surprise without taking credit for predicting it.
+
+Use forecast scores over comparable settled questions as a proxy for how
+much to rely on the interpretations that produced them. Scope trust by
+question and horizon. Compare against a simple baseline and preserve
+misses, omissions and unresolved outcomes. A single correct prediction
+cannot establish a causal explanation. When two accounts predict the same
+thing, that outcome cannot distinguish them. Seek the next observation on
+which they disagree. Score the combined judgment once unless separate
+predictions let us distinguish the contributions of its parts.
+
+#### One port closure at four scales
+
+Illustrative precommitments, all made before the next bulletin.
+
+| Responsibility | Forecast | Independent settlement |
+| --- | --- | --- |
+| Capture | 80% that the port authority will issue a new operating notice by noon | Check the authority’s dated archive independently of our ingest |
+| Story | 70% that cargo operations will still be suspended at 18:00 | Check the operating log at that time |
+| Trade beat | 55% that at least two carriers will announce diversions within 48 hours | Check distinct carrier advisories |
+| Front page | 60% that the closure will have greater consequences than the competing tariff story over seven days | Blind comparison using a rubric fixed at cutoff, later evidence and both frozen candidates |
+
+The notice can arrive, the closure persist and diversions remain rare.
+Capture and the story may have read the situation well while the beat
+overestimated spillovers. The front page still owes its own comparison.
+A page cannot settle its forecast by choosing what to display. Keep the
+question of which event mattered separate from whether the layout helped
+readers understand it.
+
 ### A desk investing in another desk
 
 Suppose Health predicts that an AI investigation will change which protein
