@@ -8,7 +8,7 @@ function sourceIds(node:any):string[]{
 }
 export function writeDocument(request:typeof fetch,origin:string){
   return async(owner:string,computer:string,doc:string,base:string,title:string,words:string)=>{
-    const result=(state:string,revision='',id=doc)=>({state,revision,id})
+    const result=(state:string,revision='',id=doc)=>({state,revision,id,title})
     if(!doc && !title.trim()){
       const first=words.trim().split(/[\r\n]/,1)[0].replace(/^#{1,6}\s+/,'').trim()
       title=Array.from(first).slice(0,90).join('')

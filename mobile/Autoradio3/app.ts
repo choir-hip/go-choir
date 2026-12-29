@@ -430,7 +430,7 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
 }
 
 import {writeDocument} from './write.ts'
-export async function commitDocument(owner:string,computer:string,doc:string,base:string,title:string,words:string):Promise<{state:string,revision:string,id:string}>{
+export async function commitDocument(owner:string,computer:string,doc:string,base:string,title:string,words:string):Promise<{state:string,revision:string,id:string,title:string}>{
   return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
 }
 

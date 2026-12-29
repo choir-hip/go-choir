@@ -223,14 +223,14 @@ type Viewport = {
 
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type Writing = { address: string, owner: string, computer: string, doc: string, base: string, words: string, synced: string, problem: string, leave: string }
-type LibraryVisit = { address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
+type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
 type RecordingView = { key: string, state: string, url: string }
 type Passage = { text: string, selected: bool, shortened: bool, visit: number }
 type UploadResult = { state: string }
-type WriteResult = { state: string, revision: string, id: string }
+type WriteResult = { title: string, state: string, revision: string, id: string }
 type ApprovalVisit = { owner: string, id: string, version: string, status: string }
 type MailFile = { id:string, filename:string, size:number, hash:string }
 type MailStage = { attempt:number, owner:string, computer:string, state:string, id:string, filename:string, size:number, hash:string }
@@ -887,7 +887,7 @@ component App:
   derive confirmedComputer = !checkingScope && currentOwner != "" && !failed(scope) && scope.ticket == scopeTicket && !scope.error ? scope.computer : ""
   action bindComputer:
     if confirmedComputer != "":
-      privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(address=v.address, generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
+      privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
   task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
     after(1, bindComputer)
   state composing = false
@@ -994,7 +994,7 @@ component App:
       send receipt = mailAction(ticket, mailOwner, mailComputer, "", "", mailTo, mailSubject, mailText, mailReply, mailFiles)
   action revealDraft:
     if mailBound && mailOutcome == "saved":
-      privateWindows = privateWindows.map(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail.concat(["draft:" + (receipt?.id ?? "")])) : v)
+      privateWindows = privateWindows.map(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail.concat(["draft:" + (receipt?.id ?? "")])) : v)
       clearMail()
   task savedMail when composing && mailBound && mailOutcome == "saved" && !pending(receipt) && privateWindows.filter(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer).length > 0:
     after(1, revealDraft)
@@ -1055,7 +1055,7 @@ component App:
       uploadComputer = confirmedComputer
       send uploaded = addFile(currentOwner, confirmedComputer, area, key)
   action reloadFolder:
-    privateWindows = privateWindows.map(v => v.area == uploadArea && v.owner == uploadOwner && v.computer == uploadComputer ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail) : v)
+    privateWindows = privateWindows.map(v => v.area == uploadArea && v.owner == uploadOwner && v.computer == uploadComputer ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail) : v)
     uploaded = none
   task uploadDone when !pending(uploaded) && (uploaded?.state ?? "") == "done":
     after(1, reloadFolder)
@@ -1107,7 +1107,7 @@ component App:
     if drafts.filter(d => d.address == address && d.owner == savingOwner && d.computer == savingComputer).length > 0:
       drafts = drafts.map(d => d.address != address ? d : Writing(address=d.address, owner=d.owner, computer=d.computer, doc=(resultDoc == "" ? d.doc : resultDoc), base=(ok ? (written?.revision ?? "") : d.base), words=d.words, synced=(ok ? snapshot : d.synced), problem=(ok ? "" : code), leave=(ok ? d.leave : "")))
       if (ok || code == "conflict") && resultDoc != "":
-        privateWindows = privateWindows.map(v => v.address == address ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + resultDoc] : v.trail)) : (v.address == "Textures" && address != "Textures" && v.trail.length == 0 ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=[]) : v))
+        privateWindows = privateWindows.map(v => v.address == address ? LibraryVisit(slot=v.slot, label=((written?.title ?? "") == "" ? v.label : (written?.title ?? "")), address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + resultDoc] : v.trail)) : (v.address == "Textures" && address != "Textures" && v.trail.length == 0 ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=[]) : v))
     savingAddress = ""
     written = none
     snapshot = ""
@@ -1124,7 +1124,7 @@ component App:
           launchPrivate("Textures")
         else:
           removeDraft(d.address)
-          privateWindows = privateWindows.map(v => v.address == d.address ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=[]) : v)
+          privateWindows = privateWindows.map(v => v.address == d.address ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=[]) : v)
       none:
         focusRequested = false
   task leaveAfterWrite when departing.length > 0 key=departing.length:
@@ -1134,7 +1134,7 @@ component App:
       let target = desktop ? `document-${documentSerial + 1}` : "Textures"
       let serial = documentSerial + 1
       documentSerial = serial
-      privateWindows = privateWindows.filter(v => v.address != target).concat([LibraryVisit(address=target, generation=serial, area="Textures", owner=currentOwner, computer=confirmedComputer, trail=["new:"])])
+      privateWindows = privateWindows.filter(v => v.address != target).concat([LibraryVisit(slot=serial, label="", address=target, generation=serial, area="Textures", owner=currentOwner, computer=confirmedComputer, trail=["new:"])])
       order = order.filter(v => v != target).concat([target])
       focusRequested = false
   state documentSerial = 0
@@ -1146,7 +1146,7 @@ component App:
         let target = existing == "" ? `document-${documentSerial + 1}` : existing
         if existing == "":
           documentSerial = documentSerial + 1
-          privateWindows = privateWindows.concat([LibraryVisit(address=target, generation=0, area="Textures", owner=next.owner, computer=next.computer, trail=next.trail)])
+          privateWindows = privateWindows.concat([LibraryVisit(slot=documentSerial, label=next.label, address=target, generation=0, area="Textures", owner=next.owner, computer=next.computer, trail=next.trail)])
         order = order.filter(name => name != target).concat([target])
         focusRequested = true
       else:
@@ -1155,7 +1155,7 @@ component App:
       privateWindows = privateWindows.map(v => v.address == next.address ? next : v)
   action clearVisits:
     drafts = []
-    privateWindows = privateWindows.filter(v => v.address == v.area).map(v => LibraryVisit(address=v.address, generation=0, area=v.area, owner=currentOwner, computer="", trail=[]))
+    privateWindows = privateWindows.filter(v => v.address == v.area).map(v => LibraryVisit(slot=v.slot, label="", address=v.address, generation=0, area=v.area, owner=currentOwner, computer="", trail=[]))
   task changedComputerOwner when !pending(account) && ((account?.state ?? "") == "out" || currentOwner != "") && privateWindows.filter(v => v.owner != currentOwner).length > 0:
     after(1, clearVisits)
   state deskOpen = false
@@ -1186,7 +1186,7 @@ component App:
     order = order.filter(name => name != area).concat([area])
     focusRequested = true
     if privateWindows.filter(v => v.address == area).length == 0:
-      privateWindows = privateWindows.concat([LibraryVisit(address=area, generation=0, area=area, owner=currentOwner, computer="", trail=[])])
+      privateWindows = privateWindows.concat([LibraryVisit(slot=0, label="", address=area, generation=0, area=area, owner=currentOwner, computer="", trail=[])])
   state order: string[] = []
   state radioHidden = false
   state closedPaper = 0
@@ -2012,7 +2012,7 @@ component App:
 
       main inert=trayOpen z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         if homeId >= 0:
-          DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             scroll navigationKey=`${homeId}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
               column width="100%" align-items="center" padding-top=6 padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
@@ -2188,7 +2188,7 @@ component App:
 
         for e in stack(nav).filter(entry => entry.name != "home" && entry.name != "recover") key=e.id:
           if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
-            DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            DeskWindow(slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
                   column width="100%" align-items="center" padding="6px 18px 164px" box-sizing="border-box":
@@ -2371,7 +2371,7 @@ component App:
                                 text "Previous version ↗" font-family="system-ui" font-size=16
 
         if deskOpen:
-          DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="5px 16px" box-sizing="border-box" gap=4:
               if !desktop:
                 row width="100%" align-items="center":
@@ -2402,7 +2402,7 @@ component App:
                           if deskDetail == n:
                             text item.detail class=theme.read testId="desk-expanded" color=theme.fg
         for visit in privateWindows key=`${visit.address}|${currentOwner}`:
-          DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : "Texture"), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+          DeskWindow(slot=visit.slot, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : checkingScope || visit.computer != confirmedComputer || visit.owner != currentOwner ? "Texture" : visit.label == "" ? "New document" : visit.label), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="6px 16px" box-sizing="border-box" gap=4:
               if !desktop && visit.area == "Takes":
                 row width="100%" align-items="center":
@@ -2960,7 +2960,7 @@ component LauncherIcon(slug: string, name: string, tint: string, ink: string):
           circle cx=15 cy=16 r=2.2
       text name font-family="system-ui" font-size=13 color=ink text-align="center"
 
-component DeskWindow(claim: action(), drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
+component DeskWindow(slot: number, claim: action(), drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
   slot
   derive dragging = desktop && active && drag.address == address
   derive dx = dragging ? drag.x : 0
@@ -2970,8 +2970,9 @@ component DeskWindow(claim: action(), drag: WindowRect, preview: action(WindowRe
   derive areaW = max(1, screenW - 24)
   derive areaH = max(1, screenH - 148)
   derive initialW = min(780, areaW * 0.67)
-  derive initialX = address.startsWith("document-") ? 32 : address == "home" ? 12 : (address == "reader" ? (areaW - initialW) / 2 + 12 : areaW - initialW + 12)
-  derive saved = match frames.filter(f => f.address == address).at(0) { case some(f) => f, case none => WindowRect(address=address, x=initialX, y=(address == "home" ? 12 : 40), w=initialW, h=areaH - 44) }
+  derive step = address.startsWith("document-") ? (slot - 1) % 5 * 26 : 0
+  derive initialX = address.startsWith("document-") ? 32 + step : address == "home" ? 12 : (address == "reader" ? (areaW - initialW) / 2 + 12 : areaW - initialW + 12)
+  derive saved = match frames.filter(f => f.address == address).at(0) { case some(f) => f, case none => WindowRect(address=address, x=initialX, y=(address == "home" ? 12 : 40 + step), w=initialW, h=areaH - 44 - step) }
   derive leftEdge = min(max(12, saved.x + dx), max(12, areaW + 12 - min(areaW, max(340, saved.w))))
   derive topEdge = min(max(12, saved.y + dy), max(12, areaH + 12 - min(areaH, max(160, saved.h))))
   derive frameW = min(areaW + 12 - leftEdge, max(340, saved.w + dw))
@@ -3024,29 +3025,29 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   derive mailbox = area == "Mail" && !keyNow.startsWith("message:") && !keyNow.startsWith("draft:") && !keyNow.startsWith("thread:")
   action selectFolder(name: string):
     if bound && listing.ticket == ticket:
-      save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=(name == "inbox" ? history.slice(0,0) : [name])), false)
+      save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=(name == "inbox" ? history.slice(0,0) : [name])), false)
       search = ""
   action filterRows(value: string):
     search = value
   action openItem(key: string):
     if listing.ticket == ticket && !listing.error:
-      save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])), true)
+      save(LibraryVisit(slot=visit.slot, label=(area == "Textures" && key.startsWith("doc:") ? (match listing.rows.filter(item => item.key == key).at(0) { case some(item) => item.title, case none => "" }) : visit.label), address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])), true)
       showingSource = false
     search = ""
   action changeChapter(key: string):
     if bound && listing.ticket == ticket && keyNow.startsWith("chapter:"):
-      save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1).concat([key])), false)
+      save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1).concat([key])), false)
   action previousItem:
-    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)), false)
+    save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)), false)
     showingSource = false
     search = ""
   action switchComputer:
     resetEdit()
-    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]), false)
+    save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]), false)
     showingSource = false
     search = ""
   action loadAgain:
-    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history), false)
+    save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history), false)
     check()
   state discarding = false
   derive isNew = area == "Textures" && keyNow == "new:"
@@ -3098,7 +3099,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   view:
     if sheet:
       column width="100%" flex=1 min-height=0 max-width=720 margin="0px auto" padding-bottom=clearance box-sizing="border-box" testId=`body-${area}`:
-        row width="100%" gap=14 align-items="center" flex-shrink=0:
+        row width="100%" min-height=44 gap=8 align-items="center" flex-shrink=0:
           if !desktop && area == "Textures":
             button "‹ Textures" id=`kept-${visit.address}` testId="back-Textures" press=goBack focus=claim min-height=44 color=accent appearance="none"
           if problem == "":
@@ -3107,7 +3108,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
           if !sending && !dirty && problem == "" && !isNew:
             for prior, n in listing.rows key=prior.key:
               if prior.key.startsWith("revision:"):
-                button "Previous revision" testId=`item-${area}-${n}` press=previousVersion(prior.key) focus=claim min-height=44 color=accent appearance="none"
+                button (desktop ? "Previous revision" : "Previous") aria-label="Previous revision" testId=`item-${area}-${n}` press=previousVersion(prior.key) focus=claim min-height=44 color=accent appearance="none"
             button (desktop ? "Refresh" : "↻") aria-label="Refresh" press=refreshSheet focus=claim min-height=44 min-width=40 color=accent appearance="none"
           if !desktop:
             button "×" aria-label="Close" id=`close-writing-${visit.address}` press=closeSheet focus=claim min-height=44 min-width=40 font-size=24 color=accent appearance="none"
@@ -3290,7 +3291,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                     button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
                       row width="100%" align-items="center" gap=10:
                         column flex=1 min-width=0 gap=4 align-items="flex-start":
-                          text row.title color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2 overflow-wrap="anywhere"
+                          text row.title class=readClass color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2 overflow-wrap="anywhere"
                           if row.detail != "" && !row.key.startsWith("file:") && !row.key.startsWith("folder:"):
                             text row.detail color=muted text-align="left" font-size=14 line-clamp=1
                         if row.key.startsWith("file:"):

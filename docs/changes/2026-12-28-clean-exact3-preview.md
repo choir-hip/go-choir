@@ -1626,3 +1626,11 @@ creation route because the legacy create decoder ignores unknown fields.
 Revision decoding is strict already. Old guests must decline both autosave
 requests. Older clients retain the existing owner endpoints. This is a
 precondition on existing authority. Roll back the client before the guest.
+
+The editor audit found three layout defects from treating a writing page
+as a form. Keyboard focus framed the whole page, autosave collapsed its
+toolbar and every desktop document covered its predecessor. Keep a stable
+toolbar and caret, give windows the selected or derived title and stagger
+their starting positions. Test the actual field bounds while typing and
+after the delayed save. Orange presentation, no change to write authority.
+Undo by reverting the presentation change. Physical phone not proved.
