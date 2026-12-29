@@ -1750,3 +1750,14 @@ prepared track. Treat preparation and first selection as part of startup.
 Delay the catalogue independently of the front, check motion and a static
 reduced-motion pose, then release the catalogue. Keep real empty and
 unavailable responses distinct and usable. Never delay playback for art.
+
+The launch uses the existing projected three-blade Simplex with a close
+camera, cooling turn and themed paint. It shrinks toward the phone bar
+as the wash disappears. Desktop settles in place. The bar remains usable.
+This approximates the iOS camera in shared Exact without the Metal shader.
+Reduced motion skips both movements. Chromium held back the catalogue,
+checked the moving and still poses, and observed zero false empty frames.
+WebKit fixtures reached the first title, real empty result and HTTP 503
+without blocking input. Compare static brush pixels after the handoff
+retires. The offline journeys, all nine theme checks and 128 unit tests
+passed locally. Device launch and deployed behavior remain unproved.

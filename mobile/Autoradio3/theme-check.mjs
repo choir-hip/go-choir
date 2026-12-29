@@ -633,6 +633,7 @@ try {
        return css.backgroundImage==='none'&&css.borderImageSource==='none'&&css.backgroundColor==='rgba(0, 0, 0, 0)'&&!el.hasAttribute('data-rothko')
      }),tag+' shares the containing field without a separate color block')
    }
+   await id('radio-loading').waitFor({state:'detached'})
    const stage=id('onair-field')
    const rect=await stage.boundingBox()
    const rim=()=>page.screenshot({clip:{x:Math.ceil(rect.x)+14,y:Math.floor(rect.y)-6,width:Math.floor(rect.width)-28,height:6}})
