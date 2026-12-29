@@ -765,7 +765,7 @@ try {
        return getComputedStyle(document.querySelector('[data-testid=radio-next-list]')).overflowY==='visible' && ['radio-axis-prev','radio-axis-next','radio-next-all'].every(id=>{
          const r=rect(id)
          return Math.abs(r.top-axis.top)<1 && r.width>=44 && r.right<=axis.right+1
-       }) && first.width>=innerWidth-40 && first.top-view.top>=11 && view.bottom-last.bottom>=11
+       }) && first.width>=innerWidth-24 && rect('radio-next-play-0').width>=innerWidth-188 && first.top-view.top>=11 && view.bottom-last.bottom>=11
      }), 'queue header stays on one line and end rows have room to fade at '+width)
      check(await id('radio-page').evaluate(el=>{
        el.scrollLeft=80
