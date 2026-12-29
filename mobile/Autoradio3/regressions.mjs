@@ -464,12 +464,12 @@ try {
       const metrics=await page.getByTestId('radio-heard-0').evaluate(row=>{
         const button=row.querySelector('button'), r=row.getBoundingClientRect(), b=button.getBoundingClientRect()
         const caption=button.querySelector('[data-testid="heard-kind-0"]')
-        return {fits:!caption && !/Summary|Headline/.test(button.innerText),height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.width+52-r.width)<1 && row.querySelectorAll('button').length===2,
+        return {fits:!caption && !/Summary|Headline/.test(button.innerText),height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.left-r.left-6)<1 && Math.abs(b.width+6+44+8+6-r.width)<1 && row.querySelectorAll('button').length===2,
           name:button.getAttribute('aria-label'),border:getComputedStyle(row).borderTopWidth,
           pane:row.parentElement.clientHeight,count:row.parentElement.children.length}
       })
       check(metrics.fits && metrics.height===52 && metrics.hit===52 && metrics.inside && metrics.border==='0px' &&
-        metrics.pane===8+52*metrics.count && ['Section exclusive','Played'].every(t=>metrics.name.includes(t)),
+        metrics.pane===24+52*metrics.count && ['Section exclusive','Played'].every(t=>metrics.name.includes(t)),
         'Heard row geometry and accessible story at '+width+' '+JSON.stringify(metrics))
     }
     await page.setViewportSize(heardViewport)
