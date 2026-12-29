@@ -78,3 +78,6 @@ test('Web keeps field paint attached to its live box before measurement',()=>{
  expect(html).toContain('[data-testid="field-contour"]~[data-testid="field-strokes"]')
  for(const axis of ['width','height'])expect(html).toContain(axis+':calc(100% + var(--field-extra))!important')
 })
+test('the list drag runtime loads beside the preview, including single-quoted dynamic imports',()=>{
+ expect(scopedHTML(minimal+"import('/exact-motion.abc.mjs')")).toContain("import('/exact3/exact-motion.abc.mjs')")
+})

@@ -1030,3 +1030,10 @@ During the guest refresh to 61b6f264307d the health and memory probes
 timed out at boot minute zero. Two new checks at minute one showed matching
 guest and staging builds, HTTP 200 ready, no OOM kills or alerts and over
 6 GiB available. No manual restart.
+
+The grip exposed a root-relative dynamic import of Exact motion. Its module
+must load inside the preview, and the list id must match its handles. The
+live Distrobox article repeats [1] with different quotes. Bind public
+snapshots to the paragraph's source_ref anchor, never the last quote for
+a whole source. The initial Web background compressed the bleed into its
+control. Give the paint a larger drawing area without enlarging hit targets.

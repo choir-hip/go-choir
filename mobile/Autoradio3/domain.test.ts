@@ -223,3 +223,24 @@ test('a compositor stuck running at time zero returns to shared cleanup',async()
     }
   }
 })
+
+test('story citations use only unambiguous public evidence, retain ordinary brackets and omit a repeated first heading',()=>{
+  const refs=[{id:'a',kind:'cited',target_kind:'external',url:'https://source.example/story',title:'Report',excerpt:'Short',citation_numbers:[1]},
+    {id:'b',kind:'cited',target_kind:'story',route:'/pub/texture/other',url:'https://choir.news/pub/texture/other',citation_numbers:[2]}]
+  const block={id:'body',span_id:'span',text_hash:'hash',kind:'paragraph',text:'Before [1] and [2] after [3].',start:0,end:4}
+  const proof={source_entity_id:'a',snapshot_text:'Full evidence',access_policy:{visibility:'public',route:'public'}}
+  const read=(r=refs,t=proof)=>presentBlocks([{...block,kind:'heading',text:'# Title'},block],'Title',r,[t],'/pub/texture/here')
+  expect(read()).toHaveLength(1)
+  expect(read()[0].runs.map(x=>x.text).join('')).toBe(block.text)
+  expect(read()[0].runs.filter(x=>x.url).map(x=>x.route)).toEqual(['','/pub/texture/other'])
+  expect(read()[0].runs[1].excerpt).toBe('Full evidence')
+  expect(read(refs,{...proof,access_policy:{visibility:'private',route:'owner'}})[0].runs[1].excerpt).not.toBe('Full evidence')
+  expect(read([...refs,{...refs[0],url:'https://different.example/'}])[0].runs.some(x=>x.text==='[1]'&&x.url)).toBe(false)
+})
+test('multiple quotations from one source stay attached to their paragraph anchors',()=>{
+ const refs=[{id:'a',kind:'cited',target_kind:'external',url:'https://example.org/doc',title:'Example',citation_numbers:[1]}]
+ const body=['first','last'].map(id=>({content:[{type:'source_ref',attrs:{id,source_entity_id:'a'}}]}))
+ const proofs=body.map(({content})=>({source_entity_id:'a',anchor_id:content[0].attrs.id,access_policy:{route:'public',visibility:'public'},snapshot_text:content[0].attrs.id})).reverse()
+ const blocks=body.map((_,i)=>({id:String(i),text:'Words [1]',kind:'paragraph',text_hash:'',start:0,end:9,span_id:''}))
+ expect(presentBlocks(blocks,'Title',refs,proofs,'',body).map(b=>b.runs[1].excerpt)).toEqual(['first','last'])
+})

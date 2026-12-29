@@ -4,7 +4,7 @@
 import {groundPaint,groundTones,fieldPaint} from '../AutoradioLab/rothko-field.ts'
 import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 
-const selector='button:not([tabindex="-1"]):not([data-testid^="raise-"]),input,textarea,[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"],button[data-testid^="theme-"]>div:first-child'
+const selector='button:not([tabindex="-1"]):not([data-testid^="raise-"]),input,textarea,[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"],[data-testid="reader-field-expanded"],button[data-testid^="theme-"]>div:first-child'
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
@@ -38,7 +38,8 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const g=groundPaint(palette.seed+'|'+w+'x'+h)
     const body=selected?accent:frame?paper:palette.body
     const under=frame?(g.warm?tones.deepWarm:tones.deep):palette.undercoat
-    const box='0 0 '+g.fullWidth+' '+g.fullHeight
+    const inset=Math.max(0,g.bleed-(frame?2:1))
+    const box=[inset,inset,g.fullWidth-2*inset,g.fullHeight-2*inset].join(' ')
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
     for(const c of g.coats){
       const color=c.role==='body'?body:c.role==='halo'?palette.halo:under

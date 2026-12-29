@@ -65,7 +65,11 @@ type RenderBlock = {
   span_id: string;
   text_hash: string;
 };
+type SourceParagraph = { content?: { type?:string|null;attrs?:{id?:string|null;source_entity_id?:string|null}|null }[]|null }
+type Evidence = {anchor_id?:string|null;source_entity_id?:string|null; snapshot_text?:string|null; access_policy?:{route?:string|null;visibility?:string|null}|null}
+type StoryRun = {text:string; title:string; route:string; url:string; excerpt:string}
 type DisplayBlock = {
+  runs: StoryRun[];
   id: string;
   spanId: string;
   textHash: string;
@@ -115,7 +119,50 @@ function prepareClips(front: FrontFeed, clips: ClipFeed): Track[] {
   return tracks;
 }
 
-export function presentBlocks(blocks: RenderBlock[]): DisplayBlock[] {
+export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleReference[]|null=[], evidence:Evidence[]|null=[], page='', paragraphs:SourceParagraph[]=[]): DisplayBlock[] {
+  const marks=new Map<number,StoryRun|null>()
+  const ids=new Map<number,string>()
+  const snapshots=new Map<string,string>()
+  const bySource=new Map<string,string[]>()
+  for(const t of evidence??[]){
+    if(t.source_entity_id && t.access_policy?.route==='public' && t.access_policy.visibility==='public' && t.snapshot_text?.trim())
+      {
+        if(t.anchor_id)snapshots.set(JSON.stringify([t.source_entity_id,t.anchor_id]),t.snapshot_text.trim())
+        const quotes=bySource.get(t.source_entity_id)??[]
+        quotes.push(t.snapshot_text.trim())
+        bySource.set(t.source_entity_id,quotes)
+      }
+  }
+  for(const ref of refs??[]){
+    const source=presentSources([ref],page)[0]
+    if(!source)continue
+    for(const n of ref.citation_numbers??[]){
+      if(!Number.isSafeInteger(n)||n<1)continue
+      if(marks.has(n)&&marks.get(n)?.url!==source.url){marks.set(n,null);continue}
+      ids.set(n,ref.id??'')
+      marks.set(n,{text:'['+n+']',title:source.title,url:source.url,route:ref.target_kind==='story'?ref.route!:'',
+        excerpt:source.excerpt})
+    }
+  }
+  function inline(text:string,index:number){
+    const runs:StoryRun[]=[]
+    let start=0
+    const plain=(text:string)=>{if(text)runs.push({text,title:'',url:'',route:'',excerpt:''})}
+    for(const hit of text.matchAll(/\[([1-9]\d*)\]/g)){
+      const mark=marks.get(Number(hit[1]))
+      if(!mark)continue
+      plain(text.slice(start,hit.index))
+      const id=ids.get(Number(hit[1]))
+      const anchors=paragraphs[index]?.content?.filter(n=>n.type==='source_ref'&&n.attrs?.source_entity_id===id)??[]
+      const quotes=anchors.map(n=>snapshots.get(JSON.stringify([id,n.attrs?.id]))).filter(Boolean)
+      const unique=id&&bySource.get(id)
+      const excerpt=[...new Set(quotes)].join('\n\n')||(unique&&unique.length===1?unique[0]:mark.excerpt)
+      runs.push({...mark,excerpt})
+      start=hit.index!+hit[0].length
+    }
+    plain(text.slice(start))
+    return runs
+  }
   return blocks.map((block, index) => {
     let kind = block.kind || "paragraph";
     let text = block.text || "";
@@ -139,9 +186,10 @@ export function presentBlocks(blocks: RenderBlock[]): DisplayBlock[] {
       end: block.end || 0,
       kind,
       text: text.trim(),
+      runs:inline(text.trim(),index),
       level,
     };
-  });
+  }).filter((b,i)=>i!==0 || b.kind!=='heading' || b.text!==title.trim());
 }
 
 import { readCut, playableClip } from './cut.ts';
@@ -177,7 +225,7 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   return rows;
 }
 
-type ArticleReference = { route?: string | null; excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
+type ArticleReference = { id?: string|null; route?: string | null; excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
 type ReaderSource = { excerpt: string; numbers: string; url: string; host: string; title: string };
 
 const publicationRoute = /^\/pub\/texture\/[\p{L}\p{N}_-]+$/u;

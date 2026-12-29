@@ -116,16 +116,13 @@ async function narrowJourney(browser) {
   const readerTitle = await page.locator('[data-testid="reader-title"]').innerText();
   check(readerTitle === secondTitle, 'phone: reader opened the current public story');
   check(entry.api.some((r) => r.url.startsWith('/api/platform/publications/resolve') && r.status === 200), 'phone: live resolve read 200');
-  check(await page.locator('[data-testid="reader-version"]').innerText().then((t) => t.includes('choir.texture_doc.v1')), 'phone: canonical Texture version shown');
   const clipLabel = await page.locator('[data-testid="radio-clip-version"]').innerText();
   const clipMatch = /CLIP v(\d+) · FRONT v(\d+)/.exec(clipLabel);
   check(!!clipMatch, `phone: clip and front revisions are separate (${clipLabel})`);
-  const readerVersion = await page.locator('[data-testid="reader-version"]').innerText();
-  const articleMatch = /ARTICLE v(\d+)/.exec(readerVersion);
+  const readerVersion = await page.getByTestId('reader-revision-link').getAttribute('href')
+  const articleMatch = /[/]v(\d+)$/.exec(readerVersion)
   check(!!articleMatch && Number(articleMatch[1]) >= Number(clipMatch[1]), `phone: resolved article version is real (${readerVersion})`);
   check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'phone: resolved identity matches the requested source route');
-  const sourceLine = await page.locator('[data-testid="reader-source"]').innerText();
-  check(sourceLine.includes(`/v${articleMatch[1]}`), 'phone: source line names the resolved version permalink');
   if (Number(articleMatch[1]) > Number(clipMatch[1])) {
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, `phone: newer than clip is explicit (clip v${clipMatch[1]} -> resolved v${articleMatch[1]})`);
     check((await page.locator('[data-testid="reader-newer"]').innerText()).includes(`v${clipMatch[1]}`), 'phone: newer note names the clip source version');
@@ -169,7 +166,7 @@ async function narrowJourney(browser) {
 
   await page.locator('[data-testid="radio-onair-cta"]').click();
   await page.waitForSelector('[data-testid="reader-title"]', { timeout: 25000 });
-  await page.locator('[data-testid="reader-back"]').click();
+  await page.locator('[data-testid="reader-close"]').click();
   await page.waitForTimeout(650);
   check(page.url() === base + '/', 'phone: visible Back returns to radio');
   check(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')) === 'radio-onair-cta', 'phone: visible Back restores focus');
