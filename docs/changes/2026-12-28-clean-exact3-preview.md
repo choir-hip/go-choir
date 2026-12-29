@@ -2342,3 +2342,12 @@ focused the offscreen close button. Treat switching as retaining the
 Reader, and return focus to the reading pane when partway down. Keep
 the original close focus for a fresh article. Verify the five paths on a
 historical article. Orange client, yellow tests. Revert to undo.
+
+Desktop proof at 793ed6a8d4 supersedes the pending note above. The
+preview served a live article and restored it after Shows in Chromium
+and WebKit. Both browsers also passed the historical article fixture
+including the full drag distance. WebKit reported a transient ResizeObserver
+notification on the live journey, also seen on the prior preview.
+Phone checks on the packaged build retained a 620px offset through all
+five switches in Chromium and WebKit at 320px. Fixtures used signed-out
+accounts. Physical devices remain unverified.
