@@ -183,6 +183,8 @@ export function scopedHTML(input) {
 @container (min-width:980px){
   [data-testid="paper-stories"]:has([data-testid="paper-story-3"]){grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+[data-testid="window-title"]{background:linear-gradient(to bottom,color-mix(in srgb,var(--window-paper) 82%,transparent),color-mix(in srgb,var(--window-paper) 64%,transparent) 62%,transparent);text-shadow:0 0 4px var(--window-paper)}
+[data-testid^="frame-"]:has(>[data-testid="window-title"]) :is([data-testid="settings-page"],[data-testid="paper-page"],[data-testid="reader-page"],[data-testid="shows-page"],[data-testid="radio-page"]){scroll-padding-top:46px}
 [data-testid^="frame-"]{z-index:var(--frame-depth)!important}
 [data-testid="typed-prose"]>*,[data-testid="file-prose"] *,[data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}
 /* Full ground, including the projection outside the content box. A

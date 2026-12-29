@@ -2454,3 +2454,13 @@ once with zero tray copies left. The unchanged comparison passed on retry.
 The cause of that difference is unknown.
 Orange Web client, yellow tests.
 Revert to undo.
+
+### Settings and the shared desktop title
+
+Settings occupied the whole desktop because it lived in the launcher.
+The separate title row also stopped scrolling content 42px short of
+the window edge. Check opening Settings, minimizing within Appearance,
+restoring, zooming and closing, and scrolling behind fixed controls.
+Use the common window, overlay the title and reuse Exact 2 paint dabs
+in place of the three text buttons. Keep the phone page full size.
+Orange client, yellow browser checks. Proof pending. Revert to undo.
