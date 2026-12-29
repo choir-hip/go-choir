@@ -42,9 +42,9 @@ export function scopedHTML(input) {
 /* Vertical list edge scrolling must not advance the horizontal Heard pager. */
 [data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}
-[data-rothko]{background-color:transparent!important;background-image:var(--control-image)!important;background-size:100% 100%!important;background-repeat:no-repeat!important;border-color:transparent!important;border-radius:0!important;box-shadow:none!important}
-button[data-rothko]{position:relative;isolation:isolate;overflow:visible!important;background-image:none!important}
-button[data-rothko]::before{content:"";position:absolute;inset:-7px -9px;pointer-events:none;background:var(--control-image) center/100% 100% no-repeat;z-index:-1}
+/* Full ground, including the projection outside the content box. A
+   zero-width fill paints beneath native inputs as well as Exact rows. */
+[data-rothko]{background:transparent!important;border-image:var(--control-image) 0 fill / 0 / var(--control-outset) stretch!important;border-color:transparent!important;border-radius:0!important;box-shadow:none!important}
 [data-rothko]:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
 [data-testid="field-contour"],[data-testid="field-contour"]~[data-testid="field-strokes"]{
  width:calc(100% + var(--field-extra))!important;

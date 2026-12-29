@@ -33,7 +33,7 @@ export async function desktopCheck(page, base) {
   assert.deepEqual(await box('paper'),sized)
   assert.equal(await page.getByRole('button',{name:'Adjust',exact:true}).count(),0)
   assert.equal(await page.locator('[data-testid^="adjust-"]').count(),0)
-  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-testid=frame-paper]')).backgroundImage!=='none')
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-testid=frame-paper]')).borderImageSource!=='none')
   assert.ok(await id('close-home').evaluate(el=>!!el.closest('[inert]')))
   const closeHome=await id('close-home').boundingBox()
   await id('raise-home').click({position:{x:8,y:8}})

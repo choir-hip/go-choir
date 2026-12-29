@@ -1043,3 +1043,13 @@ the horizontal pager over to Heard and cancelling when Up next became
 inert. While the grip is engaged only, prevent horizontal scroll on that
 pager. Retain vertical scrolling and ordinary swiping at rest. Keep the
 outer wash around button content outside the hit box.
+
+### Preserve the full Exact 2 ground (orange, rollback by revert)
+
+Cluster assessment. Compressed backgrounds, clipped rims and hard corners
+all came from treating the paint as a background within a rectangle. Exact
+2 sizes the body to the content box and projects its rim outside. Use the
+full SVG and a CSS border image with its measured outset. Buttons on cards
+use the paper ground. Retain the distinct source-field palette for evidence.
+Compare rendered pixels beyond Play with and without its paint, keeping the
+layout unchanged. The previous local crop is not a release candidate.

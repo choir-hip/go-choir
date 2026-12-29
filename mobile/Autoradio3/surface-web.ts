@@ -29,24 +29,26 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       known.set(el,'')
       return
     }
-    const w=Math.ceil(width/4)*4,h=Math.ceil(height/4)*4
+    const extra=el.tagName==='BUTTON'?2:0
+    const w=Math.ceil((width+2*extra)/4)*4,h=Math.ceil((height+2*extra)/4)*4
     const seed=tag.replace(/-\d+$/, '')+(el.getAttribute('aria-pressed')==='true'?'-selected':'')
     const key=seed+'|'+w+'x'+h
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
     const selected=el.getAttribute('aria-pressed')==='true'&&/^(mode-|voice-)/.test(tag)
-    const palette=fieldPaint(seed,seed,theme)
-    const g=groundPaint(palette.seed+'|'+w+'x'+h)
-    const body=selected?accent:frame?paper:palette.body
-    const under=frame?(g.warm?tones.deepWarm:tones.deep):palette.undercoat
-    const inset=Math.max(0,g.bleed-(frame?9:4))
-    const box=[inset,inset,g.fullWidth-2*inset,g.fullHeight-2*inset].join(' ')
+    const field=tag==='reader-field-expanded'?fieldPaint(seed,seed,theme):null
+    const card=el.matches('input,textarea,[data-testid=radio-cannot]')
+    const g=groundPaint((field?.seed??seed)+'|'+w+'x'+h)
+    const body=field?.body??(selected?accent:card?paper2:paper)
+    const under=field?.undercoat??(card?(g.warm?tones.glowWarm:tones.glow):(g.warm?tones.deepWarm:tones.deep))
+    const halo=field?.halo??(selected?accent:tones.halo||body)
+    const box='0 0 '+g.fullWidth+' '+g.fullHeight
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
     for(const c of g.coats){
-      const color=c.role==='body'?body:c.role==='halo'?palette.halo:under
+      const color=c.role==='body'?body:c.role==='halo'?halo:under
       svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'
     }
     if(masks&&!reduced&&g.hasTiles&&tones.brushed){
-      const colors=brushPaint(body+'|'+under+'|'+inks,theme).coats
+      const colors=brushPaint(body+'|'+under+'|'+(field?fg:''),theme).coats
       const solid=g.coats.filter(c=>c.opacity===1).at(-1)!
       svg+='<clipPath id="edge"><path d="'+solid.d+'"/></clipPath><g clip-path="url(#edge)">'
       for(const t of g.tiles){
@@ -63,6 +65,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       rules.set(el,rule)
       el.dataset.rothkoId=String(serial)
     }
+    rule.style.setProperty('--control-outset',(g.bleed+extra)+'px')
     rule.style.setProperty('--control-image','url("data:image/svg+xml,'+encodeURIComponent(svg+'</svg>')+'")')
     el.setAttribute('data-rothko',el.dataset.rothkoId!)
     known.set(el,key)
