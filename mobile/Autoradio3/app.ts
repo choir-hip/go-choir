@@ -331,7 +331,7 @@ export function revisionLink(bare: string, permalink: string, revision: number):
 
 // Only follow published neighbors. A failed publish can leave holes.
 export function publicationSteps(bare:string, permalink:string, revision:number,
-  nav?:{revision:number,prev:number,next?:number,latest?:number}|null) {
+  nav?:{revision:number,prev:number,next?:number|null,latest?:number|null}|null) {
   const steps:{route:string,label:string,number:number,source:string}[]=[]
   if (!nav || nav.revision!==revision || !revisionLink(bare,permalink,revision)) return steps
   const add=(n:number,label:string)=>{
