@@ -411,3 +411,34 @@ wrote stood on held pages more often was not read. What would tell: the
 same read over a full day, and the calibration experiment's model arms.
 The brief costs one corpus search of up to three threads a run and no web
 search; it stays.
+
+### December 29, 2026 — continuity before authorship
+
+Owner direction for K27. Research must retrieve relevant prior Textures
+and show how new work builds on them. The beat should be able to read a
+body of work whose connections already exist.
+
+Read only the aggregate counters and known failure classes of
+`research brief run=` lines across the five retained Paper console files.
+The log span began at 18:27:25 UTC. Through 23:03:53 there were ten lines,
+nine failed and one delivered with 14 stories. At 23:04:39 all nine failed
+lines explicitly named the eight-second deadline, taking 8000–8008 ms.
+Seven reported three unanswered queries each and two reported two each.
+This counts brief attempts and 25 unanswered thread queries. It is neither
+a census of published stories nor evidence that any particular pair of
+articles duplicated work. The observations were exploratory. Staging and
+Paper reported be11389edeeb.
+
+Two separate requirements follow. First, distinguish unanswered retrieval
+from a complete search finding no relevant prior. Measure where the eight
+seconds went before changing a deadline. Trace the thread through
+`researchBriefSearcher`, its host response and which evidence made it into
+run memory. Second, a successful result must support exact reuse. The
+published-piece result in `internal/researchtools/published_search.go`
+has no revision or part field. `renderBriefBlock` in
+`internal/agentcore/research_brief.go` prints title, reading address
+when present, and snippet. The address alone cannot demonstrate which
+revision the writer actually used. Test a change between search and read,
+revoked access, a missing revision, and an original source syndicated
+through several outlets. Preserve both the evidence for an old claim
+and the correction. No change to the running search or authority.

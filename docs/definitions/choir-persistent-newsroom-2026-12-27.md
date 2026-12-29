@@ -363,9 +363,16 @@ explain a disagreement, select a passage or carry a whole account. A
 reader can follow permitted references to the underlying reporting.
 Publishing a raw article alone confers no placement on any of these surfaces.
 
-1. Capture preserves the claim, origin and evidence. Route related reports
-   to responsible beats even when no individual report merits a human's
-   attention. Keep the original articles separately addressable.
+1. Capture supplies evidence to research. Before authorship, the research
+   desk retrieves [relevant prior Textures](../problems/research-does-not-start-from-the-corpus-2026-11-18.md)
+   across beats and older history. Record what was already known, what
+   changed or is disputed, and which future evidence would decide it.
+   Distinguish a complete miss from a timeout or incomplete search.
+   Recheck access and resolve exact revisions and parts before reuse.
+   Propose a revision to the existing Texture owner for the same account.
+   For a distinct question, write a new account that transcludes relevant
+   work and explains the connection. Keep original evidence traceable.
+   Retrieval grants no write authority. Do not merge on similarity alone.
 2. The beat reads across those reports, earlier versions, other beats and
    cold history. Decide what changes a continuing account, what warrants
    a distinct question, and what to retain without display. Incomplete
@@ -403,6 +410,15 @@ later independent evidence to adjust trust and the compute it earns.
 A desk cannot validate its own choice through placement, inherit a
 source's permissions or turn two citations into two independent origins
 by endorsing them. Test a dissenting story that later proves correct.
+
+First replay a research assignment with an old relevant Texture, a
+plausible unrelated neighbour, a syndicated repeat and a later correction.
+Verify that the prior is actually used or its rejection explained. Follow
+the pinned part into the resulting account and check that the correction
+changes what the reader learns. Returning a search hit alone earns no
+credit. Preserve earlier versions. Any consolidation of parallel accounts
+requires explicit owner authority, retained references and reversible
+lineage.
 
 Replay the same raw library with two different authored beat revisions.
 A newly available article alone must leave the pinned edition unchanged.
