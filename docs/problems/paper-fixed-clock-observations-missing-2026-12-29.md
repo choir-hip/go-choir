@@ -257,3 +257,13 @@ cannot justify a quiet interval. Exercise actual RunSlot, migration without
 the index, a populated asynchronous build and differential SQL/Go cases
 including offsets, mixed-case keys, duplicates and Unicode whitespace.
 Keep the live front selector and publication writers unchanged.
+
+### Clock projection and restart integrity
+
+A producer can lose an event at either end of the interval. PostgreSQL
+materializes unrelated JSON strings while locating published_at and can
+reject escapes Go accepts. On restart a failed or anomalous ledger read
+can look like an absent prior observation. Test both before changing the
+index and scheduler. The fixed slot passed to buildPaperEditionOnTx is
+needed for the exactness comparison. That function derives the selector
+and event clock from snapAfter, independent of the scheduled slot.

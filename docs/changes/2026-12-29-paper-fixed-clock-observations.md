@@ -37,7 +37,7 @@ succeeding 200 on real advancing clocks). Pool selection,
 `route_bare` match `ListFrontStories` + `frontRowOf` + `frontrank.RankScored`
 parity on live snapshots (while future-dated versions under clock skew are
 deliberately excluded to prevent future leakage); interval availability events
-are selected inside the same transaction via `idx_paper_event_clock_v2` without
+are selected inside the same transaction via `idx_paper_event_clock_v3` without
 an `updated_at ±1s` prefilter (handling `updated_at`/`published_at` skew),
 preserve immutable public Autopaper versions whose parent was later merged
 (`publication_state="merged"`), and fail closed as `unavailable` when parent
@@ -94,8 +94,8 @@ database snapshot. The index adds host storage and its build and steady
 state cost have not been measured on Paper.
 
 Rollback the reader and retrieval migration first. Once all dependent
-processes have stopped, remove the derived index idx_paper_event_clock_v2
-before the function paper_publication_epoch_v2(text,timestamptz).
+processes have stopped, remove the derived index idx_paper_event_clock_v3
+before the function paper_publication_epoch_v3(text,timestamptz).
 
 Proof on the local PostgreSQL fixture. Before correction an empty hour
 returned scan overflow. A damaged ledger slot returned HTTP 409. Afterward
@@ -121,3 +121,11 @@ Historical lookup refuses a damaged day when a line cannot be attributed
 to a slot. For decodable records the digest check applies to the requested
 window. A damaged file may therefore withhold other slots until repair.
 No production measurements or deployment are claimed.
+
+The v3 projection supersedes v2. It reads only string clock fields and
+substitutes non-clock characters in a temporary lookup copy for JSON
+escapes that PostgreSQL cannot decode. Original object bytes stay intact.
+On restart the scheduler now returns an error on unreadable or anomalous
+predecessor history, leaving the missed cutoff visible. Three SQL clock
+mismatches and a torn predecessor reproduced before the change and the
+focused PostgreSQL tests passed afterward. Orange, revert before activation.
