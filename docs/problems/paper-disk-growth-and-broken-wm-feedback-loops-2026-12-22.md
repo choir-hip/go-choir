@@ -35,3 +35,38 @@ Status: open; audited live on Node B (`a8a9dd8f1`) at 2026-12-22T07:02Z. Fixes s
 - Non-event `og_objects` / `og_bodies` composition (~`48 GiB` growth since Nov 23) is still unmeasured until P0 clears and `?store_composition=start` runs safely on a healthy Paper VM.
 - Whether any reader still inspects `actor_updates.content` after `7` days must be audited in code before blanking old processed content.
 - Whether `scores.json` prominence reaches `>= 50%` coverage within one news cycle after the label fix must be proved live on staging.
+
+## December 29, 22:32 UTC — check the shared snapshot separately
+
+Paper reported 116,926,799,872 of 134,951,424,000 bytes used at 22:30 UTC
+(86.64%, 4.22 GiB to the 90% gate) on be11389edeeb. Five retained guest
+console files spanned 18:27:25 through 22:32:42 UTC. Count lines containing
+the exact log prefixes below, then intersect with the literal error wrapper
+from worldmachine.Store.loadSnapshot, "load worldmachine scope:".
+
+| Prefix | Deadline lines | Also scope load |
+| --- | ---: | ---: |
+| worldmachine: capture ingest job | 327 | 164 |
+| worldmachine: prominence forecasts | 164 | 163 |
+| texture commit: prominence for | 165 | 164 |
+| worldmachine: newsroom ground prior snapshot | 4 | 4 |
+| worldmachine: horizon sweep error | 4 | 4 |
+
+109 ingest lines say "giving up", 55 with that load wrapper. These counts
+are log records. A shared load can fail many callers, a capture job retries
+and the same revision can attempt prominence twice. No unique loss count
+or storage attribution follows. The raw audit prefix had zero matches.
+
+IngestCapturesBatch and wmRecordTextureProminence both acquire the shared
+snapshot. An uncached load reads all world-machine kinds in scope. An
+ingest attempt has 60 seconds and the independent shared load has 90.
+A waiting caller can time out without the wrapper. The recovery candidate
+at 7ba28e48a8 still has both paths. Separate loader versus caller failures
+and measure bytes by kind on a sealed copy before choosing what to retire.
+A receipt-only retirement plan releases zero bytes. Verify cold read parity,
+actual returned filesystem bytes and the next growth interval separately.
+
+At 22:35 UTC the public front response (HTTP 200, limit 100) included zero
+numeric prominence values in 100 rows. This settles the response coverage
+claim only. Missing scores do not mean zero importance. The observation
+does not by itself explain a ranking or establish the cause of omissions.
