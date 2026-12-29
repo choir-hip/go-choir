@@ -1109,3 +1109,14 @@ revision as a snapshot. Reject unsafe path, missing or mismatched identity,
 empty extraction and changed computer. An alias may predate a replacement
 file, so identify the result as a Texture copy. Intercepted proof only.
 Revert the client to remove the action. Existing aliases remain intact.
+
+### Mail drafts and owner approval
+
+The Inbox reader had no way to reply. Red change. Test whether the existing
+Mail API supports composing, saving, reopening and requesting an approval
+email privately. Keep the user and selected computer fixed across calls.
+Do not send a message, follow a review URL, persist a token or retry a
+lost write. Test wrong owner, invalid address, lost save, mismatched draft,
+changed version and a separate approval press. Use fixtures only. The
+approval email is distinct from delivery to the recipient. Reverting the
+client leaves existing drafts and the server approval boundary intact.

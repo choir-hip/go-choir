@@ -209,7 +209,8 @@ type LibraryBlock = { kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
 type UploadResult = { state: string }
 type WriteResult = { state: string, revision: string, id: string }
-type LibraryPage = { thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
+type MailReceipt = { state: string, id: string, version: string }
+type LibraryPage = { reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
 
 type PageInfo = {
@@ -757,6 +758,71 @@ component App:
       privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
   task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
     after(1, bindComputer)
+  state composing = false
+  state mailOwner = ""
+  state mailComputer = ""
+  state mailReply = ""
+  state mailTo = ""
+  state mailSubject = ""
+  state mailText = ""
+  state mailDiscard = false
+  state requestedId = ""
+  mutation receipt as shape MailReceipt
+  derive mailBound = mailOwner != "" && mailOwner == currentOwner && mailComputer == confirmedComputer && !checkingScope
+  derive mailOutcome = failed(receipt) ? "unknown" : (receipt?.state ?? "")
+  action clearMail:
+    composing = false
+    mailDiscard = false
+    mailOwner = ""
+    mailComputer = ""
+    mailTo = ""
+    mailSubject = ""
+    mailText = ""
+    mailReply = ""
+    requestedId = ""
+    receipt = none
+  task forgetMail when mailOwner != "" && !pending(account) && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != mailOwner)):
+    after(1, clearMail)
+  action composeMail(to: string, subject: string, reply: string):
+    if !composing && !pending(receipt) && currentOwner != "" && confirmedComputer != "" && !checkingScope:
+      clearMail()
+      composing = true
+      mailOwner = currentOwner
+      mailComputer = confirmedComputer
+      mailTo = to
+      mailSubject = subject
+      mailReply = reply
+  action mailRecipient(value: string):
+    mailTo = value
+    mailDiscard = false
+  action mailTitle(value: string):
+    mailSubject = value
+    mailDiscard = false
+  action mailBody(value: string):
+    mailText = value
+    mailDiscard = false
+  action cancelMail:
+    if !pending(receipt):
+      if mailDiscard:
+        clearMail()
+      else:
+        mailDiscard = true
+  action saveMail:
+    if composing && mailBound && !pending(receipt) && mailOutcome != "unknown" && mailOutcome != "saved":
+      mailDiscard = false
+      send receipt = mailAction(mailOwner, mailComputer, "", "", mailTo, mailSubject, mailText, mailReply)
+  action revealDraft:
+    if mailBound && mailOutcome == "saved":
+      privateWindows = privateWindows.map(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail.concat(["draft:" + (receipt?.id ?? "")])) : v)
+      clearMail()
+  task savedMail when composing && mailBound && mailOutcome == "saved" && !pending(receipt) && privateWindows.filter(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer).length > 0:
+    after(1, revealDraft)
+  action requestApproval(id: string, version: string):
+    if !composing && !pending(receipt) && currentOwner != "" && confirmedComputer != "" && !checkingScope && id != "" && version != "":
+      requestedId = id
+      mailOwner = currentOwner
+      mailComputer = confirmedComputer
+      send receipt = mailAction(currentOwner, confirmedComputer, id, version, "", "", "", "")
   mutation extracted as shape CopyResult
   state copyKey = ""
   state copyArea = ""
@@ -1968,6 +2034,19 @@ component App:
               row width="100%" align-items="center":
                 text visit.area class=theme.read font-size=24 color=theme.fg flex=1
                 button "Close" id=`kept-${visit.area}` press=dismissWindow(visit.area) min-height=44 appearance="none" color=theme.accent
+              if visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer:
+                row width="100%" gap=16:
+                  button (mailDiscard ? "Discard draft" : "Cancel") press=cancelMail disabled=pending(receipt) min-height=44 color=theme.accent appearance="none"
+                  button "Save draft" press=saveMail testId="save-mail" disabled=(pending(receipt) || mailOutcome == "unknown" || mailOutcome == "saved") min-height=44 color=theme.accent appearance="none"
+                scroll width="100%" flex=1 min-height=0:
+                  column width="100%" gap=10 padding-bottom=170:
+                    input value=mailTo input=mailRecipient aria-label="To" placeholder="To" disabled=pending(receipt) testId="mail-to" min-height=44 background-color=theme.paper2 color=theme.fg
+                    input value=mailSubject input=mailTitle aria-label="Subject" placeholder="Subject" disabled=pending(receipt) testId="mail-subject" min-height=44 background-color=theme.paper2 color=theme.fg
+                    textarea value=mailText input=mailBody aria-label="Message" placeholder="Write a message" testId="mail-body" disabled=pending(receipt) width="100%" height=180 color=theme.fg background-color=theme.paper2
+                    text (pending(receipt) ? "Saving…" : mailOutcome == "unknown" ? "Save unconfirmed. Check Drafts before creating another copy." : mailOutcome == "alias" ? "No sending address is available." : mailOutcome == "invalid" ? "Check the recipients and message." : mailOutcome != "" ? "Could not save. Check your account and connection." : "Saving does not send your message.") color=theme.muted
+              elif visit.area == "Mail" && composing && currentOwner == mailOwner && confirmedComputer != "" && confirmedComputer != mailComputer:
+                text "Switch back to resume your mail draft." color=theme.muted
+                button (mailDiscard ? "Discard draft" : "Forget this draft…") press=cancelMail disabled=pending(receipt) color=theme.accent min-height=44
               if editorBound && editArea == visit.area && visit.owner == editOwner && visit.computer == editComputer:
                 row width="100%" gap=16:
                   button (confirmDiscard ? "Discard draft" : "Cancel") press=cancelEdit disabled=pending(written) min-height=44 color=theme.accent appearance="none"
@@ -1991,7 +2070,7 @@ component App:
               elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
                 text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
                 button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
-              LibraryPane(extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=(editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              LibraryPane(compose=composeMail, approve=requestApproval, mailing=(pending(receipt) || composing), approvalId=(mailBound ? requestedId : ""), approvalState=mailOutcome, extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=((visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer) ? "Mail" : editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         for copy in kept key=copy.address:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=copy.address, title=`${copy.title} · v${copy.revision}`, desktop=desktop, active=(frontWindow == copy.address), shown=(desktop || frontWindow == copy.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
@@ -2493,7 +2572,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(compose: action(string, string, string), approve: action(string, string), mailing: bool, approvalId: string, approvalState: string, extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   state showingSource = false
   action toggleSource:
     showingSource = !showingSource
@@ -2552,6 +2631,22 @@ component LibraryPane(extract: action(string, string), extracting: bool, copyKey
             button (busyUpload ? "Uploading…" : "Upload file") testId=`upload-${area}` press=uploadFile(area, keyNow, ticket) disabled=busyUpload min-height=44 color=accent appearance="none"
             if destination == ticket && !busyUpload && ((outcome != "" && outcome != "cancelled" && outcome != "done")):
               text (outcome == "check" ? "Check the folder before retrying. A temporary .part file may remain." : outcome == "invalid" ? "Choose a supported file with a valid name." : outcome == "large" ? "This file exceeds the size limit." : "Could not upload. Check the folder and account.") color=muted
+          if area == "Mail":
+            row width="100%" gap=12:
+              button "Compose" testId="compose-mail" press=compose("", "", "") disabled=mailing color=accent min-height=44 appearance="none"
+              if keyNow != "drafts":
+                button "Drafts" testId="mail-drafts" press=openItem("drafts") color=accent min-height=44 appearance="none"
+              if keyNow.startsWith("message:"):
+                button "Reply" testId="reply-mail" press=compose(listing.reply, listing.subject, keyNow.slice(8)) disabled=mailing color=accent min-height=44 appearance="none"
+            if listing.approval != "":
+              if approvalId != "" && keyNow == "draft:" + approvalId && approvalState == "requested":
+                text "Approval email requested. Your message has not been sent." testId="approval-requested" color=muted
+              elif approvalId != "" && keyNow == "draft:" + approvalId && approvalState == "unknown":
+                text "Check your email. Could not confirm the approval request." color=muted
+              else:
+                button "Email me for approval" testId="approval-mail" press=approve(keyNow.slice(6), listing.approval) disabled=mailing color=accent min-height=44
+                if approvalId != "" && keyNow == "draft:" + approvalId && !mailing:
+                  text "Could not request approval. Refresh the draft." color=muted
           if listing.thread != "":
             button (available ? "Continue conversation" : "Finish your current question first") testId="continue-thread" press=resume(listing.thread, computer) disabled=(!available) min-height=44 color=accent appearance="none"
           if listing.doc != "" || (area == "Textures" && keyNow == ""):

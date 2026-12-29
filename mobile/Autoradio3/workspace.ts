@@ -1,5 +1,5 @@
 import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
-import {blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
+import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
 
 import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
 
@@ -22,7 +22,7 @@ function markdown(source:string):Preview[]{
   return output
 }
 type Item={key:string,title:string,detail:string}
-type Page={thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
+type Page={reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
 export function segment(id:string){
@@ -71,7 +71,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       computer=id
     }
     await verify()
-    const result:Page={thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
+    const result:Page={reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
     async function texture(id:string,snapshot=""){
       const data=await json('/api/texture/documents/'+segment(id))
@@ -149,11 +149,37 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         if(data.next)result.more='cursor:'+data.next
       }
     }else if(area==='Mail'){
-      if(key.startsWith('message:')){
+      if(key==='drafts'){
+        const list=await json('/api/email/drafts')
+        if(!Array.isArray(list?.drafts))return refusal()
+        result.title='Pending drafts'
+        for(const item of list.drafts){
+          const draft=parseDraft(item)
+          if(!draft.id||draft.status!=='draft_pending_owner_approval')return refusal()
+          result.rows.push({key:'draft:'+draft.id,title:draft.subject,detail:draft.to.join(', ')})
+        }
+      }else if(key.startsWith('draft:')){
+        const id=key.slice(6)
+        const data=await json('/api/email/drafts/'+segment(id))
+        const draft=parseDraft(data)
+        if(draft.id!==id||!draft.from||!draft.to.length)return refusal()
+        result.title=draft.subject
+        const pending=draft.status==='draft_pending_owner_approval'
+        const status=pending?'Saved · not sent':draft.status==='sent'?'Sent · delivery not confirmed':'Status · '+draft.status
+        const lines=[status,'From '+draft.from,'To '+draft.to.join(', ')]
+        if(data.cc_addresses?.length)lines.push('Cc '+data.cc_addresses.join(', '))
+        if(data.bcc_addresses?.length)lines.push('Bcc '+data.bcc_addresses.join(', '))
+        if(data.attachments?.length)lines.push('Attachments · '+data.attachments.map((a:any)=>a.filename).join(', '))
+        if(data.html_body)lines.push('Includes HTML. Review the complete message before approval.')
+        result.body=lines.join('\n')+'\n\n'+draft.text
+        if(pending&&typeof data.version_hash==='string')result.approval=data.version_hash
+      }else if(key.startsWith('message:')){
         const id=key.slice(8)
         const detail=parseDetail(await json('/api/email/messages/'+segment(id)))
         if(detail.summary.id!==id)return refusal()
         result.title=detail.summary.subject||'No subject'
+        result.reply=detail.summary.direction==='outbound'?addressOnly(detail.to[0]??''):detail.replyTo||detail.summary.fromAddress
+        result.subject=replySubject(detail.summary.subject)
         const readable=blocks(detail.text,detail.html)
         result.body=readable.blocks.map(block=>block.text).join('\n\n')+(readable.cut?'\n\nMessage shortened.':'')
       }else{

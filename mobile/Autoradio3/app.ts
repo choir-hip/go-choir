@@ -308,9 +308,9 @@ import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
   return openCopy(fetch,browserOrigin())(owner,computer,area,key)
 }
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
   try{return {...await workspace(fetch,browserOrigin())(owner,computer,area,key),ticket,error:false}}
-  catch{return {thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+  catch{return {reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
 
 import {writeDocument} from './write.ts'
@@ -323,4 +323,9 @@ import {upload} from './upload.ts'
 export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
   const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
   return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
+}
+
+import {mailWrite} from './mail-write.ts'
+export async function mailAction(owner:string,computer:string,id:string,version:string,to:string,subject:string,text:string,reply:string):Promise<{state:string,id:string,version:string}>{
+  return mailWrite(fetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply)
 }

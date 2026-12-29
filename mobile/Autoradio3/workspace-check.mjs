@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
+ let saves=0,approvals=0
  let writes=0,owner='first',computer='c'
  const routes=['**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
@@ -16,8 +17,9 @@ export async function workspaceCheck(page,base){
   '/api/texture/documents/n':{document:{doc_id:'n',current_revision_id:'r',title:'Field notes'}},
   '/api/texture/revisions/r':{revision:{doc_id:'n',revision_id:'r',version_number:4,parent_revision_id:'v2',content:'# Notebook body\n\n[Read](https://example.invalid/story)'}},
   '/api/texture/revisions/v2':{doc_id:'n',revision_id:'v2',version_number:2,content:'Previous text'},
+  '/api/email/aliases':{aliases:[{address:'me@example.invalid'}]},
   '/api/email/messages':{messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
-  '/api/email/messages/m':{message:{id:'m',subject:'A note'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
+  '/api/email/messages/m':{message:{id:'m',subject:'A note',from_address:'sender@example.invalid'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
  }
  const handle=async r=>{
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
@@ -52,6 +54,21 @@ export async function workspaceCheck(page,base){
    if(p==='/api/texture/files/open'){
      assert.equal(r.request().postDataJSON().source_path,'Imported documents/Zine.pdf')
      return r.fulfill({status:201,json:{doc_id:'book',current_revision_id:'page'}})
+   }
+   if(p==='/api/email/drafts'&&r.request().method()==='POST'){
+     saves++
+     const body=r.request().postDataJSON()
+     assert.equal(body.reply_to_message_id,'m')
+     assert.equal(body.text_body,'A private reply')
+     assert.deepEqual(body.to_addresses,['sender@example.invalid'])
+     const record={...body,id:'draft1',version_hash:'first',status:'draft_pending_owner_approval'}
+     responses['/api/email/drafts/draft1']=record
+     responses['/api/email/drafts']={drafts:[record]}
+     return r.fulfill({status:201,json:record})
+   }
+   if(p==='/api/email/drafts/draft1/approval-email'){
+     approvals++
+     return r.fulfill({status:202,json:{status:'sent'}})
    }
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
@@ -115,6 +132,20 @@ export async function workspaceCheck(page,base){
   await id('item-Mail-0').filter({hasText:'First note'}).click()
   await id('body-Mail').filter({hasText:'Plain message'}).waitFor()
   assert.equal(await page.evaluate(()=>!!window.bad),false)
+  await id('reply-mail').click()
+  await id('mail-body').fill('A private reply')
+  await open('files')
+  await open('mail')
+  assert.equal(await id('mail-body').inputValue(),'A private reply')
+  await id('save-mail').click()
+  await id('body-Mail').filter({hasText:'A private reply'}).waitFor()
+  assert.equal(approvals,0)
+  await id('mail-drafts').click()
+  await id('item-Mail-0').click()
+  await id('approval-mail').click()
+  await id('approval-requested').waitFor()
+  assert.equal(saves,1)
+  assert.equal(approvals,1)
   owner='offline'
   await open('files')
   await id('private-retry-Files').waitFor()
