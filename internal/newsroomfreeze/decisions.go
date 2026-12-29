@@ -44,6 +44,10 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 	for _, b := range norm.Beats {
 		beats[b.Slug] = true
 	}
+	editionIndexByID := make(map[string]int, len(norm.Editions))
+	for i, ed := range norm.Editions {
+		editionIndexByID[ed.EditionID] = i
+	}
 
 	// Precompute first visibility timestamp for each capture_id across the stream
 	// (minimum across deliveries of max(arrived_at, available_at)).
@@ -56,6 +60,7 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 	}
 
 	var usageByID map[string]UsageRecord
+	var usageTimeByID map[string]time.Time
 	if usage != nil {
 		if usage.Schema != UsageLedgerSchema {
 			return DecisionAudit{}, fmt.Errorf("usage ledger schema = %q, want %q", usage.Schema, UsageLedgerSchema)
@@ -68,6 +73,7 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 			return DecisionAudit{}, fmt.Errorf("usage ledger arm_id is required")
 		}
 		usageByID = make(map[string]UsageRecord, len(usage.Records))
+		usageTimeByID = make(map[string]time.Time, len(usage.Records))
 		for _, rec := range usage.Records {
 			if strings.TrimSpace(rec.RecordID) == "" {
 				return DecisionAudit{}, fmt.Errorf("usage ledger contains record with empty record_id")
@@ -78,7 +84,42 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 			if strings.TrimSpace(rec.ArmID) != armID {
 				return DecisionAudit{}, fmt.Errorf("usage record %q arm_id %q != ledger arm_id %q", rec.RecordID, rec.ArmID, armID)
 			}
+			if !validStages[rec.Stage] {
+				return DecisionAudit{}, fmt.Errorf("usage record %q: unknown stage %q", rec.RecordID, rec.Stage)
+			}
+			if !validStatuses[rec.Status] {
+				return DecisionAudit{}, fmt.Errorf("usage record %q: unknown status %q", rec.RecordID, rec.Status)
+			}
+			recAt, err := parseStrictTime(rec.OccurredAt)
+			if err != nil {
+				return DecisionAudit{}, fmt.Errorf("usage record %q occurred_at: %w", rec.RecordID, err)
+			}
+			if recAt.Before(winStart) || recAt.After(winEnd) || (norm.WindowClass == WindowHoldout7D && !recAt.Before(winEnd)) {
+				return DecisionAudit{}, fmt.Errorf("usage record %q occurred_at %s outside window", rec.RecordID, rec.OccurredAt)
+			}
+			eid := strings.TrimSpace(rec.EditionID)
+			if eid != "" {
+				if _, ok := editionIndexByID[eid]; !ok {
+					return DecisionAudit{}, fmt.Errorf("usage record %q references unknown edition_id %q", rec.RecordID, eid)
+				}
+			}
+			if rec.Stage == StageBeatDecision || rec.Stage == StageFrontDecision {
+				if strings.TrimSpace(rec.DecisionID) == "" {
+					return DecisionAudit{}, fmt.Errorf("usage record %q (%s) missing required decision_id", rec.RecordID, rec.Stage)
+				}
+				if eid == "" {
+					return DecisionAudit{}, fmt.Errorf("usage record %q (%s) missing required edition_id", rec.RecordID, rec.Stage)
+				}
+				edIdx := editionIndexByID[eid]
+				if recAt.After(editionTimes[edIdx]) {
+					return DecisionAudit{}, fmt.Errorf("usage record %q (%s) occurred after edition %q clock %s", rec.RecordID, rec.Stage, eid, canonicalTime(editionTimes[edIdx]))
+				}
+				if edIdx > 0 && !recAt.After(editionTimes[edIdx-1]) {
+					return DecisionAudit{}, fmt.Errorf("usage record %q (%s) occurred at %s on or before prior edition clock %s", rec.RecordID, rec.Stage, canonicalTime(recAt), canonicalTime(editionTimes[edIdx-1]))
+				}
+			}
 			usageByID[rec.RecordID] = rec
+			usageTimeByID[rec.RecordID] = recAt
 		}
 	}
 
@@ -313,21 +354,18 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 				if rec.Stage != wantStage {
 					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q has stage %q, want %q", id, uid, rec.Stage, wantStage)
 				}
-				if did := strings.TrimSpace(rec.DecisionID); did != "" && did != id {
-					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q belongs to decision %q", id, uid, did)
+				if did := strings.TrimSpace(rec.DecisionID); did != id {
+					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q decision_id %q must match %q", id, uid, did, id)
 				}
-				if eid := strings.TrimSpace(rec.EditionID); eid != "" && eid != wantEditionID {
-					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q belongs to edition %q, want %q", id, uid, eid, wantEditionID)
+				if eid := strings.TrimSpace(rec.EditionID); eid != wantEditionID {
+					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q edition_id %q must match %q", id, uid, eid, wantEditionID)
 				}
-				recAt, err := parseStrictTime(rec.OccurredAt)
-				if err != nil {
-					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q occurred_at: %w", id, uid, err)
-				}
-				if recAt.Before(winStart) || recAt.After(winEnd) || (norm.WindowClass == WindowHoldout7D && !recAt.Before(winEnd)) {
-					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q occurred_at %s outside window", id, uid, rec.OccurredAt)
-				}
+				recAt := usageTimeByID[uid]
 				if recAt.After(now) {
 					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q occurred after edition clock %s", id, uid, canonicalTime(now))
+				}
+				if row.Edition > 0 && !recAt.After(editionTimes[row.Edition-1]) {
+					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q occurred at %s on or before prior edition clock %s", id, uid, canonicalTime(recAt), canonicalTime(editionTimes[row.Edition-1]))
 				}
 				linkedUsageOwner[uid] = id
 			}
@@ -345,12 +383,28 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 	}
 	if usage != nil {
 		for _, rec := range usage.Records {
-			if did := strings.TrimSpace(rec.DecisionID); did != "" {
+			did := strings.TrimSpace(rec.DecisionID)
+			if rec.Stage == StageBeatDecision || rec.Stage == StageFrontDecision {
 				if _, ok := decisions[did]; !ok {
-					return DecisionAudit{}, fmt.Errorf("usage record %q references unknown decision_id %q", rec.RecordID, did)
+					return DecisionAudit{}, fmt.Errorf("decision-stage usage record %q references unknown decision_id %q", rec.RecordID, did)
 				}
 				if owner := linkedUsageOwner[rec.RecordID]; owner != did {
-					return DecisionAudit{}, fmt.Errorf("usage record %q for decision %q was not linked by that decision (linked by %q)", rec.RecordID, did, owner)
+					return DecisionAudit{}, fmt.Errorf("decision-stage usage record %q for decision %q was not linked by that decision (linked by %q)", rec.RecordID, did, owner)
+				}
+				continue
+			}
+			// Downstream non-decision stages (research_work, writing, scoring, etc.)
+			// may optionally reference a decision_id for lineage without being placed
+			// in beat/front UsageIDs; verify the referenced decision and edition exist.
+			if did != "" {
+				dec, ok := decisions[did]
+				if !ok {
+					return DecisionAudit{}, fmt.Errorf("downstream usage record %q references unknown decision_id %q", rec.RecordID, did)
+				}
+				if eid := strings.TrimSpace(rec.EditionID); eid != "" {
+					if editionIndexByID[eid] < dec.Edition {
+						return DecisionAudit{}, fmt.Errorf("downstream usage record %q edition %q precedes referenced decision %q edition %d", rec.RecordID, eid, did, dec.Edition)
+					}
 				}
 			}
 		}

@@ -8,15 +8,18 @@
 package newsroomfreeze
 
 const (
-	IntakeSchema        = "choir.k27-n0-intake.v1"
-	ManifestSchema      = "choir.k27-n0-manifest.v1"
-	DeskCutSchema       = "choir.k27-n0-desk-cut.v1"
-	DecisionAuditSchema = "choir.k27-n0-decision-audit.v1"
-	BlindPacketSchema   = "choir.k27-n0-blind-packet.v1"
-	UnblindKeySchema    = "choir.k27-n0-unblind-key.v1"
-	LabelAuditSchema    = "choir.k27-n0-label-audit.v1"
-	UsageLedgerSchema   = "choir.k27-n0-usage-ledger.v1"
-	UsageReportSchema   = "choir.k27-n0-usage-report.v1"
+	IntakeSchema          = "choir.k27-n0-intake.v1"
+	ManifestSchema        = "choir.k27-n0-manifest.v1"
+	DeskCutSchema         = "choir.k27-n0-desk-cut.v1"
+	DecisionAuditSchema   = "choir.k27-n0-decision-audit.v1"
+	BlindPacketSchema     = "choir.k27-n0-blind-packet.v1"
+	UnblindKeySchema      = "choir.k27-n0-unblind-key.v1"
+	BlindCommitmentSchema = "choir.k27-n0-blind-commitment.v1"
+	LabelCustodySchema    = "choir.k27-n0-label-custody.v1"
+	LabelAuditSchema      = "choir.k27-n0-label-audit.v1"
+	UsageLedgerSchema     = "choir.k27-n0-usage-ledger.v1"
+	UsageReportSchema     = "choir.k27-n0-usage-report.v1"
+	UsageDiagnosticSchema = "choir.k27-n0-usage-diagnostic.v1"
 
 	WindowHoldout7D   = "holdout_7d"
 	WindowDevelopment = "development"
@@ -119,11 +122,23 @@ type PriceEntry struct {
 	BillingBasis           string  `json:"billing_basis"`
 }
 
+// UnresolvedCatalogModel records an active model in internal/modelcatalog that
+// has no approved pricing row in internal/llmcost. No rate is invented; calls
+// to these models fail closed until internal/llmcost adds an approved row.
+type UnresolvedCatalogModel struct {
+	Provider    string `json:"provider"`
+	ModelID     string `json:"model_id"`
+	DisplayName string `json:"display_name,omitempty"`
+	Reason      string `json:"reason"`
+}
+
 // CostSchedule freezes comparable authorized provider/model rates for a K27
-// evaluation so both arms are priced on an identical schedule.
+// evaluation so both arms are priced on an identical schedule, while keeping an
+// explicit inventory of active catalog models that lack approved rates.
 type CostSchedule struct {
-	ScheduleID string       `json:"schedule_id"`
-	Entries    []PriceEntry `json:"entries"`
+	ScheduleID             string                   `json:"schedule_id"`
+	Entries                []PriceEntry             `json:"entries"`
+	UnresolvedActiveModels []UnresolvedCatalogModel `json:"unresolved_active_models,omitempty"`
 }
 
 // LabelRubric pins the development-window rubric parameters, minimum
@@ -203,6 +218,7 @@ type Manifest struct {
 	TotalDeliveries             int               `json:"total_deliveries"`
 	DistinctCaptures            int               `json:"distinct_captures"`
 	TotalVisibleCaptures        int               `json:"total_visible_captures"`
+	AvailableAfterLastEdition   int               `json:"available_after_last_edition"`
 	LateAvailableAfterWindowEnd int               `json:"late_available_after_window_end"`
 	DayCoverage                 []DayCoverage     `json:"day_coverage"`
 	Editions                    []ManifestEdition `json:"editions"`
@@ -354,6 +370,39 @@ type UnblindKey struct {
 	KeySHA256      string            `json:"key_sha256"`
 }
 
+// BlindCustodyCommitment is the external pre-labeling commitment emitted by
+// BuildBlindPacket alongside the sealed UnblindKey. It carries zero arm or
+// placement data and pins KeySHA256 and PacketSHA256 before labeling starts so
+// the UnblindKey cannot be altered and re-hashed after seeing labels.
+type BlindCustodyCommitment struct {
+	Schema           string      `json:"schema"`
+	Scope            FreezeScope `json:"scope"`
+	ManifestSHA256   string      `json:"manifest_sha256"`
+	RubricSHA256     string      `json:"rubric_sha256"`
+	PacketSHA256     string      `json:"packet_sha256"`
+	KeySHA256        string      `json:"key_sha256"`
+	ItemCount        int         `json:"item_count"`
+	CommitmentSHA256 string      `json:"commitment_sha256"`
+}
+
+// BlindLabelCustodyReceipt is the external pre-unblinding commitment emitted
+// by SealBlindLabels (without access to UnblindKey). It pins the exact blind
+// label and dispute-resolution submission digest and SealedAt timestamp
+// strictly before unblinding.
+type BlindLabelCustodyReceipt struct {
+	Schema           string      `json:"schema"`
+	Scope            FreezeScope `json:"scope"`
+	ManifestSHA256   string      `json:"manifest_sha256"`
+	PacketSHA256     string      `json:"packet_sha256"`
+	KeySHA256        string      `json:"key_sha256"`
+	CommitmentSHA256 string      `json:"commitment_sha256"`
+	SubmissionSHA256 string      `json:"submission_sha256"`
+	SealedAt         string      `json:"sealed_at"`
+	LabelCount       int         `json:"label_count"`
+	ResolutionCount  int         `json:"resolution_count"`
+	ReceiptSHA256    string      `json:"receipt_sha256"`
+}
+
 // BlindLabel is one independent annotator's blind judgment of one BlindItem.
 type BlindLabel struct {
 	BlindItemID        string   `json:"blind_item_id"`
@@ -398,12 +447,15 @@ type BlindLabelSubmission struct {
 	Resolutions  []DisputeResolution `json:"resolutions,omitempty"`
 }
 
-// BlindLabelInputs groups the raw verified blinding artifacts passed into
-// AccountUsage so per-incident denominators are reconstructed directly via
-// AuditBlindLabels rather than trusting a pre-computed report JSON.
+// BlindLabelInputs groups the raw verified blinding and external custody
+// artifacts passed into AccountUsage so per-incident denominators are
+// reconstructed directly via AuditBlindLabels rather than trusting a
+// pre-computed report JSON.
 type BlindLabelInputs struct {
 	Packet     BlindPacket
 	Key        UnblindKey
+	Commitment BlindCustodyCommitment
+	Receipt    BlindLabelCustodyReceipt
 	Submission BlindLabelSubmission
 }
 
@@ -414,9 +466,13 @@ type ArmLabelMetrics struct {
 	PublicationsCount                 int    `json:"publications_count"`
 	DistinctIncidentsPublished        int    `json:"distinct_incidents_published"`
 	DistinctCorrectlyCoveredIncidents int    `json:"distinct_correctly_covered_incidents"`
+	DistinctEverCleanIncidents        int    `json:"distinct_ever_clean_incidents"`
 	RedundantOpenings                 int    `json:"redundant_openings"`
 	SameEditionDuplicateOpenings      int    `json:"same_edition_duplicate_openings"`
 	FalseMergeFlags                   int    `json:"false_merge_flags"`
+	LeadChoicesCount                  int    `json:"lead_choices_count"`
+	LeadChoicesWorthyCount            int    `json:"lead_choices_worthy_count"`
+	LeadChoicesUnworthyCount          int    `json:"lead_choices_unworthy_count"`
 	LeadWorthyIncidentsCovered        int    `json:"lead_worthy_incidents_covered"`
 	LeadWorthyIncidentsInTop10        int    `json:"lead_worthy_incidents_in_top_10"`
 	LeadWorthyCorrectlyCoveredInTop10 int    `json:"lead_worthy_correctly_covered_in_top_10"`
@@ -433,6 +489,9 @@ type LabelAuditReport struct {
 	Scope                      FreezeScope                `json:"scope"`
 	ManifestSHA256             string                     `json:"manifest_sha256"`
 	PacketSHA256               string                     `json:"packet_sha256"`
+	KeySHA256                  string                     `json:"key_sha256"`
+	CommitmentSHA256           string                     `json:"commitment_sha256"`
+	LabelReceiptSHA256         string                     `json:"label_receipt_sha256"`
 	RubricSHA256               string                     `json:"rubric_sha256"`
 	RubricVersion              string                     `json:"rubric_version"`
 	InformativeSample          int                        `json:"informative_sample"`
@@ -619,12 +678,19 @@ type PerIncidentSummary struct {
 	QueueWaitP95MS                    int64   `json:"queue_wait_p95_ms"`
 }
 
-// UsageReport is the complete, auditable output of AccountUsage.
+// UsageReport is the complete, auditable output of AccountUsage (acceptance
+// eligible, with blind-verified denominator) or AccountUsageDiagnostic
+// (explicitly non-acceptance eligible, distinct UsageDiagnosticSchema).
 type UsageReport struct {
 	Schema                      string                `json:"schema"`
+	AcceptanceEligible          bool                  `json:"acceptance_eligible"`
+	NonAcceptanceReason         string                `json:"non_acceptance_reason,omitempty"`
 	Scope                       FreezeScope           `json:"scope"`
 	ManifestSHA256              string                `json:"manifest_sha256"`
 	CostScheduleSHA256          string                `json:"cost_schedule_sha256"`
+	LabelAuditSHA256            string                `json:"label_audit_sha256,omitempty"`
+	CommitmentSHA256            string                `json:"commitment_sha256,omitempty"`
+	LabelReceiptSHA256          string                `json:"label_receipt_sha256,omitempty"`
 	ArmID                       string                `json:"arm_id"`
 	Days                        []DayUsage            `json:"days"`
 	ByStage                     map[string]StageUsage `json:"by_stage"`

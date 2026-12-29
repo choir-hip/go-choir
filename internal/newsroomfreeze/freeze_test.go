@@ -236,13 +236,40 @@ func TestFreezeQuietDayVsMissingMonitoringAndLateAvailableEvidence(t *testing.T)
 		ArrivedAt:             "2026-12-26T23:55:00Z",
 		AvailableAt:           "2026-12-27T00:05:00Z",
 	}
-	withLate.Arrivals = append(withLate.Arrivals, lateRec)
+	// 2b. Arrival available in (lastEditionClock, winEnd) is explicitly accounted in
+	//     AvailableAfterLastEdition so every delivery partitions exhaustively!
+	afterLastEd := ArrivalRecord{
+		DeliveryID:            "del-d7-after-last-ed",
+		CaptureID:             "cap-d7-after-last-ed",
+		SourceID:              "rss:wire-alpha",
+		PublisherKey:          "alpha.example",
+		URL:                   "https://alpha.example/after-last-edition",
+		Title:                 "Afternoon day-7 arrival after last cutoff",
+		Body:                  "Arrived 15:00Z day 7, available 15:05Z day 7 (after 12:00Z cutoff, before 24:00Z window_end).",
+		Labels:                []string{"world_untrusted"},
+		EvidenceVerified:      true,
+		AttributionStatus:     "resolved",
+		RelayKind:             "original",
+		SourceStatus:          "registered",
+		SearchProvenanceKnown: true,
+		ArrivedAt:             "2026-12-26T15:00:00Z",
+		AvailableAt:           "2026-12-26T15:05:00Z",
+	}
+	withLate.Arrivals = append(withLate.Arrivals[:len(withLate.Arrivals)-1], afterLastEd, lateRec)
 	mLate, canonLate, err := FreezeIntake(withLate)
 	if err != nil {
 		t.Fatalf("expected late-available arrival to stay in arrival log, got: %v", err)
 	}
-	if mLate.LateAvailableAfterWindowEnd != 1 {
-		t.Fatalf("LateAvailableAfterWindowEnd = %d, want 1", mLate.LateAvailableAfterWindowEnd)
+	if mLate.AvailableAfterLastEdition != 1 || mLate.LateAvailableAfterWindowEnd != 1 {
+		t.Fatalf("afterLastEd=%d lateAfterEnd=%d, want 1/1", mLate.AvailableAfterLastEdition, mLate.LateAvailableAfterWindowEnd)
+	}
+	visSum := 0
+	for _, dc := range mLate.DayCoverage {
+		visSum += dc.VisibleArrivalCount
+	}
+	if visSum+mLate.AvailableAfterLastEdition+mLate.LateAvailableAfterWindowEnd != mLate.TotalDeliveries {
+		t.Fatalf("arrival partition does not conserve deliveries: %d + %d + %d != %d",
+			visSum, mLate.AvailableAfterLastEdition, mLate.LateAvailableAfterWindowEnd, mLate.TotalDeliveries)
 	}
 	if err := CertifyHoldoutManifest(mLate, canonLate); err != nil {
 		t.Fatalf("expected holdout with 7 visible captures + 1 late-available to certify, got: %v", err)
@@ -317,25 +344,42 @@ func TestCertifyHoldoutRefusesForgedSelfHashedManifest(t *testing.T) {
 		t.Fatal("CertifyHoldoutManifest accepted mismatched canonicalIntake")
 	}
 
-	// 1b. Refuses self-hashed manifest with development_fixture scope or version marker.
+	// 1b. Refuses development_fixture scope or version markers at freeze time for holdout_7d.
 	devEnv := makeValid7DayIntake(t)
 	devEnv.Scope.Environment = "development_fixture"
-	mDevEnv, canonDevEnv, err := FreezeIntake(devEnv)
-	if err != nil {
-		t.Fatalf("FreezeIntake(devEnv) failed: %v", err)
-	}
-	if err := CertifyHoldoutManifest(mDevEnv, canonDevEnv); err == nil {
-		t.Fatal("CertifyHoldoutManifest accepted development_fixture scope environment")
+	if _, _, err := FreezeIntake(devEnv); err == nil {
+		t.Fatal("FreezeIntake(devEnv) accepted development_fixture scope environment in holdout_7d")
 	}
 
 	devJudge := makeValid7DayIntake(t)
 	devJudge.JudgeVersions["development_fixture"] = "none"
-	mDevJudge, canonDevJudge, err := FreezeIntake(devJudge)
-	if err != nil {
-		t.Fatalf("FreezeIntake(devJudge) failed: %v", err)
+	if _, _, err := FreezeIntake(devJudge); err == nil {
+		t.Fatal("FreezeIntake(devJudge) accepted development_fixture judge version in holdout_7d")
 	}
-	if err := CertifyHoldoutManifest(mDevJudge, canonDevJudge); err == nil {
-		t.Fatal("CertifyHoldoutManifest accepted development_fixture judge version")
+
+	// Version VALUES (not just keys) must refuse development_fixture/none/unknown/tbd in holdout_7d!
+	for _, tc := range []struct {
+		name   string
+		mutate func(*IntakeStream)
+	}{
+		{"judge_value_development_fixture", func(s *IntakeStream) { s.JudgeVersions["event_join"] = "development_fixture" }},
+		{"judge_value_none", func(s *IntakeStream) { s.JudgeVersions["event_join"] = "none" }},
+		{"model_value_unknown", func(s *IntakeStream) { s.ModelVersions["baseline"] = "unknown" }},
+		{"model_value_tbd", func(s *IntakeStream) { s.ModelVersions["candidate"] = "TBD" }},
+		{"scope_computer_development_fixture", func(s *IntakeStream) { s.Scope.ComputerID = "development_fixture" }},
+		{"rubric_uncertainty_dev_wiring_only", func(s *IntakeStream) { s.Rubric.UncertaintyMethod = "development-wiring-only" }},
+		{"unpriced_catalog_model_in_holdout_model_versions", func(s *IntakeStream) { s.ModelVersions["baseline"] = "opencode-go/step-5-preview-free" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sBad := makeValid7DayIntake(t)
+			tc.mutate(&sBad)
+			mBad, canonBad, err := FreezeIntake(sBad)
+			if err == nil {
+				if certErr := CertifyHoldoutManifest(mBad, canonBad); certErr == nil {
+					t.Fatalf("expected FreezeIntake or CertifyHoldoutManifest to refuse %s", tc.name)
+				}
+			}
+		})
 	}
 
 	// 1c. Refuses forged manifest with empty editions even if self-hashed.
