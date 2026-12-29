@@ -1548,3 +1548,13 @@ local parser and scope tests passed. Chapter links replace the chapter in
 place so Back reaches contents. File actions scroll away, folder hints
 sit beside names, and Shows, composition and editing lose repeated headers.
 The active Mail tab uses the same accent as Paper. Revert for prior chrome.
+
+### Stable Paper brush layers
+
+The deployed 85d3e845cf tray left zero copies but the strict desktop
+comparison failed. A second live capture changed 254 of 763200 pixels by
+at most two channel levels. Idle and focus controls were identical.
+Hiding only the brush images eliminated the difference. Keeping each
+brush SVG on a stable compositing layer did too, with the brushes visible.
+Use that treatment on desktop Paper only. Keep the exact five-second PNG
+comparison. Revert the Web CSS to undo. Check desktop GPU cost on long lists.
