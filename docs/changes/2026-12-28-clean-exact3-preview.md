@@ -2152,3 +2152,11 @@ history entries missed the same invariant. Opening, raising and restoring
 Shows must share one navigation decision. Check the address at every
 transition including a nonadjacent reopen, and preserve the underlying
 Paper window. Orange routing change. Revert to undo.
+
+Neon's 390 × 667 check found cropped launcher labels, hidden pagination,
+dock overflow and a clipped Subscriptions tab. These share a sizing error:
+the lists assumed space without accounting for their fixed neighbors.
+Give the grid its natural height where possible, expose dock paging and
+page position, and let Shows tabs wrap. Explain fixed palettes beside the
+mode control. Check scroll bounds and navigation in Chromium. Orange view
+changes with yellow tests. Revert this patch to undo.

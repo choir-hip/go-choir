@@ -184,8 +184,8 @@ export function scopedHTML(input) {
 /* Full ground, including the projection outside the content box. A
    zero-width fill paints beneath native inputs as well as Exact rows. */
 [data-testid="video-slot"]{aspect-ratio:16/9;flex-shrink:0}
-[data-testid="launcher-dock"],[data-testid="shows-tabs"]{mask-image:linear-gradient(to right,transparent,#000 12px,#000 calc(100% - 22px),transparent);scroll-padding-inline:18px}
-[data-testid="shows-tabs"]>div{padding-inline:12px 22px}
+[data-testid="launcher-dock"]{mask-image:linear-gradient(to right,transparent,#000 12px,#000 calc(100% - 22px),transparent);scroll-padding-inline:18px}
+
 [data-testid="launcher-dock"]>div>div{scroll-snap-align:start}
 [data-rothko]{background:transparent!important;border-image:var(--control-image) 0 fill / 0 / var(--control-outset) stretch!important;border-color:transparent!important;border-radius:0!important;box-shadow:none!important}
 [data-rothko]:focus-visible{outline:2px solid currentColor;outline-offset:-3px}

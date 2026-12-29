@@ -100,6 +100,7 @@ export async function showsCheck(page,base){
     return r.fulfill({json:{items:[{playlist_item_id:'p1',video_id:'abcdefghijk',title:u.pathname.endsWith('/search')?'Garden talk':'Recent video',available:true}]}})
   })
   await page.route('https://www.youtube.com/**',r=>r.fulfill({contentType:'text/html',body:'Offline player'}))
+  assert.ok(await id('shows-tabs').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   await id('shows-YouTube').click()
   await id('video-connect').click()
   await id('video-return').fill('https://choir.news/shows?youtube_connect=opaque')
