@@ -1,0 +1,231 @@
+package gatewayusage
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/gateway"
+)
+
+const writer = "10000000-0000-4000-8000-000000000001"
+const other = "20000000-0000-4000-8000-000000000002"
+
+func fixture() (Window, []gateway.AttemptReceipt) {
+	at := time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC)
+	w := Window{Computer: "fixture-computer", Start: at, End: at.Add(time.Hour), Writers: []Bounds{{writer, 7, 9, true}}}
+	a := gateway.AttemptReceipt{
+		Schema:         "choir.gateway_attempt.v1",
+		WriterID:       writer,
+		Sequence:       7,
+		CallID:         other,
+		OccurredAt:     at,
+		ComputerID:     w.Computer,
+		Desk:           fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("fixture-desk"))),
+		RunHash:        fmt.Sprintf("%x", sha256.Sum256([]byte("fixture-run"))),
+		Provider:       "fixture-provider",
+		RequestedModel: "fixture-model",
+		Stage:          "inference",
+		Status:         "admitted",
+		UsageSource:    "unknown",
+	}
+	b := a
+	b.Sequence, b.Attempt, b.Dispatched, b.Status, b.ErrorClass, b.HTTPStatus, b.UpstreamMS = 8, 1, true, "failed", "http", 503, new(int64)
+	c := b
+	c.Sequence, c.Attempt, c.Final, c.Status, c.ErrorClass, c.HTTPStatus = 9, 2, true, "succeeded", "", 200
+	c.UsageSource, c.InputTokens, c.CachedInputTokens, c.UnsplitWriteTokens = "provider_normalized", new(10), new(int), new(2)
+	return w, []gateway.AttemptReceipt{a, b, c}
+}
+
+func lines(rows []gateway.AttemptReceipt) string {
+	var buf bytes.Buffer
+	for _, r := range rows {
+		if err := json.NewEncoder(&buf).Encode(r); err != nil {
+			panic(err)
+		}
+	}
+	return buf.String()
+}
+
+func TestRetry(t *testing.T) {
+	w, r := fixture()
+	w.Guests = []Guest{{w.Start, gateway.GuestAttribution{ComputerID: w.Computer, Run: "fixture-run", Desk: "fixture-desk", Incident: "fixture-incident"}}}
+	got, err := Export(strings.NewReader(lines(r)), w)
+	if err != nil || len(got) != 2 {
+		t.Fatal(err)
+	}
+	a, b := got[0], got[1]
+	if a.RecordID == b.RecordID || a.InputTokens != nil || !a.RunMatched || b.Attempt != 2 || *b.InputTokens != 10 || *b.CachedInputTokens != 0 || *b.UnsplitWriteTokens != 2 || b.OutputTokens != nil || b.CostUSD != "" {
+		t.Fatal("lost identity, match or presence")
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"fixture-", writer, other, r[0].RunHash} {
+		if bytes.Contains(data, []byte(s)) {
+			t.Fatal("private field exported")
+		}
+	}
+}
+
+func TestJevAndRefusal(t *testing.T) {
+	w, r := fixture()
+	w.Writers[0].Last = 8
+	a := r[0]
+	a.Stage, a.Provider = "jev", "openrouter"
+	b := a
+	b.Sequence, b.Final, b.Status, b.ErrorClass = 8, true, "refused", "held"
+	got, err := Export(strings.NewReader(lines([]gateway.AttemptReceipt{a, b})), w)
+	if err != nil || len(got) != 1 || got[0].Attempt != 0 || got[0].Dispatched || got[0].InputTokens != nil {
+		t.Fatal("refusal", err)
+	}
+	b.Status, b.ErrorClass, b.Attempt, b.Dispatched, b.HTTPStatus, b.UpstreamMS = "succeeded", "", 1, true, 200, new(int64)
+	b.UsageSource, b.InputTokens, b.CostUSD = "openrouter_decisions", new(int), "0.000000000000000001"
+	got, err = Export(strings.NewReader(lines([]gateway.AttemptReceipt{a, b})), w)
+	if err != nil || len(got) != 1 || *got[0].InputTokens != 0 || got[0].CostUSD != b.CostUSD {
+		t.Fatal("Jev", err)
+	}
+}
+
+func reject(t *testing.T, w Window, s string) {
+	t.Helper()
+	got, err := Export(strings.NewReader(s), w)
+	if err == nil || got != nil || strings.Contains(err.Error(), "fixture-") {
+		t.Fatal("expected atomic sanitized rejection")
+	}
+}
+
+func TestReject(t *testing.T) {
+	w, r := fixture()
+	s := lines(r)
+	for _, bad := range []string{"", lines(r[:2]), s + s, s[:len(s)-1], s + "{", strings.Replace(s, "{", `{"schema":"fixture-extra",`, 1), strings.Replace(s, `"attempt":0,`, "", 1), strings.Replace(s, `"latency_ms":0`, `"latency_ms":null`, 1)} {
+		reject(t, w, bad)
+	}
+	for _, bounds := range [][]Bounds{nil, {{writer, 7, 9, false}}, {{writer, 7, 11, true}}, {{writer, 7, 9, true}, {other, 1, 2, true}}, {{writer, 7, 9, true}, {writer, 7, 9, true}}} {
+		w.Writers = bounds
+		reject(t, w, s)
+	}
+	for name, mutate := range map[string]func(*gateway.AttemptReceipt){
+		"sequence": func(a *gateway.AttemptReceipt) { a.Sequence-- },
+		"attempt":  func(a *gateway.AttemptReceipt) { a.Attempt-- },
+		"final":    func(a *gateway.AttemptReceipt) { a.Final = false; a.Status = "failed"; a.ErrorClass = "response" },
+		"computer": func(a *gateway.AttemptReceipt) { a.ComputerID = "elsewhere" },
+		"time":     func(a *gateway.AttemptReceipt) { a.OccurredAt = w.End },
+		"run":      func(a *gateway.AttemptReceipt) { a.RunHash = "" },
+		"negative": func(a *gateway.AttemptReceipt) { a.OutputTokens = new(-1) },
+		"cache":    func(a *gateway.AttemptReceipt) { a.CachedInputTokens = new(9) },
+		"source":   func(a *gateway.AttemptReceipt) { a.UsageSource = "unknown" },
+		"status":   func(a *gateway.AttemptReceipt) { a.Status = "fixture-extra" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, r := fixture()
+			mutate(&r[2])
+			reject(t, w, lines(r))
+		})
+	}
+	w, r = fixture()
+	g := Guest{w.Start, gateway.GuestAttribution{ComputerID: w.Computer, Run: "fixture-run", Desk: "fixture-desk"}}
+	bad := g
+	bad.Ref.Decision = "fixture-decision"
+	w.Guests = []Guest{g, bad, g}
+	reject(t, w, s)
+	bad = g
+	bad.Ref.ComputerID = "elsewhere"
+	w.Guests = []Guest{bad}
+	reject(t, w, s)
+	bad = g
+	bad.At = w.End
+	w.Guests = []Guest{bad}
+	reject(t, w, s)
+	bad = g
+	bad.Ref.Desk = "elsewhere"
+	w.Guests = []Guest{bad}
+	reject(t, w, s)
+}
+
+func TestInterleavedWriters(t *testing.T) {
+	w, r := fixture()
+	w.Writers = append(w.Writers, Bounds{other, 1, 2, true})
+	a, b := r[0], r[2]
+	a.WriterID, b.WriterID = other, other
+	a.CallID, b.CallID = "30000000-0000-4000-8000-000000000003", "30000000-0000-4000-8000-000000000003"
+	a.Sequence, b.Sequence, b.Attempt = 1, 2, 1
+	a.Stage, b.Stage = "openai_chat", "openai_chat"
+	rows := []gateway.AttemptReceipt{r[0], a, r[1], b, r[2]}
+	got, err := Export(strings.NewReader(lines(rows)), w)
+	if err != nil || len(got) != 3 || got[1].Route != "openai_chat" || got[1].RunMatched {
+		t.Fatal("interleaved", err)
+	}
+	w.Writers[1].Last = 3
+	b.Sequence, b.Attempt = 3, 2
+	reject(t, w, lines(append(rows, b)))
+}
+
+func TestNormalizedWritePresence(t *testing.T) {
+	w, r := fixture()
+	r[2].CacheWrite5mTokens = new(int)
+	reject(t, w, lines(r))
+}
+
+func TestProducerCompatibility(t *testing.T) {
+	w, rows := fixture()
+	w.Writers[0].Last = 8
+	for _, reason := range []string{"circuit_open", "quota"} {
+		a, b := rows[0], rows[0]
+		b.Sequence, b.Final, b.Status, b.ErrorClass = 8, true, "refused", reason
+		got, err := Export(strings.NewReader(lines([]gateway.AttemptReceipt{a, b})), w)
+		if err != nil || len(got) != 1 || got[0].Dispatched || got[0].ErrorClass != reason {
+			t.Errorf("lost %s refusal: %v", reason, err)
+		}
+		b.SelectedModel = "not-dispatched"
+		reject(t, w, lines([]gateway.AttemptReceipt{a, b}))
+	}
+	a, b := rows[0], rows[2]
+	a.Stage, b.Stage = "anthropic_relay", "anthropic_relay"
+	a.Provider, b.Provider = "anthropic", "anthropic"
+	b.Sequence, b.Attempt, b.UsageSource, b.CachedInputTokens = 8, 1, "anthropic_relay", nil
+	got, err := Export(strings.NewReader(lines([]gateway.AttemptReceipt{a, b})), w)
+	if err != nil || len(got) != 1 || got[0].OutputTokens != nil || *got[0].UnsplitWriteTokens != 2 {
+		t.Errorf("relay: %v", err)
+	}
+	b.UsageSource = "provider_normalized"
+	reject(t, w, lines([]gateway.AttemptReceipt{a, b}))
+	a.Stage, b.Stage = "jev", "jev"
+	a.Provider, b.Provider = "openrouter", "openrouter"
+	b.Status, b.ErrorClass, b.HTTPStatus, b.UsageSource, b.UnsplitWriteTokens = "failed", "http", 503, "openrouter_decisions", nil
+	reject(t, w, lines([]gateway.AttemptReceipt{a, b}))
+}
+
+func TestLocalRefusalJournalRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("OPENROUTER_API_KEY", "")
+	t.Setenv("GATEWAY_JEV_RECEIPT_PATH", filepath.Join(dir, "legacy"))
+	tr := gateway.NewJevTransportFromEnv(true)
+	new(gateway.Handler).SetInferenceJournal(tr)
+	start := time.Now().UTC()
+	if _, err := tr.Decide(t.Context(), "fixture", gateway.JudgmentRequest{}); err == nil {
+		t.Fatal("expected local refusal")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "inference-attempts.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Discover only the random writer identity. One call on this fresh
+	// writer independently fixes the expected sequence interval to [1,2].
+	var a gateway.AttemptReceipt
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&a); err != nil {
+		t.Fatal(err)
+	}
+	w := Window{Computer: "fixture", Start: start, End: time.Now().UTC().Add(time.Nanosecond), Writers: []Bounds{{a.WriterID, 1, 2, true}}}
+	got, err := Export(bytes.NewReader(raw), w)
+	if err != nil || len(got) != 1 || got[0].Status != "refused" || got[0].Dispatched || got[0].Selected != "" || got[0].CostUSD != "" {
+		t.Fatalf("local refusal round trip: %v", err)
+	}
+}
