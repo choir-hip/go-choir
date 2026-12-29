@@ -399,9 +399,17 @@ import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
   return openCopy(fetch,browserOrigin())(owner,computer,area,key)
 }
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
-  try{return {...await workspace(fetch,browserOrigin())(owner,computer,area,key),ticket,error:false}}
-  catch{return {reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{slot:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
+  try{
+    const view=await workspace(fetch,browserOrigin())(owner,computer,area,key)
+    let slot=''
+    if((area==='Files'||area==='Imported documents')&&key.startsWith('pdf:')){
+      const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,'file:'+key.slice(4))
+      slot=presentPdf(file.name,pdfBytes(file))
+    }
+    return {...view,slot,ticket,error:false}
+  }
+  catch{return {slot:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
 
 import {writeDocument} from './write.ts'
@@ -464,9 +472,4 @@ export async function saveOriginal(owner:string,computer:string,area:string,key:
     offerDownload(file.name,file.bytes)
     return {state:'offered'}
   }catch(error){return {state:error instanceof RangeError?'large':'failed'}}
-}
-
-export async function showPages(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{slot:string,ticket:string}>{
-  const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
-  return {slot:presentPdf(file.name,pdfBytes(file)),ticket}
 }
