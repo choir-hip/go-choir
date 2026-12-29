@@ -109,7 +109,7 @@ func TestAttemptIndependentBounds(t *testing.T) {
 	defer f.Close()
 	dec := json.NewDecoder(f)
 	var start, end JournalBounds
-	if dec.Decode(&start) != nil || dec.Decode(&end) != nil || start.Closed || !end.Closed || !end.WritesOK || end.WriterID != start.WriterID || end.First != 1 || end.Last != 2 || end.Synced != 2 {
+	if dec.Decode(&start) != nil || dec.Decode(&end) != nil || start.Closed || !end.Closed || end.WritesOK || !end.Provisional || end.WriterID != start.WriterID || end.First != 1 || end.Last != 2 || end.Synced != 2 {
 		t.Fatal(start, end)
 	}
 }
@@ -152,21 +152,35 @@ func TestAttemptSharedFileCap(t *testing.T) {
 func TestAttemptLateOfferInvalidatesHealth(t *testing.T) {
 	for _, during := range []bool{true, false} {
 		gate, started := make(chan struct{}), make(chan struct{})
-		j := startJournal(filepath.Join(t.TempDir(), "legacy"), 8, func(path string, data []byte, _ int64) error {
+		j := startJournal(filepath.Join(t.TempDir(), "legacy"), 8, func(path string, data []byte, limit int64) error {
 			if strings.HasSuffix(path, ".writers") && strings.Contains(string(data), `"closed":true`) {
 				close(started)
 				<-gate
 			}
-			return nil
+			return appendBounded(path, data, limit)
 		})
 		done := make(chan error, 1)
 		go func() { done <- j.close(t.Context()) }()
 		<-started
 		if during {
-			j.write(AttemptReceipt{})
+			returned := make(chan struct{})
+			go func() { j.write(AttemptReceipt{}); close(returned) }()
+			select {
+			case <-returned:
+			case <-time.After(time.Second):
+				close(gate)
+				t.Fatal("disk holds offer lock")
+			}
 		}
 		close(gate)
 		err := <-done
+		if during && err == nil {
+			t.Fatal("late offer certified")
+		}
+		raw, readErr := os.ReadFile(j.path + ".writers")
+		if readErr != nil || !strings.Contains(string(raw), `"provisional":true`) || strings.Contains(string(raw), `"writes_ok":true`) {
+			t.Fatal("sidecar not provisional", readErr, string(raw))
+		}
 		if !during {
 			if err != nil {
 				t.Fatal(err)
@@ -176,5 +190,44 @@ func TestAttemptLateOfferInvalidatesHealth(t *testing.T) {
 		if s := j.snapshot(); s.WritesOK || s.AfterClose != 1 {
 			t.Errorf("during=%t inconsistent late offer %+v", during, s)
 		}
+	}
+}
+
+func TestAttemptVisibleCloseWithoutSync(t *testing.T) {
+	j := startJournal(filepath.Join(t.TempDir(), "legacy"), 8, func(path string, data []byte, limit int64) error {
+		if err := appendBounded(path, data, limit); err != nil {
+			return err
+		}
+		if strings.HasSuffix(path, ".writers") && strings.Contains(string(data), `"closed":true`) {
+			return os.ErrInvalid
+		}
+		return nil
+	})
+	if err := j.close(t.Context()); err == nil {
+		t.Fatal("visible bytes certified after failed acknowledgement")
+	}
+	if s := j.snapshot(); s.WritesOK || s.StorageErrors != 1 {
+		t.Fatal(s)
+	}
+	data, err := os.ReadFile(j.path + ".writers")
+	if err != nil || !strings.Contains(string(data), `"provisional":true`) || strings.Contains(string(data), `"writes_ok":true`) {
+		t.Fatal(err, string(data))
+	}
+}
+
+func TestAttemptEncodingFailureIsolated(t *testing.T) {
+	j := newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	j.write(AttemptReceipt{CostUSD: json.Number("bad")})
+	j.write(AttemptReceipt{CallID: "second"})
+	if j.close(t.Context()) == nil {
+		t.Fatal("accepted encoding failure")
+	}
+	if s := j.snapshot(); s.Lost != 1 || s.StorageErrors != 1 || s.Synced != 1 {
+		t.Fatal(s)
+	}
+	data, err := os.ReadFile(j.path)
+	var row AttemptReceipt
+	if err != nil || json.Unmarshal(data, &row) != nil || row.Sequence != 2 || row.CallID != "second" {
+		t.Fatal(err, string(data))
 	}
 }

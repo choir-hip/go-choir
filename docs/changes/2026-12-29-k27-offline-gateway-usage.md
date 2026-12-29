@@ -29,10 +29,9 @@ positive attempts, concrete token counts and priceable model names. Preserve
 unknown quantities, refusal counts, unsplit writes and upstream decimal costs
 in the outcome stream until attribution and pricing are independently proven.
 
-After asynchronous producer integration, the local round trip waits for the
-HTTP-side journal drain and reads both writer inventory records separately
-from the outcome stream. ClosedBounds requires a positive acknowledgement
-independent of the file. A lost row, late offer, incomplete sync, outstanding
-call, missing seal or writer mismatch invalidates the interval. This checks
-one nonempty writer. It cannot attest inventory completeness or isolate an
-interleaved multi-computer stream. Empty writers still need separate evidence.
+The verifier now requires a provisional sidecar and independent post-drain
+acknowledgement for the same writer, times and counters. A confirmed idle
+writer has First 1 and Last 0. Duplicate IDs, unexpected rows and unmatched
+confirmations invalidate the interval. Production provenance and separation
+of interleaved computers remain unproved. Revert with the corresponding
+gateway shutdown change.
