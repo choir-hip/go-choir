@@ -2375,3 +2375,14 @@ zero times. WebKit passed three wrapped loads at 30px and transitions to
 the combined Paper return check once. An instrumented rerun saw one pane,
 zero offset and the same audio element on both returns. All 214 checks
 passed on rerun. Cause of the first failure is unknown.
+
+### Measure selectable rows with their final spacing
+
+Three live Paper loads and the desktop Reader journey on 64805b4b0c
+were clean, but WebKit still reported an undelivered resize when Shows
+opened on phone. A trace ended at measurement of 30 show rows. The shared
+row painter was assigning inline padding after measuring each row, which
+can wrap a title and change height. Use the same selector to apply row
+layout once in the shared stylesheet before measurement. Leave per-field
+paint and chapter alignment intact. Check the first measurement at phone
+width. Proof pending. Orange client, yellow regression. Revert to undo.

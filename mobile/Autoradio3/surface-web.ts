@@ -29,6 +29,12 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
   const masks=(window as any).choirWeb?.masks
   // Exact owns the style attribute and replaces it on projection.
   const stylesheet=document.createElement('style')
+  // Install geometry before the first measurement. Wrapping text inside
+  // ResizeObserver changes row height during its own delivery.
+  stylesheet.textContent=`
+    :is(${rowSelector}){box-sizing:border-box!important;padding-inline:14px!important;margin-block:0!important}
+    :is(${rowSelector}):not([data-testid^="chapter-"]){text-align:left!important}
+  `
   document.head.append(stylesheet)
   const rules=new Map<HTMLElement,CSSStyleRule>()
   let serial=0
@@ -98,12 +104,6 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       el.dataset.rothkoId=String(serial)
     }
     rule.style.setProperty('--control-outset',field?.outset??g.bleed+'px')
-    if(row){
-      rule.style.setProperty('box-sizing','border-box','important')
-      rule.style.setProperty('padding-inline','14px','important')
-      rule.style.setProperty('margin-block','0px','important')
-      if(!tag.startsWith('chapter-'))rule.style.setProperty('text-align','left','important')
-    }
     rule.style.setProperty('--control-image','url("data:image/svg+xml,'+encodeURIComponent(svg+'</svg>')+'")')
     el.setAttribute('data-rothko',el.dataset.rothkoId!)
     known.set(el,key)

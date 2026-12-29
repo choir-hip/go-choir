@@ -66,11 +66,14 @@ try {
     // observer delivery. WebKit defers the resulting height notification.
     await leadPage.addInitScript(()=>{
       if(!location.pathname.endsWith('/paper'))return
+      window.firstShowPadding=null
       window.leadReads=0
       window.leadReflows=0
       window.ResizeObserver=class extends ResizeObserver{
         constructor(callback){
           super((entries,observer)=>{
+            const show=entries.find(e=>e.target.dataset.testid==='show-0')
+            if(show && window.firstShowPadding===null)window.firstShowPadding=getComputedStyle(show.target).paddingInlineStart
             const lead=entries.find(e=>e.target.dataset.testid==='paper-field-0')
             const title=lead && document.querySelector('[data-testid=story-layout-0]')?.firstElementChild
             const before=title && getComputedStyle(title).fontSize
@@ -101,6 +104,11 @@ try {
     await settled(36)
     await leadPage.setViewportSize({width:390,height:844})
     await settled(25)
+    await leadPage.route('**/api/platform/podcast-popular**',r=>r.fulfill({json:{feeds:[{feed_url:'https://publisher.example/rss',title}]}}))
+    await leadPage.getByTestId('bar-mark').click()
+    await leadPage.getByTestId('menu-podcasts').click()
+    await leadPage.waitForFunction(()=>window.firstShowPadding!==null)
+    check(await leadPage.evaluate(()=>window.firstShowPadding==='14px'),'show rows have final padding before first paint measurement')
    }finally{await leadPage.close()}
  }
  // A hidden accessibility node can leave a fully painted exit clone.
