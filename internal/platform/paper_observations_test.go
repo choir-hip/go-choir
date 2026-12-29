@@ -811,30 +811,6 @@ func TestPaperObservationActiveHostReaderPrivacyStaleScoresAndAnomalies(t *testi
 		t.Fatal(err)
 	}
 
-	// Append a corrupt JSON line and a tampered-digest duplicate for the same observation_id.
-	ledgerPath := filepath.Join(artifacts, PaperObservationsDirName, "2026-12-29.jsonl")
-	conflict := rec
-	conflict.ContentSHA256 = strings.Repeat("f", 64)
-	conflictLine, _ := json.Marshal(conflict)
-	f, err := os.OpenFile(ledgerPath, os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = f.WriteString("{corrupt json\n")
-	_, _ = f.Write(append(conflictLine, '\n'))
-	_ = f.Close()
-
-	res, err := svc.ReadPaperObservations(slot, slot.Add(time.Hour), PaperObservationKindEditionCutoff, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Records) != 1 || res.Records[0].ContentSHA256 != rec.ContentSHA256 {
-		t.Fatalf("first-write immutability broken: %+v", res.Records)
-	}
-	if len(res.Anomalies) != 2 {
-		t.Fatalf("expected 2 anomalies (corrupt JSON + tampered digest), got %v", res.Anomalies)
-	}
-
 	// Scheduler restart seeds previous canonical digest from durable ledger
 	// so edition_unchanged stays truthful across process restarts, and Start/Wait
 	// shuts down cleanly on context cancel.
@@ -858,6 +834,30 @@ func TestPaperObservationActiveHostReaderPrivacyStaleScoresAndAnomalies(t *testi
 	defer waitCancel()
 	if err := restarted.Wait(waitCtx); err != nil {
 		t.Fatalf("scheduler Wait after cancel: %v", err)
+	}
+
+	// Append a corrupt JSON line and a tampered-digest duplicate for the same observation_id.
+	ledgerPath := filepath.Join(artifacts, PaperObservationsDirName, "2026-12-29.jsonl")
+	conflict := rec
+	conflict.ContentSHA256 = strings.Repeat("f", 64)
+	conflictLine, _ := json.Marshal(conflict)
+	f, err := os.OpenFile(ledgerPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("{corrupt json\n")
+	_, _ = f.Write(append(conflictLine, '\n'))
+	_ = f.Close()
+
+	res, err := svc.ReadPaperObservations(slot, slot.Add(time.Hour), PaperObservationKindEditionCutoff, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Records) != 1 || res.Records[0].ContentSHA256 != rec.ContentSHA256 {
+		t.Fatalf("first-write immutability broken: %+v", res.Records)
+	}
+	if len(res.Anomalies) != 2 {
+		t.Fatalf("expected 2 anomalies (corrupt JSON + tampered digest), got %v", res.Anomalies)
 	}
 }
 
