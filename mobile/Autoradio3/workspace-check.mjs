@@ -37,6 +37,16 @@ export async function workspaceCheck(page,base){
      responses['/api/texture/revisions/next']={doc_id:'n',revision_id:'next',parent_revision_id:'other',content:payload.content}
      return r.fulfill({status:201,json:responses['/api/texture/revisions/next']})
    }
+   if(p.startsWith('/api/files/Notes/upload-')){
+     if(r.request().method()==='PUT'){
+       assert.equal(r.request().postDataBuffer().toString(),'Uploaded note')
+       return r.fulfill({json:{status:'updated'}})
+     }
+     assert.equal(r.request().method(),'PATCH')
+     assert.equal(r.request().postDataJSON().move_to,'/Notes/One 2.md')
+     responses['/api/files/Notes'].push({name:'One 2.md',type:'file'})
+     return r.fulfill({json:{status:'moved'}})
+   }
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
    if(!responses[p])return r.abort()
@@ -52,6 +62,10 @@ export async function workspaceCheck(page,base){
   await id('body-Files').filter({hasText:'Private text'}).waitFor()
   await id('back-Files').click()
   await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
+  const picked=page.waitForEvent('filechooser')
+  await id('upload-Files').click()
+  await (await picked).setFiles({name:'One.md',mimeType:'text/markdown',buffer:Buffer.from('Uploaded note')})
+  await id('item-Files-0').or(id('item-Files-1')).filter({hasText:'One 2.md'}).waitFor()
   await open('notebook')
   await id('body-My notebook').filter({hasText:'Notebook body'}).waitFor()
   await id('body-My notebook').getByRole('heading',{name:'Notebook body'}).waitFor()
