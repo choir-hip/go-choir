@@ -1,3 +1,4 @@
+import {showsCheck} from './shows-check.mjs'
 import {desktopCheck,revisionCheck} from './desktop-check.mjs'
 // Failures: delayed menu, static swatches, lost choices, OS scheme ignored,
 // lost font fallbacks, card subtitle inheriting the surrounding family, empty feed mistaken for a broken theme, wrong card font, root-relative modules, and a deep link escaping the preview.
@@ -43,6 +44,7 @@ try {
  if(browser.browserType().name()==='chromium'){
    if(root) await desktopCheck(page,base)
    if(root) await revisionCheck(page,base)
+   if(root) await showsCheck(page,base)
    await page.setViewportSize({width:1440,height:900})
    await page.goto(base+'paper')
    await id('paper-radio').waitFor({timeout:15000})

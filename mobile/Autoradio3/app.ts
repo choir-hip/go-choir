@@ -299,3 +299,11 @@ export async function trayPaintedOut(visit:number):Promise<number>{
   }
   return -1
 }
+
+import {directory,episodes} from './shows.ts'
+export async function findShows(query:string,active:boolean):Promise<{title:string,feed:string,author:string}[]>{
+  return directory(query,active)
+}
+export async function showEpisodes(feed:string):Promise<Track[]>{
+  return episodes(feed)
+}
