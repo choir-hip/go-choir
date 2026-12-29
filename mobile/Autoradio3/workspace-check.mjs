@@ -75,6 +75,11 @@ export async function workspaceCheck(page,base){
      wakes++
      return r.fulfill({status:202,json:{ok:true}})
    }
+   if(p==='/api/texture/documents'&&r.request().method()==='POST'){
+     const made={doc_id:'new',title:r.request().postDataJSON().title,owner_id:owner}
+     responses['/api/texture/documents/new']=made
+     return r.fulfill({status:201,json:made})
+   }
    if(p==='/api/texture/documents/n/revisions'&&r.request().method()==='POST'){
      writes++
      const payload=r.request().postDataJSON()
@@ -168,6 +173,21 @@ export async function workspaceCheck(page,base){
   await id('close-document-1').click()
   await first.waitFor({state:'detached'})
   await second.getByText('Extracted pages',{exact:true}).waitFor()
+  await page.waitForFunction(()=>document.activeElement?.closest('[data-testid=frame-Textures]'))
+  await list.getByTestId('edit-Textures').click()
+  const created=id('frame-document-3')
+  await created.getByTestId('texture-title').fill('Fresh document')
+  await id('save-texture').click()
+  await created.getByText('Fresh document',{exact:true}).waitFor()
+  await created.getByText('Refresh',{exact:true}).click()
+  await created.getByText('Fresh document',{exact:true}).waitFor()
+  assert.equal(await page.locator('[data-testid^=frame-document-]').count(),2)
+  await id('close-document-3').click()
+  await page.setViewportSize({width:390,height:844})
+  await select(1)
+  await second.getByTestId('back-Textures').click()
+  await list.getByTestId('item-Textures-1').waitFor()
+  assert.equal(await list.getByTestId('body-Textures').count(),0)
   responses['/api/texture/documents'].documents.pop()
   await page.setViewportSize({width:390,height:844})
   await page.reload()

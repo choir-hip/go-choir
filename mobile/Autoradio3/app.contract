@@ -1026,7 +1026,14 @@ component App:
     if editArea == "" && currentOwner != "" && confirmedComputer != "":
       editOwner = currentOwner
       editComputer = confirmedComputer
-      editArea = area
+      let creating = desktop && area == "Textures" && doc == ""
+      let target = creating ? `document-${documentSerial + 1}` : area
+      if creating:
+        documentSerial = documentSerial + 1
+        privateWindows = privateWindows.concat([LibraryVisit(address=target, generation=0, area="Textures", owner=currentOwner, computer=confirmedComputer, trail=[])])
+        order = order.concat([target])
+        focusRequested = true
+      editArea = target
       editDoc = doc
       editBase = base
       editTitle = title
@@ -1052,28 +1059,35 @@ component App:
     after(1, forgetEditor)
   action cancelEdit:
     if confirmDiscard:
+      if editDoc == "" && editArea.startsWith("document-"):
+        closeWindow(editArea)
       forgetEditor()
     else:
       confirmDiscard = true
   action savedDocument:
     if editorBound && ((written?.state ?? "") == "saved" || (written?.state ?? "") == "created"):
-      privateWindows = privateWindows.map(v => v.address == editArea && v.owner == editOwner && v.computer == editComputer ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + (written?.id ?? "")] : [])) : v)
+      privateWindows = privateWindows.map(v => v.address == editArea && v.owner == editOwner && v.computer == editComputer ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + (written?.id ?? "")] : [])) : (v.address == "Textures" && editArea != "Textures" && v.trail.length == 0 ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=[]) : v))
       forgetEditor()
   action saveDocument:
     if editorBound && !editLocked && (editDoc != "" || editTitle.trim() != ""):
       confirmDiscard = false
       send written = commitDocument(editOwner, editComputer, editDoc, editBase, editTitle, editText)
   state documentSerial = 0
-  action saveVisit(next: LibraryVisit):
+  action saveVisit(next: LibraryVisit, selection: bool):
     let key = match next.trail.at(0) { case some(value) => value, case none => "" }
-    if desktop && next.address == "Textures" && next.trail.length == 1 && key.startsWith("doc:") && next.owner == currentOwner && next.computer == confirmedComputer && !checkingScope:
+    if selection && next.address == "Textures" && next.trail.length == 1 && key.startsWith("doc:") && next.owner == currentOwner && next.computer == confirmedComputer && !checkingScope:
       let existing = match privateWindows.filter(v => v.area == "Textures" && v.address != "Textures" && v.owner == next.owner && v.computer == next.computer && (v.trail.at(0) ?? "") == key).at(0) { case some(found) => found.address, case none => "" }
-      let target = existing == "" ? `document-${documentSerial + 1}` : existing
-      if existing == "":
-        documentSerial = documentSerial + 1
-        privateWindows = privateWindows.concat([LibraryVisit(address=target, generation=0, area="Textures", owner=next.owner, computer=next.computer, trail=next.trail)])
-      order = order.filter(name => name != target).concat([target])
-      focusRequested = true
+      if desktop || existing != "":
+        let target = existing == "" ? `document-${documentSerial + 1}` : existing
+        if existing == "":
+          documentSerial = documentSerial + 1
+          privateWindows = privateWindows.concat([LibraryVisit(address=target, generation=0, area="Textures", owner=next.owner, computer=next.computer, trail=next.trail)])
+        order = order.filter(name => name != target).concat([target])
+        focusRequested = true
+      else:
+        privateWindows = privateWindows.map(v => v.address == next.address ? next : v)
+    elif next.address.startsWith("document-") && next.trail.length == 0:
+      launchPrivate("Textures")
     else:
       privateWindows = privateWindows.map(v => v.address == next.address ? next : v)
   action clearVisits:
@@ -2880,7 +2894,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(playTake: action(string), takePlaying: string, takeFailed: string, control: action(string, string), controlling: bool, requestKey: string, resultState: string, readStory: action(string, string), compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(playTake: action(string), takePlaying: string, takeFailed: string, control: action(string, string), controlling: bool, requestKey: string, resultState: string, readStory: action(string, string), compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit, bool), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   state showingSource = false
   action toggleSource:
     showingSource = !showingSource
@@ -2896,26 +2910,26 @@ component LibraryPane(playTake: action(string), takePlaying: string, takeFailed:
     search = value
   action openItem(key: string):
     if listing.ticket == ticket && !listing.error:
-      save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])))
+      save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])), true)
       showingSource = false
     search = ""
   action previousItem:
-    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)))
+    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)), false)
     showingSource = false
     search = ""
   action switchComputer:
-    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]))
+    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]), false)
     showingSource = false
     search = ""
   action loadAgain:
-    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
+    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history), false)
     check()
   view:
     if !bound || editing != visit.address:
       column flex=1 width="100%" min-height=0 gap=10:
         if bound:
           row width="100%" align-items="center" gap=12:
-            if history.length > (visit.address == area ? 0 : 1):
+            if history.length > (visit.address == area || viewport.width < 840 ? 0 : 1):
               button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
             if listing.ticket == ticket && !listing.error && listing.title != area:
               text listing.title font-size=18 color=ink flex=1 line-clamp=2

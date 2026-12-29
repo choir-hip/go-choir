@@ -1424,3 +1424,8 @@ public Texture panels lack Exact 2's current reading. Check public requests
 omit cookies, owner diagnostics cannot appear after an account change,
 refusals fall back to public, unexpected tiers fail closed, and missing
 server time cannot produce a fresh reading. No live owner proof yet.
+
+Review found that creation still occupied the list, refresh could act like
+selection after widening and returning to a narrower list duplicated readers.
+Exercise title creation, refresh, focused close and narrow Back before reload.
+Keep selection explicit and give new desktop documents a frame before saving.
