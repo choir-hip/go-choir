@@ -235,3 +235,15 @@ parallel canonical state.
 Rollback: revert the commit; remove `<artifactsRoot>/paper-observations/` if
 desired (derived observational JSONL only, zero effect on canonical
 publications, rankings, or guest state).
+
+### Interval isolation, December 29
+
+The cap in fe12ed1247 counts all owner history. That makes a quiet hour
+unavailable once the archive grows and lets unrelated damaged records
+invalidate subsequent windows. The prior updated_at range omitted real
+events under clock skew. Treat publication time as an indexed projection,
+using created_at to locate unreadable and undated rows. Keep metadata
+validation and the interval in the same snapshot. An in-window tombstone
+cannot prove quiet. Test archive overflow separately from interval overflow,
+sub-microsecond boundaries, clock skew, corruption and tombstones. The
+projection must be rebuildable without changing publication rows.

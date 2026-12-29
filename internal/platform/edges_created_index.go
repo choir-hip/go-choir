@@ -51,6 +51,11 @@ var edgesIndexBuildTimeout = 20 * time.Minute
 // retrieval loop: StartRetrievalMigrations runs it in a goroutine of its own
 // and retrievalStep retries it.
 func (s *Store) ensureEdgesToKindCreatedIndex(parent context.Context) error {
+	return s.buildCorpusIndexConcurrently(parent, "og_edges", idxEdgesToKindCreated, edgesToKindCreatedDDL, edgesToKindCreatedLockKey)
+}
+
+// Table, index and DDL are internal constants. Each index owns one lock key.
+func (s *Store) buildCorpusIndexConcurrently(parent context.Context, table, index, ddl string, lockKey int64) error {
 	// The wait for the lock has one deadline and the work after it has its
 	// own, so a call that waited long behind a live builder does not time out
 	// its own build and leave an invalid index again.
@@ -67,12 +72,12 @@ func (s *Store) ensureEdgesToKindCreatedIndex(parent context.Context) error {
 	// returned nil left the invalid index in place for a whole period. After
 	// the wait the state is read again, so a holder that finished its build
 	// leaves nothing to do. The wait ends at this call's own deadline.
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(?)`, edgesToKindCreatedLockKey); err != nil {
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock(?)`, lockKey); err != nil {
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		return err
 	}
 	defer func() {
-		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(?)`, edgesToKindCreatedLockKey)
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(?)`, lockKey)
 	}()
 	ctx, cancelWork := context.WithTimeout(parent, edgesIndexBuildTimeout)
 	defer cancelWork()
@@ -84,23 +89,23 @@ func (s *Store) ensureEdgesToKindCreatedIndex(parent context.Context) error {
 	defer func() { _, _ = conn.ExecContext(context.WithoutCancel(ctx), `RESET lock_timeout`) }()
 	var valid sql.NullBool
 	err = conn.QueryRowContext(ctx, `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-		WHERE c.relname = ? AND i.indrelid = 'og_edges'::regclass`, idxEdgesToKindCreated).Scan(&valid)
+		WHERE c.relname = ? AND i.indrelid = ?::regclass`, index, table).Scan(&valid)
 	switch {
 	case err == nil && valid.Bool:
 		return nil
 	case err == nil:
-		log.Printf("corpusd retrieval migrate index=%s was left invalid by an interrupted build; rebuilding", idxEdgesToKindCreated)
-		if _, err := conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+idxEdgesToKindCreated); err != nil {
-			return fmt.Errorf("drop invalid %s: %w", idxEdgesToKindCreated, err)
+		log.Printf("corpusd retrieval migrate index=%s was left invalid by an interrupted build; rebuilding", index)
+		if _, err := conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+index); err != nil {
+			return fmt.Errorf("drop invalid %s: %w", index, err)
 		}
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
 	start := time.Now()
-	if _, err := conn.ExecContext(ctx, edgesToKindCreatedDDL); err != nil {
-		return fmt.Errorf("build %s: %w", idxEdgesToKindCreated, err)
+	if _, err := conn.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("build %s: %w", index, err)
 	}
-	log.Printf("corpusd retrieval migrate index=%s table=og_edges ms=%d concurrently", idxEdgesToKindCreated, time.Since(start).Milliseconds())
+	log.Printf("corpusd retrieval migrate index=%s table=%s ms=%d concurrently", index, table, time.Since(start).Milliseconds())
 	return nil
 }
 
