@@ -6,6 +6,7 @@ export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
  const printing=await page.context().browser().newPage()
  await printing.setContent('<h1>Original pages</h1>')
+ const png=await printing.screenshot({clip:{x:0,y:0,width:120,height:80}})
  const pdf=await printing.pdf()
  await printing.close()
  const attached={id:'file1',filename:'note.txt',size_bytes:4,status:'staged',sha256:'a'.repeat(64)}
@@ -22,7 +23,7 @@ export async function workspaceCheck(page,base){
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
-  '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
+  '/api/files/Notes':[{name:'One.md',type:'file',size:10},{name:'Picture.png',type:'file'}],
   '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'},{name:'Zoo.epub',type:'file'},{name:'Zzz.docx',type:'file'}],
   '/api/texture/documents/book':{doc_id:'book',title:'Zine',current_revision_id:'page'},
   '/api/texture/revisions/page':{doc_id:'book',revision_id:'page',content:'Extracted pages'},
@@ -161,6 +162,7 @@ export async function workspaceCheck(page,base){
      pdfReads++
      return r.fulfill({body:pdf,headers:{'content-disposition':'attachment; filename="Zine.pdf"'}})
    }
+   if(p==='/api/files/Notes/Picture.png')return r.fulfill({body:png,headers:{'content-disposition':'attachment; filename="Picture.png"'}})
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
    if(!responses[p])return r.abort()
@@ -281,6 +283,15 @@ export async function workspaceCheck(page,base){
   await id('body-Files').filter({hasText:'Private text'}).waitFor()
   await id('back-Files').click()
   await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
+  await id('item-Files-1').filter({hasText:'Picture.png'}).click()
+  const picture=page.locator('img[alt="Picture.png"]')
+  await picture.waitFor()
+  const pictureURL=await picture.evaluate(async el=>{await el.decode();return el.src})
+  assert.deepEqual(await picture.evaluate(el=>[el.naturalWidth,el.naturalHeight]),[120,80])
+  assert.match(pictureURL,/^blob:https:\/\/choir.news\//)
+  await id('back-Files').click()
+  await picture.waitFor({state:'detached'})
+  assert.equal(await page.evaluate(async url=>fetch(url).then(()=>true,()=>false),pictureURL),false)
   const picked=page.waitForEvent('filechooser')
   await id('upload-Files').click()
   await (await picked).setFiles({name:'One.md',mimeType:'text/markdown',buffer:Buffer.from('Uploaded note')})
@@ -338,6 +349,10 @@ export async function workspaceCheck(page,base){
   await id('pdf-pages').click()
   const viewer=page.locator('iframe[title="Zine.pdf"]')
   await viewer.waitFor()
+  const originalHeight=(await viewer.boundingBox()).height
+  await page.setViewportSize({width:390,height:600})
+  await page.waitForFunction(h=>[...document.querySelectorAll('[data-testid^="pdf-slot-"]')].some(slot=>slot.clientHeight>0&&slot.clientHeight<h),originalHeight)
+  await page.setViewportSize({width:390,height:844})
   const pdfUrl=await viewer.getAttribute('src')
   assert.match(pdfUrl,/^blob:https:\/\/choir.news\//)
   assert.equal(await page.evaluate(async url=>(await fetch(url)).headers.get('content-type'),pdfUrl),'application/pdf')

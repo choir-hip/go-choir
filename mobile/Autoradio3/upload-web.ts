@@ -25,9 +25,19 @@ export function offerDownload(name:string,bytes:Uint8Array<ArrayBuffer>){
 // Chromium refuses a PDF in Exact's sandboxed external-page preview.
 // Own only an empty slot's shadow tree. No remote or caller-supplied URL
 // enters this viewer, and its private bytes never enter the Exact model.
-let nextPdf=0
+let nextSlot=0
 export function presentPdf(name:string,bytes:Uint8Array<ArrayBuffer>){
-  const slot='pdf-slot-'+(++nextPdf)
+  const frame=document.createElement('iframe')
+  frame.title=name
+  return present(frame,bytes,'application/pdf')
+}
+export function presentImage(name:string,bytes:Uint8Array<ArrayBuffer>,mime:string){
+  const image=document.createElement('img')
+  image.alt=name
+  return present(image,bytes,mime)
+}
+function present(frame:HTMLImageElement|HTMLIFrameElement,bytes:Uint8Array<ArrayBuffer>,mime:string){
+  const slot=(mime==='application/pdf'?'pdf-slot-':'picture-slot-')+(++nextSlot)
   const selector='[data-testid="'+slot+'"]'
   const attach=(retry:boolean)=>{
     const host=document.querySelector<HTMLElement>(selector)
@@ -35,11 +45,9 @@ export function presentPdf(name:string,bytes:Uint8Array<ArrayBuffer>){
       if(retry)requestAnimationFrame(()=>attach(false))
       return
     }
-    const frame=document.createElement('iframe')
-    frame.title=name
     frame.referrerPolicy='no-referrer'
-    frame.style.cssText='display:block;border:0;width:100%;height:100%'
-    const url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}))
+    frame.style.cssText='display:block;border:0;width:100%;height:100%;object-fit:contain'
+    const url=URL.createObjectURL(new Blob([bytes],{type:mime}))
     frame.src=url
     const release=()=>{
       observer.disconnect()
@@ -52,6 +60,10 @@ export function presentPdf(name:string,bytes:Uint8Array<ArrayBuffer>){
     })
     try{
       const root=host.shadowRoot??host.attachShadow({mode:'open'})
+      frame.onerror=()=>{
+        if(host.isConnected)root.replaceChildren(document.createTextNode('Preview unavailable. Download the original.'))
+        release()
+      }
       root.replaceChildren(frame)
       observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-testid']})
       window.addEventListener('pagehide',release,{once:true})

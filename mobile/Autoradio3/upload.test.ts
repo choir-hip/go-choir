@@ -88,3 +88,12 @@ test('original page view requires a PDF header and PDF file name',()=>{
  expect(()=>pdfBytes({name:'other.html',bytes:pdf})).toThrow()
  expect(()=>pdfBytes({name:'bad.pdf',bytes:new TextEncoder().encode('<html>')})).toThrow()
 })
+
+import {pictureMime} from './upload.ts'
+test('preview only known raster signatures under matching names',()=>{
+ const bytes=Uint8Array.of(137,80,78,71,13,10,26,10)
+ expect(pictureMime({name:'diagram.PNG',bytes})).toBe('image/png')
+ for(const name of ['wrong.jpg','vector.svg','data.html'])
+  expect(()=>pictureMime({name,bytes})).toThrow()
+ expect(()=>pictureMime({name:'diagram.png',bytes:new TextEncoder().encode('<svg></svg>')})).toThrow()
+})

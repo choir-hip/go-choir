@@ -1,6 +1,6 @@
 // The final move is no-replace, even when another client races the list.
 import {workspace,originalBytes} from './workspace.ts'
-import {MEMORY_MAX,validName,encodePath,kindOf,maxBytes,join} from '../AutoradioLab/files-model.ts'
+import {MEMORY_MAX,mimeOf,validName,encodePath,kindOf,maxBytes,join} from '../AutoradioLab/files-model.ts'
 import {FOLDER,kindOfName,uniqueName} from '../AutoradioLab/imported-model.ts'
 export function upload(request:typeof fetch,origin:string){
   return async(owner:string,computer:string,area:string,folder:string,file:File|null)=>{
@@ -67,4 +67,11 @@ export async function downloadOriginal(request:typeof fetch,origin:string,owner:
 export function pdfBytes(file:{name:string,bytes:Uint8Array<ArrayBuffer>}){
   if(!/\.pdf$/i.test(file.name)||!/^%PDF-\d\.\d/.test(new TextDecoder().decode(file.bytes.subarray(0,8))))throw Error('Not a PDF')
   return file.bytes
+}
+
+import {imageMime} from '../AutoradioLab/epub.ts'
+export function pictureMime(file:{name:string,bytes:Uint8Array}){
+  const type=imageMime(file.bytes)
+  if(!type||type.mime!==mimeOf(file.name))throw Error('Not a supported picture')
+  return type.mime
 }

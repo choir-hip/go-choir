@@ -836,4 +836,4 @@ export async function parseEpub(data: Uint8Array, tick?: () => Promise<void>): P
 }
 
 // The original-file reader shares these bounded archive and token primitives.
-export {Zip, scanTokens, attr}
+export {Zip, scanTokens, attr, imageMime}

@@ -3140,98 +3140,104 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                   button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none"
           if area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
-          scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
-            column width="100%" gap=8 padding-bottom=160 max-width=720 margin="0px auto":
-              if (web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:")) || (listing.preview.length > 0 && listing.body != ""):
-                row width="100%" align-items="center" gap=18 flex-wrap="wrap":
-                  if listing.preview.length > 0 && listing.body != "":
-                    button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
-                  if web && keyNow.startsWith("file:"):
-                    if keyNow.toLowerCase().endsWith(".pdf") && !showPdf:
-                      button "View pages" testId="pdf-pages" press=openPages appearance="none" min-height=44 color=accent
-                    button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
-                    if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
-                      text "This file is too large to download in this browser." color=muted
-                    elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
-                      text "Could not download this file. Check your connection and refresh." color=muted
-              if area == "Mail" && !mailbox:
-                text listing.title color=ink font-size=21 font-weight=600 line-height=1.2 overflow-wrap="anywhere"
-                if listing.envelope != "":
-                  text listing.envelope testId="mail-envelope" color=muted font-size=14 line-height=1.4 white-space="pre-wrap" overflow-wrap="anywhere"
-              if showPdf && listing.slot != "":
-                box testId=listing.slot width="100%" height=520
-              if listing.preview.length > 0 && !showingSource:
-                column width="100%" max-width=720 gap=14 testId=`body-${area}`:
-                  for part, i in listing.preview key=i:
-                    if part.kind == "h":
-                      text part.text class=readClass role="heading" aria-level=part.level color=ink font-size=(part.level == 1 ? 28 : 22) font-weight=700 overflow-wrap="anywhere"
-                    elif part.kind == "link":
-                      link href=part.href target="_blank" rel="noopener noreferrer" color=accent:
-                        text part.text font-size=16 overflow-wrap="anywhere"
-                    elif part.kind == "rule":
-                      box width="100%" height=1 background-color=muted
-                    elif part.kind == "code" || part.kind == "table":
-                      text part.text font-family="ui-monospace" font-size=15 color=ink white-space="pre-wrap" overflow-wrap="anywhere" background-color=paper padding=10
-                    elif part.kind == "quote":
-                      text part.text color=muted font-size=18 line-height=1.55 padding-left=16 overflow-wrap="anywhere"
+          if listing.slot != "":
+            column flex=1 min-height=0 width="100%" padding-bottom=120 box-sizing="border-box":
+              box testId=listing.slot width="100%" flex=1 min-height=0
+              if !showPdf:
+                button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
+                if originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
+                  text "Could not download this file." color=muted
+          else:
+            scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
+              column width="100%" gap=8 padding-bottom=160 max-width=720 margin="0px auto":
+                if (web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:")) || (listing.preview.length > 0 && listing.body != ""):
+                  row width="100%" align-items="center" gap=18 flex-wrap="wrap":
+                    if listing.preview.length > 0 && listing.body != "":
+                      button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
+                    if web && keyNow.startsWith("file:"):
+                      if keyNow.toLowerCase().endsWith(".pdf") && !showPdf:
+                        button "View pages" testId="pdf-pages" press=openPages appearance="none" min-height=44 color=accent
+                      button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
+                      if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
+                        text "This file is too large to download in this browser." color=muted
+                      elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
+                        text "Could not download this file. Check your connection and refresh." color=muted
+                if area == "Mail" && !mailbox:
+                  text listing.title color=ink font-size=21 font-weight=600 line-height=1.2 overflow-wrap="anywhere"
+                  if listing.envelope != "":
+                    text listing.envelope testId="mail-envelope" color=muted font-size=14 line-height=1.4 white-space="pre-wrap" overflow-wrap="anywhere"
+                if listing.preview.length > 0 && !showingSource:
+                  column width="100%" max-width=720 gap=14 testId=`body-${area}`:
+                    for part, i in listing.preview key=i:
+                      if part.kind == "h":
+                        text part.text class=readClass role="heading" aria-level=part.level color=ink font-size=(part.level == 1 ? 28 : 22) font-weight=700 overflow-wrap="anywhere"
+                      elif part.kind == "link":
+                        link href=part.href target="_blank" rel="noopener noreferrer" color=accent:
+                          text part.text font-size=16 overflow-wrap="anywhere"
+                      elif part.kind == "rule":
+                        box width="100%" height=1 background-color=muted
+                      elif part.kind == "code" || part.kind == "table":
+                        text part.text font-family="ui-monospace" font-size=15 color=ink white-space="pre-wrap" overflow-wrap="anywhere" background-color=paper padding=10
+                      elif part.kind == "quote":
+                        text part.text color=muted font-size=18 line-height=1.55 padding-left=16 overflow-wrap="anywhere"
+                      else:
+                        text part.text class=readClass color=ink font-size=18 line-height=1.55 overflow-wrap="anywhere"
+                elif listing.body != "":
+                  text listing.body class=readClass testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
+                elif matches.length == 0 && !showPdf:
+                  text (search == "" ? "No items here." : "No matches.") color=muted
+                if area == "Takes" && listing.body != "":
+                  for selection in [ticket] key=selection:
+                    TakeDetail(owner=owner, item=keyNow, playTake=playTake, listening=(takePlaying == keyNow), unavailable=(takeFailed == keyNow), ink=ink, accent=accent)
+                if area == "Computers" && requestKey == ticket:
+                  text (controlling ? "Requesting…" : resultState == "requested" ? "Action requested. Refresh to check progress." : resultState == "busy" ? "Your computer is busy. Refresh after it becomes idle." : resultState == "current" ? "Already up to date." : resultState == "refused" ? "Could not start. Refresh and check your account." : "Could not confirm the request. Refresh to check your computer.") testId="computer-result" color=muted role="status"
+                for row, n in matches key=row.key:
+                  if area == "Library" && keyNow != "":
+                    for operation in [ticket] key=operation:
+                      PackageChoice(owner=owner, computer=computer, item=keyNow, op=row.key, label=row.title, ink=ink, accent=accent)
+                  elif area == "Computers":
+                    button row.title testId=`computer-${row.key}` press=control(row.key, ticket) disabled=(controlling || requestKey == ticket) min-height=44 appearance="none" color=accent
+                  elif area == "Activity" && row.key.startsWith("note:"):
+                    text row.title font-size=18 color=ink overflow-wrap="anywhere"
+                    text row.detail font-size=13 color=muted
+                  elif area == "Activity" && row.key.startsWith("story:"):
+                    button testId=`item-Activity-${n}` id=`activity-story-${n}` press=readStory(row.key.slice(row.key.indexOf("/")), `activity-story-${n}`) appearance="none" width="100%" min-height=54:
+                      column width="100%" align-items="flex-start":
+                        text row.title font-size=18 color=accent overflow-wrap="anywhere"
+                        text row.detail font-size=13 color=muted
+                  elif mailbox && keyNow != "drafts":
+                    button testId=`item-Mail-${n}` press=openItem(row.key) width="100%" text-align="left" appearance="none":
+                      row gap=10 padding="10px 0" align-items="flex-start" width="100%":
+                        box width=3 height=18 margin-top=2 background-color=(row.unread ? accent : "transparent")
+                        column flex=1 min-width=0 gap=3 align-items="flex-start":
+                          row width="100%" gap=8 align-items="baseline":
+                            text row.detail color=ink flex=1 min-width=0 line-clamp=1 font-weight=(row.unread ? 700 : 500) font-size=16 text-align="left"
+                            text row.stamp color=muted font-size=13
+                          text row.title color=ink font-size=16 line-clamp=1 text-align="left" font-weight=(row.unread ? 600 : 400)
+                          if row.snippet != "":
+                            text row.snippet color=muted font-size=14 line-height=1.35 line-clamp=2 text-align="left"
+                  elif keyNow.startsWith("chapter:"):
+                    button (row.detail == "previous" ? "‹ " + row.title : row.title + " ›") testId=`chapter-${row.detail}` press=changeChapter(row.key) text-align=(row.detail == "previous" ? "left" : "right") width="100%" min-height=44 color=accent appearance="none"
+                  elif row.key == "extract":
+                    if keyNow == copyKey && !extracting && copyId != "":
+                      button "Read Texture copy" testId="read-copy" press=openItem(copyId) min-height=44 color=accent
                     else:
-                      text part.text class=readClass color=ink font-size=18 line-height=1.55 overflow-wrap="anywhere"
-              elif listing.body != "":
-                text listing.body class=readClass testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
-              elif matches.length == 0 && !showPdf:
-                text (search == "" ? "No items here." : "No matches.") color=muted
-              if area == "Takes" && listing.body != "":
-                for selection in [ticket] key=selection:
-                  TakeDetail(owner=owner, item=keyNow, playTake=playTake, listening=(takePlaying == keyNow), unavailable=(takeFailed == keyNow), ink=ink, accent=accent)
-              if area == "Computers" && requestKey == ticket:
-                text (controlling ? "Requesting…" : resultState == "requested" ? "Action requested. Refresh to check progress." : resultState == "busy" ? "Your computer is busy. Refresh after it becomes idle." : resultState == "current" ? "Already up to date." : resultState == "refused" ? "Could not start. Refresh and check your account." : "Could not confirm the request. Refresh to check your computer.") testId="computer-result" color=muted role="status"
-              for row, n in matches key=row.key:
-                if area == "Library" && keyNow != "":
-                  for operation in [ticket] key=operation:
-                    PackageChoice(owner=owner, computer=computer, item=keyNow, op=row.key, label=row.title, ink=ink, accent=accent)
-                elif area == "Computers":
-                  button row.title testId=`computer-${row.key}` press=control(row.key, ticket) disabled=(controlling || requestKey == ticket) min-height=44 appearance="none" color=accent
-                elif area == "Activity" && row.key.startsWith("note:"):
-                  text row.title font-size=18 color=ink overflow-wrap="anywhere"
-                  text row.detail font-size=13 color=muted
-                elif area == "Activity" && row.key.startsWith("story:"):
-                  button testId=`item-Activity-${n}` id=`activity-story-${n}` press=readStory(row.key.slice(row.key.indexOf("/")), `activity-story-${n}`) appearance="none" width="100%" min-height=54:
-                    column width="100%" align-items="flex-start":
-                      text row.title font-size=18 color=accent overflow-wrap="anywhere"
-                      text row.detail font-size=13 color=muted
-                elif mailbox && keyNow != "drafts":
-                  button testId=`item-Mail-${n}` press=openItem(row.key) width="100%" text-align="left" appearance="none":
-                    row gap=10 padding="10px 0" align-items="flex-start" width="100%":
-                      box width=3 height=18 margin-top=2 background-color=(row.unread ? accent : "transparent")
-                      column flex=1 min-width=0 gap=3 align-items="flex-start":
-                        row width="100%" gap=8 align-items="baseline":
-                          text row.detail color=ink flex=1 min-width=0 line-clamp=1 font-weight=(row.unread ? 700 : 500) font-size=16 text-align="left"
-                          text row.stamp color=muted font-size=13
-                        text row.title color=ink font-size=16 line-clamp=1 text-align="left" font-weight=(row.unread ? 600 : 400)
-                        if row.snippet != "":
-                          text row.snippet color=muted font-size=14 line-height=1.35 line-clamp=2 text-align="left"
-                elif keyNow.startsWith("chapter:"):
-                  button (row.detail == "previous" ? "‹ " + row.title : row.title + " ›") testId=`chapter-${row.detail}` press=changeChapter(row.key) text-align=(row.detail == "previous" ? "left" : "right") width="100%" min-height=44 color=accent appearance="none"
-                elif row.key == "extract":
-                  if keyNow == copyKey && !extracting && copyId != "":
-                    button "Read Texture copy" testId="read-copy" press=openItem(copyId) min-height=44 color=accent
+                      button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" press=extract(area, keyNow) disabled=extracting min-height=44 color=accent
+                      if keyNow == copyKey && !extracting:
+                        text "Could not confirm a copy. Check Textures before retrying." color=muted
                   else:
-                    button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" press=extract(area, keyNow) disabled=extracting min-height=44 color=accent
-                    if keyNow == copyKey && !extracting:
-                      text "Could not confirm a copy. Check Textures before retrying." color=muted
-                else:
-                  button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
-                    row width="100%" align-items="center" gap=10:
-                      column flex=1 min-width=0 gap=4 align-items="flex-start":
-                        text row.title color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2 overflow-wrap="anywhere"
-                        if row.detail != "" && !row.key.startsWith("file:") && !row.key.startsWith("folder:"):
-                          text row.detail color=muted text-align="left" font-size=14 line-clamp=1
-                      if row.key.startsWith("file:"):
-                        text row.detail color=muted font-size=13
-                      elif row.key.startsWith("folder:"):
-                        text "Folder  ›" color=accent font-size=14
-              if listing.more != "":
-                button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent
+                    button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
+                      row width="100%" align-items="center" gap=10:
+                        column flex=1 min-width=0 gap=4 align-items="flex-start":
+                          text row.title color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2 overflow-wrap="anywhere"
+                          if row.detail != "" && !row.key.startsWith("file:") && !row.key.startsWith("folder:"):
+                            text row.detail color=muted text-align="left" font-size=14 line-clamp=1
+                        if row.key.startsWith("file:"):
+                          text row.detail color=muted font-size=13
+                        elif row.key.startsWith("folder:"):
+                          text "Folder  ›" color=accent font-size=14
+                if listing.more != "":
+                  button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent
 
 component TakeDetail(owner: string, item: string, playTake: action(string), listening: bool, unavailable: bool, ink: string, accent: string):
   state choice = ""

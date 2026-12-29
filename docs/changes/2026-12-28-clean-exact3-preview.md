@@ -1558,3 +1558,11 @@ Hiding only the brush images eliminated the difference. Keeping each
 brush SVG on a stable compositing layer did too, with the brushes visible.
 Use that treatment on desktop Paper only. Keep the exact five-second PNG
 comparison. Revert the Web CSS to undo. Check desktop GPU cost on long lists.
+
+### Original images and page space
+
+The PDF slot assumed 520 pixels even in a short frame, while Files had
+no picture viewer. Check real decoded dimensions, refresh, file type
+mismatch, Back and revoked object URLs. Use the remaining frame for the
+original. Keep the same scoped reads and download budget. This is an
+orange viewer change. Revert to restore PDF-only slots. No device proof.
