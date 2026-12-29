@@ -1,0 +1,38 @@
+// Reject credentials and unsafe feeds, surface unavailable episodes, preserve
+// the show's identity and never treat a failed directory as an empty library.
+import {test,expect} from 'bun:test'
+import {directoryRows,episodeRows,episodeMedia} from './shows.ts'
+test('directory keeps safe feeds once',()=>{
+  const row={title:'News',feed_url:'https://example.org/news'}
+  expect(directoryRows({feeds:[row,row,{...row,feed_url:'http://example.org/bad'},{...row,feed_url:'https://u:p@example.org/private'}]},'')).toEqual([{title:'News',feed:row.feed_url,author:''}])
+  expect(directoryRows({results:[{collectionName:'Talk',feedUrl:row.feed_url,artistName:'Host'}]},'Talk')[0].author).toBe('Host')
+  expect(()=>directoryRows({},'')).toThrow()
+})
+test('episodes preserve publisher identity and unavailable rows',()=>{
+  const feed='https://news.example/rss'
+  const xml='<rss><channel><title>News</title><item><guid>a</guid><title>One</title><enclosure url="https://news.example/1.mp3" type="audio/mpeg"/></item><item><guid>b</guid><title>Two</title><enclosure url="http://news.example/2.mp3"/></item></channel></rss>'
+  const episodes=episodeRows(xml,feed)
+  expect(episodes.length).toBe(2)
+  expect(episodeMedia(episodes[0].record)).toBe('https://news.example/1.mp3')
+  expect(episodes[1].record).toBe('')
+  expect(episodes[0].id).not.toBe(episodeRows(xml,feed+'2')[0].id)
+  expect(episodeMedia('episode:javascript:alert(1)')).toBe('')
+  expect(()=>episodeRows('<html/>',feed)).toThrow()
+})
+
+import {readPublisher,episodes} from './shows.ts'
+test('publisher limits apply to both declared and streamed bytes',async()=>{
+ for(const response of [new Response('tiny',{headers:{'content-length':'25000001'}}),new Response(new Uint8Array(25000001))]){
+  await expect(readPublisher(response)).rejects.toThrow('large')
+  expect(response.body?.locked).toBe(false)
+ }
+})
+test('leaving the feed aborts the pending request',async()=>{
+ const prior=globalThis.fetch
+ try{
+  globalThis.fetch=async(_,init)=>new Promise((_,reject)=>init?.signal?.addEventListener('abort',()=>reject(Error('aborted'))))
+  const pending=episodes('https://publisher.example/rss')
+  await episodes('')
+  await expect(pending).rejects.toThrow('aborted')
+ }finally{globalThis.fetch=prior}
+})
