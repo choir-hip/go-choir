@@ -2207,7 +2207,8 @@ from the retired app, using intercepted requests and synthetic audio.
 The Exact 2 Reader offers Share. The clean Reader has only a permalink
 below the sources and its phone exit scrolls out of reach. Both gaps arise
 from keeping article actions inside long prose. Give the phone a fixed
-action row. Share only the validated public version link and title through
-Exact, with a write-only Copy link fallback. Check a historical version,
+action row. The owner reported that sharing a full article caused the system Copy
+action to take prose instead of the link. Share only the validated public
+version URL through Exact. Offer separate Copy link and Copy text buttons. Check a historical version,
 a mismatched response, cancelled sharing and scrolling. Browser fixtures
 cannot prove a physical share sheet. Orange UI, yellow checks. Undo by revert.

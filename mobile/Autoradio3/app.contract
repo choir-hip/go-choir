@@ -2503,11 +2503,14 @@ component App:
 
   derive shareReady = identityOk && !pending(resolved) && !failed(resolved) && !pending(revisionUrl) && !failed(revisionUrl) && revisionUrl != "" && revisionUrl == `https://choir.news${resolved.route.permalink}`
   action shareRevision:
+    if shareReady && page.canShare:
+      share(url=revisionUrl)
+  action copyRevisionLink:
     if shareReady:
-      if page.canShare:
-        share(title=articleTitle, url=revisionUrl)
-      else:
-        copyText(revisionUrl)
+      copyText(revisionUrl)
+  action copyRevisionText:
+    if shareReady && resolved.artifact.content != "":
+      copyText(resolved.artifact.content)
 
   action closeReader:
     if desktop:
@@ -3126,7 +3129,12 @@ component App:
                 row position="absolute" top=0 left=0 right=0 height=44 align-items="center" justify-content="center":
                   row width="100%" max-width=720 padding="0px 12px" box-sizing="border-box" align-items="center":
                     if shareReady:
-                      button (page.canShare ? "Share" : "Copy link") focus=claimWindowControl press=shareRevision testId="reader-share" appearance="none" min-width=44 height=44 color=theme.accent font-family="system-ui" font-size=15
+                      row gap=14 align-items="center":
+                        if page.canShare:
+                          button "Share" focus=claimWindowControl press=shareRevision testId="reader-share" appearance="none" min-width=44 height=44 color=theme.accent font-family="system-ui" font-size=15
+                        button "Copy link" focus=claimWindowControl press=copyRevisionLink testId="reader-copy-link" appearance="none" min-width=44 height=44 color=theme.accent font-family="system-ui" font-size=15
+                        if resolved.artifact.content != "":
+                          button "Copy text" focus=claimWindowControl press=copyRevisionText testId="reader-copy-text" appearance="none" min-width=44 height=44 color=theme.accent font-family="system-ui" font-size=15
                     box flex=1
                     if !desktop:
                       button focus=claimWindowControl press=closeReader testId="reader-close" id="reader-close" aria-label="Close reader" appearance="none" width=44 height=44:
