@@ -50,7 +50,9 @@ export function scopedHTML(input) {
 [data-testid="reader-block-"]>button{font-family:system-ui,sans-serif!important}
 /* Source colors depend on the cited text. The shared generator supplies
    only computed hex colors, never arbitrary author CSS. */
-[data-testid="source-paint"] path{fill:var(--field-ink)!important}
+[data-testid="source-paint"] [data-testid="coat-body"]{fill:var(--field-body)!important}
+[data-testid="source-paint"] [data-testid="coat-undercoat"]{fill:var(--field-under)!important}
+[data-testid="source-paint"] [data-testid="coat-halo"]{fill:var(--field-halo)!important}
 /* Vertical list edge scrolling must not advance the horizontal Heard pager. */
 [data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}

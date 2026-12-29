@@ -2846,13 +2846,13 @@ component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, in
 
 component PaintedField(tag: string, layers: FieldLayer[], measure: action(number, number), body: string):
   view:
-    box position="absolute" inset=0 z-index=-1 resize=measure --field-extra=`${0 - (layers.at(0)?.offset ?? 0) * 2}px` testId=tag pointer-events="none" aria-hidden=true:
+    box position="absolute" inset=0 z-index=-1 resize=measure --field-body=(layers.at(-1)?.ink ?? body) --field-under=(layers.at(0)?.under ?? body) --field-halo=(layers.filter(c => c.role == "halo").at(0)?.ink ?? body) --field-extra=`${0 - (layers.at(0)?.offset ?? 0) * 2}px` testId=tag pointer-events="none" aria-hidden=true:
       if layers.length == 0:
         box position="absolute" inset=0 background-color=body
       for bounds in layers.slice(0,1) key=bounds.id:
         svg testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
           for coat in layers key=coat.id:
-            path d=coat.d fill=coat.ink opacity=coat.alpha --field-ink=coat.ink
+            path d=coat.d fill=coat.ink opacity=coat.alpha testId=`coat-${coat.role}`
         if bounds.pigment != "":
           box testId="field-strokes" overflow="clip" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip --pigment-x=`${bounds.pw - bounds.width}px` --pigment-y=`${bounds.ph - bounds.height}px` --grain-x=`${bounds.ww - bounds.width}px` --grain-y=`${bounds.wh - bounds.height}px` pointer-events="none":
             image "pigment" alt="" object-fit="fill" color=bounds.pigment -exact-tint-color="currentColor" position="absolute" left=bounds.px top=bounds.py width=bounds.pw height=bounds.ph
