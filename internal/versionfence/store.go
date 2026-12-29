@@ -245,7 +245,20 @@ func RequiredRestoreFloor(ctx context.Context, statePath string, capturedFloor u
 	if err := r.CheckMarkers(markers, nil); err != nil {
 		return 0, err
 	}
-	floor := capturedFloor
+	return r.requiredFloor(markers, capturedFloor)
+}
+
+// RequiredMarkerFloor validates the store and returns the floor imposed by
+// its markers alone, without reopening SQLite. Callers must also enforce
+// the workspace floor, which can be raised before a feature is activated.
+func (r *Registry) RequiredMarkerFloor(f StoreFence) (uint64, error) {
+	if err := r.CheckStore(f); err != nil {
+		return 0, err
+	}
+	return r.requiredFloor(f.Markers, 0)
+}
+
+func (r *Registry) requiredFloor(markers []KindMarker, floor uint64) (uint64, error) {
 	for _, marker := range markers {
 		for _, spec := range r.kinds[marker.Kind] {
 			if spec.Schema != marker.Schema {

@@ -505,7 +505,7 @@ const ReasonBaseMovedSinceFreeze = "base_moved_since_freeze"
 // declares a window on a guest with an unwired receipt fails closed —
 // compat cannot be proven.
 func (u *Updater) checkStateCompatibility(manifest ReleaseManifest) error {
-	if err := u.checkStoreVersionFence("apply"); err != nil {
+	if err := u.checkStoreVersionFence(manifest, "apply"); err != nil {
 		return err
 	}
 	if err := u.checkStoreFloor(manifest, "apply"); err != nil {
@@ -557,7 +557,7 @@ func (u *Updater) checkStateCompatibility(manifest ReleaseManifest) error {
 // swaps/restarts. A synthetic receipt-only fixture (no state file) keeps the
 // pre-existing receipt/floor checks; a fresh/uncreated store is genesis and
 // passes.
-func (u *Updater) checkStoreVersionFence(path string) error {
+func (u *Updater) checkStoreVersionFence(manifest ReleaseManifest, path string) error {
 	if strings.TrimSpace(u.storeSchemaPath) == "" {
 		return nil
 	}
@@ -580,8 +580,18 @@ func (u *Updater) checkStoreVersionFence(path string) error {
 		return err
 	}
 	workspace := filepath.Dir(u.storeSchemaPath)
-	if err := versionfence.CheckStorePath(context.Background(), statePath, workspace, reg); err != nil {
+	fence, err := versionfence.StoreFenceFromStore(context.Background(), statePath, workspace)
+	if err != nil {
 		return deterministicRefusal{fmt.Errorf("updater: %s refused: guest store version fence: %w", path, err)}
+	}
+	required, err := reg.RequiredMarkerFloor(fence)
+	if err != nil {
+		return deterministicRefusal{fmt.Errorf("updater: %s refused: guest store version fence: %w", path, err)}
+	}
+	// The updater's registry may understand more than the target release.
+	// Open cannot repair a missing or stale sidecar for a pre-feature reader.
+	if required > 0 {
+		return checkReleaseFloor(manifest, path, storeschema.Floor{Version: required, Reason: "guest store markers"}, false)
 	}
 	return nil
 }
@@ -626,6 +636,10 @@ func checkManifestAgainstFloor(storeSchemaPath string, manifest ReleaseManifest,
 	if !found {
 		return nil
 	}
+	return checkReleaseFloor(manifest, path, floor, allowUndeclared)
+}
+
+func checkReleaseFloor(manifest ReleaseManifest, path string, floor storeschema.Floor, allowUndeclared bool) error {
 	if manifest.StoreSchemaVersion == 0 {
 		if allowUndeclared {
 			return nil
@@ -1277,14 +1291,14 @@ func (u *Updater) restorePrior(ctx context.Context, request ApplyRequest, priorT
 	// before any swap or restart, a prior release below the guest store's
 	// floor, or one declaring no epoch on a floored store, is refused. The
 	// guest stays on the release that failed its probe, which is at or
-	// above the floor; a forward fix repairs it. A resumed recovery that
-	// already swapped is past this check.
-	if !journal.RecoverySwapped {
+	// above the floor; a forward fix repairs it. Recheck on resume
+	// if the pointer moved but the restart has yet to be published.
+	if !journal.RecoverySwapped || !journal.RecoveryRestartPublished {
 		priorManifest, err := readReleaseManifest(priorTarget)
 		if err != nil {
 			return nil, fmt.Errorf("updater: read prior release manifest: %w", err)
 		}
-		if err := u.checkStoreVersionFence("recovery to the prior release"); err != nil {
+		if err := u.checkStoreVersionFence(priorManifest, "recovery to the prior release"); err != nil {
 			return nil, err
 		}
 		if err := u.checkStoreFloor(priorManifest, "recovery to the prior release"); err != nil {
