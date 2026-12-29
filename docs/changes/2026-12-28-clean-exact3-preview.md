@@ -2001,3 +2001,10 @@ using the same verified attachment read as pictures. Never autoplay,
 pause on focus loss and release the local URL on exit. Keep download
 available when the browser cannot decode the file. Orange. Revert to
 undo. Live private playback unproved.
+
+Neon reproduced a covered reply at 375 × 568 with a 308 px visual
+viewport, a moving desktop prompt, and excess space beside lead art.
+Keep the desktop bar steady during Ask, move Attach into Mail’s action
+row, clear the phone keyboard while composing, and put art beside the
+lead on wide pages. Orange. Revert to undo. Verify with the packaged
+browser layout checks. Physical keyboard transitions unproved.
