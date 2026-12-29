@@ -554,3 +554,13 @@ and its explicit correction received `attach_quiet` for a known origin
 and `feed` for a new origin, in both orders. This isolates the action
 after matching. It does not exercise upstream clustering, prove that a
 feed caused a revision or explain why any live story opened.
+
+### Who supplies the front with its stories?
+
+A desk takes continuing responsibility for a subject across story Textures.
+Even if routing joins all evidence correctly, that understanding can be
+lost if the front assembles a fresh list from all publications. In the
+offline replay, compare the same corrected article with and without
+delivery to front reconciliation. Reject the experiment if the intervention
+does not change the reconciled revision. Compare exact lead, order,
+revision and overlay. This is a dependency test, not a live ranking trace.
