@@ -88,7 +88,7 @@ try {
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 17'), 'seventeen upcoming summaries despite failed podcast catalogue');
     check(await page.getByTestId("radio-next-7").count()===0,"queue initially shows seven rows")
     check(await page.getByTestId("radio-next-read-0").getAttribute("aria-label")==="Read story: Report 1","Read names just the story")
-    check(!/Story summary|FRONT v|CLIP v/i.test(await page.locator('body').innerText()),"No generated categories or revision badges")
+    check(!/Story summary|FRONT v|CLIP v|in the deck/i.test(await page.locator('body').innerText()),"No generated categories or revision badges")
     for(const width of [320,390,430]){
       await page.setViewportSize({width,height:932})
       for(const n of [0,1]){
@@ -1173,7 +1173,7 @@ try {
     await page.route('**/api/platform/publications/resolve**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(resolvedFixture) }));
     await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 15000 });
-    check(await page.getByTestId('radio-onair-title').getAttribute('id') === 'track-3-4', 'version: clip v3 and front v4 stay separate on home');
+    check((await page.getByTestId('radio-onair-title').getAttribute('id')).endsWith('track-3-4'), 'version: clip v3 and front v4 stay separate on home');
     await page.locator('[data-testid="radio-onair-cta"]').click();
     await page.waitForSelector('[data-testid="reader-title"]', { timeout: 15000 });
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');

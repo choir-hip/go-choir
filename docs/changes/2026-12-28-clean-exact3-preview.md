@@ -1076,3 +1076,4 @@ and a plain warning when the story changed. Exercise backward seek using
 the existing 15-second control. Orange, revert the presentation change to
 undo it. Live appearance remains unproved.
 The player bar drops its internal navigation depth and the footer keeps a permalink and previous version without revision numbers.
+The regression checks that the deck count stays out of the visible bar.

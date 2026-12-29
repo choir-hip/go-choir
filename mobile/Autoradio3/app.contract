@@ -1813,10 +1813,10 @@ component App:
                                       text source.excerpt class=theme.read font-size=(16) color=theme.muted
                             if revisionUrl != "":
                               link href=revisionUrl target="_blank" rel="noopener noreferrer" testId="reader-revision-link" aria-label=`Open article version ${resolved.version.revision} in a new tab` color=theme.accent min-height=44:
-                                text `Open version ${resolved.version.revision} ↗` font-family="system-ui" font-size=16
+                                text "Permalink ↗" font-family="system-ui" font-size=16
                             if previousUrl != "":
                               link href=previousUrl target="_blank" rel="noopener noreferrer" testId="reader-previous-version" aria-label=`Open previous published version ${resolved.nav?.prev ?? 0} in a new tab` color=theme.accent min-height=44:
-                                text `Previous version ${resolved.nav?.prev ?? 0} ↗` font-family="system-ui" font-size=16
+                                text "Previous version ↗" font-family="system-ui" font-size=16
 
         for visit in privateWindows key=`${visit.area}|${currentOwner}`:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.area, title=visit.area, desktop=desktop, active=(frontWindow == visit.area), shown=(desktop || frontWindow == visit.area), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
@@ -2040,9 +2040,8 @@ component App:
           if (theme.id == "rothko" || theme.id == "rothko-daylight"):
             PaintedField(tag="veil-bar", layers=barFieldLayers, measure=barFieldSize, body=theme.paper)
           if !trayOpen:
-            row height=13 align-items="center" gap=6 padding="0px 4px":
+            row height=13 align-items="center" gap=6 padding="0px 4px" testId="page-indicator":
               box width=3 height=10 background-color=(playing ? theme.accent : theme.rule) aria-hidden=true
-              text `On: ${readerOpen ? articleTitle : (paperOpen ? "Autopaper" : "Autoradio")} · ${stack(nav).length} in the deck` testId="page-indicator" font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 flex=1 min-width=0
               if hasTrack:
                 text current.title class=theme.read font-size=12 color=theme.fg line-clamp=1 flex=2 min-width=0 testId="bar-title"
                 text status font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 testId="bar-status"
