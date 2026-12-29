@@ -325,8 +325,13 @@ export async function addFile(owner:string,computer:string,area:string,key:strin
   return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
 }
 
-import {mailWrite} from './mail-write.ts'
-export async function mailAction(attempt:number,owner:string,computer:string,id:string,version:string,to:string,subject:string,text:string,reply:string):Promise<{attempt:number,owner:string,computer:string,state:string,id:string,version:string}>{
-  const result=await mailWrite(fetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply)
+import {mailWrite,stageMail,type MailFile} from './mail-write.ts'
+export async function mailAction(attempt:number,owner:string,computer:string,id:string,version:string,to:string,subject:string,text:string,reply:string,files:MailFile[]):Promise<{attempt:number,owner:string,computer:string,state:string,id:string,version:string}>{
+  const result=await mailWrite(fetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply,files)
+  return {attempt,owner,computer,...result}
+}
+
+export async function attachMail(attempt:number,owner:string,computer:string,files:MailFile[]){
+  const result=await stageMail(fetch,browserOrigin())(owner,computer,files.length,files.reduce((sum,f)=>sum+f.size,0),await chooseFile())
   return {attempt,owner,computer,...result}
 }

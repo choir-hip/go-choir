@@ -210,6 +210,8 @@ type CopyResult = { id: string }
 type UploadResult = { state: string }
 type WriteResult = { state: string, revision: string, id: string }
 type ApprovalVisit = { owner: string, id: string, version: string, status: string }
+type MailFile = { id:string, filename:string, size:number, hash:string }
+type MailStage = { attempt:number, owner:string, computer:string, state:string, id:string, filename:string, size:number, hash:string }
 type MailReceipt = { attempt: number, owner: string, computer: string, state: string, id: string, version: string }
 type LibraryPage = { reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
@@ -778,7 +780,42 @@ component App:
   derive mailBound = mailOwner != "" && mailOwner == currentOwner && mailComputer == confirmedComputer && !checkingScope
   derive receiptMatches = (receipt?.attempt ?? -1) == mailAttempt && (receipt?.owner ?? "") == mailOwner && (receipt?.computer ?? "") == mailComputer
   derive mailOutcome = failed(receipt) ? "unknown" : (receiptMatches ? (receipt?.state ?? "") : "")
+  state mailFiles: MailFile[] = []
+  mutation stagedMail as shape MailStage
+  state pickingMail = false
+  state fileProblem = ""
+  derive canAttach = composing && mailBound && !pending(receipt) && !pickingMail && mailOutcome != "unknown" && mailOutcome != "saved"
+  action pickMailFile:
+    if canAttach && mailFiles.length < 10:
+      pickingMail = true
+      fileProblem = ""
+      mailDiscard = false
+      send stagedMail = attachMail(mailAttempt, mailOwner, mailComputer, mailFiles)
+  action finishMailFile:
+    pickingMail = false
+    if failed(stagedMail):
+      fileProblem = "Could not attach the file."
+    elif (stagedMail?.attempt ?? -1) == mailAttempt && (stagedMail?.owner ?? "") == mailOwner && (stagedMail?.computer ?? "") == mailComputer:
+      match stagedMail:
+        some(f):
+          if f.state == "staged" && f.id != "" && mailFiles.filter(a => a.id == f.id).length == 0:
+            mailFiles = mailFiles.concat([MailFile(id=f.id, filename=f.filename, size=f.size, hash=f.hash)])
+          elif f.state != "cancelled":
+            fileProblem = f.state == "name" ? "Use a short ASCII file name." : f.state == "size" ? "Choose a nonempty file up to 15 MiB, 25 MiB per draft." : "Could not attach the file."
+        none:
+          fileProblem = "Could not attach the file."
+  task finishPickedMail when pickingMail && !pending(stagedMail):
+    after(1, finishMailFile)
+  action removeMailFile(id:string):
+    if canAttach:
+      mailFiles = mailFiles.filter(f => f.id != id)
+      mailDiscard = false
+      fileProblem = ""
   action clearMail:
+    mailFiles = []
+    stagedMail = none
+    pickingMail = false
+    fileProblem = ""
     mailAttempt = mailAttempt + 1
     composing = false
     mailDiscard = false
@@ -816,11 +853,11 @@ component App:
       else:
         mailDiscard = true
   action saveMail:
-    if composing && mailBound && !pending(receipt) && mailOutcome != "unknown" && mailOutcome != "saved":
+    if canAttach:
       mailDiscard = false
       let ticket = mailAttempt + 1
       mailAttempt = ticket
-      send receipt = mailAction(ticket, mailOwner, mailComputer, "", "", mailTo, mailSubject, mailText, mailReply)
+      send receipt = mailAction(ticket, mailOwner, mailComputer, "", "", mailTo, mailSubject, mailText, mailReply, mailFiles)
   action revealDraft:
     if mailBound && mailOutcome == "saved":
       privateWindows = privateWindows.map(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail.concat(["draft:" + (receipt?.id ?? "")])) : v)
@@ -851,7 +888,7 @@ component App:
       let ticket = approvalAttempt + 1
       approvalAttempt = ticket
       approvalComputer = confirmedComputer
-      send approvalReply = mailAction(ticket, currentOwner, confirmedComputer, id, version, "", "", "", "")
+      send approvalReply = mailAction(ticket, currentOwner, confirmedComputer, id, version, "", "", "", "", mailFiles.slice(0, 0))
   mutation extracted as shape CopyResult
   state copyKey = ""
   state copyArea = ""
@@ -2066,11 +2103,19 @@ component App:
               if visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer:
                 row width="100%" gap=16:
                   button (mailDiscard ? "Discard draft" : "Cancel") press=cancelMail testId="cancel-mail" disabled=pending(receipt) min-height=44 color=theme.accent appearance="none"
-                  button "Save draft" press=saveMail testId="save-mail" disabled=(pending(receipt) || mailOutcome == "unknown" || mailOutcome == "saved") min-height=44 color=theme.accent appearance="none"
+                  button "Save draft" press=saveMail testId="save-mail" disabled=(pickingMail || pending(receipt) || mailOutcome == "unknown" || mailOutcome == "saved") min-height=44 color=theme.accent appearance="none"
                 scroll width="100%" flex=1 min-height=0:
                   column width="100%" gap=10 padding-bottom=170:
                     input value=mailTo input=mailRecipient aria-label="To" placeholder="To" disabled=pending(receipt) testId="mail-to" min-height=44 background-color=theme.paper2 color=theme.fg
                     input value=mailSubject input=mailTitle aria-label="Subject" placeholder="Subject" disabled=pending(receipt) testId="mail-subject" min-height=44 background-color=theme.paper2 color=theme.fg
+                    if page.platform == "web":
+                      button (pickingMail ? "Attaching…" : "Attach file") press=pickMailFile testId="attach-mail" disabled=(!canAttach || mailFiles.length >= 10) min-height=44 color=theme.accent appearance="none"
+                      if fileProblem != "":
+                        text fileProblem color=theme.danger
+                      for attachment in mailFiles key=attachment.id:
+                        row width="100%" align-items="center" gap=10:
+                          text attachment.filename flex=1 line-clamp=1 color=theme.fg
+                          button "Remove" disabled=(!canAttach) press=removeMailFile(attachment.id) testId=`remove-mail-${attachment.id}` min-height=44 color=theme.accent appearance="none"
                     textarea value=mailText input=mailBody aria-label="Message" placeholder="Write a message" testId="mail-body" disabled=pending(receipt) width="100%" height=180 color=theme.fg background-color=theme.paper2
                     text (pending(receipt) ? "Saving…" : mailOutcome == "unknown" ? "Save unconfirmed. Check Drafts before creating another copy." : mailOutcome == "alias" ? "No sending address is available." : mailOutcome == "invalid" ? "Check the recipients and message." : mailOutcome != "" ? "Could not save. Check your account and connection." : "Saving does not send your message.") color=theme.muted
               elif visit.area == "Mail" && composing && currentOwner == mailOwner && confirmedComputer != "" && confirmedComputer != mailComputer:
