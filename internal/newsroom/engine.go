@@ -808,6 +808,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	}
 
 	cap := &captureState{
+		observedAt:     bs.at,
 		delivery:       d,
 		captureID:      d.CaptureID,
 		digest:         digest,

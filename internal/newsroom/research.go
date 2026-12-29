@@ -71,6 +71,7 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 				req := e.newResearchRequest(key, fixture, pq, bs.at, participants)
 				run.Requests = append(run.Requests, req)
 				run.RequestedBy = appendUnique(run.RequestedBy, req.DeskEntityID)
+				run.Justification = joinJustifications(run.Justification, req.Justification)
 				cast := newResearchCastRecord(req, run.BeatSlug, len(run.Casts)+1)
 				// Address the lookup separately. The result was already
 				// known and earns no additional investigative credit.
@@ -207,7 +208,7 @@ func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pend
 	if question == "" {
 		question = key
 	}
-	reqID := walkID("research_request", pq.deskSlug, key, pq.captureID)
+	reqID := walkID("research_request", pq.deskSlug, key, pq.captureID, pq.deliveryID)
 	reason := pq.reason
 	if strings.TrimSpace(reason) == "" {
 		reason = "material evidence opened a question"
@@ -224,6 +225,7 @@ func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pend
 		prior = append(prior, rev.RevisionID)
 	}
 	return ResearchRequest{
+		DeliveryID:       pq.deliveryID,
 		PriorRevisionIDs: prior,
 		SourceID:         sourceID,
 		ID:               reqID,
@@ -362,7 +364,7 @@ func newResearchCastRecord(req ResearchRequest, topic string, seq int) types.Com
 		Inbox: fixtureResearchActor + ":" + topic, SenderInbox: req.DeskEntityID,
 		EvidenceRefs: append([]string{req.CaptureID}, req.PriorRevisionIDs...),
 		SubjectRefs: map[string]string{
-			"source_id": req.SourceID, "question_key": req.QuestionKey, "incident_id": req.IncidentID,
+			"delivery_id": req.DeliveryID, "source_id": req.SourceID, "question_key": req.QuestionKey, "incident_id": req.IncidentID,
 		},
 		PSuccess: &p,
 	}
@@ -413,7 +415,7 @@ func newResearchReportRecord(req ResearchRequest, cast types.CommitmentRecord, r
 		RelatedIDs:   []string{run.ID, run.ResultID},
 		EvidenceRefs: append([]string(nil), fixture.EvidenceCaptureIDs...),
 		SubjectRefs: map[string]string{
-			"source_id": req.SourceID, "question_key": run.QuestionKey, "incident_id": req.IncidentID,
+			"delivery_id": req.DeliveryID, "source_id": req.SourceID, "question_key": run.QuestionKey, "incident_id": req.IncidentID,
 		},
 		Final: true,
 	}
