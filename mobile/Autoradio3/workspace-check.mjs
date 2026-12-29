@@ -8,9 +8,9 @@ export async function workspaceCheck(page,base){
  const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
  const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
  let copies=0,writes=0,owner='first',computer='c'
- const routes=['**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
+ const routes=['**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
-  '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}}]},
+  '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
   '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
   '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'}],
@@ -27,6 +27,14 @@ export async function workspaceCheck(page,base){
  }
  const handle=async r=>{
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
+   if(p==='/api/platform/publications/resolve'){
+     const route=new URL(r.request().url()).searchParams.get('route')
+     assert.equal(route,'/pub/texture/東京-1/v2')
+     return r.fulfill({json:{route:{path:route,state:'active',bare:'/pub/texture/東京-1',permalink:route},
+       publication:{title:'Tokyo',kind:'story',state:'published',id:'tokyo',slug:'東京-1'},
+       version:{revision:2,id:'rev',content_hash:'a',source_revision_hash:'b',projection_hash:'c',manifest_hash:'d',published_at:'2026-12-27T20:00:00Z'},
+       citations:[],references:[],artifact:{manifest_id:'test',media_type:'text/plain',render_model:[],content:'Story',body_doc:{schema:'choir.texture_doc.v1'}}}})
+   }
    if(p==='/auth/session'&&owner==='offline')return r.abort()
    if(p==='/auth/session')return r.fulfill({json:owner?{authenticated:true,user:{id:owner,email:'test@example.invalid'}}:{authenticated:false}})
    if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:computer,current:true}]}})
@@ -108,7 +116,11 @@ export async function workspaceCheck(page,base){
   await id('item-Activity-0').filter({hasText:'Saved my notebook'}).click()
   await id('body-Activity').filter({hasText:'Notebook body'}).waitFor()
   await id('back-Activity').click()
-  await id('item-Activity-0').waitFor()
+  await id('item-Activity-1').click()
+  await id('reader-title').filter({hasText:'Tokyo'}).waitFor()
+  await id('reader-close').click()
+  await id('item-Activity-1').waitFor()
+  await page.waitForFunction(()=>document.activeElement?.dataset.testid==='item-Activity-1')
   await open('files')
   await id('item-Files-0').click()
   await id('item-Files-0').filter({hasText:'One.md'}).click()

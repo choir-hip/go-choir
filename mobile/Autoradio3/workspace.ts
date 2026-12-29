@@ -1,3 +1,4 @@
+import {publicationRoute} from './publication-route.ts'
 import {items as activityItems} from '../AutoradioLab/activity-model.ts'
 import {safeFilename} from '../AutoradioLab/mail-model.ts'
 import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
@@ -140,7 +141,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
           if(item.target.startsWith('texture:')){
             const id=item.target.slice(8)
             if(id!=='.'&&id!=='..'&&!/[\\/\0]/.test(id))key='event:'+n+':'+id
-          }else if(/^pub:pub\/texture\/[A-Za-z0-9_-]+(?:\/v[1-9]\d*)?$/.test(item.target)){
+          }else if(item.target.startsWith('pub:')&&publicationRoute.test('/'+item.target.slice(4).replace(/\/v[1-9]\d*$/,''))){
             key='story:'+n+':/'+item.target.slice(4)
           }
           return {key,title:item.detail||item.label,detail:[item.title,item.stamp&&item.stamp+' UTC'].filter(Boolean).join(' · ')}

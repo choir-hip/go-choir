@@ -267,7 +267,7 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
 type ArticleReference = { id?: string|null; route?: string | null; excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
 type ReaderSource = { excerpt: string; numbers: string; url: string; host: string; title: string };
 
-const publicationRoute = /^\/pub\/texture\/[\p{L}\p{N}_-]+$/u;
+import {publicationRoute} from './publication-route.ts'
 
 export function presentSources(refs: ArticleReference[] | null, readerPage = ""): ReaderSource[] {
   const pages = new Map<string, { url: string; host: string; title: string; excerpt: string; marks: Set<number> }>();

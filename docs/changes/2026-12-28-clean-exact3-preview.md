@@ -1287,3 +1287,8 @@ list and table cells. Traverse its nodes in order, group adjacent markers
 and decline ambiguous joins. The public endpoint and deadlines stay the
 same. Beyond eight node levels the reader can still show the source link
 but may omit the anchored quote.
+
+A story opened from Activity returned to the route behind the window.
+Exercise a Unicode story address through the phone reader and close back
+to the same event. Use the public slug grammar for Activity, with the
+optional pinned revision. Keep desktop recency and owner checks intact.
