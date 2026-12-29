@@ -29,7 +29,7 @@ function markdown(source:string):Preview[]{
   return output
 }
 type Item={key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
-type Page={reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
+type Page={envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
 export function segment(id:string){
@@ -281,6 +281,11 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         result.title=detail.summary.subject||'No subject'
         result.reply=detail.summary.trust==='quarantined'?'':detail.summary.direction==='outbound'?addressOnly(detail.to[0]??''):detail.replyTo||detail.summary.fromAddress
         result.subject=replySubject(detail.summary.subject)
+        const sender=detail.summary.fromAddress
+        const display=detail.summary.fromDisplay
+        const fromLine=display&&display!==sender?display+' <'+sender+'>':sender
+        result.envelope=[fromLine,detail.to.length?'To '+detail.to.join(', '):'',detail.summary.at.slice(0,16).replace('T',' '),
+          detail.summary.trust==='quarantined'?'Quarantined · This sender could not be trusted.':detail.summary.trust==='unverified'?'Unverified sender':''].filter(Boolean).join('\n')
         const readable=blocks(detail.text,detail.html)
         result.body=readable.blocks.map(block=>block.text).join('\n\n')+(readable.cut?'\n\nMessage shortened.':'')
         if(detail.attachments.length)result.body+='\n\nAttachments · '+detail.attachments.map(a=>safeFilename(a.filename)).join(', ')+'\nInbound download unavailable.'
