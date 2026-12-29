@@ -118,6 +118,8 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 				if eid == "" {
 					return DecisionAudit{}, fmt.Errorf("usage record %q (%s) missing required edition_id", rec.RecordID, rec.Stage)
 				}
+			}
+			if eid != "" && rec.DecisionID != "" {
 				edIdx := editionIndexByID[eid]
 				if recAt.After(editionTimes[edIdx]) {
 					return DecisionAudit{}, fmt.Errorf("usage record %q (%s) occurred after edition %q clock %s", rec.RecordID, rec.Stage, eid, canonicalTime(editionTimes[edIdx]))
@@ -414,7 +416,8 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 					if editionIndexByID[eid] < dec.Edition {
 						return DecisionAudit{}, fmt.Errorf("downstream usage record %q edition %q precedes referenced decision %q edition %d", rec.RecordID, eid, did, dec.Edition)
 					}
-				} else if dec.Edition > 0 {
+				}
+				if dec.Edition > 0 {
 					recAt := usageTimeByID[rec.RecordID]
 					if !recAt.After(editionTimes[dec.Edition-1]) {
 						return DecisionAudit{}, fmt.Errorf("downstream usage record %q occurred at %s on or before referenced decision %q prior edition clock %s", rec.RecordID, canonicalTime(recAt), did, canonicalTime(editionTimes[dec.Edition-1]))
