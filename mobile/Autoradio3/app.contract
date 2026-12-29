@@ -3597,7 +3597,7 @@ component App:
                 if attachedText != "" && passage.shortened:
                   text "Only the beginning fits in this question." color=theme.muted
         if trayVisible && !settingsOpen:
-          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=max(536, viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
+          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=max(522, viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
             column testId="menu-sheet" position="relative" width="100%" height="100%" min-height=0 background-color=((colorField) ? "transparent" : theme.paper) z-index=0 border-radius=((colorField) ? 0 : theme.radius) box-shadow=((colorField) ? "none" : theme.shadow) overflow=((colorField) ? "visible" : "hidden"):
               if (colorField):
                 PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
@@ -3606,7 +3606,7 @@ component App:
                   box width=36 height=3 background-color=theme.rule
 
               scroll testId="launcher-scroll" width="100%" flex=1 min-height=0:
-                column width="100%" padding="8px 28px 16px" gap=18 box-sizing="border-box":
+                column width="100%" padding=(viewport.height < 620 ? "2px 18px 4px" : "8px 28px 16px") gap=(viewport.height < 620 ? 10 : 18) box-sizing="border-box":
                   row width="100%" padding="8px 14px" box-sizing="border-box" align-items="center" gap=8 position="relative" z-index=0:
                     if colorField:
                       PaintedField(tag="launcher-search-field", layers=searchLayers, measure=searchSize, body=theme.paper2)
@@ -3615,11 +3615,11 @@ component App:
                     svg viewBox="0 0 24 24" width=16 height=16 fill="none" stroke=theme.muted stroke-width=1.7:
                       circle cx=10 cy=10 r=6
                       path d="M14 14L21 21"
-                    input type="text" id="app-search" focus=claimSearch value=launcherQuery input=searchLauncher placeholder="Search the paper and your pages" aria-label="Search the paper and your pages" testId="launcher-search" padding="0 8px" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 font-family="system-ui"
+                    input type="text" id="app-search" focus=claimSearch value=launcherQuery input=searchLauncher placeholder="Search…" aria-label="Search the paper and your pages" testId="launcher-search" padding="0 8px" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 font-family="system-ui"
                     if launcherQuery != "":
                       button "×" testId="launcher-clear" aria-label="Clear search" press=clearLauncher appearance="none" color=theme.accent min-width=44 min-height=44 font-size=24
                   if queryText == "" && trayVisible:
-                    column width="100%" testId="launcher-grid" padding="8px 20px 4px" box-sizing="border-box" position="relative" z-index=0 gap=6:
+                    column width="100%" testId="launcher-grid" padding=(viewport.height < 620 ? "2px 12px" : "8px 20px 4px") box-sizing="border-box" position="relative" z-index=0 gap=6:
                       if colorField:
                         PaintedField(tag="launcher-grid-field", layers=gridLayers, measure=gridSize, body=theme.paper2)
                       else:
@@ -3629,38 +3629,38 @@ component App:
                           column testId="launcher-first" width="100%" flex-shrink=0 scroll-snap-align="start":
                             row width="100%" align-items="center":
                               button appearance="none" press=launchRadio aria-label="Autoradio" testId="menu-radio" id="launcher-radio" flex=1 min-width=0:
-                                LauncherIcon(slug="radio", name="Autoradio", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="radio", name="Autoradio", tint=theme.accent, ink=theme.fg)
                               button press=launchPrivate("My notebook") appearance="none" aria-label="My notebook" testId="menu-notebook" flex=1 min-width=0:
-                                LauncherIcon(slug="notebook", name="My notebook", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="notebook", name="My notebook", tint=theme.accent, ink=theme.fg)
                               button appearance="none" press=visitPaper aria-label="Paper" testId="menu-paper" flex=1 min-width=0:
-                                LauncherIcon(slug="paper", name="Paper", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="paper", name="Paper", tint=theme.accent, ink=theme.fg)
                             row width="100%" align-items="center":
                               button press=launchPrivate("Textures") appearance="none" aria-label="Textures" testId="menu-textures" flex=1 min-width=0:
-                                LauncherIcon(slug="textures", name="Textures", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="textures", name="Textures", tint=theme.accent, ink=theme.fg)
                               button press=launchPrivate("Files") appearance="none" aria-label="Files" testId="menu-files" flex=1 min-width=0:
-                                LauncherIcon(slug="files", name="Files", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="files", name="Files", tint=theme.accent, ink=theme.fg)
                               button press=launchPrivate("Mail") appearance="none" aria-label="Mail" testId="menu-mail" flex=1 min-width=0:
-                                LauncherIcon(slug="mail", name="Mail", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="mail", name="Mail", tint=theme.accent, ink=theme.fg)
                             row width="100%" align-items="center":
                               button press=launchPrivate("Imported documents") appearance="none" aria-label="Imported documents" testId="menu-imported" flex=1 min-width=0:
-                                LauncherIcon(slug="imported", name="Imported documents", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="imported", name="Imported documents", tint=theme.accent, ink=theme.fg)
                               button appearance="none" press=launchShows aria-label="Shows" testId="menu-podcasts" flex=1 min-width=0:
-                                LauncherIcon(slug="podcasts", name="Shows", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="podcasts", name="Shows", tint=theme.accent, ink=theme.fg)
                               button press=showSettings aria-label="Settings" testId="menu-settings" appearance="none" flex=1 min-width=0:
-                                LauncherIcon(slug="settings", name="Settings", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="settings", name="Settings", tint=theme.accent, ink=theme.fg)
                           column testId="launcher-second" width="100%" flex-shrink=0 scroll-snap-align="start":
                             row width="100%" align-items="center":
                               button appearance="none" press=launchDesk aria-label="Choir Desk" testId="menu-choir-desk" flex=1 min-width=0:
-                                LauncherIcon(slug="choir-desk", name="Choir Desk", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="choir-desk", name="Choir Desk", tint=theme.accent, ink=theme.fg)
                               button press=launchPrivate("Activity") appearance="none" testId="apps-activity" flex=1 min-width=0:
-                                LauncherIcon(slug="activity", name="Activity", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="activity", name="Activity", tint=theme.accent, ink=theme.fg)
                               button press=launchPrivate("Computers") appearance="none" testId="apps-computers" flex=1 min-width=0:
-                                LauncherIcon(slug="computers", name="Computers", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="computers", name="Computers", tint=theme.accent, ink=theme.fg)
                             row width="100%" align-items="center":
                               button press=launchPrivate("Takes") appearance="none" testId="apps-takes" flex=1 min-width=0:
-                                LauncherIcon(slug="takes", name="Takes", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="takes", name="Takes", tint=theme.accent, ink=theme.fg)
                               button press=launchPrivate("Library") appearance="none" testId="apps-library" flex=1 min-width=0:
-                                LauncherIcon(slug="library", name="Library", tint=theme.accent, ink=theme.fg)
+                                LauncherIcon(compact=(viewport.height < 620), slug="library", name="Library", tint=theme.accent, ink=theme.fg)
                               box flex=1
                       row width="100%" align-items="center" justify-content="center":
                         button "‹" testId="launcher-previous" disabled=(!secondPage) opacity=(secondPage ? 1 : 0.32) aria-label="Previous apps" press=previousApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
@@ -4034,9 +4034,9 @@ component PaintedField(tag: string, layers: FieldLayer[], measure: action(number
             image "light" alt="" object-fit="fill" color=bounds.light -exact-tint-color="currentColor" position="absolute" left=bounds.wx top=bounds.wy width=bounds.ww height=bounds.wh
             image "dark" alt="" object-fit="fill" color=bounds.dark -exact-tint-color="currentColor" position="absolute" left=bounds.wx top=bounds.wy width=bounds.ww height=bounds.wh
 
-component LauncherIcon(slug: string, name: string, tint: string, ink: string):
+component LauncherIcon(compact: bool, slug: string, name: string, tint: string, ink: string):
   view:
-    column width="100%" min-height=68 gap=4 align-items="center" justify-content="center" pointer-events="none":
+    column width="100%" min-height=(compact ? 56 : 68) gap=4 align-items="center" justify-content="center" pointer-events="none":
       svg viewBox="0 0 24 24" width=28 height=28 fill="none" stroke=tint stroke-width=1.7 stroke-linecap="round" stroke-linejoin="round" aria-hidden=true:
         if slug == "radio":
           circle cx=12 cy=12 r=1.8
