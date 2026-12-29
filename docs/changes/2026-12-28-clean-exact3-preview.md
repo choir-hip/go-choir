@@ -2385,4 +2385,16 @@ row painter was assigning inline padding after measuring each row, which
 can wrap a title and change height. Use the same selector to apply row
 layout once in the shared stylesheet before measurement. Leave per-field
 paint and chapter alignment intact. Check the first measurement at phone
-width. Proof pending. Orange client, yellow regression. Revert to undo.
+width. WebKit at 320px on c5baf42ada returned through all five apps at 275px with no resize notifications. Orange client, yellow regression. Revert to undo.
+
+
+### Follow the spoken line in Shows
+
+Exact 2 compares the full transcript with the playhead. Exact 3 only
+filtered it for display, leaving the listener without a reading position.
+The feed, search and seek paths all need the original line identity.
+Use the same playback clock and duration check as seeking. Mark the
+current line in accent and bold and expose it to assistive technology.
+Keep the reader in control of scrolling. Check first playback, a filter
+that hides the current line, seeking, resume and completion. Proof pending.
+Orange client, yellow tests. Revert to undo.

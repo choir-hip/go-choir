@@ -47,7 +47,7 @@ type VideoInput = { id: string, start: number, query: string }
 type LatestItem = { id: string, title: string, feed: string, show: string, at: number }
 type RecentEpisodes = { items: LatestItem[], failed: number }
 type EpisodeFeed = { rows: Track[], summary: string, author: string }
-type SpokenLine = { start: number, text: string }
+type SpokenLine = { ordinal: number, start: number, text: string }
 type EpisodeText = { key: string, owner: string, seconds: number, rows: SpokenLine[] }
 type ShowEntry = { title: string, feed: string, author: string }
 
@@ -1847,6 +1847,8 @@ component App:
   derive spokenMatches = speech.rows.filter(line => line.text.toLowerCase().includes(transcriptFilter.trim().toLowerCase()))
   derive episodeLength = current.id == episodeID && duration > 0 ? duration : (match episodes.filter(t => t.id == episodeID).at(0) { case some(t) => t.end, case none => 0 })
   derive canSeekSpeech = episodeLength > 0 && speech.seconds > 0 && episodeLength >= speech.seconds - 3 && episodeLength <= speech.seconds + 3
+  // Resolve against the whole recording. Search may hide the current line.
+  derive spokenOrdinal = spoken && canSeekSpeech && current.id == episodeID && sounded && status != "Finished" && status != "Failed" ? (match speech.rows.filter(line => line.start <= elapsed).at(-1) { case some(row) => row.ordinal, case none => -1 }) : -1
   state requestedLine = -1
   state requestedItem = ""
   state requestedLength = 0
@@ -3114,11 +3116,11 @@ component App:
                                 text "Times may differ from this recording." color=theme.muted
                               if spokenMatches.length == 0:
                                 text "Nothing in the transcript matches that." color=theme.muted
-                              for line, n in spokenMatches key=n:
-                                button testId="transcript-line" appearance="none" width="100%" min-height=44 press=listenFrom(item, line.start) disabled=(!canSeekSpeech || item.record == ""):
+                              for line in spokenMatches key=line.ordinal:
+                                button testId="transcript-line" aria-current=(line.ordinal == spokenOrdinal ? "time" : "false") appearance="none" width="100%" min-height=44 press=listenFrom(item, line.start) disabled=(!canSeekSpeech || item.record == ""):
                                   row width="100%" align-items="start" gap=10 padding="6px 0":
                                     text clock(line.start) font-size=14 color=(canSeekSpeech ? theme.accent : theme.muted)
-                                    text line.text class=theme.read font-size=17 flex=1 min-width=0 line-height=1.45 text-align="left" color=theme.fg overflow-wrap="anywhere"
+                                    text line.text class=theme.read font-size=17 font-weight=(line.ordinal == spokenOrdinal ? 600 : 400) flex=1 min-width=0 line-height=1.45 text-align="left" color=(line.ordinal == spokenOrdinal ? theme.accent : theme.fg) overflow-wrap="anywhere"
 
               if e.name == "paper" && e.id == paperEntryId:
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):

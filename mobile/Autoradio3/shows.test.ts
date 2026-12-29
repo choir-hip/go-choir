@@ -52,10 +52,10 @@ test('publisher description and episode notes remain separate, transcript keys u
    expect(params.get('guid')).toBe('a/b & c')
    expect(params.get('feed')).toBe(feed)
    expect(opts.redirect).toBe('error')
-   return Response.json({episode:{duration_seconds:42},blocks:[{start:8,text:'Verse'},{start:-2,text:'bad'}]})
+   return Response.json({episode:{duration_seconds:42},blocks:[{start:8,text:'Verse'},{start:8,text:'Second'},{start:-2,text:'bad'}]})
  }
  const key=show.rows[0].id
- expect((await readTranscript(feed,key,request)).rows).toEqual([{start:8,text:'Verse'}])
+ expect((await readTranscript(feed,key,request)).rows).toEqual([{ordinal:0,start:8,text:'Verse'},{ordinal:1,start:8,text:'Second'}])
  expect((await readTranscript(feed+'2',key,request)).rows).toEqual([])
  expect(calls).toBe(1)
  expect((await readTranscript(feed,key,async()=>new Response(null,{status:404}))).rows).toEqual([])

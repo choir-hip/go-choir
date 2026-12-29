@@ -81,13 +81,13 @@ export async function episodes(feed:string){
 // never supplies the request origin. Opening notes must not start playback.
 export async function readTranscript(feed:string,key:string,get:typeof fetch=fetch){
   const episode=parseEpisodeKey(key)
-  const empty={seconds:0,rows:[] as {start:number,text:string}[]}
+  const empty={seconds:0,rows:[] as {ordinal:number,start:number,text:string}[]}
   if(!episode||episode.feed!==feed||!publicURL(feed))return empty
   const url='https://choir.news/api/platform/podcast-transcript?'+new URLSearchParams({feed,guid:episode.id})
   const response=await get(url,{credentials:'include',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)})
   if(!response.ok)return empty
   const transcript=decodeTranscript(JSON.parse(await readPublisher(response)))
-  return transcript?{seconds:transcript.durationSeconds??0,rows:transcript.blocks.map(({start,text})=>({start,text}))}:empty
+  return transcript?{seconds:transcript.durationSeconds??0,rows:transcript.blocks.map(({start,text},ordinal)=>({ordinal,start,text}))}:empty
 }
 
 let latestRead:AbortController|undefined

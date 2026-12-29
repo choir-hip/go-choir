@@ -227,7 +227,14 @@ export async function showsCheck(page,base){
     const a=document.querySelector('audio')
     return a&&!a.paused&&a.currentTime>0.2&&a.duration===20&&a.seekable.length&&a.seekable.end(0)>=9
   },null,{timeout:8000})
+  const currentLine=page.locator('[data-testid="transcript-line"][aria-current="time"]')
+  await currentLine.filter({hasText:'Welcome'}).waitFor({timeout:4000})
+  await id('find-transcript').fill('garden')
+  await currentLine.waitFor({state:'detached'})
   await id('transcript-line').filter({hasText:'Garden notes'}).click()
+  await currentLine.filter({hasText:'Garden notes'}).waitFor({timeout:2500})
+  await id('find-transcript').fill('')
+  assert.equal(await currentLine.count(),1)
   await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>=7,null,{timeout:2500})
   const seek=await page.evaluate(async()=>{
     const a=document.querySelector('audio')
@@ -251,8 +258,10 @@ export async function showsCheck(page,base){
     const a=document.querySelector('audio')
     return a&&!a.paused&&a.currentTime>=Math.floor(position)&&a.currentTime<position+1
   },saved,{timeout:6000})
+  await currentLine.filter({hasText:'Garden notes'}).waitFor()
   await page.evaluate(()=>{document.querySelector('audio').currentTime=19.85})
   await id('bar-status').filter({hasText:'Finished'}).waitFor()
+  await currentLine.waitFor({state:'detached'})
   await id('transcript-line').filter({hasText:'Garden notes'}).click()
   await page.waitForFunction(()=>{
     const a=document.querySelector('audio')

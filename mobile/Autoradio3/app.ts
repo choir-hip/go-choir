@@ -578,7 +578,7 @@ export async function archiveMatches(query:string):Promise<LauncherResult>{
  return archive(query)
 }
 
-export async function showTranscript(feed:string,key:string,owner:string):Promise<{key:string,owner:string,seconds:number,rows:{start:number,text:string}[]}>{
+export async function showTranscript(feed:string,key:string,owner:string):Promise<{key:string,owner:string,seconds:number,rows:{ordinal:number,start:number,text:string}[]}>{
   return {key,owner,...await readTranscript(feed,key)}
 }
 
