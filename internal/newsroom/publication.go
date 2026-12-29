@@ -732,10 +732,20 @@ func (e *Engine) emitProjection(ctx context.Context, at time.Time, objs []object
 	return nil
 }
 
-// ProjectionEvents returns a copy of the production projection event log.
+// ProjectionEvents returns nil when history is unavailable. Use
+// ReadProjectionEvents to distinguish read failure from an empty log.
 func (e *Engine) ProjectionEvents() []editorial.Event {
+	events, _ := e.ReadProjectionEvents(context.Background())
+	return events
+}
+
+// ReadProjectionEvents returns only a complete log for this engine.
+func (e *Engine) ReadProjectionEvents(ctx context.Context) ([]editorial.Event, error) {
 	if e.reopenErr != nil {
-		return nil
+		return nil, e.reopenErr
 	}
-	return append([]editorial.Event(nil), e.projEvents...)
+	if e.durable != nil {
+		return e.proj.VerifiedEvents(ctx, e.projCursor)
+	}
+	return append([]editorial.Event(nil), e.projEvents...), nil
 }

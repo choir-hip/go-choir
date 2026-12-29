@@ -230,6 +230,8 @@ type durableEngineDelta struct {
 	LastBatchAt        time.Time                 `json:"last_batch_at,omitempty"`
 	ProjSeq            uint64                    `json:"proj_seq"`
 	ProjectionCursor   editorial.Cursor          `json:"projection_cursor"`
+	IntentInbox        string                    `json:"intent_inbox,omitempty"`
+	IntentInboxSeq     int64                     `json:"intent_inbox_seq,omitempty"`
 	Restart            *RestartRecord            `json:"restart,omitempty"`
 	RestartSet         bool                      `json:"restart_set,omitempty"`
 
@@ -295,6 +297,7 @@ func diffEngineSnapshot(prev, cur *durableEngineSnapshot, version uint64, batch 
 		ProjectionEvents: append([]editorial.Event(nil), events...),
 		ProcessedBatches: cur.ProcessedBatches, LastBatchAt: cur.LastBatchAt,
 		ProjSeq: cur.ProjSeq, ProjectionCursor: cur.ProjectionCursor,
+		IntentInbox: cur.IntentInbox, IntentInboxSeq: cur.IntentInboxSeq,
 	}
 	if !jsonBytesEqual(prev.Restart, cur.Restart) {
 		d.Restart = cur.Restart
@@ -401,6 +404,18 @@ func applyEngineDelta(s *durableEngineSnapshot, d *durableEngineDelta) error {
 	s.LastBatchAt = d.LastBatchAt
 	s.ProjSeq = d.ProjSeq
 	s.ProjectionCursor = d.ProjectionCursor
+	if d.IntentInbox != "" {
+		if s.IntentInbox != "" && s.IntentInbox != d.IntentInbox {
+			return fmt.Errorf("engine delta intent_inbox %q does not match %q", d.IntentInbox, s.IntentInbox)
+		}
+		s.IntentInbox = d.IntentInbox
+	}
+	if d.IntentInboxSeq < s.IntentInboxSeq {
+		return fmt.Errorf("engine delta intent_inbox_seq %d regressed below %d", d.IntentInboxSeq, s.IntentInboxSeq)
+	}
+	if d.IntentInboxSeq > 0 {
+		s.IntentInboxSeq = d.IntentInboxSeq
+	}
 	if d.RestartSet {
 		s.Restart = d.Restart
 	}
