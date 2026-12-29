@@ -98,7 +98,7 @@ export function scopedHTML(input) {
 /* Vertical list edge scrolling must not advance the horizontal Heard pager. */
 [data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid="library-title"]{display:block!important;white-space:nowrap;text-overflow:ellipsis}
-[data-testid="file-prose"]>*,[data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}
+[data-testid="file-prose"] *,[data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}
 /* Full ground, including the projection outside the content box. A
    zero-width fill paints beneath native inputs as well as Exact rows. */
 [data-rothko]{background:transparent!important;border-image:var(--control-image) 0 fill / 0 / var(--control-outset) stretch!important;border-color:transparent!important;border-radius:0!important;box-shadow:none!important}
