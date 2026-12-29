@@ -197,9 +197,11 @@ type Service struct {
 	frontRender frontRenderState
 	// paperObs holds the fixed-clock Paper observation writer state and
 	// read-only obligations seam (paper_observations.go).
-	paperObs        paperObservationState
-	paperObsClock   func() time.Time
-	paperObsScanCap int
+	paperObs                  paperObservationState
+	paperObsClock             func() time.Time
+	paperObsScanCap           int
+	paperObsBeforeSnapshotPin func()
+	paperObsAfterSnapshotPin  func()
 	// backfillMu admits one cites_capture backfill at a time
 	// (publication_related_backfill.go).
 	backfillMu sync.Mutex

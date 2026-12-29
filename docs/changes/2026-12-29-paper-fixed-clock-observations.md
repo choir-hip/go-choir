@@ -12,24 +12,38 @@ read-time `content_sha256` digest verification), UTC scheduler (5-minute
 backlog samples and hourly canonical edition cutoffs), and host-internal
 read-only endpoints (`GET /internal/platform/paper-observations` and
 `GET /internal/platform/paper-observations/snapshot`) in `corpusd`. Live
-edition snapshots run inside one consistent read-only `REPEATABLE READ`
-PostgreSQL transaction over Store B (`og_objects`/`og_edges`) and explicitly
-separate planned `slot_clock` from honest actual `sample_clock`
-(`exact_as_of_slot` is true only when `sample_clock == slot_clock`; drifted
-scheduled live slots record `clock_note="live_snapshot_at_sample_clock"` and
-`exact_as_of_slot=false`, and drift >60s fails closed as
-`slot_drift_exceeds_live_window`). Snapshot queries with `?at=` always check
-the verified ledger first regardless of age, refuse future clocks (400), and
-fail closed with explicit `edition.status="unavailable"` (409) for any
-unrecorded `at < now` instead of reconstructing unversioned mutable
-`choir.publication` history (merges, unmerges, tombstones). Pool selection,
-`front_updated_at`, `title`, and `route_bare` match `ListFrontStories` +
-`frontRowOf` + `frontrank.RankScored` parity while preserving
-`last_material_updated_at` and original revision identities; interval
-availability events are read inside the same transaction directly from
-immutable `choir.publication_version` rows before top-60 truncation and fail
-closed on corrupt metadata, missing manifests, or scan-cap overflow instead of
-silently marking intervals quiet. Backlog samples read Paper guest obligations
+edition snapshots establish one consistent read-only `REPEATABLE READ`
+PostgreSQL transaction over Store B (`og_objects`/`og_edges`) first (pinned via
+`SELECT 1 FROM og_objects LIMIT 1` and bracketed by `[snapBefore, snapAfter]`,
+after any guest HTTP, backlog fsync, previous-ledger read, and DB pool wait) and
+use that actual acquisition clock (`editionSampleClock = snapAfter`) consistently
+for drift gating, data/event bounds, score overlay, `record.SampleClock`,
+`edition.SampleClock`, `slot_drift_ms`, and scheduler `lastSampleClock`,
+distinct from backlog and request clocks. Planned `slot_clock`, `sample_clock`,
+and `window_start` preserve full `RFC3339Nano` fractional precision through
+ledger serialization, chronological sorting, lookup, and consecutive interval
+handoffs (`exact_as_of_slot` is true only when `snapBefore == slot_clock &&
+snapAfter == slot_clock`; drifted scheduled live slots record
+`clock_note="live_snapshot_at_sample_clock"` and `exact_as_of_slot=false`, and
+drift >60s fails closed as `slot_drift_exceeds_live_window`). Snapshot queries
+with caller-supplied `?at=` are strictly verified-ledger lookups (400 future,
+200 verified observed hit, 503 exact recorded unavailable hit preserving
+original digest and reason, 500 on ledger read error, 409 unavailable on
+ledger miss — never inferring an exact historical slot from a caller-supplied
+clock); live current snapshots use omitted `?at` (`ObservePaperEditionNow`,
+succeeding 200 on real advancing clocks). Pool selection,
+`front_updated_at` (including production `pub.UpdatedAt` fallback when both
+`front_updated_at` and version `published_at` are missing/invalid), `title`, and
+`route_bare` match `ListFrontStories` + `frontRowOf` + `frontrank.RankScored`
+parity on live snapshots (while future-dated versions under clock skew are
+deliberately excluded to prevent future leakage); interval availability events
+are scanned inside the same transaction via `idx_og_objects_kind_owner` without
+an `updated_at ±1s` prefilter (handling `updated_at`/`published_at` skew),
+preserve immutable public Autopaper versions whose parent was later merged
+(`publication_state="merged"`), and fail closed as `unavailable` when parent
+eligibility cannot be established (`tombstone=TRUE` or unestablished state), on
+corrupt metadata, missing manifests, or scan-cap overflow instead of silently
+marking intervals quiet. Backlog samples read Paper guest obligations
 (`GET /api/runtime/obligations`) at honest `sample_clock` through `vmctl`'s
 non-waking lookup only when active (zero model calls, never wakes stopped VMs;
 `vmctl` lookup still performs standard active-VM readiness/credential

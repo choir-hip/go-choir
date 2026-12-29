@@ -1938,3 +1938,504 @@ func TestPaperObservationSelectorParityAndWireContract(t *testing.T) {
 		t.Fatalf("wire wakes+runs+actors depth/wait wrong: depth=%v wait=%v (%+v)", bl.QueueDepth, bl.QueueWaitMS, bl)
 	}
 }
+
+// Structural Fix (post-98acbe2d62): Snapshot-first acquisition and honest
+// post-delay edition clock separate from backlog clock. Covers:
+//  1. Delayed guest HTTP crossing 60s drift threshold must withhold edition
+//     (slot_drift_exceeds_live_window), never evade drift check.
+//  2. Mutable publication changes (merge + publish) while guest is blocked
+//     must NOT be stamped with pre-delay slot clock or exact_as_of_slot=true;
+//     edition carries its own post-delay snapshot acquisition clock distinct
+//     from backlog clock.
+//  3. PostgreSQL REPEATABLE READ READ ONLY snapshot is pinned by an actual
+//     table query before reading snapAfter, isolating post-pin mutations.
+func TestPaperObservationRunSlotDelayedGuestDriftAndBlockedMutations(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("delayed_guest_crosses_drift_threshold", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		slot := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-delay-drift", 1, "Pre-slot story", "", structuredBody(t, "doc-delay-drift", "Pre-slot story", "Body."))
+		setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, slot.Add(-30*time.Minute))
+		setPublicationTimes(t, store, "paper-owner", "doc-delay-drift", slot.Add(-30*time.Minute), slot.Add(-30*time.Minute))
+
+		cur := slot
+		svc.paperObsClock = func() time.Time { return cur }
+		svc.SetPaperObligationsReader("computer-paper", func(context.Context) (PaperGuestObligations, error) {
+			// Guest HTTP stalls for 65s, crossing the 60s live drift window!
+			cur = slot.Add(65 * time.Second)
+			return PaperGuestObligations{
+				ComputerID:    "computer-paper",
+				ComputerState: "active",
+				Actors:        &PaperGuestActorObligations{Due: 0},
+				Runs:          map[string]int{"pending": 0},
+			}, nil
+		})
+
+		sched := NewPaperObservationScheduler(svc, PaperObservationSchedulerOptions{})
+		if err := sched.RunSlot(ctx, slot); err != nil {
+			t.Fatalf("RunSlot delayed guest: %v", err)
+		}
+		qres, err := svc.ReadPaperObservations(slot, slot.Add(time.Hour), "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var blRec, edRec *PaperObservationRecord
+		for i := range qres.Records {
+			switch qres.Records[i].Kind {
+			case PaperObservationKindBacklogSample:
+				blRec = &qres.Records[i]
+			case PaperObservationKindEditionCutoff:
+				edRec = &qres.Records[i]
+			}
+		}
+		if blRec == nil || edRec == nil {
+			t.Fatalf("missing records: %+v", qres.Records)
+		}
+		wantDelayed := slot.Add(65 * time.Second).Format(time.RFC3339Nano)
+		if blRec.SampleClock != wantDelayed || blRec.Backlog.ObservedAt != wantDelayed || blRec.SlotDriftMS != 65000 {
+			t.Fatalf("backlog must reflect post-delay clock %s, got sample=%s obs=%s drift=%d", wantDelayed, blRec.SampleClock, blRec.Backlog.ObservedAt, blRec.SlotDriftMS)
+		}
+		if edRec.Edition == nil || edRec.Edition.Status != PaperEditionUnavailable || edRec.Edition.UnavailableReason != "slot_drift_exceeds_live_window" {
+			t.Fatalf("delayed guest crossing 60s MUST withhold edition, got %+v", edRec.Edition)
+		}
+		if edRec.Edition.ExactAsOfSlot || edRec.SampleClock != wantDelayed || edRec.SlotDriftMS != 65000 {
+			t.Fatalf("withheld edition must carry honest post-delay clock/drift: sample=%s drift=%d exact=%v", edRec.SampleClock, edRec.SlotDriftMS, edRec.Edition.ExactAsOfSlot)
+		}
+	})
+
+	t.Run("mutations_while_guest_blocked_and_distinct_edition_clock", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		slot := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		vA := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-blocked-a", 1, "Story A", "", structuredBody(t, "doc-blocked-a", "Story A", "Body A."))
+		setVersionPublishedAt(t, store, "paper-owner", vA.PublicationVersionID, slot.Add(-30*time.Minute))
+		setPublicationTimes(t, store, "paper-owner", "doc-blocked-a", slot.Add(-30*time.Minute), slot.Add(-30*time.Minute))
+
+		cur := slot
+		guestDone := false
+		svc.paperObsClock = func() time.Time { return cur }
+		svc.SetPaperObligationsReader("computer-paper", func(context.Context) (PaperGuestObligations, error) {
+			// While guest HTTP is blocked for 4s: Story A is merged and Story B publishes at slot+3s!
+			og := NewObjectGraphStore(store)
+			identA, _ := publicationIdentityFor("paper-owner", "doc-blocked-a")
+			objA, _ := og.GetObject(ctx, identA.CanonicalID)
+			var metaA map[string]any
+			_ = json.Unmarshal(objA.Metadata, &metaA)
+			metaA["state"] = "merged"
+			rawA, _ := json.Marshal(metaA)
+			_, _ = store.corpus().Exec(`UPDATE og_objects SET metadata = ? WHERE canonical_id = ?`, string(rawA), identA.CanonicalID)
+
+			vB := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-blocked-b", 1, "Story B", "", structuredBody(t, "doc-blocked-b", "Story B", "Body B."))
+			tB := slot.Add(3 * time.Second)
+			setVersionPublishedAt(t, store, "paper-owner", vB.PublicationVersionID, tB)
+			setPublicationTimes(t, store, "paper-owner", "doc-blocked-b", tB, tB)
+
+			cur = slot.Add(4 * time.Second)
+			guestDone = true
+			return PaperGuestObligations{
+				ComputerID:    "computer-paper",
+				ComputerState: "active",
+				Actors:        &PaperGuestActorObligations{Due: 0},
+				Runs:          map[string]int{"pending": 0},
+			}, nil
+		})
+		// Simulate 150ms elapsed between backlog completion (fsync + prev lookup + DB pool wait)
+		// and actual edition snapshot acquisition.
+		svc.paperObsBeforeSnapshotPin = func() {
+			if guestDone {
+				cur = slot.Add(4*time.Second + 150*time.Millisecond)
+			}
+		}
+		// Prove MVCC snapshot isolation: after the REPEATABLE READ snapshot is pinned,
+		// publish Story C on another connection — it MUST NOT leak into this edition!
+		svc.paperObsAfterSnapshotPin = func() {
+			vC := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-post-pin-c", 1, "Story C post-pin", "", structuredBody(t, "doc-post-pin-c", "Story C post-pin", "Body C."))
+			tC := slot.Add(2 * time.Second) // timestamp even <= editionSampleClock, committed AFTER snapshot pin!
+			setVersionPublishedAt(t, store, "paper-owner", vC.PublicationVersionID, tC)
+			setPublicationTimes(t, store, "paper-owner", "doc-post-pin-c", tC, tC)
+		}
+
+		sched := NewPaperObservationScheduler(svc, PaperObservationSchedulerOptions{})
+		if err := sched.RunSlot(ctx, slot); err != nil {
+			t.Fatalf("RunSlot blocked mutations: %v", err)
+		}
+		qres, err := svc.ReadPaperObservations(slot, slot.Add(time.Hour), "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var blRec, edRec *PaperObservationRecord
+		for i := range qres.Records {
+			switch qres.Records[i].Kind {
+			case PaperObservationKindBacklogSample:
+				blRec = &qres.Records[i]
+			case PaperObservationKindEditionCutoff:
+				edRec = &qres.Records[i]
+			}
+		}
+		if blRec == nil || edRec == nil || edRec.Edition == nil {
+			t.Fatalf("missing records: %+v", qres.Records)
+		}
+		wantBacklogClock := slot.Add(4 * time.Second).Format(time.RFC3339Nano)
+		wantEditionClock := slot.Add(4*time.Second + 150*time.Millisecond).Format(time.RFC3339Nano)
+		if blRec.SampleClock != wantBacklogClock || blRec.SlotDriftMS != 4000 {
+			t.Fatalf("backlog clock = %s (drift %d), want %s (4000)", blRec.SampleClock, blRec.SlotDriftMS, wantBacklogClock)
+		}
+		if edRec.SampleClock != wantEditionClock || edRec.Edition.SampleClock != wantEditionClock || edRec.SlotDriftMS != 4150 {
+			t.Fatalf("edition clock must be distinct post-pin acquisition clock %s (drift 4150), got rec=%s ed=%s drift=%d",
+				wantEditionClock, edRec.SampleClock, edRec.Edition.SampleClock, edRec.SlotDriftMS)
+		}
+		if edRec.Backlog == nil || edRec.Backlog.ObservedAt != wantBacklogClock {
+			t.Fatalf("embedded backlog must keep its own observed_at=%s, got %+v", wantBacklogClock, edRec.Backlog)
+		}
+		if edRec.Edition.Status != PaperEditionObserved || edRec.Edition.ExactAsOfSlot || edRec.Edition.ClockNote != PaperEditionClockNoteLiveSample {
+			t.Fatalf("post-delay edition must not claim exact_as_of_slot=true: %+v", edRec.Edition)
+		}
+		// Consistent 12:00:04.150Z snapshot: Story B present (and in events), merged Story A absent, post-pin Story C absent!
+		if len(edRec.Edition.Stories) != 1 || edRec.Edition.Stories[0].SourceDocID != "doc-blocked-b" {
+			t.Fatalf("expected only doc-blocked-b in consistent snapshot (no merged A, no post-pin C), got %+v", edRec.Edition.Stories)
+		}
+		foundBEvent := false
+		for _, ev := range edRec.Edition.AvailabilityEvents {
+			if ev.SourceDocID == "doc-post-pin-c" {
+				t.Fatalf("post-pin Story C leaked into availability_events: %+v", edRec.Edition.AvailabilityEvents)
+			}
+			if ev.SourceDocID == "doc-blocked-b" {
+				foundBEvent = true
+			}
+		}
+		if !foundBEvent {
+			t.Fatalf("doc-blocked-b missing from availability_events in (windowStart, editionSampleClock]: %+v", edRec.Edition.AvailabilityEvents)
+		}
+	})
+}
+
+// Structural Fix (post-98acbe2d62): Subsecond interval handoff across
+// scheduler restart, fractional SlotClock/WindowStart ledger serialization &
+// chronological sorting (not ASCII '.' < 'Z'), and non-zero acquisition bracket
+// refusing exact_as_of_slot=true.
+func TestPaperObservationSubsecondIntervalHandoffAndFractionalLedger(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("subsecond_interval_handoff_across_restart", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		slot1 := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+		slot2 := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		sample1 := slot1.Add(400 * time.Millisecond) // 11:00:00.4Z
+		sample2 := slot2.Add(200 * time.Millisecond) // 12:00:00.2Z
+
+		// E1 published at 11:00:00.250Z (inside slot1's (10:00:00Z, 11:00:00.400Z]).
+		e1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-sub-1", 1, "Subsecond E1", "", structuredBody(t, "doc-sub-1", "Subsecond E1", "Body 1."))
+		tE1 := slot1.Add(250 * time.Millisecond)
+		setVersionPublishedAt(t, store, "paper-owner", e1.PublicationVersionID, tE1)
+		setPublicationTimes(t, store, "paper-owner", "doc-sub-1", tE1, tE1)
+
+		svc.SetPaperObligationsReader("computer-paper", func(context.Context) (PaperGuestObligations, error) {
+			return PaperGuestObligations{
+				ComputerID:    "computer-paper",
+				ComputerState: "active",
+				Actors:        &PaperGuestActorObligations{Due: 0},
+				Runs:          map[string]int{"pending": 0},
+			}, nil
+		})
+		svc.paperObsClock = func() time.Time { return sample1 }
+		sched1 := NewPaperObservationScheduler(svc, PaperObservationSchedulerOptions{})
+		if err := sched1.RunSlot(ctx, slot1); err != nil {
+			t.Fatalf("RunSlot slot1: %v", err)
+		}
+
+		// E2 published at 11:00:00.650Z (same whole second as sample1, AFTER 11:00:00.400Z!).
+		e2 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-sub-2", 1, "Subsecond E2", "", structuredBody(t, "doc-sub-2", "Subsecond E2", "Body 2."))
+		tE2 := slot1.Add(650 * time.Millisecond)
+		setVersionPublishedAt(t, store, "paper-owner", e2.PublicationVersionID, tE2)
+		setPublicationTimes(t, store, "paper-owner", "doc-sub-2", tE2, tE2)
+
+		// Restart scheduler so prevSample MUST be reloaded from the JSONL ledger!
+		svc.paperObsClock = func() time.Time { return sample2 }
+		sched2 := NewPaperObservationScheduler(svc, PaperObservationSchedulerOptions{})
+		if err := sched2.RunSlot(ctx, slot2); err != nil {
+			t.Fatalf("RunSlot slot2: %v", err)
+		}
+
+		qres, err := svc.ReadPaperObservations(slot1, slot2.Add(time.Hour), PaperObservationKindEditionCutoff, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(qres.Records) != 2 {
+			t.Fatalf("expected 2 edition cutoffs, got %d", len(qres.Records))
+		}
+		ed1, ed2 := qres.Records[0], qres.Records[1]
+		if ed1.Edition.SampleClock != sample1.Format(time.RFC3339Nano) {
+			t.Fatalf("ed1 sample_clock = %q, want %q", ed1.Edition.SampleClock, sample1.Format(time.RFC3339Nano))
+		}
+		if len(ed1.Edition.AvailabilityEvents) != 1 || ed1.Edition.AvailabilityEvents[0].PublicationVersionID != e1.PublicationVersionID {
+			t.Fatalf("ed1 events = %+v, want only E1", ed1.Edition.AvailabilityEvents)
+		}
+		// Critical: WindowStart of ed2 MUST preserve fractional seconds (11:00:00.4Z, NOT 11:00:00Z)!
+		if ed2.WindowStart != sample1.Format(time.RFC3339Nano) {
+			t.Fatalf("ed2 WindowStart truncated fractional precision: got %q, want %q", ed2.WindowStart, sample1.Format(time.RFC3339Nano))
+		}
+		if len(ed2.Edition.AvailabilityEvents) != 1 || ed2.Edition.AvailabilityEvents[0].PublicationVersionID != e2.PublicationVersionID {
+			t.Fatalf("ed2 events = %+v, want only E2 (E1 must not be duplicated and E2 must not be dropped)", ed2.Edition.AvailabilityEvents)
+		}
+	})
+
+	t.Run("fractional_slot_chronological_sort_and_nonzero_bracket_refusal", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		base := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		half := base.Add(500 * time.Millisecond)
+
+		v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-frac-sort", 1, "Frac story", "", structuredBody(t, "doc-frac-sort", "Frac story", "Body."))
+		setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, base.Add(-10*time.Minute))
+		setPublicationTimes(t, store, "paper-owner", "doc-frac-sort", base.Add(-10*time.Minute), base.Add(-10*time.Minute))
+
+		// Record 12:00:00.5Z BEFORE 12:00:00Z, then verify ReadPaperObservations sorts chronologically!
+		svc.paperObsClock = func() time.Time { return half }
+		recHalf, err := svc.ObservePaperEditionCutoff(ctx, half, half.Add(-time.Hour), "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recHalf.SlotClock != half.Format(time.RFC3339Nano) {
+			t.Fatalf("fractional SlotClock truncated: got %q want %q", recHalf.SlotClock, half.Format(time.RFC3339Nano))
+		}
+		if err := svc.RecordPaperObservation(recHalf); err != nil {
+			t.Fatal(err)
+		}
+
+		svc.paperObsClock = func() time.Time { return base }
+		recWhole, err := svc.ObservePaperEditionCutoff(ctx, base, base.Add(-time.Hour), "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.RecordPaperObservation(recWhole); err != nil {
+			t.Fatal(err)
+		}
+
+		// Read back across [base, base+1s): chronological order MUST be base (12:00:00Z) then half (12:00:00.5Z)!
+		svc.paperObsClock = func() time.Time { return base.Add(time.Second) }
+		res, err := svc.ReadPaperObservations(base, base.Add(time.Second), PaperObservationKindEditionCutoff, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Records) != 2 {
+			t.Fatalf("expected 2 distinct records (whole + .5s), got %d: %+v", len(res.Records), res.Records)
+		}
+		if res.Records[0].SlotClock != base.Format(time.RFC3339Nano) || res.Records[1].SlotClock != half.Format(time.RFC3339Nano) {
+			t.Fatalf("chronological sort broken (ASCII '.'<'Z' bug): got [%s, %s]", res.Records[0].SlotClock, res.Records[1].SlotClock)
+		}
+
+		// Non-zero acquisition bracket: clock advances 1ms during snapshot pin -> ObservePaperEditionCutoff MUST fail closed!
+		calls := 0
+		svc.paperObsClock = func() time.Time {
+			calls++
+			if calls == 1 {
+				return base // snapBefore == slot
+			}
+			return base.Add(time.Millisecond) // snapAfter == slot + 1ms!
+		}
+		bracketed, err := svc.ObservePaperEditionCutoff(ctx, base, base.Add(-time.Hour), "", false)
+		if err != nil {
+			t.Fatalf("bracketed cutoff err: %v", err)
+		}
+		if bracketed.Edition == nil || bracketed.Edition.Status != PaperEditionUnavailable || bracketed.Edition.ExactAsOfSlot {
+			t.Fatalf("non-zero acquisition bracket (snapAfter > slot) must fail closed unavailable: %+v", bracketed.Edition)
+		}
+	})
+}
+
+// Independent review findings on 98acbe2d62:
+//  1. Immutable interval versions whose parent publication was later merged
+//     must NOT silently disappear or turn the interval quiet.
+//  2. Immutable interval versions whose parent publication was later tombstoned
+//     or put into an unestablished non-published/non-merged state must fail
+//     closed as edition.status="unavailable" (never quiet observed).
+//  3. updated_at skewed >1s before window_start or after sample_clock must NOT
+//     hide a version whose metadata.published_at is inside (window_start, sample_clock].
+//  4. Legacy FrontUpdatedAt fallback must match publication_front.go:672-677
+//     exactly (falling back to pub.UpdatedAt when both front_updated_at and
+//     version published_at are missing/invalid, even when version created_at differs).
+func TestPaperObservationIntervalEligibilitySkewAndFrontFallbackParity(t *testing.T) {
+	ctx := context.Background()
+	slot := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	windowStart := slot.Add(-time.Hour)
+
+	t.Run("merged_interval_version_preserved_not_quiet", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-int-merged", 1, "Duplicate published then merged", "", structuredBody(t, "doc-int-merged", "Duplicate published then merged", "Body."))
+		pubAt := slot.Add(-40 * time.Minute)
+		setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, pubAt)
+		setPublicationTimes(t, store, "paper-owner", "doc-int-merged", pubAt, pubAt)
+
+		// Merge parent publication within the same hour.
+		ident, _ := publicationIdentityFor("paper-owner", "doc-int-merged")
+		og := NewObjectGraphStore(store)
+		obj, _ := og.GetObject(ctx, ident.CanonicalID)
+		var meta map[string]any
+		_ = json.Unmarshal(obj.Metadata, &meta)
+		meta["state"] = "merged"
+		raw, _ := json.Marshal(meta)
+		if _, err := store.corpus().Exec(`UPDATE og_objects SET metadata = ? WHERE canonical_id = ?`, string(raw), ident.CanonicalID); err != nil {
+			t.Fatal(err)
+		}
+
+		svc.paperObsClock = func() time.Time { return slot }
+		rec, err := svc.ObservePaperEditionCutoff(ctx, slot, windowStart, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Edition == nil || rec.Edition.Status != PaperEditionObserved {
+			t.Fatalf("edition = %+v, want observed", rec.Edition)
+		}
+		// Off the canonical front page at slot (parity with ListFrontStories),
+		// yet MUST remain in availability_events so the hour is NOT falsely quiet!
+		if len(rec.Edition.Stories) != 0 {
+			t.Fatalf("merged story must not appear in live front stories: %+v", rec.Edition.Stories)
+		}
+		if rec.Edition.QuietInterval || len(rec.Edition.AvailabilityEvents) != 1 || rec.Edition.AvailabilityEvents[0].PublicationVersionID != v1.PublicationVersionID || rec.Edition.AvailabilityEvents[0].PublicationState != "merged" {
+			t.Fatalf("merged interval version silently vanished or lacked state: quiet=%v events=%+v", rec.Edition.QuietInterval, rec.Edition.AvailabilityEvents)
+		}
+	})
+
+	t.Run("tombstoned_and_unestablished_parent_fail_closed_unavailable", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			mutateSQL func(t *testing.T, store *Store, pubCID string)
+			wantSub   string
+		}{
+			{
+				name: "parent_tombstoned",
+				mutateSQL: func(t *testing.T, store *Store, pubCID string) {
+					if _, err := store.corpus().Exec(`UPDATE og_objects SET tombstone = TRUE WHERE canonical_id = ?`, pubCID); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantSub: "tombstoned",
+			},
+			{
+				name: "parent_state_yanked",
+				mutateSQL: func(t *testing.T, store *Store, pubCID string) {
+					og := NewObjectGraphStore(store)
+					obj, _ := og.GetObject(ctx, pubCID)
+					var meta map[string]any
+					_ = json.Unmarshal(obj.Metadata, &meta)
+					meta["state"] = "yanked"
+					raw, _ := json.Marshal(meta)
+					if _, err := store.corpus().Exec(`UPDATE og_objects SET metadata = ? WHERE canonical_id = ?`, string(raw), pubCID); err != nil {
+						t.Fatal(err)
+					}
+				},
+				wantSub: "unestablished",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				svc, store, _ := newPaperObsFixture(t)
+				v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-elig-"+tc.name, 1, "Elig story", "", structuredBody(t, "doc-elig-"+tc.name, "Elig story", "Body."))
+				pubAt := slot.Add(-20 * time.Minute)
+				setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, pubAt)
+				setPublicationTimes(t, store, "paper-owner", "doc-elig-"+tc.name, pubAt, pubAt)
+
+				ident, _ := publicationIdentityFor("paper-owner", "doc-elig-"+tc.name)
+				tc.mutateSQL(t, store, ident.CanonicalID)
+
+				svc.paperObsClock = func() time.Time { return slot }
+				rec, err := svc.ObservePaperEditionCutoff(ctx, slot, windowStart, "", false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rec.Edition == nil || rec.Edition.Status != PaperEditionUnavailable || rec.Edition.QuietInterval || !strings.Contains(rec.Edition.UnavailableReason, tc.wantSub) {
+					t.Fatalf("%s must fail closed unavailable containing %q (never quiet observed), got %+v", tc.name, tc.wantSub, rec.Edition)
+				}
+			})
+		}
+	})
+
+	t.Run("updated_at_skew_beyond_1s_still_covered", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		vEarlySkew := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-skew-early", 1, "Early skew", "", structuredBody(t, "doc-skew-early", "Early skew", "Body."))
+		vLateSkew := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-skew-late", 1, "Late skew", "", structuredBody(t, "doc-skew-late", "Late skew", "Body."))
+
+		t1 := slot.Add(-50 * time.Minute) // published_at inside (11:00Z, 12:00Z]
+		t2 := slot.Add(-15 * time.Minute) // published_at inside (11:00Z, 12:00Z]
+		setVersionPublishedAt(t, store, "paper-owner", vEarlySkew.PublicationVersionID, t1)
+		setVersionPublishedAt(t, store, "paper-owner", vLateSkew.PublicationVersionID, t2)
+		setPublicationTimes(t, store, "paper-owner", "doc-skew-early", t1, t1)
+		setPublicationTimes(t, store, "paper-owner", "doc-skew-late", t2, t2)
+
+		// Skew og_objects.updated_at far outside (windowStart-1s, slot+1s]:
+		// 20 minutes BEFORE windowStart and 45 minutes AFTER slot!
+		cidEarly, _ := publicationVersionCanonicalID("paper-owner", vEarlySkew.PublicationVersionID)
+		cidLate, _ := publicationVersionCanonicalID("paper-owner", vLateSkew.PublicationVersionID)
+		if _, err := store.corpus().Exec(`UPDATE og_objects SET updated_at = ? WHERE canonical_id = ?`, windowStart.Add(-20*time.Minute), cidEarly); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.corpus().Exec(`UPDATE og_objects SET updated_at = ? WHERE canonical_id = ?`, slot.Add(45*time.Minute), cidLate); err != nil {
+			t.Fatal(err)
+		}
+
+		svc.paperObsClock = func() time.Time { return slot }
+		rec, err := svc.ObservePaperEditionCutoff(ctx, slot, windowStart, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rec.Edition == nil || rec.Edition.Status != PaperEditionObserved || rec.Edition.QuietInterval {
+			t.Fatalf("skewed events must be observed and non-quiet: %+v", rec.Edition)
+		}
+		if len(rec.Edition.AvailabilityEvents) != 2 {
+			t.Fatalf("updated_at skew dropped events: got %d (%+v), want 2", len(rec.Edition.AvailabilityEvents), rec.Edition.AvailabilityEvents)
+		}
+	})
+
+	t.Run("front_updated_at_fallback_to_pub_updated_at_not_version_created_at", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		now := time.Now().UTC().Truncate(time.Second)
+		v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-fallback-pub", 1, "Fallback parity", "", structuredBody(t, "doc-fallback-pub", "Fallback parity", "Body."))
+
+		verCreatedAt := now.Add(-2 * time.Hour)
+		pubUpdatedAt := now.Add(-15 * time.Minute)
+
+		// Strip BOTH meta.front_updated_at on choir.publication AND meta.published_at on choir.publication_version,
+		// with version created_at (now-2h) distinctly different from pub.UpdatedAt (now-15m)!
+		verCID, _ := publicationVersionCanonicalID("paper-owner", v1.PublicationVersionID)
+		og := NewObjectGraphStore(store)
+		vObj, _ := og.GetObject(ctx, verCID)
+		var vMeta map[string]any
+		_ = json.Unmarshal(vObj.Metadata, &vMeta)
+		delete(vMeta, "published_at")
+		rawVM, _ := json.Marshal(vMeta)
+		if _, err := store.corpus().Exec(`UPDATE og_objects SET metadata = ?, created_at = ?, updated_at = ? WHERE canonical_id = ?`,
+			string(rawVM), verCreatedAt, verCreatedAt, verCID); err != nil {
+			t.Fatal(err)
+		}
+
+		ident, _ := publicationIdentityFor("paper-owner", "doc-fallback-pub")
+		pObj, _ := og.GetObject(ctx, ident.CanonicalID)
+		var pMeta map[string]any
+		_ = json.Unmarshal(pObj.Metadata, &pMeta)
+		delete(pMeta, "front_updated_at")
+		rawPM, _ := json.Marshal(pMeta)
+		if _, err := store.corpus().Exec(`UPDATE og_objects SET metadata = ?, created_at = ?, updated_at = ? WHERE canonical_id = ?`,
+			string(rawPM), verCreatedAt, pubUpdatedAt, ident.CanonicalID); err != nil {
+			t.Fatal(err)
+		}
+
+		frontPage, err := svc.ListFrontStories(ctx, 60, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.paperObsClock = func() time.Time { return now }
+		obs, err := svc.ObservePaperEditionCutoff(ctx, now, now.Add(-time.Hour), "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(frontPage.Stories) != 1 || len(obs.Edition.Stories) != 1 {
+			t.Fatalf("counts front=%d obs=%d, want 1/1", len(frontPage.Stories), len(obs.Edition.Stories))
+		}
+		wantFrontAt := pubUpdatedAt.Format(time.RFC3339Nano)
+		if frontPage.Stories[0].UpdatedAt.UTC().Format(time.RFC3339Nano) != wantFrontAt {
+			t.Fatalf("real ListFrontStories fallback = %s, want pub.UpdatedAt %s", frontPage.Stories[0].UpdatedAt.UTC().Format(time.RFC3339Nano), wantFrontAt)
+		}
+		if obs.Edition.Stories[0].FrontUpdatedAt != wantFrontAt {
+			t.Fatalf("observer FrontUpdatedAt = %s, want pub.UpdatedAt %s (NOT version created_at %s)",
+				obs.Edition.Stories[0].FrontUpdatedAt, wantFrontAt, verCreatedAt.Format(time.RFC3339Nano))
+		}
+	})
+}
