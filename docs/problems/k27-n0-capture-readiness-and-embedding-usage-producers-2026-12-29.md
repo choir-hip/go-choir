@@ -107,3 +107,13 @@ Treating precision, availability, and lock ordering as one unified data contract
 Belief: Implementing `capture_readiness`, `embedding_usage_records`, and detachable `embedding_usage_scopes` in `corpusd` (`internal/platform`) plus non-duplicating usage extraction in `internal/embedder` closes `GAP-N0-1` and `GAP-N0-4` cleanly while preserving original single-call dispatch batching, custody, privacy, authorization, and exact replay semantics.
 
 Remaining error: Local disposable PostgreSQL/pgvector tests prove producer correctness and schema behavior only. Remaining K27 N0 gaps (`GAP-N0-2`, `GAP-N0-3`, `GAP-N0-5`, `GAP-N0-6`, `GAP-N0-7`), two-seat review, staging deploy, and live Paper observation remain open until separate review and landing.
+
+### Export bounds after repeated reads
+
+The wall clock decides whether a window is closed. A monotone clock orders
+calls and exports within the process. Neither clock can widen the requested
+interval. At a frozen instant, read twice, write once, then request an end
+exactly two microseconds after that instant. The row at the excluded endpoint
+must stay out even when the result carries an incomplete coverage warning.
+Check the page and watermark against PostgreSQL before changing the shared
+snapshot calculation. Cross-process clocks remain outside this proof.
