@@ -87,7 +87,7 @@ stations:
   - {id: M0, name: Capture baseline and edit Autoradio 1 spec, scope: Compare Exact 2 journeys and known defects on matched devices against docs/design/autoradio-1.md, class: yellow, review: none, depends_on: [], carrier: docs/design/autoradio-1.md, status: working}
   - {id: M1, name: Mobile connection, scope: Minimal clean Exact 3 app and upstream controls on iOS and Android, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
   - {id: M2, name: Future capability tests, scope: Minimal isolated article/inbox capability probes on disposable mock fixtures only; record shared/native split, mocks and deviations; findings are engineering lessons in EXACT.md, not a product Texture model or Autoradio 1 design, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
-  - {id: M3, name: Parity and decision, scope: Verify the clean client against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
+  - {id: M3, name: Parity and decision, scope: Verify desktop windowed mode and every clean client workflow against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
   - {id: M3.5, name: Exact 3 takes over choir.news, scope: Replace Svelte and Exact 2 Web with the clean root build and retire the adapter preview, class: red, review: two seats, depends_on: [M3], carrier: none, status: pending}
   - {id: M4, name: Release polish, scope: Polish current workflows on live choir.news and verify signed mobile upgrades, class: red, review: two seats, depends_on: [M3.5], carrier: none, status: pending}
   - {id: M5, name: iOS 1.2, scope: Pinned Exact 2 with rotating Mesm voices through TestFlight and App Store acceptance and live smoke, class: red, review: one seat, depends_on: [], carrier: docs/ship/release-workflow.md, status: working}
@@ -159,7 +159,7 @@ now:
     main_uncertainty: M2 fixture questions directed so far are answered; remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and the canonical Texture/product design are separate and not proved by these mocks.
     next_observation: Compare the running product journey and its missing capabilities against the matched-device matrix. The disposable Studio and inbox probes are finished. Do not expand them.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio and inbox mocks (flat doc, client/author strings, toy merge, layout JSON, tone playback) are not product design.
-  next_action: Advance clean Exact 3 toward full replacement using the Autoradio 1 release inventory. Compare Play, Playing Next, reader and Back against Exact 2 with matched content and sizes. Verify seek, speed, previous, queue continuity and manual reader focus. Verify production installation and playback on a physical iPhone.
+  next_action: Keep K26 active through the full Autoradio 1 release inventory. Repair the stuck Simplex exit and sharp Rothko edges, then build desktop windowed mode and missing app workflows in clean Exact 3. Replace Exact 2 handoffs with working destinations. Verify each on Web and both phones where applicable. Publish verified previews and continue to the next open workflow. Verify iOS production installation and playback separately.
 receipts: []
 ---
 
@@ -168,6 +168,15 @@ receipts: []
 Use the [fixture and acceptance matrix](../evidence/exact3-port-texture.md#release-decision).
 Keep the shared domain code, assets and APIs. Build fresh Exact 3 views directly.
 No rewriting Exact 2 source, stripping gestures or substituting palettes.
+
+## Replacement work still open
+
+Use the [full release inventory](../design/autoradio-1.md#release-inventory) as the checklist. These immediate gaps do not exhaust it. After each preview, record what works, what remains and the next unchecked workflow in the mission and campaign. Keep M1 and M2 acceptance open until their own evidence exists.
+
+- **Simplex and Rothko.** On desktop Paper, open and close with the same mark repeatedly. Verify the rendered tray and its exit copy disappear and the page accepts input. Check actual pixels for sharp rectangles during dismissal and resize. Preserve Exact 2 motion and shared field mathematics.
+- **[Desktop windowed mode](../design/autoradio-1.md#phone-web-and-windows).** Open two documents beside a draft. Move, resize, raise, close and restore windows. Verify independent addresses, revisions, history, scroll, selection, caret and focus across narrow and wide layouts. Test account isolation and unsaved work. Keep Simplex reachable after the last close, with no automatic tiling. Closing Radio pauses and minimizes it. Reopening restores queue and position. Other windows leave playback alone.
+- **Applications.** Complete Chat, Shows, Textures, Mail, Files, Notebook, Imported documents, Choir Desk and Settings beyond appearance. Prefer [Exact Textures](../design/autoradio-1.md#what-belongs-in-a-texture) where feasible. Exercise the real signed-in workflows, failure recovery and return navigation inside Exact 3. A mock, a tile or a handoff to the legacy client leaves the inventory item open.
+- **Release.** Recheck playback, queue, reader and Back alongside these workflows. Publish each verified preview and continue. Only full M3 acceptance unlocks M3.5 replacement of both Web clients, followed by live polish and the remaining mobile work.
 
 ## Decision rule
 

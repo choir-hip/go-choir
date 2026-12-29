@@ -15,7 +15,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. Apple released iOS 1.2 build 520275 on December 28. Storefront checks passed in the US, UK and Canada. Clean Exact 3 is active. M1 acceptance stays open (carrier feasibility only); M2 disposable fixture experiments are working on the sanitized carrier bundle docs/evidence/exact3-carrier-2026-12-27/README.md.'
+    note: 'PRIMARY ACTIVE MISSION (owner 2026-12-27). Desktop windowed mode and complete in-client app workflows are required for M3. Learn through Texture experiments. Preserve workflows and improve layouts. After M3 ship clean Exact 3 as the sole client at choir.news in M3.5. Polish there before Android release. Apple released iOS 1.2 build 520275 on December 28. Storefront checks passed in the US, UK and Canada. Clean Exact 3 is active. M1 acceptance stays open (carrier feasibility only); M2 disposable fixture experiments are working on the sanitized carrier bundle docs/evidence/exact3-carrier-2026-12-27/README.md.'
   - id: K27
     path: docs/definitions/choir-persistent-newsroom-2026-12-27.md
     readiness: executable
@@ -334,7 +334,7 @@ now:
     main_uncertainty: Remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and actual product design from canonical Texture and the revised Autoradio spec are separate, unproved by these fixtures.
     next_observation: Compare the running product journey and its missing capabilities against the matched-device matrix. The disposable Studio and inbox probes are finished. Do not expand them.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio/inbox mocks are not product design.
-  next_action: Advance clean Exact 3 toward full replacement using the Autoradio 1 release inventory. Compare Play, Playing Next, reader and Back against Exact 2 with matched content and sizes. Verify seek, speed, previous, queue continuity and manual reader focus. Verify production installation and playback on a physical iPhone.
+  next_action: Keep K26 active through the full Autoradio 1 release inventory. Repair the stuck Simplex exit and sharp Rothko edges, then build desktop windowed mode and missing app workflows in clean Exact 3. Replace Exact 2 handoffs with working destinations. Verify each on Web and both phones where applicable. Publish verified previews and continue to the next open workflow. Verify iOS production installation and playback separately.
 receipts: []
 ---
 
@@ -402,6 +402,8 @@ launch.
 
 **Primary — [K26, clean Exact 3 decision and mobile releases](choir-exact-mobile-and-release-2026-12-27.md).**
 Apple released [iOS 1.2 build 520275](../changes/2026-12-28-app-store-listing-for-ios-1-2.md) on December 28. Clean Exact 3 is active now. Build the replacement in `mobile/Autoradio3` and verify the [release inventory](../design/autoradio-1.md#release-inventory) against Exact 2. Edit the [Autoradio 1 working spec](../design/autoradio-1.md) before rewriting screens. M3.5 replaces both legacy Web clients at the root before live polish. Keep incident response ahead of feature work.
+**K26 remains open after every preview release.** Track the [desktop window and app acceptance checks](choir-exact-mobile-and-release-2026-12-27.md#replacement-work-still-open) alongside the full inventory. Desktop windowed mode, Chat, Shows, Textures, Mail, Files, Notebook, Imports and full Settings are outstanding. A launcher link to Exact 2 leaves that workflow open. Resume the next missing workflow after each verified release. The iOS 1.2 release closed M5 alone.
+
 The previous migration remains parked. Other stations retain their evidence
 and yield release priority to K26.
 

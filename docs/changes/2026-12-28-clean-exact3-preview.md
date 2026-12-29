@@ -764,3 +764,9 @@ the latest one, the entry already driving section and cursor. Both
 engines showed one pane after Back and Forward in the packaged
 paper-history-20261229 and paper-pending-20261229 probes. This does
 not change the browser's history or remove older stack entries.
+
+### K26 continuation after preview publication
+
+The campaign and mission previously pointed the next session back to Radio
+and reader checks. Both now require desktop windowed mode and the missing
+in-client workflows before M3 acceptance. This changes planning only.
