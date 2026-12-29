@@ -2184,3 +2184,16 @@ the Up next and Heard line. Verify compact and expanded geometry.
 Reserve the All button width while Heard is visible to keep the
 ornament steady. Fit captioned titles on the remaining line and
 carry the shared wash under the row controls, including account choices.
+
+### Simplex and now playing
+
+The owner showed a sideways scroll bar under Search on iPhone. Painted
+overflow gave the vertical scroller a second axis. Keep the sheet and
+search fixed horizontally, swipe only the app grid, and page the dock with
+its arrows. Remove Activity, Computers, Takes and Library from app entry,
+Settings, search and dock. Keep Choir Desk on page two. No stored data
+changes. Retire desk and skill picking and skill dispatch from new chat,
+keep explicit conversation history, and open Autoradio from either
+now-playing title without toggling playback. Verify menu geometry, removed
+destinations, plain chat, title activation and Reader diagrams from a
+direct link. Orange client change, yellow checks. Undo by reverting.

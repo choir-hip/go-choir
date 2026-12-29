@@ -120,7 +120,7 @@ export async function showsCheck(page,base){
   await id('video-queue-0').click()
   await id('video-queue-0').filter({hasText:'Queued'}).waitFor()
   assert.equal(await id('video-slot').count(),0)
-  await launch('radio')
+  await id('bar-title').click()
   await id('radio-next-0').filter({hasText:'Garden talk'}).waitFor()
   assert.match(await id('radio-next-read-0').getAttribute('aria-label'),/YouTube/)
   assert.doesNotMatch(await id('radio-next-read-0').getAttribute('aria-label'),/Read story|0:00/)

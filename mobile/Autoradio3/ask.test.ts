@@ -115,26 +115,21 @@ test('a chosen desk is required on every row and on the wire, including after a 
  expect(posts.length).toBe(1)
 })
 
-test('typed macros resolve on the selected computer and never silently switch desks',async()=>{
+test('slash text stays literal without loading or invoking skills',async()=>{
  const posts:any[]=[]
  const run=askClient(async(url,init)=>{
    const path=new URL(String(url)).pathname
    if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'person'}})
    if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'desk',current:true}]})
    expect(new Headers(init?.headers).get('X-Choir-Computer')).toBe('desk')
-   if(path==='/api/skills')return Response.json({skills:[{slug:'weekly',source:'owner',args:'required',target:'desk:autoradio'}]})
    if(path==='/api/chat/turns'){posts.push(JSON.parse(String(init?.body)));throw Error('lost reply')}
    throw Error('check')
  })
  await run({...turn,words:'/weekly harbour'},true)
- expect(posts[0].macro).toEqual({slug:'weekly',args:'harbour'})
- await run({...turn,words:'/weekly'},true)
- await run({...turn,words:'/weekly who',slug:'management'},true)
- expect(posts.length).toBe(1)
- await run({...turn,words:'/unknown'},true)
- expect(posts[1].macro).toBeUndefined()
+ expect(posts[0].words).toBe('/weekly harbour')
+ expect(posts[0].macro).toBeUndefined()
  await run({...turn,words:'/weekly harbour'},false)
- expect(posts.length).toBe(2)
+ expect(posts.length).toBe(1)
 })
 
 test('verified queue and document receipts settle without pretending a desk answered',async()=>{

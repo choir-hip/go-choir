@@ -1,5 +1,4 @@
-import {parseMacro,activeMacro} from '../AutoradioLab/skill-model.ts'
-type Turn={chosen?:string,slug?:string,text?:string,continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
+type Turn={slug?:string,text?:string,continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
 type Outcome={state:string,answer:string,computer:string,thread:string,id:string,owner:string}
 const origin='https://choir.news'
 export const validDesk=(s:unknown):s is string=>typeof s==='string'&&/^[a-z][a-z0-9_.-]{0,63}$/.test(s)
@@ -66,25 +65,12 @@ export function askClient(request:typeof fetch){
       const selected=(list.find((c:{current?:boolean})=>c.current===true)??list[0])?.computer_id
       if(!selected||(!computer&&!send)||computer&&selected!==computer)return result(attempted?'uncertain-owner':'changed')
       computer=selected
-      let macro
-      const command=send?parseMacro(t.words):null
-      if(command){
-        if(command.local||command.picker)return result('local')
-        const roster=await read('/api/skills',true)
-        if(!Array.isArray(roster?.skills))return result('unsent')
-        const skill=activeMacro(t.words,roster.skills)
-        if(skill){
-          if(skill.target && skill.target!=='desk:'+target.slug)return result('wrongdesk')
-          if(skill.args==='required'&&!command.args.trim())return result('arguments')
-          macro={slug:skill.slug,args:command.args}
-        }else if(t.chosen===command.slug)return result('unsent')
-      }
       const history=send&&t.continuing?historyFor(await read('/api/chat/threads/'+t.thread,true),t.thread,target.slug):undefined
       if(!await sameOwner())return result(attempted?'uncertain-owner':'changed')
       if(send){
         attempted=true
         try{
-          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',signal:AbortSignal.timeout(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,macro,history,page:{address:t.address,title:t.title,text:t.text||undefined}})})
+          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',signal:AbortSignal.timeout(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,history,page:{address:t.address,title:t.title,text:t.text||undefined}})})
           if([400,401,403,404,409,413,422,429].includes(response.status)){
             await response.body?.cancel().catch(()=>{})
             return result('refused')

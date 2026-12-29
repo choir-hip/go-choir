@@ -4,7 +4,7 @@ import {publicationRoute} from './publication-route.ts'
 
 type Page={address:string,title:string}
 type Story={route:{bare:string},title:string,dek:string,section?:string|null,entities?:{label:string}[]|null}
-const apps=['Autoradio','Autopaper','Shows','Mail','Files','Textures','My notebook','Imported documents','Choir Desk','Activity','Settings','Computers','Takes']
+const apps=['Autoradio','Autopaper','Shows','Mail','Files','Textures','My notebook','Imported documents','Choir Desk','Settings']
 const address=(name:string)=>name==='Autoradio'?'home':name==='Autopaper'?'paper':name==='Shows'?'shows':name
 const places=apps.map(name=>({name,address:address(name),slug:name,line:name==='Shows'?'Podcasts':name==='Autopaper'?'Paper':''}))
 export function localPages(q:string,open:Page[],recent:Page[],stories:Story[]){

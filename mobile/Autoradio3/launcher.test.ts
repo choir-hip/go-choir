@@ -26,3 +26,7 @@ test('archive returns matching passage once, refuses foreign route and cancels o
  expect(calls).toBe(1)
  expect((await archive('test',async()=>Response.error(),0)).note).toContain('Could not')
 })
+
+test('retired destinations are absent from app search',()=>{
+ for(const name of ['Takes','Activity','Library','Computers'])expect(localPages(name,[],[],[])).toEqual([])
+})

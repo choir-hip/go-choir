@@ -1,5 +1,4 @@
 import {crumbsOf,sortEntries,sortKey} from '../AutoradioLab/files-model.ts'
-import {parseMacro} from '../AutoradioLab/skill-model.ts'
 import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts';
 // Pure transforms for the clean Exact 3 Autoradio client: the public front
 // and podcast clips are joined by their canonical story route, and the
@@ -425,11 +424,8 @@ export async function accountAction(op:string,address:string,owner:string):Promi
 }
 
 import {ask,articleContext} from './ask.ts'
-export function replacementArguments(words:string):string {
-  return parseMacro(words)?.args ?? words
-}
-export async function submitAsk(owner:string,slug:string,chosen:string,computer:string,thread:string,id:string,words:string,address:string,title:string,text:string,send:boolean):Promise<{state:string,answer:string,computer:string,thread:string,id:string,owner:string}>{
-  return ask({owner,slug,chosen,computer,thread,id,words,address,title,text},send)
+export async function submitAsk(owner:string,slug:string,computer:string,thread:string,id:string,words:string,address:string,title:string,text:string,send:boolean):Promise<{state:string,answer:string,computer:string,thread:string,id:string,owner:string}>{
+  return ask({owner,slug,computer,thread,id,words,address,title,text},send)
 }
 
 import {workspace,openCopy} from './workspace.ts'

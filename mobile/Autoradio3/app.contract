@@ -696,8 +696,6 @@ component App:
   derive ownsDraft = currentOwner != "" && draftOwner == currentOwner
   derive ownsReply = ownsDraft && question != "" && (response?.owner ?? "") == currentOwner
   derive uncertainAsk = ownsReply && ((response?.state ?? "") == "unknown" || (response?.state ?? "") == "uncertain-owner")
-  state skillQuery = ""
-  state chosenSkill = ""
   state askDesk = "autoradio"
   state deskName = "Autoradio"
   state resumedThread = ""
@@ -719,33 +717,13 @@ component App:
   derive threadTicket = `${scopeTicket}|${confirmedComputer}|${threadKey}`
   derive browseBound = asking && browsing && browseOwner == currentOwner && currentOwner != "" && confirmedComputer != "" && (browseComputer == "" || browseComputer == confirmedComputer)
   resource conversations = openWorkspace(currentOwner, confirmedComputer, "Chat", threadKey, threadTicket) when browseBound as shape LibraryPage else empty()
-  derive skillMenu = threadKey.startsWith("skills:")
-  derive skillHits = conversations.rows.filter(item => (item.title + " /" + item.key + " " + item.detail).toLowerCase().includes(skillQuery.trim().toLowerCase()))
-  action showSkills:
-    if !pending(response) && !uncertainAsk:
-      showThreads()
-      threadTrail = ["skills:" + askDesk]
-  action filterSkills(value: string):
-    skillQuery = value
-  resource replacement = replacementArguments(draft) when draft.trim().startsWith("/") as shape string else empty()
-  derive skillArguments = draft.trim().startsWith("/") && !pending(replacement) && !failed(replacement) ? replacement : draft
-  action selectSkill(slug: string):
-    if browseBound && skillMenu && conversations.ticket == threadTicket && conversations.computer == confirmedComputer && !pending(response) && !uncertainAsk:
-      draft = "/" + slug + " " + skillArguments
-      chosenSkill = slug
-      draftOwner = currentOwner
-      if question == "" && resumedThread == "":
-        resumedComputer = confirmedComputer
-      exitThreads()
-      focus("ask-draft")
   action exitThreads:
-    skillQuery = ""
     browsing = false
     threadTrail = []
     browseOwner = ""
     browseComputer = ""
   action backThreads:
-    if threadTrail.length > 0 && threadKey != "targets" && !skillMenu:
+    if threadTrail.length > 0:
       threadTrail = threadTrail.slice(0, threadTrail.length - 1)
     else:
       exitThreads()
@@ -756,21 +734,6 @@ component App:
     if retrying:
       scopeGeneration = scopeGeneration + 1
     browsing = true
-  action pickDesk:
-    if question == "" && resumedThread == "" && !pending(response):
-      showThreads()
-      threadTrail = ["targets"]
-  action chooseRecipient(key: string, name: string):
-    if browseBound && threadKey == "targets" && conversations.ticket == threadTicket && conversations.computer == confirmedComputer && question == "" && resumedThread == "" && key.startsWith("desk:"):
-      if askDesk != key.slice(5):
-        draft = skillArguments
-        chosenSkill = ""
-        clearSource()
-      askDesk = key.slice(5)
-      deskName = name
-      draftOwner = currentOwner
-      resumedComputer = confirmedComputer
-      exitThreads()
   action selectThread(key: string):
     if browseBound && conversations.ticket == threadTicket && conversations.computer == confirmedComputer:
       browseComputer = confirmedComputer
@@ -800,9 +763,6 @@ component App:
     sourceContent = article ? resolved.artifact.content : ""
   action newAsk:
     if !pending(response):
-      if askDesk != "autoradio":
-        draft = skillArguments
-        chosenSkill = ""
       askDesk = "autoradio"
       deskName = "Autoradio"
       resumedThread = ""
@@ -844,20 +804,17 @@ component App:
     sourceTitle = ""
     sourceAddress = ""
   action editDraft(value: string):
-    if !value.startsWith("/" + chosenSkill + " ") && value != "/" + chosenSkill:
-      chosenSkill = ""
     draft = value
     draftOwner = currentOwner
   action postAsk:
     if !browsing && passageReady && ownsDraft && !uncertainAsk && draft.trim() != "" && !pending(response) && !pending(account):
-      send response = submitAsk(currentOwner, askDesk, chosenSkill, ownsReply ? (response?.computer ?? "") : resumedComputer, ownsReply ? (response?.thread ?? "") : resumedThread, "", draft.trim(), sourceAddress, sourceTitle, attachedText, true)
+      send response = submitAsk(currentOwner, askDesk, ownsReply ? (response?.computer ?? "") : resumedComputer, ownsReply ? (response?.thread ?? "") : resumedThread, "", draft.trim(), sourceAddress, sourceTitle, attachedText, true)
       question = draft.trim()
       draft = ""
   action checkAsk:
     if ownsReply && !pending(response) && !pending(account):
-      send response = submitAsk(currentOwner, askDesk, "", response?.computer ?? "", response?.thread ?? "", response?.id ?? "", question, sourceAddress, sourceTitle, "", false)
+      send response = submitAsk(currentOwner, askDesk, response?.computer ?? "", response?.thread ?? "", response?.id ?? "", question, sourceAddress, sourceTitle, "", false)
   action forgetAsk:
-    chosenSkill = ""
     askDesk = "autoradio"
     deskName = "Autoradio"
     exitThreads()
@@ -886,7 +843,7 @@ component App:
   task rememberArticle when readerOpen && identityOk && !pending(resolved) key=readerPage:
     after(1, rememberPage)
   derive extraTiles = visibleAddresses.filter(a => a != "home" && a != "paper" && a != "Textures")
-  derive pinnedApps = ["shows", "Mail", "Files", "My notebook", "Imported documents", "Settings", "Choir Desk", "Activity", "Takes", "Computers", "Library"].filter(name => extraTiles.indexOf(name) < 0)
+  derive pinnedApps = ["shows", "Mail", "Files", "My notebook", "Imported documents", "Settings", "Choir Desk"].filter(name => extraTiles.indexOf(name) < 0)
   derive dockPages = extraTiles.filter(a => a == frontWindow).concat(extraTiles.filter(a => a != frontWindow))
   derive dockLabels = dockPages.map(name => LauncherPage(address=name, title=(name == "shows" ? "Shows" : name == "reader" ? articleTitle : (match openApps.filter(p => p.address == name).at(0) { case some(p) => p.title, case none => name }))))
   action resumePage(address: string):
@@ -967,7 +924,7 @@ component App:
   resource leadLayers = fieldLayers("front-page", leadWidth, leadHeight, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && leadWidth > 0 && leadHeight > 0 as shape FieldLayer[] else empty()
   resource paperRowLayers = fieldLayers("paper-row", rowWidth, 188, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && rowWidth > 0 as shape FieldLayer[] else empty()
   resource prefsLayers = fieldLayers("preferences", cardWidth, 160, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
-  resource toolsLayers = fieldLayers("computer", cardWidth, 252, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
+
   resource queueLayers = fieldLayers("radio-queue-card", queueW, queueH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && queueW > 0 && queueH > 0 as shape FieldLayer[] else empty()
   derive noticeMessage = "Sign in to ask Autoradio."
   state launchW = 0
@@ -1527,7 +1484,7 @@ component App:
   state closingRoute = false
   derive appEntry = top(nav).name == "home" ? searchParam(top(nav), "entry") : ""
   derive entryTarget = appEntry != "" ? searchParam(top(nav), "target") : ""
-  derive entryArea = appEntry == "activity" ? "Activity" : appEntry == "computers" ? "Computers" : appEntry == "takes" ? "Takes" : appEntry == "mailbox" ? "Mail" : appEntry == "file" ? "Files" : appEntry == "textures" ? "Textures" : appEntry == "notebook" ? "My notebook" : appEntry == "imported" ? "Imported documents" : appEntry == "choir-desk" ? "Choir Desk" : ""
+  derive entryArea = appEntry == "mailbox" ? "Mail" : appEntry == "file" ? "Files" : appEntry == "textures" ? "Textures" : appEntry == "notebook" ? "My notebook" : appEntry == "imported" ? "Imported documents" : appEntry == "choir-desk" ? "Choir Desk" : ""
   state openedEntry = -1
   action clearEntry:
     nav = replace(nav, path("home"))
@@ -3468,13 +3425,6 @@ component App:
                       row width="100%" align-items="center":
                         text "Voice" flex=1 text-align="left" color=theme.fg
                         text voiceLabel color=theme.muted font-size=14
-                  column position="relative" z-index=0 width="100%" padding="6px 16px" box-sizing="border-box":
-                    if colorField:
-                      PaintedField(tag="settings-computer", layers=toolsLayers, measure=cardSize, body="transparent")
-                    button "Computers" press=launchPrivate("Computers") testId="menu-computers" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
-                    button "Installed packages" press=launchPrivate("Library") testId="menu-library" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
-                    button "Activity" press=launchPrivate("Activity") testId="menu-activity" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
-                    button "Takes" press=launchPrivate("Takes") testId="menu-takes" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
       column display=(policyOpen || typingMail || (settingsOpen && trayOpen && viewport.keyboardHeight > 0) ? "none" : "flex") inert=(policyOpen || typingMail || (settingsOpen && trayOpen && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
         box position="absolute" left=0 right=0 bottom=0 height="max(16px, env(safe-area-inset-bottom))" background-color=theme.paper z-index=-1
         if !radioLoading && noticeOpen && frontWindow == "home" && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
@@ -3492,16 +3442,10 @@ component App:
           column width="100%" max-width=720 min-height=0 flex-shrink=1 pointer-events="auto" padding="4px 14px" box-sizing="border-box" gap=4 background-color=theme.paper2 testId="ask-panel":
             row width="100%" align-items="center" gap=10:
               if browsing:
-                if skillMenu:
-                  input type="search" value=skillQuery input=filterSkills aria-label="Find a skill" testId="skill-filter" placeholder="Find a skill" font-size=17 min-height=44 flex=1 min-width=0 color=theme.fg
                 button "‹ Back" press=backThreads testId="history-back" min-height=44 appearance="none" color=theme.accent
               elif (account?.state ?? "") == "out" && !pending(account):
                 button "Sign in to ask Autoradio" press=openSignIn testId="ask-sign-in" min-height=44 color=theme.accent appearance="none"
               elif currentOwner != "":
-                if question == "" && resumedThread == "" && !pending(response):
-                  button press=pickDesk testId="ask-target" aria-label=`To ${deskName}. Choose desk` min-height=44 appearance="none" color=theme.accent min-width=0:
-                    text `${deskName} ▾` line-clamp=1
-                  button "Skills" press=showSkills testId="ask-skills" min-height=44 appearance="none" color=theme.accent
                 button "History" press=showThreads testId="ask-history" min-height=44 appearance="none" color=theme.accent
               box flex=1
               if !browsing && currentOwner != "" && !pending(account) && (question != "" || resumedThread != ""):
@@ -3517,34 +3461,18 @@ component App:
               box height=0
             elif browsing:
               if checkingScope || pending(conversations):
-                text (skillMenu ? "Loading skills…" : threadKey == "targets" ? "Loading desks…" : "Opening history…") color=theme.muted
+                text "Opening history…" color=theme.muted
               elif !browseBound || failed(conversations) || conversations.error || conversations.ticket != threadTicket || conversations.computer != confirmedComputer:
-                if skillMenu:
-                  button "Reload skills" appearance="none" press=showSkills color=theme.accent min-height=44
-                elif threadKey == "targets":
-                  button "Reload desks" appearance="none" press=pickDesk color=theme.accent min-height=44
-                else:
-                  button "Reload conversations" appearance="none" press=showThreads color=theme.accent min-height=44
+                button "Reload conversations" appearance="none" press=showThreads color=theme.accent min-height=44
               else:
                 scroll width="100%" height=(min(560, (viewport.height - viewport.keyboardHeight) * 0.55)) min-height=0 flex-shrink=1:
                   column width="100%" gap=0:
-                    if skillMenu:
-                      if skillHits.length == 0:
-                        text "No matching skills for this desk." color=theme.muted
-                      for skill, i in skillHits key=skill.key:
-                        button disabled=(pending(replacement) || failed(replacement)) press=selectSkill(skill.key) testId=`skill-${skill.key}` appearance="none" width="100%" text-align="left" min-height=44:
-                          column width="100%" gap=4:
-                            text `${skill.title} · /${skill.key}` font-weight=600 color=theme.fg overflow-wrap="anywhere"
-                            text skill.detail color=theme.muted line-clamp=2 font-size=14
-                    elif conversations.body != "":
+                    if conversations.body != "":
                       Transcript(tag="body-Chat", turns=conversations.preview, desk=conversations.title, ink=theme.fg, muted=theme.muted, readClass=theme.read)
                     elif conversations.rows.length == 0:
-                      text (threadKey == "targets" ? "No desks available." : "No conversations yet.") color=theme.muted
-                    for item, n in conversations.rows.filter(entry => !skillMenu) key=n:
-                      if threadKey == "targets":
-                        button item.title press=chooseRecipient(item.key, item.title) testId=`item-Chat-${n}` width="100%" text-align="left" min-height=44 appearance="none" color=(item.key == "desk:" + askDesk ? theme.accent : theme.fg)
-                      else:
-                        button item.title press=selectThread(item.key) testId=`item-Chat-${n}` width="100%" text-align="left" min-height=44 appearance="none" color=theme.fg
+                      text "No conversations yet." color=theme.muted
+                    for item, n in conversations.rows key=n:
+                      button item.title press=selectThread(item.key) testId=`item-Chat-${n}` width="100%" text-align="left" min-height=44 appearance="none" color=theme.fg
                     if conversations.more != "":
                       button "Older conversations" appearance="none" press=selectThread(conversations.more) min-height=44 color=theme.accent
                 if conversations.thread != "":
@@ -3576,12 +3504,6 @@ component App:
                         text "Delivery is uncertain. Check this turn before sending again." color=theme.fg
                       elif (response?.state ?? "") == "failed":
                         text `${deskName} received the question but could not finish the reply.` color=theme.fg
-                      elif (response?.state ?? "") == "wrongdesk":
-                        text "This skill belongs to a different desk. Start a new question and choose its desk." color=theme.fg
-                      elif (response?.state ?? "") == "arguments":
-                        text "Add instructions after the skill name." color=theme.fg
-                      elif (response?.state ?? "") == "local":
-                        text "This local command is unavailable here. Nothing was sent." color=theme.fg
                       elif (response?.state ?? "") == "refused":
                         text "Choir declined the request. Check the question and your account." color=theme.fg
                       else:
@@ -3603,15 +3525,15 @@ component App:
                   text "Only the beginning fits in this question." color=theme.muted
         if trayVisible && !settingsOpen:
           column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=min(max(0, viewport.height - viewport.keyboardHeight - 98), max(522, viewport.height * 0.62)) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
-            column testId="menu-sheet" position="relative" width="100%" height="100%" min-height=0 background-color=((colorField) ? "transparent" : theme.paper) z-index=0 border-radius=((colorField) ? 0 : theme.radius) box-shadow=((colorField) ? "none" : theme.shadow) overflow=((colorField) ? "visible" : "hidden"):
+            column testId="menu-sheet" overflow-x="clip" position="relative" width="100%" height="100%" min-height=0 background-color=((colorField) ? "transparent" : theme.paper) z-index=0 border-radius=((colorField) ? 0 : theme.radius) box-shadow=((colorField) ? "none" : theme.shadow) overflow=((colorField) ? "visible" : "hidden"):
               if (colorField):
                 PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
               button press=closeMenu aria-label="Close Simplex" appearance="none" width="100%" height=44 flex-shrink=0 testId="menu-close" id="menu-done":
                 row width="100%" justify-content="center" align-items="center" height=44:
                   box width=36 height=3 background-color=theme.rule
 
-              scroll testId="launcher-scroll" width="100%" flex=1 min-height=0:
-                column width="100%" padding=(viewport.height < 620 ? "2px 18px 4px" : "8px 28px 16px") gap=(viewport.height < 620 ? 10 : 18) box-sizing="border-box":
+              scroll testId="launcher-scroll" overflow-x="hidden" width="100%" flex=1 min-height=0:
+                column width="100%" overflow-x="clip" padding=(viewport.height < 620 ? "2px 18px 4px" : "8px 28px 16px") gap=(viewport.height < 620 ? 10 : 18) box-sizing="border-box":
                   row width="100%" padding="8px 14px" box-sizing="border-box" align-items="center" gap=8 position="relative" z-index=0:
                     if colorField:
                       PaintedField(tag="launcher-search-field", layers=searchLayers, measure=searchSize, body=theme.paper2)
@@ -3657,18 +3579,7 @@ component App:
                             row width="100%" align-items="center":
                               button appearance="none" press=launchDesk aria-label="Choir Desk" testId="menu-choir-desk" flex=1 min-width=0:
                                 LauncherIcon(compact=(viewport.height < 620), slug="choir-desk", name="Choir Desk", tint=theme.accent, ink=theme.fg)
-                              button press=launchPrivate("Activity") appearance="none" testId="apps-activity" flex=1 min-width=0:
-                                LauncherIcon(compact=(viewport.height < 620), slug="activity", name="Activity", tint=theme.accent, ink=theme.fg)
-                              button press=launchPrivate("Computers") appearance="none" testId="apps-computers" flex=1 min-width=0:
-                                LauncherIcon(compact=(viewport.height < 620), slug="computers", name="Computers", tint=theme.accent, ink=theme.fg)
-                            row width="100%" align-items="center":
-                              button press=launchPrivate("Takes") appearance="none" testId="apps-takes" flex=1 min-width=0:
-                                LauncherIcon(compact=(viewport.height < 620), slug="takes", name="Takes", tint=theme.accent, ink=theme.fg)
-                              button press=launchPrivate("Library") appearance="none" testId="apps-library" flex=1 min-width=0:
-                                LauncherIcon(compact=(viewport.height < 620), slug="library", name="Library", tint=theme.accent, ink=theme.fg)
-                              box flex=1
-
-
+                              box flex=2
                   elif activeQuery != "":
                     column width="100%" gap=0 position="relative" z-index=0 padding="6px 14px" box-sizing="border-box":
                       PaintedField(tag="launcher-hits-card", layers=gridLayers, measure=gridSize, body=theme.paper2)
@@ -3694,7 +3605,7 @@ component App:
               if queryText == "" && viewport.keyboardHeight == 0:
                 row width="100%" flex-shrink=0 align-items="center":
                   button "‹" testId="dock-previous" aria-label="Scroll dock left" appearance="none" press=pageDock(-1) disabled=(dockX <= 1) opacity=(dockX <= 1 ? 0.3 : 1) color=theme.accent width=44 height=52 font-size=24
-                  scroll id="app-dock" resize=measureDock scroll=dockMoved testId="launcher-dock" scroll-snap-type="x proximity" flex=1 min-width=0 overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
+                  scroll id="app-dock" resize=measureDock scroll=dockMoved testId="launcher-dock" flex=1 min-width=0 overflow-x="hidden" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                     row width="max-content" min-width="100%" resize=measureTiles padding="16px 12px" gap=16 box-sizing="border-box":
                       for tile in dockLabels key=tile.address:
                         row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
@@ -3763,7 +3674,8 @@ component App:
             row height=13 align-items="center" gap=6 padding="0px 4px" testId="page-indicator":
               box width=3 height=10 background-color=(playing ? theme.accent : theme.rule) aria-hidden=true
               if hasTrack:
-                text current.title class=theme.read font-size=12 color=theme.fg line-clamp=1 flex=2 min-width=0 testId="bar-title"
+                button press=launchRadio aria-label=`Open Autoradio: ${current.title}` appearance="none" flex=2 min-width=0 padding=0 text-align="left" testId="bar-title":
+                  text current.title class=theme.read font-size=12 color=theme.fg line-clamp=1 width="100%"
                 text status font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 testId="bar-status"
                 text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
           row min-height=60 align-items=(asking ? "flex-end" : "center") gap=6:
@@ -3775,7 +3687,8 @@ component App:
               if asking && !browsing && currentOwner != "" && !pending(account):
                 button "Send" testId="ask-send" press=postAsk disabled=(!passageReady || !ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent
             else:
-              text (hasTrack ? current.title : "Autoradio") class=theme.read font-size=15 font-weight=600 color=theme.fg line-clamp=1 flex=1 min-width=0
+              button press=launchRadio aria-label="Open Autoradio" testId="tray-now-playing" appearance="none" flex=1 min-width=0 min-height=44 padding=0 text-align="left":
+                text (hasTrack ? current.title : "Autoradio") class=theme.read font-size=15 font-weight=600 color=theme.fg line-clamp=1 width="100%"
             if hasTrack && (!asking || desktop):
               button press=togglePlay testId="bar-play" aria-label=(playing ? "Pause the radio" : "Play the radio") appearance="none" width=52 height=48 padding=0 flex-shrink=0:
                 column width=52 height=48 align-items="center" justify-content="center" gap=2 aria-hidden=true:
