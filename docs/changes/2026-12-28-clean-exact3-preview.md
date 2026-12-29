@@ -2219,6 +2219,10 @@ The clean Reader only linked to an older version in a new tab. The
 public resolve response already supplies published neighbors and the
 latest revision. Exact 2 enumerated integers, which can include gaps.
 Use the published neighbors in one Reader, preserving the source window
-and the explicit external links. Test skipped numbers, return to latest,
+and replacing the external previous-version jump. Test skipped numbers, return to latest,
 revision identity and closing back to Paper. No private restore or writes.
+The owner found the pinned sharing controls consumed reading space.
+Replace Permalink at the article foot with a single Share disclosure.
+Its actions replace the same row and leave the reading area unobscured.
+Check the long article, dismissal and exact revision payloads.
 Orange navigation, yellow checks. Undo by reverting the change.

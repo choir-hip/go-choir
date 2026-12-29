@@ -366,7 +366,7 @@ try {
     check(await covered('paper-page') && await covered('radio-page') && await transparent('reader-window'),'reader over Paper hides both retained pages')
     check(await page.getByTestId('reader-title').innerText()==='Report 14','front supplies only the matching headline when the resolved title is empty')
     await page.getByTestId('reader-window').waitFor()
-    check(await page.getByTestId('reader-revision-link').count()===0,'a mismatched version leaves the article address inert')
+    check(await page.getByTestId('reader-share').count()===0,'a mismatched version leaves the article address inert')
     await page.goBack()
     await page.getByTestId('paper-read-14').waitFor()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})
@@ -1314,8 +1314,13 @@ try {
     await page.waitForSelector('[data-testid="reader-title"]', { timeout: 15000 });
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');
     check(await page.getByTestId('reader-newer').innerText() === 'This story has been updated since the clip aired.', 'version: plain update notice');
-    check(await page.getByTestId('reader-revision-link').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v4' && a.target==='_blank' && a.relList.contains('noreferrer') && a.relList.contains('noopener')), 'article link pins the resolved revision in a separate isolated tab')
-    check(await page.getByTestId('reader-previous-version').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v2' && a.textContent.trim()==='Previous version ↗' && a.target==='_blank' && a.relList.contains('noreferrer')), 'previous link skips the missing revision and preserves the reader')
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.publicLink=text}}}))
+    await page.getByTestId('reader-share').click()
+    await page.getByTestId('reader-copy-link').click()
+    check(await page.evaluate(()=>window.publicLink==='https://choir.news/pub/texture/fixture-version/v4'),'Copy link pins the resolved revision')
+    await page.getByTestId('reader-versions').click()
+    check(await page.getByTestId('reader-step-2').count()===1 && await page.getByTestId('reader-step-3').count()===0,'previous version skips the missing revision')
+    await page.getByTestId('reader-versions').click()
 
     check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
     if (prefix) {
