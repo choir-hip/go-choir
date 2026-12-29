@@ -1429,3 +1429,17 @@ Review found that creation still occupied the list, refresh could act like
 selection after widening and returning to a narrower list duplicated readers.
 Exercise title creation, refresh, focused close and narrow Back before reload.
 Keep selection explicit and give new desktop documents a frame before saving.
+
+### Public stories without scripts in the preview
+
+Red routing. The Exact 3 preview currently returns only the application
+shell. Use the same public corpusd export as the canonical route. Protect
+the installed Exact 3 root boundary, canonical metadata, revision identity,
+GET and HEAD, and the existing clients. No new identity or publication
+authority. Test latest, pinned, missing, shell fallback and method refusal
+before release. Revert this handler change to return to shell-only previews.
+
+The focused proxy suite passed. With scripts off in a 390 × 844 Chromium
+fixture using the built shell and a sample article, the first heading moved
+from y=865 to y=21 and the article scrolled. The style is inside noscript
+only in the Exact 3 response. Actual deployed article HTML remains unproved.

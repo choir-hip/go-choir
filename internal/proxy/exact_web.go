@@ -73,6 +73,19 @@ func (h *Handler) HandleExact3Web(w http.ResponseWriter, r *http.Request) {
 	var dir string
 	if h != nil && h.cfg != nil {
 		dir = h.cfg.Exact3WebRoot
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, exact3WebPrefix) {
+			if route, ok := publicTextureRoute(strings.TrimPrefix(r.URL.Path, strings.TrimSuffix(exact3WebPrefix, "/"))); ok {
+				if root, err := openExactWeb(dir); err == nil {
+					shell, readErr := root.ReadFile(exactWebShell)
+					_ = root.Close()
+					if readErr == nil {
+						w.Header().Set("X-Content-Type-Options", "nosniff")
+						h.serveStoryShell(w, r, route, shell, true)
+						return
+					}
+				}
+			}
+		}
 	}
 	serveExactSite(w, r, exact3WebPrefix, dir)
 }

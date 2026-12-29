@@ -391,3 +391,35 @@ func TestPublicTexturePageFromTheRealRenderer(t *testing.T) {
 		t.Fatalf("unknown slug: status=%d", rec.Code)
 	}
 }
+
+func TestExact3PublicStory(t *testing.T) {
+	p, routes := newPublicPage(t)
+	dir := t.TempDir()
+	p.handler.cfg.Exact3WebRoot = dir
+	shell := strings.ReplaceAll(desktopShell, "/assets/", "/exact3/assets/")
+	writeFile(t, filepath.Join(dir, exactWebShell), shell)
+	for _, tc := range []struct{ suffix, body string }{{"", "Second reading"}, {"/v1", "First reading"}} {
+		route := "/pub/texture/tide" + tc.suffix
+		rec := serve(p.mux, "GET", "/exact3"+route)
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal(rec.Code, rec.Header())
+		}
+		wantAll(t, rec.Body.String(), "<noscript><style>body>:not(noscript)", tc.body, "https://choir.news"+route, "/exact3/assets/index-abc.js")
+		if strings.Contains(outsideNoscript(t, rec.Body.String()), tc.body) {
+			t.Fatal("scripted page duplicated article")
+		}
+		head := serve(p.mux, "HEAD", "/exact3"+route)
+		if head.Code != 200 || head.Body.Len() != 0 || head.Header().Get("Content-Length") != rec.Header().Get("Content-Length") {
+			t.Fatal("wrong HEAD")
+		}
+	}
+	if rec := serve(p.mux, "GET", "/exact3/pub/texture/unknown"); rec.Code != 404 {
+		t.Fatal(rec.Code)
+	}
+	if rec := serve(p.mux, "POST", "/exact3/pub/texture/tide"); rec.Code != 405 {
+		t.Fatal(rec.Code)
+	}
+	if len(routes()) != 5 {
+		t.Fatal(routes())
+	}
+}

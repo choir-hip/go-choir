@@ -77,6 +77,12 @@ func (h *Handler) HandlePublicTexturePage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	h.serveStoryShell(w, r, route, shell, false)
+}
+
+// The only source for either shell is the public export. Its request is
+// constructed independently of the visitor's cookies and authorization.
+func (h *Handler) serveStoryShell(w http.ResponseWriter, r *http.Request, route string, shell []byte, staticApp bool) {
 	started := time.Now()
 	status, page, outcome := http.StatusOK, shell, "ok"
 	story, err := h.fetchPublicTexture(r, route)
@@ -88,7 +94,7 @@ func (h *Handler) HandlePublicTexturePage(w http.ResponseWriter, r *http.Request
 		log.Printf("proxy: public texture page %q: %v", route, err)
 		outcome = "shell_only"
 	default:
-		if out, ok := writeStoryIntoShell(shell, story); ok {
+		if out, ok := writeStoryIntoShell(shell, story, staticApp); ok {
 			page = out
 		} else {
 			log.Printf("proxy: public texture page %q: the export page or the shell has no place for the story", route)
@@ -140,7 +146,7 @@ func (h *Handler) fetchPublicTexture(r *http.Request, route string) (string, err
 
 // writeStoryIntoShell puts the export page's head tags and article into the
 // desktop shell. false when either document lacks a place it needs.
-func writeStoryIntoShell(shell []byte, story string) ([]byte, bool) {
+func writeStoryIntoShell(shell []byte, story string, staticApp bool) ([]byte, bool) {
 	head, body, ok := readExportPage(story)
 	if !ok {
 		return nil, false
@@ -166,6 +172,11 @@ func writeStoryIntoShell(shell []byte, story string) ([]byte, bool) {
 	out.WriteString(head)
 	out.Write(shell[headEnd:bodyEnd])
 	out.WriteString("<noscript>")
+	// Exact prerenders a full viewport of Radio before the article. With
+	// scripting enabled this style is inert text in the noscript element.
+	if staticApp {
+		out.WriteString("<style>body>:not(noscript){display:none!important}html,body{height:auto!important;overflow:visible!important}</style>")
+	}
 	out.WriteString(body)
 	out.WriteString("</noscript>")
 	out.Write(shell[bodyEnd:])
