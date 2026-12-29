@@ -2053,3 +2053,9 @@ changes after selection. Protect chat dispatch and tape by rejecting mismatches
 before composition. No change to the desk registry, grants or learning rules.
 Proof sought with intercepted draft transitions and handler refusals. Revert the
 command validation change to roll back.
+
+Files browsing (orange, revert to undo). The name-only list hid modification
+dates and file kinds, with no way to find a recent download or compare sizes.
+Use the shared Files model on the loaded folder, keep directories first, and
+test sorting in both directions, opening the sorted item and returning to the
+folder without changing the path or requesting file contents while sorting.

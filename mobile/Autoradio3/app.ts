@@ -1,3 +1,4 @@
+import {sortEntries,sortKey} from '../AutoradioLab/files-model.ts'
 import {parseMacro} from '../AutoradioLab/skill-model.ts'
 import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts';
 // Pure transforms for the clean Exact 3 Autoradio client: the public front
@@ -435,7 +436,13 @@ import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
   return openCopy(fetch,browserOrigin())(owner,computer,area,key)
 }
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{unreadCount:number,structured:boolean,panels:Panel[],slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string,terms:string,attached:boolean,snippet:string,stamp:string,unread:boolean}[]}>{
+type LibraryRow = {key:string,title:string,detail:string,terms:string,attached:boolean,snippet:string,stamp:string,unread:boolean,bytes:number,modified:number,format:string}
+export function folderOrder(rows:LibraryRow[],order:string,descending:boolean,ticket:string):{ticket:string,rows:LibraryRow[]} {
+  const entries=rows.map(row=>({name:row.title,path:row.key,isDirectory:row.key.startsWith('folder:'),size:row.bytes,modified:row.modified||null}))
+  const items=new Map(rows.map(row=>[row.key,row]))
+  return {ticket,rows:sortEntries(entries,sortKey(order),descending).map(entry=>items.get(entry.path)!)}
+}
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{unreadCount:number,structured:boolean,panels:Panel[],slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:LibraryRow[]}>{
   try{
     const view=await workspace(fetch,browserOrigin(),presentPlates)(owner,computer,area,key)
     let slot=''
@@ -461,7 +468,7 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
         view.body='Could not display this image. Try downloading the original.'
       }
     }
-    return {...view,unreadCount:view.unreadCount??0,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({terms:'',attached:false,snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
+    return {...view,unreadCount:view.unreadCount??0,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({bytes:0,modified:0,format:'',terms:'',attached:false,snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
   }
   catch{return {unreadCount:0,structured:false,panels:[],slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
