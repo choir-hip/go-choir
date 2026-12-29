@@ -204,6 +204,23 @@ try {
    if(root) await desktopCheck(page,base)
    if(root) await revisionCheck(page,base)
    if(root) await showsCheck(page,base)
+   else {
+     // Exercise the deployed bundle, never a real signed-in library. Use
+     // a separate context so fixture follows cannot affect public checks.
+     const listener=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'})
+     try{
+       listener.setDefaultTimeout(12000)
+       listener.on('pageerror',e=>errors.push(e.message.slice(0,100)))
+       await listener.route('**/*',r=>{
+         const u=new URL(r.request().url())
+         if(u.href.startsWith(base)&&r.request().method()==='GET')return r.continue()
+         if(u.origin===new URL(base).origin&&u.pathname.startsWith('/api/'))
+           return r.fulfill({json:u.pathname.includes('clips')?{clips:[]}:{stories:[]}})
+         return r.abort()
+       })
+       await showsCheck(listener,base)
+     }finally{await listener.close()}
+   }
    if(root) await accountCheck(page,base)
    if(root) await askCheck(page,base)
    if(root) await workspaceCheck(page,base)

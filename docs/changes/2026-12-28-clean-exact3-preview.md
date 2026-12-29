@@ -2420,6 +2420,12 @@ no removal operation. Keep the computer list separate under Subscriptions,
 read through the verified workspace, and let the listener deliberately
 follow a show on this browser. Identify browser-wide visibility before
 copying. Do not fetch publisher feeds just to list the computer's shows.
-Test stale owner and computer, duplicate feeds, unavailable computer,
-retry and explicit browser follow and removal. Proof pending. Orange
-client, yellow tests. Revert to undo.
+On 7d49cfba9b the workspace tests rejected stale owner, changed and
+unavailable computer. WebKit at 320px discarded a late subscription
+response after a listener change. Chromium showsCheck against the
+deployed preview passed retry, duplicate filtering and local follow
+and removal without a subscription write or a publisher fetch during
+discovery. Local filtering avoids refetching the list on follow. Repeat
+this in the live theme check with a fresh context and intercepted APIs.
+A real signed-in computer was not exercised. Orange client, yellow tests.
+Revert to undo.
