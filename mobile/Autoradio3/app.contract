@@ -1958,6 +1958,20 @@ component App:
   task appendQueue when seeded && sourceReady && additions.length > 0:
     after(1, appendFresh)
 
+  state secondPage = false
+  action pageMoved(x: number, y: number):
+    secondPage = x > (gridW - 40) / 2
+  state dockX = 0
+  state dockWidth = 0
+  state dockContent = 0
+  action measureDock(w: number, h: number):
+    dockWidth = w
+  action measureTiles(w: number, h: number):
+    dockContent = w
+  action dockMoved(x: number, y: number):
+    dockX = x
+  action pageDock(direction: number):
+    scrollBy("app-dock", direction * max(100, dockWidth - 120), 0)
   action nextApps:
     scrollBy("app-pages", gridW, 0)
   action previousApps:
@@ -1966,6 +1980,8 @@ component App:
     launcherQuery = ""
     focus("app-search")
   action searchLauncher(value: string):
+    secondPage = false
+    dockX = 0
 
     launcherQuery = value
 
@@ -2058,6 +2074,8 @@ component App:
     after(1, focusTray)
 
   action resetLauncher:
+    secondPage = false
+    dockX = 0
     appearanceOpen = false
     settingsOpen = false
     accountOpen = false
@@ -2906,10 +2924,10 @@ component App:
                           if !desktop:
                             button "×" aria-label="Close Shows" focus=claimWindowControl id="shows-close" press=leaveShows min-width=44 min-height=44 font-size=23 appearance="none" color=theme.accent
                       if feed == "":
-                        scroll testId="shows-tabs" width="100%" overflow-y="hidden" overflow-x="auto" scrollbar-width="none" flex-shrink=0:
-                          row gap=16 width="max-content":
+                        box testId="shows-tabs" width="100%" flex-shrink=0:
+                          row column-gap=12 flex-wrap="wrap" width="100%":
                             for tab in ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"] key=tab:
-                              button tab testId=`shows-${tab}` press=selectShelf(tab) focus=claimWindowControl aria-pressed=(tab == showsTab) min-height=44 white-space="nowrap" appearance="none" color=(showsTab == tab ? theme.accent : theme.muted)
+                              button tab font-size=14 testId=`shows-${tab}` press=selectShelf(tab) focus=claimWindowControl aria-pressed=(tab == showsTab) min-height=44 white-space="nowrap" appearance="none" color=(showsTab == tab ? theme.accent : theme.muted)
                         if showsTab != "Podcasts":
                           if showsTab == "YouTube" && channelStep == "" && !changingChannel:
                             row width="100%" gap=10 align-items="center":
@@ -3410,11 +3428,11 @@ component App:
                     button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none":
                       text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg)
             elif appearanceOpen:
-              text (theme.fixed ? theme.name + " · Always " + theme.scheme : theme.name) color=theme.muted testId="theme-name" padding="6px 16px"
+              text (theme.fixed ? theme.name + " stays " + theme.scheme + ". Mode applies to adaptive themes." : theme.name) color=theme.muted testId="theme-name" padding="6px 16px"
               row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
                 for mode in ["system", "light", "dark"] key=mode:
                   button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none":
-                    text (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark") font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg)
+                    text ((appearanceMode == mode ? "✓ " : "") + (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark")) font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg)
               scroll width="100%" flex=1 min-height=0:
                 column width="100%" gap=20 padding="0 24px 28px" box-sizing="border-box":
 
@@ -3579,7 +3597,7 @@ component App:
                 if attachedText != "" && passage.shortened:
                   text "Only the beginning fits in this question." color=theme.muted
         if trayVisible && !settingsOpen:
-          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=(viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
+          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=max(536, viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
             column testId="menu-sheet" position="relative" width="100%" height="100%" min-height=0 background-color=((colorField) ? "transparent" : theme.paper) z-index=0 border-radius=((colorField) ? 0 : theme.radius) box-shadow=((colorField) ? "none" : theme.shadow) overflow=((colorField) ? "visible" : "hidden"):
               if (colorField):
                 PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
@@ -3597,7 +3615,7 @@ component App:
                     svg viewBox="0 0 24 24" width=16 height=16 fill="none" stroke=theme.muted stroke-width=1.7:
                       circle cx=10 cy=10 r=6
                       path d="M14 14L21 21"
-                    input type="text" id="app-search" focus=claimSearch value=launcherQuery input=searchLauncher placeholder="Search the paper and your pages" aria-label="Search the paper and your pages" testId="launcher-search" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 font-family="system-ui"
+                    input type="text" id="app-search" focus=claimSearch value=launcherQuery input=searchLauncher placeholder="Search the paper and your pages" aria-label="Search the paper and your pages" testId="launcher-search" padding="0 8px" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 font-family="system-ui"
                     if launcherQuery != "":
                       button "×" testId="launcher-clear" aria-label="Clear search" press=clearLauncher appearance="none" color=theme.accent min-width=44 min-height=44 font-size=24
                   if queryText == "" && trayVisible:
@@ -3606,7 +3624,7 @@ component App:
                         PaintedField(tag="launcher-grid-field", layers=gridLayers, measure=gridSize, body=theme.paper2)
                       else:
                         box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 pointer-events="none"
-                      scroll id="app-pages" testId="launcher-pages" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory":
+                      scroll id="app-pages" testId="launcher-pages" scroll=pageMoved width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" scroll-snap-type="x mandatory":
                         row width="100%" align-items="flex-start":
                           column testId="launcher-first" width="100%" flex-shrink=0 scroll-snap-align="start":
                             row width="100%" align-items="center":
@@ -3645,8 +3663,9 @@ component App:
                                 LauncherIcon(slug="library", name="Library", tint=theme.accent, ink=theme.fg)
                               box flex=1
                       row width="100%" align-items="center" justify-content="center":
-                        button "‹" testId="launcher-previous" aria-label="Previous apps" press=previousApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
-                        button "›" testId="launcher-next" aria-label="More apps" press=nextApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
+                        button "‹" testId="launcher-previous" disabled=(!secondPage) opacity=(secondPage ? 1 : 0.32) aria-label="Previous apps" press=previousApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
+                        text (secondPage ? "2 of 2" : "1 of 2") testId="launcher-position" font-family="system-ui" font-size=13 color=theme.muted
+                        button "›" testId="launcher-next" disabled=secondPage opacity=(secondPage ? 0.32 : 1) aria-label="More apps" press=nextApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
 
                   elif activeQuery != "":
                     column width="100%" gap=4 position="relative" z-index=0 padding="6px 14px" box-sizing="border-box":
@@ -3666,65 +3685,68 @@ component App:
                       elif launcherHits.length == 0:
                         text "Nothing found." testId="launcher-nohits" color=theme.muted
               if queryText == "":
-                scroll testId="launcher-dock" scroll-snap-type="x proximity" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
-                  row width="max-content" min-width="100%" padding="16px 40px" gap=16 box-sizing="border-box":
-                    for tile in dockLabels key=tile.address:
+                row width="100%" flex-shrink=0 align-items="center":
+                  button "‹" testId="dock-previous" aria-label="Scroll dock left" appearance="none" press=pageDock(-1) disabled=(dockX <= 1) opacity=(dockX <= 1 ? 0.3 : 1) color=theme.accent width=44 height=52 font-size=24
+                  scroll id="app-dock" resize=measureDock scroll=dockMoved testId="launcher-dock" scroll-snap-type="x proximity" flex=1 min-width=0 overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
+                    row width="max-content" min-width="100%" resize=measureTiles padding="16px 12px" gap=16 box-sizing="border-box":
+                      for tile in dockLabels key=tile.address:
+                        row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
+                          PaintedField(tag=`dock-field-${tile.address}`, layers=openTile, measure=extraTileSize, body=theme.paper2)
+                          button appearance="none" press=resumePage(tile.address) aria-label=tile.title testId=`dock-open-${tile.address}`:
+                            row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center":
+                              if frontWindow == tile.address:
+                                box width=3 height=16 background-color=theme.fg
+                              elif desktop && minimized.indexOf(tile.address) >= 0:
+                                box width=12 height=3 background-color=theme.muted testId=`minimized-${tile.address}`
+                              text tile.title max-width=170 line-clamp=1 font-family="system-ui" color=theme.fg font-size=13
+                          button "×" appearance="none" press=dockDismiss(tile.address) testId=`dock-dismiss-${tile.address}` aria-label=`Close ${tile.title}` min-height=44 min-width=44 color=theme.muted font-size=21
                       row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
-                        PaintedField(tag=`dock-field-${tile.address}`, layers=openTile, measure=extraTileSize, body=theme.paper2)
-                        button appearance="none" press=resumePage(tile.address) aria-label=tile.title testId=`dock-open-${tile.address}`:
-                          row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center":
-                            if frontWindow == tile.address:
+                        if colorField:
+                          PaintedField(tag="dock-field-radio:", layers=radioTile, measure=radioTileSize, body=theme.paper2)
+                        else:
+                          box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
+                        button press=launchRadio appearance="none" aria-label="Autoradio" padding=0:
+                          row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
+                            if frontWindow == "home":
                               box width=3 height=16 background-color=theme.fg
-                            elif desktop && minimized.indexOf(tile.address) >= 0:
-                              box width=12 height=3 background-color=theme.muted testId=`minimized-${tile.address}`
-                            text tile.title max-width=170 line-clamp=1 font-family="system-ui" color=theme.fg font-size=13
-                        button "×" appearance="none" press=dockDismiss(tile.address) testId=`dock-dismiss-${tile.address}` aria-label=`Close ${tile.title}` min-height=44 min-width=44 color=theme.muted font-size=21
-                    row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
-                      if colorField:
-                        PaintedField(tag="dock-field-radio:", layers=radioTile, measure=radioTileSize, body=theme.paper2)
-                      else:
-                        box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
-                      button press=launchRadio appearance="none" aria-label="Autoradio" padding=0:
-                        row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
-                          if frontWindow == "home":
-                            box width=3 height=16 background-color=theme.fg
-                          elif desktop && minimized.indexOf("home") >= 0:
-                            box width=12 height=3 background-color=theme.muted testId=`minimized-${"home"}`
-                          text "Autoradio" font-family="system-ui" color=theme.fg font-size=13
-                    row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
-                      if colorField:
-                        PaintedField(tag="dock-field-paper:front", layers=paperTile, measure=paperTileSize, body=theme.paper2)
-                      else:
-                        box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
-                      button press=restorePaper appearance="none" aria-label="Autopaper" padding=0:
-                        row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
-                          if frontWindow == "paper":
-                            box width=3 height=16 background-color=theme.fg
-                          elif desktop && minimized.indexOf("paper") >= 0:
-                            box width=12 height=3 background-color=theme.muted testId=`minimized-${"paper"}`
-                          text "Autopaper" font-family="system-ui" color=theme.fg font-size=13
-                      if visitingPaper && closedPaper == 0:
-                        button "×" appearance="none" press=dockDismiss("paper") testId="dock-dismiss-paper" aria-label="Close Autopaper" min-height=44 min-width=44 color=theme.muted font-size=21
-                    row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
-                      if colorField:
-                        PaintedField(tag="dock-field-textures:", layers=texturesTile, measure=texturesTileSize, body=theme.paper2)
-                      else:
-                        box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
-                      button appearance="none" press=launchPrivate("Textures") aria-label="Textures":
-                        row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
-                          if frontWindow == "Textures":
-                            box width=3 height=16 background-color=theme.fg
-                          elif desktop && minimized.indexOf("Textures") >= 0:
-                            box width=12 height=3 background-color=theme.muted testId=`minimized-${"Textures"}`
-                          text "Textures" font-family="system-ui" color=theme.fg font-size=13
-                      if privateWindows.filter(v => v.address == "Textures").length > 0:
-                        button "×" appearance="none" press=dockDismiss("Textures") testId="dock-dismiss-Textures" aria-label="Close Textures" min-height=44 min-width=44 color=theme.muted font-size=21
-
-                    for name in pinnedApps key=name:
+                            elif desktop && minimized.indexOf("home") >= 0:
+                              box width=12 height=3 background-color=theme.muted testId=`minimized-${"home"}`
+                            text "Autoradio" font-family="system-ui" color=theme.fg font-size=13
                       row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
-                        PaintedField(tag=`dock-field-${name}`, layers=openTile, measure=extraTileSize, body=theme.paper2)
-                        button appearance="none" press=openMatch(name) testId=`dock-open-${name}` min-width=76 min-height=52 padding="0px 16px":
-                          text (name == "shows" ? "Shows" : name) color=theme.fg font-family="system-ui" font-size=13
+                        if colorField:
+                          PaintedField(tag="dock-field-paper:front", layers=paperTile, measure=paperTileSize, body=theme.paper2)
+                        else:
+                          box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
+                        button press=restorePaper appearance="none" aria-label="Autopaper" padding=0:
+                          row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
+                            if frontWindow == "paper":
+                              box width=3 height=16 background-color=theme.fg
+                            elif desktop && minimized.indexOf("paper") >= 0:
+                              box width=12 height=3 background-color=theme.muted testId=`minimized-${"paper"}`
+                            text "Autopaper" font-family="system-ui" color=theme.fg font-size=13
+                        if visitingPaper && closedPaper == 0:
+                          button "×" appearance="none" press=dockDismiss("paper") testId="dock-dismiss-paper" aria-label="Close Autopaper" min-height=44 min-width=44 color=theme.muted font-size=21
+                      row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
+                        if colorField:
+                          PaintedField(tag="dock-field-textures:", layers=texturesTile, measure=texturesTileSize, body=theme.paper2)
+                        else:
+                          box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
+                        button appearance="none" press=launchPrivate("Textures") aria-label="Textures":
+                          row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
+                            if frontWindow == "Textures":
+                              box width=3 height=16 background-color=theme.fg
+                            elif desktop && minimized.indexOf("Textures") >= 0:
+                              box width=12 height=3 background-color=theme.muted testId=`minimized-${"Textures"}`
+                            text "Textures" font-family="system-ui" color=theme.fg font-size=13
+                        if privateWindows.filter(v => v.address == "Textures").length > 0:
+                          button "×" appearance="none" press=dockDismiss("Textures") testId="dock-dismiss-Textures" aria-label="Close Textures" min-height=44 min-width=44 color=theme.muted font-size=21
+  
+                      for name in pinnedApps key=name:
+                        row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
+                          PaintedField(tag=`dock-field-${name}`, layers=openTile, measure=extraTileSize, body=theme.paper2)
+                          button appearance="none" press=openMatch(name) testId=`dock-open-${name}` min-width=76 min-height=52 padding="0px 16px":
+                            text (name == "shows" ? "Shows" : name) color=theme.fg font-family="system-ui" font-size=13
+                  button "›" testId="dock-next" aria-label="Scroll dock right" appearance="none" press=pageDock(1) disabled=(dockX + dockWidth >= dockContent - 1) opacity=(dockX + dockWidth >= dockContent - 1 ? 0.3 : 1) color=theme.accent width=44 height=52 font-size=24
 
         // The mark owns one clock for the entire app, including an empty queue.
         column position="relative" width="100%" max-width=viewport.width flex-shrink=0 pointer-events="auto" gap=4 padding="8px 14px" box-sizing="border-box" background-color=((colorField) ? "transparent" : theme.paper) border-top-width=((colorField) ? 0 : 1) border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":

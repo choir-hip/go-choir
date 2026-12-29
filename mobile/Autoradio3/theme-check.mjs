@@ -537,6 +537,13 @@ try {
    return max>0 && last.right<=innerWidth && last.left>=0 && last.width>=44
  }),'narrow dock scrolls to Textures without overflowing the page')
  await page.setViewportSize(originalSize)
+ await page.setViewportSize({width:390,height:667})
+ await page.waitForFunction(()=>{const s=document.querySelector('[data-testid=launcher-scroll]');return s.scrollHeight<=s.clientHeight+1})
+ await id('dock-next').click()
+ await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-dock]').scrollLeft>0)
+ await id('dock-previous').click()
+ await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-dock]').scrollLeft<2)
+ await page.setViewportSize(originalSize)
  // Exact 2 at 390 by 844, default Rothko. Read actual undercoat, halo and body.
  const expectedTiles=[
    ['radio:', ['56, 10, 0','102, 55, 33','76, 21, 0']],
@@ -555,7 +562,10 @@ try {
  }
  await id('launcher-first').getByTestId('menu-settings').waitFor()
  for(const app of ['Shows','Mail','Files','Imported documents','My notebook','Settings','Choir Desk'])assert.equal(await id('launcher-dock').getByRole('button',{name:app,exact:true}).count(),1)
+ assert.ok(await id('launcher-previous').isDisabled())
  await id('launcher-next').click()
+ await id('launcher-position').filter({hasText:'2 of 2'}).waitFor()
+ assert.ok(await id('launcher-next').isDisabled())
  await page.waitForFunction(()=>document.querySelector('[data-testid=launcher-pages]').scrollLeft>100)
  await id('launcher-second').getByTestId('menu-choir-desk').waitFor()
  await id('launcher-previous').click()
