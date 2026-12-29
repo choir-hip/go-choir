@@ -212,3 +212,12 @@ Batch rollback now covers preflight as well as SQL errors. Both cancelled
 and malformed second applies reproduced a committed first event before
 the fix. Local test checks that CommitBatch refuses and the cursor stays
 empty. Same projection boundary and rollback as above.
+
+After event:read succeeds, a handle outside the requested computer and
+an absent handle now return the same 404 body. Previously the former
+returned 403. Capability and placement refusals still occur before lookup.
+The guest treats missing archive data as unavailable and refuses the read.
+Red host evidence change, no new grant or authority. Local platform tests
+TestHistoryLookupRefusalResponse and TestHostHistoryLocator* passed after
+the response regression failed on the old mapping. No staging proof.
+Revert this commit to restore the prior mapping.

@@ -91,3 +91,12 @@ invalid events could leave earlier writes committable. Treat the entire
 ApplyWithExpectation call as a single failure boundary while a batch is open.
 Test both early exits after one successful staged event, including persisted
 event count after a caller attempts to commit. Red, projection only.
+
+### Opaque lookup refusal
+
+Red, host evidence transport. After event:read authorization the lookup
+handler returned different HTTP responses for foreign and absent handles.
+The HTTP contract should describe only records visible in the requested
+computer. Preserve capability refusals before lookup, internal error
+classification and the guest's fail-closed missing-record behavior. Test
+identical post-authorization responses and distinct storage errors.
