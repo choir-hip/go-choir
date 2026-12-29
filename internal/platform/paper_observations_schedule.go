@@ -116,32 +116,17 @@ func (p *PaperObservationScheduler) Wait(ctx context.Context) error {
 	}
 }
 
-// RunSlot executes one fixed-clock slot. On edition boundaries (slot aligned to
-// editionInterval), it reads guest obligations ONCE at honest sampleClock and
-// persists both the backlog_sample and edition_cutoff records.
+// RunSlot executes one fixed-clock slot. Backlog sampling measures its own
+// acquisition clock around the guest call; on edition boundaries, the edition
+// cutoff establishes its REPEATABLE READ READ ONLY snapshot separately after
+// backlog I/O and previous-ledger lookup so delayed guests or DB waits never
+// evade drift withholding or stamp post-delay state with a pre-delay clock.
 func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.Time) error {
 	if p == nil || p.svc == nil {
 		return nil
 	}
 	slotClock = slotClock.UTC()
-	sampleClock := p.svc.paperObsNow()
-	if slotClock.After(sampleClock) {
-		return ErrPaperObservationFutureClock
-	}
-	backlog := p.svc.readPaperBacklog(ctx, sampleClock)
-	recordedAt := p.svc.paperObsNow()
-
-	blRec, err := p.svc.finalizePaperObservation(PaperObservationRecord{
-		Schema:        PaperObservationSchema,
-		Kind:          PaperObservationKindBacklogSample,
-		ObservationID: paperObservationID(PaperObservationKindBacklogSample, slotClock),
-		SlotClock:     slotClock.Format(time.RFC3339),
-		SampleClock:   sampleClock.Format(time.RFC3339Nano),
-		RecordedAt:    recordedAt.Format(time.RFC3339Nano),
-		SlotDriftMS:   sampleClock.Sub(slotClock).Milliseconds(),
-		Scope:         p.svc.paperObsScope(),
-		Backlog:       backlog,
-	})
+	blRec, err := p.svc.ObservePaperBacklogSample(ctx, slotClock)
 	if err != nil {
 		return err
 	}
@@ -161,23 +146,29 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 	windowStart := slotClock.Add(-p.editionInterval)
 	if prevDigest == "" || prevSample.IsZero() {
 		if prevRes, rerr := p.svc.ReadPaperObservations(windowStart, slotClock, PaperObservationKindEditionCutoff, 0); rerr == nil && len(prevRes.Records) > 0 {
-			last := prevRes.Records[len(prevRes.Records)-1]
-			if last.Edition != nil && last.Edition.Status == PaperEditionObserved {
+			for i := len(prevRes.Records) - 1; i >= 0; i-- {
+				last := prevRes.Records[i]
+				if last.Edition == nil || last.Edition.Status != PaperEditionObserved {
+					continue
+				}
 				if prevDigest == "" {
 					prevDigest = last.Edition.CanonicalDigest
 				}
-				if prevSample.IsZero() && last.SampleClock != "" {
-					if parsed, perr := parsePaperTimestamp(last.SampleClock); perr == nil {
+				if prevSample.IsZero() {
+					rawSample := firstNonEmpty(last.Edition.SampleClock, last.SampleClock)
+					if parsed, perr := parsePaperTimestamp(rawSample); perr == nil {
 						prevSample = parsed
 					}
 				}
+				break
 			}
 		}
 	}
-	if !prevSample.IsZero() && prevSample.After(windowStart) && prevSample.Before(sampleClock) {
+	if !prevSample.IsZero() && prevSample.After(windowStart) {
 		windowStart = prevSample
 	}
-	edRec, err := p.svc.observePaperEditionLiveSlot(ctx, slotClock, sampleClock, windowStart, prevDigest, backlog)
+
+	edRec, err := p.svc.observePaperEditionLiveSlot(ctx, slotClock, windowStart, prevDigest, blRec.Backlog)
 	if err != nil {
 		return err
 	}
@@ -187,7 +178,11 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 	p.mu.Lock()
 	if edRec.Edition != nil && edRec.Edition.Status == PaperEditionObserved {
 		p.lastEditionDigest = edRec.Edition.CanonicalDigest
-		p.lastSampleClock = sampleClock
+		if parsed, perr := parsePaperTimestamp(firstNonEmpty(edRec.Edition.SampleClock, edRec.SampleClock)); perr == nil {
+			p.lastSampleClock = parsed
+		} else {
+			p.lastSampleClock = time.Time{}
+		}
 	} else {
 		p.lastEditionDigest = ""
 		p.lastSampleClock = time.Time{}

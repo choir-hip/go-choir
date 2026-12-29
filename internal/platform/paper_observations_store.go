@@ -203,7 +203,7 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 	from = from.UTC()
 	to = to.UTC()
 	if !to.After(from) {
-		return PaperObservationQueryResult{}, fmt.Errorf("paper observations: to (%s) must be after from (%s)", to.Format(time.RFC3339), from.Format(time.RFC3339))
+		return PaperObservationQueryResult{}, fmt.Errorf("paper observations: to (%s) must be after from (%s)", to.Format(time.RFC3339Nano), from.Format(time.RFC3339Nano))
 	}
 	if to.Sub(from) > paperObsMaxQuerySpan {
 		return PaperObservationQueryResult{}, fmt.Errorf("paper observations: window %s exceeds max %s", to.Sub(from), paperObsMaxQuerySpan)
@@ -220,7 +220,11 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 		return PaperObservationQueryResult{}, err
 	}
 
-	seen := map[string]PaperObservationRecord{}
+	type parsedRecord struct {
+		rec    PaperObservationRecord
+		slotAt time.Time
+	}
+	seen := map[string]parsedRecord{}
 	var anomalies []string
 
 	s.paperObs.fileMu.RLock()
@@ -285,12 +289,12 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 				rec.ObservationID = id
 			}
 			if existing, dup := seen[id]; dup {
-				if existing.ContentSHA256 != rec.ContentSHA256 {
-					anomalies = append(anomalies, fmt.Sprintf("conflicting duplicate %s: kept %s, ignored %s", id, existing.ContentSHA256, rec.ContentSHA256))
+				if existing.rec.ContentSHA256 != rec.ContentSHA256 {
+					anomalies = append(anomalies, fmt.Sprintf("conflicting duplicate %s: kept %s, ignored %s", id, existing.rec.ContentSHA256, rec.ContentSHA256))
 				}
 				continue
 			}
-			seen[id] = rec
+			seen[id] = parsedRecord{rec: rec, slotAt: slotAt}
 		}
 		if err := sc.Err(); err != nil {
 			_ = rc.Close()
@@ -301,26 +305,36 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 	}
 	s.paperObs.fileMu.RUnlock()
 
-	allRecords := make([]PaperObservationRecord, 0, len(seen))
+	sortedEntries := make([]parsedRecord, 0, len(seen))
 	editionSeen := map[string]PaperObservationRecord{}
 	backlogSeen := map[string]PaperObservationRecord{}
-	for _, rec := range seen {
-		switch rec.Kind {
+	for _, entry := range seen {
+		canonKey := entry.slotAt.UTC().Format(time.RFC3339Nano)
+		switch entry.rec.Kind {
 		case PaperObservationKindEditionCutoff:
-			editionSeen[rec.SlotClock] = rec
+			editionSeen[canonKey] = entry.rec
 		case PaperObservationKindBacklogSample:
-			backlogSeen[rec.SlotClock] = rec
+			backlogSeen[canonKey] = entry.rec
 		}
-		if kind == "" || rec.Kind == kind {
-			allRecords = append(allRecords, rec)
+		if kind == "" || entry.rec.Kind == kind {
+			sortedEntries = append(sortedEntries, entry)
 		}
 	}
-	sort.Slice(allRecords, func(i, j int) bool {
-		if allRecords[i].SlotClock != allRecords[j].SlotClock {
-			return allRecords[i].SlotClock < allRecords[j].SlotClock
+	// Sort chronologically by parsed time.Time (NOT ASCII string order, where
+	// '.' < 'Z' would place 12:00:00.5Z before 12:00:00Z).
+	sort.Slice(sortedEntries, func(i, j int) bool {
+		if !sortedEntries[i].slotAt.Equal(sortedEntries[j].slotAt) {
+			return sortedEntries[i].slotAt.Before(sortedEntries[j].slotAt)
 		}
-		return allRecords[i].Kind < allRecords[j].Kind
+		if sortedEntries[i].rec.Kind != sortedEntries[j].rec.Kind {
+			return sortedEntries[i].rec.Kind < sortedEntries[j].rec.Kind
+		}
+		return sortedEntries[i].rec.ObservationID < sortedEntries[j].rec.ObservationID
 	})
+	allRecords := make([]PaperObservationRecord, len(sortedEntries))
+	for i, entry := range sortedEntries {
+		allRecords[i] = entry.rec
+	}
 
 	// Compute exact expected UTC clock grids over [from, to) so downtime gaps
 	// are always surfaced explicitly.
@@ -412,8 +426,8 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 
 	return PaperObservationQueryResult{
 		Schema:                 PaperObservationWindowSchema,
-		From:                   from.Format(time.RFC3339),
-		To:                     to.Format(time.RFC3339),
+		From:                   from.Format(time.RFC3339Nano),
+		To:                     to.Format(time.RFC3339Nano),
 		EditionIntervalSeconds: int64(editionInterval / time.Second),
 		BacklogIntervalSeconds: int64(backlogInterval / time.Second),
 		Truncated:              truncated,

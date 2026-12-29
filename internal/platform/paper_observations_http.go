@@ -89,14 +89,15 @@ func (h *Handler) HandleInternalPaperObservations(w http.ResponseWriter, r *http
 }
 
 // HandleInternalPaperObservationSnapshot serves a reproducible, read-only
-// fixed-clock edition snapshot. When ?at=<RFC3339> is provided, it ALWAYS
-// checks the verified durable ledger first (even within seconds of now, so
-// post-slot merges, unmerges, or tombstones never leak into a recorded slot);
-// future timestamps are refused (400), and any unrecorded timestamp strictly
-// before now fails closed with explicit 409 unavailable instead of
-// reconstructing unversioned mutable history. When ?at is omitted (or equals
-// now UTC with no ledger record), it takes one consistent live read-only
-// snapshot at now UTC.
+// edition observation:
+//   - When ?at=<RFC3339/RFC3339Nano> is explicitly supplied: refuses future
+//     timestamps (400), looks up the exact verified durable ledger cutoff
+//     preserving fractional precision (200), and fails closed with explicit
+//     409 unavailable on a ledger miss — never inferring an exact historical
+//     slot from a caller-supplied clock against mutable live state.
+//   - When ?at is omitted: acquires one consistent live REPEATABLE READ READ
+//     ONLY snapshot via ObservePaperEditionNow and returns 200 (or 503 if
+//     unavailable due to scan cap or corrupt interval data).
 func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
@@ -106,63 +107,94 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 		writeJSON(w, http.StatusForbidden, apiError{Error: "internal caller required"})
 		return
 	}
-	now := h.service.paperObsNow()
-	at := now
+	requestNow := h.service.paperObsNow()
 	rawAt := strings.TrimSpace(r.URL.Query().Get("at"))
-	explicitAt := rawAt != ""
-	if explicitAt {
-		parsed, err := parsePaperTimestamp(rawAt)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid at timestamp"})
-			return
-		}
-		at = parsed
-	}
-	if at.After(now) {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "at must not be in the future"})
-		return
-	}
-	windowStart := at.Add(-DefaultPaperEditionInterval)
-	if rawWS := strings.TrimSpace(r.URL.Query().Get("window_start")); rawWS != "" {
+	rawWS := strings.TrimSpace(r.URL.Query().Get("window_start"))
+	var explicitWindowStart time.Time
+	if rawWS != "" {
 		parsed, err := parsePaperTimestamp(rawWS)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid window_start timestamp"})
 			return
 		}
-		windowStart = parsed
+		explicitWindowStart = parsed
+	}
+
+	if rawAt == "" {
+		if !explicitWindowStart.IsZero() && !requestNow.After(explicitWindowStart) {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "window_start must be before now"})
+			return
+		}
+		rec, err := h.service.ObservePaperEditionNow(r.Context(), explicitWindowStart, "", false)
+		if err != nil {
+			log.Printf("corpusd: paper observation live snapshot: %v", err)
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to observe paper snapshot"})
+			return
+		}
+		if rec.Edition != nil && rec.Edition.Status != PaperEditionObserved {
+			writeJSON(w, http.StatusServiceUnavailable, rec)
+			return
+		}
+		writeJSON(w, http.StatusOK, rec)
+		return
+	}
+
+	at, err := parsePaperTimestamp(rawAt)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid at timestamp"})
+		return
+	}
+	if at.After(requestNow) {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "at must not be in the future"})
+		return
+	}
+	windowStart := at.Add(-DefaultPaperEditionInterval)
+	if !explicitWindowStart.IsZero() {
+		windowStart = explicitWindowStart
 	}
 	if !at.After(windowStart) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "window_start must be before at"})
 		return
 	}
 
-	// Prefer a verified durable ledger cutoff for any explicitly requested slot
-	// regardless of age, so post-slot mutable state never leaks into recorded slots.
-	if explicitAt {
-		if qres, err := h.service.ReadPaperObservations(at, at.Add(time.Second), PaperObservationKindEditionCutoff, 0); err == nil {
-			wantClock := at.Format(time.RFC3339)
-			for _, rec := range qres.Records {
-				if rec.SlotClock == wantClock && rec.Edition != nil && rec.Edition.Status == PaperEditionObserved {
-					writeJSON(w, http.StatusOK, rec)
-					return
-				}
-			}
-		}
-	}
-
-	rec, err := h.service.ObservePaperEditionCutoff(r.Context(), at, windowStart, "", false)
-	if err != nil {
-		log.Printf("corpusd: paper observation snapshot: %v", err)
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to observe paper snapshot"})
+	// Caller-supplied ?at= is strictly verified-ledger lookup (preserving exact
+	// nanosecond precision):
+	//   - ledger read error -> 500 (never silently swallowed as a miss)
+	//   - recorded observed cutoff -> 200 with exact verified ledger record
+	//   - recorded unavailable cutoff -> 503 with exact verified ledger record
+	//     (preserving its original content_sha256 and unavailable_reason)
+	//   - unrecorded slot -> 409 unavailable (never infer historical slot from
+	//     mutable live state)
+	qres, rerr := h.service.ReadPaperObservations(at, at.Add(time.Nanosecond), PaperObservationKindEditionCutoff, 0)
+	if rerr != nil {
+		log.Printf("corpusd: paper observation ledger lookup at %s: %v", at.Format(time.RFC3339Nano), rerr)
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read paper observation ledger"})
 		return
 	}
-	if rec.Edition != nil && rec.Edition.Status != PaperEditionObserved {
-		if at.Before(now) {
-			writeJSON(w, http.StatusConflict, rec)
+	for _, rec := range qres.Records {
+		recSlot, perr := parsePaperTimestamp(rec.SlotClock)
+		if perr != nil || !recSlot.Equal(at) || rec.Edition == nil {
+			continue
+		}
+		if rec.Edition.Status == PaperEditionObserved {
+			writeJSON(w, http.StatusOK, rec)
 			return
 		}
 		writeJSON(w, http.StatusServiceUnavailable, rec)
 		return
 	}
-	writeJSON(w, http.StatusOK, rec)
+
+	missBacklog := &PaperBacklogObservation{
+		Status:        PaperBacklogMissing,
+		MissingReason: "historical_clock_no_live_backlog",
+		ComputerID:    h.service.paperObsScope().ComputerID,
+		ObservedAt:    requestNow.Format(time.RFC3339Nano),
+	}
+	rec, err := h.service.finalizeUnavailableEditionRecord(at, requestNow, windowStart, "historical_unversioned_history_unavailable", missBacklog)
+	if err != nil {
+		log.Printf("corpusd: paper observation unavailable snapshot: %v", err)
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to build unavailable paper snapshot"})
+		return
+	}
+	writeJSON(w, http.StatusConflict, rec)
 }
