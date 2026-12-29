@@ -3597,7 +3597,7 @@ component App:
                 if attachedText != "" && passage.shortened:
                   text "Only the beginning fits in this question." color=theme.muted
         if trayVisible && !settingsOpen:
-          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=max(522, viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
+          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=min(max(0, viewport.height - viewport.keyboardHeight - 98), max(522, viewport.height * 0.62)) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
             column testId="menu-sheet" position="relative" width="100%" height="100%" min-height=0 background-color=((colorField) ? "transparent" : theme.paper) z-index=0 border-radius=((colorField) ? 0 : theme.radius) box-shadow=((colorField) ? "none" : theme.shadow) overflow=((colorField) ? "visible" : "hidden"):
               if (colorField):
                 PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
@@ -3662,10 +3662,7 @@ component App:
                               button press=launchPrivate("Library") appearance="none" testId="apps-library" flex=1 min-width=0:
                                 LauncherIcon(compact=(viewport.height < 620), slug="library", name="Library", tint=theme.accent, ink=theme.fg)
                               box flex=1
-                      row width="100%" align-items="center" justify-content="center":
-                        button "‹" testId="launcher-previous" disabled=(!secondPage) opacity=(secondPage ? 1 : 0.32) aria-label="Previous apps" press=previousApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
-                        text (secondPage ? "2 of 2" : "1 of 2") testId="launcher-position" font-family="system-ui" font-size=13 color=theme.muted
-                        button "›" testId="launcher-next" disabled=secondPage opacity=(secondPage ? 0.32 : 1) aria-label="More apps" press=nextApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
+
 
                   elif activeQuery != "":
                     column width="100%" gap=4 position="relative" z-index=0 padding="6px 14px" box-sizing="border-box":
@@ -3684,7 +3681,12 @@ component App:
                         text archiveRows.note testId="launcher-search-note" color=theme.muted
                       elif launcherHits.length == 0:
                         text "Nothing found." testId="launcher-nohits" color=theme.muted
-              if queryText == "":
+              if queryText == "" && trayVisible:
+                row flex-shrink=0 width="100%" align-items="center" justify-content="center":
+                  button "‹" testId="launcher-previous" disabled=(!secondPage) opacity=(secondPage ? 1 : 0.32) aria-label="Previous apps" press=previousApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
+                  text (secondPage ? "2 of 2" : "1 of 2") testId="launcher-position" font-family="system-ui" font-size=13 color=theme.muted
+                  button "›" testId="launcher-next" disabled=secondPage opacity=(secondPage ? 0.32 : 1) aria-label="More apps" press=nextApps color=theme.accent appearance="none" min-width=44 min-height=40 font-size=22
+              if queryText == "" && viewport.keyboardHeight == 0:
                 row width="100%" flex-shrink=0 align-items="center":
                   button "‹" testId="dock-previous" aria-label="Scroll dock left" appearance="none" press=pageDock(-1) disabled=(dockX <= 1) opacity=(dockX <= 1 ? 0.3 : 1) color=theme.accent width=44 height=52 font-size=24
                   scroll id="app-dock" resize=measureDock scroll=dockMoved testId="launcher-dock" scroll-snap-type="x proximity" flex=1 min-width=0 overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
