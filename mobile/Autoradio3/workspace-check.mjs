@@ -18,6 +18,7 @@ export async function workspaceCheck(page,base){
  }
  const handle=async r=>{
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
+   if(p==='/auth/session'&&owner==='offline')return r.abort()
    if(p==='/auth/session')return r.fulfill({json:owner?{authenticated:true,user:{id:owner,email:'test@example.invalid'}}:{authenticated:false}})
    if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:'c',current:true}]}})
    assert.equal(r.request().headers()['x-choir-computer'],'c')
@@ -48,6 +49,13 @@ export async function workspaceCheck(page,base){
   await id('item-Mail-0').filter({hasText:'First note'}).click()
   await id('body-Mail').filter({hasText:'Plain message'}).waitFor()
   assert.equal(await page.evaluate(()=>!!window.bad),false)
+  owner='offline'
+  await open('files')
+  await id('private-retry-Files').waitFor()
+  assert.equal(await id('body-Mail').count(),0)
+  owner='first'
+  await id('private-retry-Files').click()
+  await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
   owner=''
   await open('files')
   await id('private-signin-Files').waitFor()
