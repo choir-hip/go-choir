@@ -43,7 +43,7 @@ export async function workspaceCheck(page,base){
    if(p==='/api/computers/c/lifecycle/status')return r.fulfill({json:{computer_id:computer,state:wakes?'active':'stopped'}})
    if(p==='/api/computers/c/update')return r.fulfill({json:{computer_id:computer,update_available:null}})
    if(p==='/api/compute/recovery'){
-     assert.equal(r.request().postDataJSON().action,'wake_current_computer')
+     assert.deepEqual(r.request().postDataJSON(),{action:'wake_verified_computer',expected_owner:owner,expected_computer:computer,desktop_id:'primary'})
      wakes++
      return r.fulfill({status:202,json:{ok:true}})
    }

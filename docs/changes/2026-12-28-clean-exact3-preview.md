@@ -1316,3 +1316,13 @@ authority, vmctl, automatic recovery or the update decision. No automatic
 POST, retries or claim of completion from an accepted request. Check
 scope drift, malformed identity, absent update, busy, unavailable and lost
 responses with fixtures. No real computer changes in this proof.
+
+### Bind Wake at recovery
+
+The cookie can change after the last status read. Legacy Wake resolves
+primary under the new cookie. Red change to proxy recovery and client.
+Test another owner, a replaced computer, missing identity, matching identity,
+all recoverable states and deferred versus refused updates. A distinct action
+requires both identities before route work and carries the computer through
+recovery. Older proxies reject the action. No new grant or lifecycle operation.
+Evidence is local and intercepted only. Revert both sides to undo.

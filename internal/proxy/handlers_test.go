@@ -2074,6 +2074,23 @@ func TestComputeRecoveryWakeCreatesRedactedCurrentComputer(t *testing.T) {
 		t.Fatal("wake recovery did not create/resume ownership")
 	}
 
+	for _, tc := range []struct {
+		owner, id string
+		want      int
+	}{
+		{"other", own.ComputerID, 409}, {"compute-recovery-user", "stale", 409}, {"compute-recovery-user", "", 409}, {"", own.ComputerID, 409}, {"compute-recovery-user", own.ComputerID, 200},
+	} {
+		payload, _ := json.Marshal(map[string]string{"action": "wake_verified_computer", "desktop_id": vmctl.PrimaryDesktopID, "expected_owner": tc.owner, "expected_computer": tc.id})
+		scoped := httptest.NewRequest(http.MethodPost, "/api/compute/recovery", strings.NewReader(string(payload)))
+		scoped.Header.Set("Content-Type", "application/json")
+		scoped.AddCookie(&http.Cookie{Name: "choir_access", Value: token})
+		got := httptest.NewRecorder()
+		handler.HandleAPI(got, scoped)
+		if got.Code != tc.want {
+			t.Fatalf("scoped recovery got %d, want %d", got.Code, tc.want)
+		}
+	}
+
 	body := w.Body.String()
 	for _, forbidden := range []string{"compute-recovery-user", "vm_id", "computer_url", "user_id", "state_dir", "build", "active_provider"} {
 		if strings.Contains(body, forbidden) {

@@ -2,7 +2,7 @@ import {test,expect} from 'bun:test'
 import {computerPage,computerAction} from './computer.ts'
 const origin='https://choir.news'
 function fixture(){
- const state={owner:'a',id:'c',update:'build',canWake:true,run:'stopped',post:201,bad:false}
+ const state={owner:'a',id:'c',update:'build',canWake:true,run:'stopped',outcome:'deferred',post:201,bad:false}
  const posts:{path:string,body:any}[]=[]
  const request=async(url:any,init?:RequestInit)=>{
    const path=new URL(url).pathname
@@ -14,7 +14,7 @@ function fixture(){
    if(init?.method==='POST'){
      posts.push({path,body:JSON.parse(String(init.body))})
      if(!state.post)throw Error('lost')
-     return Response.json({ok:true},{status:state.post})
+     return Response.json({ok:true,outcome:state.outcome},{status:state.post})
    }
    if(path==='/api/computers/c/lifecycle/status')return Response.json({computer_id:state.bad?'other':'c',state:state.run})
    if(path==='/api/computers/c/update')return Response.json({computer_id:'c',update_available:state.update?{target:state.update}:null})
@@ -45,7 +45,7 @@ test('wake, busy and lost update replies do not replay',async()=>{
  const {state,posts,act}=fixture()
  state.post=202
  expect((await act('wake')).state).toBe('requested')
- expect(posts[0]).toEqual({path:'/api/compute/recovery',body:{action:'wake_current_computer',desktop_id:'primary'}})
+ expect(posts[0]).toEqual({path:'/api/compute/recovery',body:{action:'wake_verified_computer',expected_owner:'a',expected_computer:'c',desktop_id:'primary'}})
  state.run='active';state.post=409
  expect((await act('update')).state).toBe('busy')
  expect(posts[1].path).toBe('/api/computers/c/lifecycle/update')
@@ -53,4 +53,18 @@ test('wake, busy and lost update replies do not replay',async()=>{
  state.post=0
  expect((await act('update')).state).toBe('unknown')
  expect(posts).toHaveLength(3)
+})
+test('recoverable states and planned update outcomes',async()=>{
+ const {state,act,request}=fixture()
+ for(state.run of ['hibernated','degraded','failed']){
+   const view=await computerPage(request,origin,'a','c')
+   expect(view.wake).toBe(true)
+   expect(view.detail).not.toContain('Up to date')
+ }
+ state.run='active'
+ expect((await act('update')).state).toBe('requested')
+ state.post=200;state.outcome='current'
+ expect((await act('update')).state).toBe('current')
+ state.post=409;state.outcome='skipped'
+ expect((await act('update')).state).toBe('refused')
 })

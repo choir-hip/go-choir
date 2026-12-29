@@ -38,9 +38,9 @@ export async function computerPage(request:typeof fetch,origin:string,owner:stri
   if(after.desktop!==before.desktop)return refuse()
   const known=update?.computer_id===id&&(update.update_available===null||typeof update.update_available?.target==='string'&&update.update_available.target!=='')
   const held=status.held===true
-  const wake=!held&&status.state==='stopped'&&after.allowed
+  const wake=!held&&['stopped','hibernated','degraded','failed'].includes(status.state)&&after.allowed
   const available=!held&&status.state==='active'&&known&&!!update.update_available
-  const detail=held?'On hold. '+(status.hold_reason||''):!known?'Could not check for updates.':update.update_available?'Update available.':'Up to date.'
+  const detail=held?'On hold. '+(status.hold_reason||''):wake?'Ready to wake.':!known?'Could not check for updates.':update.update_available?'Update available.':'Up to date.'
   return {desktop:after.desktop,state:status.state,detail,wake,available}
 }
 
@@ -50,10 +50,10 @@ export async function computerAction(request:typeof fetch,origin:string,owner:st
     const {path,send}=client(request,origin,owner,id)
     const view=await computerPage(request,origin,owner,id)
     if(op==='wake'?!view.wake:op!=='update'||!view.available)return {state:'refused'}
-    const body=op==='wake'?{action:'wake_current_computer',desktop_id:view.desktop}:{idempotency_key:crypto.randomUUID()}
+    const body=op==='wake'?{action:'wake_verified_computer',expected_owner:owner,expected_computer:id,desktop_id:view.desktop}:{idempotency_key:crypto.randomUUID()}
     attempted=true
     const r=await send(op==='wake'?'/api/compute/recovery':path+'/lifecycle/update',body)
-    if(r.status===409)return {state:'busy'}
+    if(r.status===409)return {state:op==='update'&&(await r.json()).outcome==='deferred'?'busy':'refused'}
     if(r.status>=400&&r.status<500&&r.status!==408)return {state:'refused'}
     if(op==='update'&&r.status===201)return {state:'requested'}
     if(op==='update'&&r.status===200&&(await r.json()).outcome==='current')return {state:'current'}

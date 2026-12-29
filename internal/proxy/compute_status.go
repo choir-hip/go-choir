@@ -96,8 +96,10 @@ type computeMonitorCapabilities struct {
 }
 
 type computeRecoveryRequest struct {
-	Action    string `json:"action"`
-	DesktopID string `json:"desktop_id,omitempty"`
+	ExpectedOwner    string `json:"expected_owner,omitempty"`
+	ExpectedComputer string `json:"expected_computer,omitempty"`
+	Action           string `json:"action"`
+	DesktopID        string `json:"desktop_id,omitempty"`
 }
 
 type computeRecoveryResponse struct {
@@ -770,6 +772,24 @@ func (h *Handler) HandleComputeRecovery(w http.ResponseWriter, r *http.Request) 
 	computerID := authResult.ComputerID
 	if authResult.AuthMethod == "api_key" && computerTarget != nil && computerTarget.ComputerID != "" {
 		computerID = computerTarget.ComputerID
+	}
+	// A different action makes old proxies refuse rather than ignore the binding.
+	if action == "wake_verified_computer" {
+		if req.ExpectedOwner == "" || req.ExpectedOwner != authResult.UserID || req.ExpectedComputer == "" || (computerID != "" && computerID != req.ExpectedComputer) {
+			writeJSON(w, http.StatusConflict, errorResponse{Error: "computer changed"})
+			return
+		}
+		own, err := h.vmctlClient.LookupDesktopContext(r.Context(), authResult.UserID, desktopID)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, errorResponse{Error: "computer unavailable"})
+			return
+		}
+		if own == nil || own.UserID != authResult.UserID || own.ComputerID != req.ExpectedComputer || own.DesktopID != desktopID {
+			writeJSON(w, http.StatusConflict, errorResponse{Error: "computer changed"})
+			return
+		}
+		computerID = req.ExpectedComputer
+		action = "wake_current_computer"
 	}
 	if err := h.ensureComputerVersionRoute(r.Context(), authResult.UserID, desktopID); err != nil {
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "immutable ComputerVersion route unavailable"})
