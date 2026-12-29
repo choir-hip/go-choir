@@ -35,3 +35,14 @@ writer has First 1 and Last 0. Duplicate IDs, unexpected rows and unmatched
 confirmations invalidate the interval. Production provenance and separation
 of interleaved computers remain unproved. Revert with the corresponding
 gateway shutdown change.
+
+December 29 correction, red offline evidence boundary. Validate all rows
+of each closed writer from sequence one through its independent last
+sequence. A call cannot change computer. Only selected outcomes join the
+authorized computer's guest references. Omit whole calls outside the
+window and reject target calls crossing a boundary. Previously an omitted
+prefix could pass and a shared writer could never export. Both cases
+reproduced. The local exporter race suite and vet passed, including a real
+two-computer local refusal journal. Writer provenance, authorization and
+live drain evidence remain caller responsibilities. No authority changes.
+Revert the exporter correction to undo it.

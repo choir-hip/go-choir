@@ -19,7 +19,7 @@ import (
 )
 
 // Bounds must come from an independent inventory of every participating writer.
-// First and Last are inclusive. WritesOK requires affirmative evidence of no
+// First must be one. Last is inclusive. WritesOK requires affirmative evidence of no
 // append or sync errors. Never derive these values from the journal under test.
 type Bounds struct {
 	WriterID    string
@@ -124,7 +124,7 @@ func Export(src io.Reader, w Window) ([]Outcome, error) {
 	pending := map[string]Bounds{}
 	seenWriters := map[string]bool{}
 	for _, b := range w.Writers {
-		if !validID(b.WriterID) || !b.WritesOK || b.First == 0 || seenWriters[b.WriterID] {
+		if !validID(b.WriterID) || !b.WritesOK || b.First != 1 || seenWriters[b.WriterID] {
 			return nil, invalid
 		}
 		seenWriters[b.WriterID] = true
@@ -172,7 +172,7 @@ func Export(src io.Reader, w Window) ([]Outcome, error) {
 			return nil, invalid
 		}
 		b, ok := pending[r.WriterID]
-		if !ok || b.First != r.Sequence || r.ComputerID != w.Computer || !w.contains(r.OccurredAt) || !validRow(r) {
+		if !ok || b.First != r.Sequence || strings.TrimSpace(r.ComputerID) == "" || r.OccurredAt.IsZero() || !validRow(r) {
 			return nil, invalid
 		}
 		if b.First == b.Last {
@@ -190,11 +190,21 @@ func Export(src io.Reader, w Window) ([]Outcome, error) {
 			if !seen || !follows(prev, r) {
 				return nil, invalid
 			}
-			_, matched := idx.MatchRun(r)
-			if _, known := keys[r.RunHash]; known && !matched {
-				return nil, invalid
+			// Writer sequence and call validity span every computer. Only the
+			// requested computer can join guest references or emit outcomes.
+			if r.ComputerID == w.Computer {
+				if prev.OccurredAt.Before(w.Start) != r.OccurredAt.Before(w.Start) ||
+					prev.OccurredAt.Before(w.End) != r.OccurredAt.Before(w.End) {
+					return nil, invalid // do not export half a call
+				}
+				if w.contains(r.OccurredAt) {
+					_, matched := idx.MatchRun(r)
+					if _, known := keys[r.RunHash]; known && !matched {
+						return nil, invalid
+					}
+					out = append(out, project(r, matched))
+				}
 			}
-			out = append(out, project(r, matched))
 		}
 		calls[r.CallID] = r
 	}
@@ -210,7 +220,7 @@ func Export(src io.Reader, w Window) ([]Outcome, error) {
 }
 
 func follows(p, r gateway.AttemptReceipt) bool {
-	return !p.Final && p.WriterID == r.WriterID && p.Stage == r.Stage && p.Provider == r.Provider &&
+	return !p.Final && p.WriterID == r.WriterID && p.ComputerID == r.ComputerID && p.Stage == r.Stage && p.Provider == r.Provider &&
 		p.RequestedModel == r.RequestedModel && p.RunHash == r.RunHash && p.Desk == r.Desk && p.Site == r.Site &&
 		!r.OccurredAt.Before(p.OccurredAt) && (r.Dispatched && r.Attempt == p.Attempt+1 || !r.Dispatched && p.Status == "admitted")
 }

@@ -51,3 +51,16 @@ The static list predates the front desk and beat role. Check every built-in
 system and role name against the manifest. Never promote installed app names
 or arbitrary request labels to public vocabulary. This is a red gateway
 accounting change. No new authority or exceptions. Revert to undo it.
+
+### Whole-writer verification, scoped results
+
+The sequence belongs to a process. The result belongs to one computer.
+Filtering input rows before validation loses sequence continuity. Requiring
+every row to belong to one computer rejects interleaved calls. Starting at
+an arbitrary nonzero sequence also accepts an omitted prefix. Test whole
+writer bounds from one, dropped foreign rows, changed call scope, other
+computers sharing run labels and complete calls outside the time window.
+Keep cross-window target calls unexportable until their accounting rule is
+defined. Validate all lifecycles and only join guest references in scope.
+Red offline evidence change. The trusted caller still supplies access,
+writer inventory and drain proof. No grants or switches. Revert to undo.

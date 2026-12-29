@@ -19,11 +19,11 @@ const other = "20000000-0000-4000-8000-000000000002"
 
 func fixture() (Window, []gateway.AttemptReceipt) {
 	at := time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC)
-	w := Window{Computer: "fixture-computer", Start: at, End: at.Add(time.Hour), Writers: []Bounds{{writer, 7, 9, true}}}
+	w := Window{Computer: "fixture-computer", Start: at, End: at.Add(time.Hour), Writers: []Bounds{{writer, 1, 3, true}}}
 	a := gateway.AttemptReceipt{
 		Schema:         "choir.gateway_attempt.v1",
 		WriterID:       writer,
-		Sequence:       7,
+		Sequence:       1,
 		CallID:         other,
 		OccurredAt:     at,
 		ComputerID:     w.Computer,
@@ -36,9 +36,9 @@ func fixture() (Window, []gateway.AttemptReceipt) {
 		UsageSource:    "unknown",
 	}
 	b := a
-	b.Sequence, b.Attempt, b.Dispatched, b.Status, b.ErrorClass, b.HTTPStatus, b.UpstreamMS = 8, 1, true, "failed", "http", 503, new(int64)
+	b.Sequence, b.Attempt, b.Dispatched, b.Status, b.ErrorClass, b.HTTPStatus, b.UpstreamMS = 2, 1, true, "failed", "http", 503, new(int64)
 	c := b
-	c.Sequence, c.Attempt, c.Final, c.Status, c.ErrorClass, c.HTTPStatus = 9, 2, true, "succeeded", "", 200
+	c.Sequence, c.Attempt, c.Final, c.Status, c.ErrorClass, c.HTTPStatus = 3, 2, true, "succeeded", "", 200
 	c.UsageSource, c.InputTokens, c.CachedInputTokens, c.UnsplitWriteTokens = "provider_normalized", new(10), new(int), new(2)
 	return w, []gateway.AttemptReceipt{a, b, c}
 }
@@ -77,11 +77,11 @@ func TestRetry(t *testing.T) {
 
 func TestJevAndRefusal(t *testing.T) {
 	w, r := fixture()
-	w.Writers[0].Last = 8
+	w.Writers[0].Last = 2
 	a := r[0]
 	a.Stage, a.Provider = "jev", "openrouter"
 	b := a
-	b.Sequence, b.Final, b.Status, b.ErrorClass = 8, true, "refused", "held"
+	b.Sequence, b.Final, b.Status, b.ErrorClass = 2, true, "refused", "held"
 	got, err := Export(strings.NewReader(lines([]gateway.AttemptReceipt{a, b})), w)
 	if err != nil || len(got) != 1 || got[0].Attempt != 0 || got[0].Dispatched || got[0].InputTokens != nil {
 		t.Fatal("refusal", err)
@@ -108,7 +108,7 @@ func TestReject(t *testing.T) {
 	for _, bad := range []string{"", lines(r[:2]), s + s, s[:len(s)-1], s + "{", strings.Replace(s, "{", `{"schema":"fixture-extra",`, 1), strings.Replace(s, `"attempt":0,`, "", 1), strings.Replace(s, `"latency_ms":0`, `"latency_ms":null`, 1)} {
 		reject(t, w, bad)
 	}
-	for _, bounds := range [][]Bounds{nil, {{writer, 7, 9, false}}, {{writer, 7, 11, true}}, {{writer, 7, 9, true}, {other, 1, 2, true}}, {{writer, 7, 9, true}, {writer, 7, 9, true}}} {
+	for _, bounds := range [][]Bounds{nil, {{writer, 1, 3, false}}, {{writer, 1, 5, true}}, {{writer, 1, 3, true}, {other, 1, 2, true}}, {{writer, 1, 3, true}, {writer, 1, 3, true}}} {
 		w.Writers = bounds
 		reject(t, w, s)
 	}
@@ -176,10 +176,10 @@ func TestNormalizedWritePresence(t *testing.T) {
 
 func TestProducerCompatibility(t *testing.T) {
 	w, rows := fixture()
-	w.Writers[0].Last = 8
+	w.Writers[0].Last = 2
 	for _, reason := range []string{"circuit_open", "quota"} {
 		a, b := rows[0], rows[0]
-		b.Sequence, b.Final, b.Status, b.ErrorClass = 8, true, "refused", reason
+		b.Sequence, b.Final, b.Status, b.ErrorClass = 2, true, "refused", reason
 		got, err := Export(strings.NewReader(lines([]gateway.AttemptReceipt{a, b})), w)
 		if err != nil || len(got) != 1 || got[0].Dispatched || got[0].ErrorClass != reason {
 			t.Errorf("lost %s refusal: %v", reason, err)
@@ -190,7 +190,7 @@ func TestProducerCompatibility(t *testing.T) {
 	a, b := rows[0], rows[2]
 	a.Stage, b.Stage = "anthropic_relay", "anthropic_relay"
 	a.Provider, b.Provider = "anthropic", "anthropic"
-	b.Sequence, b.Attempt, b.UsageSource, b.CachedInputTokens = 8, 1, "anthropic_relay", nil
+	b.Sequence, b.Attempt, b.UsageSource, b.CachedInputTokens = 2, 1, "anthropic_relay", nil
 	got, err := Export(strings.NewReader(lines([]gateway.AttemptReceipt{a, b})), w)
 	if err != nil || len(got) != 1 || got[0].OutputTokens != nil || *got[0].UnsplitWriteTokens != 2 {
 		t.Errorf("relay: %v", err)
@@ -211,8 +211,10 @@ func TestLocalRefusalJournalRoundTrip(t *testing.T) {
 	h := new(gateway.Handler)
 	h.SetInferenceJournal(tr)
 	start := time.Now().UTC()
-	if _, err := tr.Decide(t.Context(), "fixture", gateway.JudgmentRequest{}); err == nil {
-		t.Fatal("expected local refusal")
+	for _, computer := range []string{"other-computer", "fixture"} {
+		if _, err := tr.Decide(t.Context(), computer, gateway.JudgmentRequest{}); err == nil {
+			t.Fatal("expected local refusal")
+		}
 	}
 	if err := h.CloseInferenceJournal(t.Context()); err != nil {
 		t.Fatal(err)
@@ -235,8 +237,8 @@ func TestLocalRefusalJournalRoundTrip(t *testing.T) {
 	}
 	ack := h.InferenceJournalBounds()
 	b, err := ClosedBounds(open, closed, ack)
-	if err != nil || b.Last != 2 {
-		t.Fatal("expected two acknowledged offers", err)
+	if err != nil || b.Last != 4 {
+		t.Fatal("expected four acknowledged offers", err)
 	}
 	if _, err := ClosedBounds(open, closed, gateway.JournalBounds{}); err == nil {
 		t.Fatal("accepted missing close acknowledgement")
@@ -310,5 +312,49 @@ func TestIdleWriterRequiresConfirmation(t *testing.T) {
 	w.Writers = append(w.Writers, b)
 	if out, err := Export(strings.NewReader(lines(rows)), w); err != nil || len(out) != 2 {
 		t.Fatal(out, err)
+	}
+}
+
+func TestSharedJournal(t *testing.T) {
+	w, r := fixture()
+	w.Writers[0] = Bounds{writer, 1, 6, true}
+	w.Guests = []Guest{{w.Start, gateway.GuestAttribution{ComputerID: w.Computer, Run: "fixture-run", Desk: "fixture-desk"}}}
+	var rows []gateway.AttemptReceipt
+	for i, a := range r {
+		a.Sequence = uint64(2*i + 1)
+		foreign := a
+		foreign.Sequence++
+		foreign.ComputerID = "another"
+		foreign.CallID = "30000000-0000-4000-8000-000000000003"
+		foreign.Desk = "foreign"
+		rows = append(rows, a, foreign)
+	}
+	got, err := Export(strings.NewReader(lines(rows)), w)
+	if err != nil || len(got) != 2 || !got[0].RunMatched || !got[1].RunMatched {
+		t.Fatalf("got %d outcomes err=%v", len(got), err)
+	}
+	reject(t, w, lines([]gateway.AttemptReceipt{rows[0], rows[2], rows[4]}))
+	rows[5].ComputerID = w.Computer
+	reject(t, w, lines(rows))
+	rows[5].ComputerID = "another"
+	rows[5].Final = false
+	reject(t, w, lines(rows))
+}
+
+func TestOmittedWriterPrefix(t *testing.T) {
+	w, r := fixture()
+	w.Writers[0] = Bounds{writer, 7, 9, true}
+	for i := range r {
+		r[i].Sequence = uint64(i + 7)
+	}
+	reject(t, w, lines(r))
+}
+
+func TestWholeWriterOutsideWindow(t *testing.T) {
+	w, r := fixture()
+	w.Start = w.Start.Add(time.Minute)
+	got, err := Export(strings.NewReader(lines(r)), w)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("outside call got %d outcomes err=%v", len(got), err)
 	}
 }
