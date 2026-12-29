@@ -80,3 +80,21 @@ test('scenario changes stay local and only corpus image IDs render',()=>{
  expect(invalid.image).toBe('')
  expect(valid.image).toContain('/api/platform/images/img-')
 })
+
+import corpus from '../fixtures/texture-v2/projection.json'
+test('mixed reading preserves reference markers, grid cells and chart annotations',()=>{
+ function read(prefix:string){
+  const doc=corpus.cases.find(c=>c.name.startsWith(prefix))!.body_doc
+  return documentPanels(doc.schema,doc.doc.content,true)
+ }
+ const all=read('every block kind')
+ const para=all.find(p=>p.kind==='para')!
+ expect(para.runs.some(r=>r.source==='src_a')).toBe(true)
+ const matrix=all.find(p=>p.kind==='matrix')!
+ expect(matrix.grid[0].cells[0].text).toBe('Line')
+ expect(matrix.grid.length).toBeGreaterThan(1)
+ const prose=read('the v1 prose subset')
+ expect(prose.map(p=>p.kind)).toEqual(['heading','paragraph','bullet_list','ordered_list','blockquote','code_block','horizontal_rule','embed'])
+ expect(prose[1].runs.map(r=>r.text).join('')).toContain('[1]')
+ expect(JSON.stringify(read('v4 visualizations'))).toContain('Batch landed')
+})

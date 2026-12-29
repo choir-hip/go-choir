@@ -551,7 +551,19 @@ export async function storyPanels(schema:string,bare:string,permalink:string,rev
   if(response.status!==200)throw Error('Unavailable revision')
   const view=await response.json()
   if(view?.route?.bare!==bare||view.route.permalink!==permalink||view.version?.id!==version||view.version.revision!==revision||view.version.projection_hash!==projection||view.artifact?.body_doc?.schema!==schema)throw Error('Revision changed')
-  return documentPanels(schema,view.artifact.body_doc.doc?.content,true)
+  const rows=documentPanels(schema,view.artifact.body_doc.doc?.content,true)
+  const refs:ArticleReference[]=Array.isArray(view.references)?view.references:[]
+  for(const row of rows)for(const run of row.runs){
+    if(!run.source)continue
+    const ref=refs.find(r=>r?.id===run.source)
+    const source=ref&&presentSources([ref],bare)[0]
+    if(!source)continue
+    run.title=source.title
+    run.url=source.url
+    run.excerpt=source.excerpt
+    if(source.numbers)run.text='['+source.numbers+']'
+  }
+  return rows
 }
 
 export function projection(models:string[],values:{key:string,value:number}[]):{rows:{model:string,params:{key:string,name:string,text:string,unit:string,down:number,up:number,atMin:boolean,atMax:boolean,moved:boolean}[],outs:{name:string,text:string,unit:string,ok:boolean,error:string}[]}[]}{

@@ -1901,3 +1901,9 @@ The compiler forbids a nested row resource and a row resource depending
 on another answer. Scenario controls therefore use the defaults from the
 document and an explicit local calculation on adjustment. No dependent
 network read runs, and a missing answer retains the defaults.
+
+Neon exercised the shared projection corpus on short phones. Flattening
+mixed paragraphs dropped source markers and emphasis, the grid read like
+one sentence, and the first halo overlapped the title. Test fixture order,
+inline references, quantities, labels, annotations and aligned cells before
+adjusting the shared view. Revert to undo.

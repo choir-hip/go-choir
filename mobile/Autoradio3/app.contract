@@ -269,7 +269,10 @@ type Prediction = { name: string, text: string, unit: string, ok: bool, error: s
 type Projection = { model: string, params: Variable[], outs: Prediction[] }
 type Forecast = { params: Variable[], outs: Prediction[] }
 type Projections = { rows: Projection[] }
-type DeskRow = { initial: Forecast, model: string, image: string, alt: string, block: string, section: string, kind: string, title: string, detail: string, items: PanelItem[], edges: PanelEdge[], bars: PanelBar[], lines: PanelLine[], dots: PanelDot[] }
+type DocumentRun = { kind: string, text: string, source: string, title: string, excerpt: string, url: string }
+type GridCell = { text: string, numeric: bool, date: string }
+type GridLine = { cells: GridCell[] }
+type DeskRow = { runs: DocumentRun[], grid: GridLine[], initial: Forecast, model: string, image: string, alt: string, block: string, section: string, kind: string, title: string, detail: string, items: PanelItem[], edges: PanelEdge[], bars: PanelBar[], lines: PanelLine[], dots: PanelDot[] }
 type DeskPage = { rows: DeskRow[], stale: bool, measured: string, generation: number }
 type LibraryPage = { structured: bool, panels: DeskRow[], envelope: string, slot: string, reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type MemberRow = { id: string, email: string, active: bool }
@@ -3438,11 +3441,14 @@ component DocumentFlow(predictions: Projection[], adjust: action(string, number)
     target = scope + "|" + item.target
     focused = item.focus
   view:
-    column width="100%" gap=24:
+    column width="100%" gap=28 padding="18px 10px" box-sizing="border-box":
       for item, n in rows key=`${scope}|${n}`:
         DocumentBlock(predictions=predictions, adjust=adjust, defaults=defaults, item=item, n=n, point=point, highlights=(target == scope + "|" + item.block ? focused : []), coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
 
 component DocumentBlock(predictions: Projection[], adjust: action(string, number), defaults: action(string), item: DeskRow, n: number, point: action(PanelItem), highlights: string[], coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string):
+  state expanded = -1
+  action cite(index: number):
+    expanded = expanded == index ? -1 : index
   view:
     column width="100%":
         if item.model != "":
@@ -3458,8 +3464,27 @@ component DocumentBlock(predictions: Projection[], adjust: action(string, number
               for out, i in prediction.outs key=i:
                 text (out.ok ? `${out.name} · ${out.text} ${out.unit}` : out.error) testId="scenario-output" class=readClass font-size=19 color=ink
               button "Reset" testId="scenario-reset" press=defaults(item.block) disabled=(prediction.params.filter(v => v.moved).length == 0) appearance="none" min-height=44 color=accent
-        elif item.kind == "para" || item.kind == "paragraph" || item.kind == "heading":
-          text item.detail class=readClass font-size=(item.kind == "heading" ? 23 : 18) font-weight=(item.kind == "heading" ? 700 : 400) color=ink line-height=1.55 overflow-wrap="anywhere"
+        elif item.kind == "horizontal_rule":
+          text "·   ·   ·" width="100%" text-align="center" color=muted
+        elif item.runs.length > 0:
+          box width="100%" display="block" class=readClass font-size=(item.kind == "heading" ? 23 : 18) font-weight=(item.kind == "heading" ? 700 : 400) color=ink line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere" padding-left=(item.kind == "blockquote" ? 16 : 0) box-sizing="border-box":
+            for run, j in item.runs key=j:
+              if run.url != "":
+                button run.text press=cite(j) aria-expanded=(expanded == j) appearance="none" color=accent font-size=14 testId="typed-citation"
+              elif run.source != "" || run.kind == "date":
+                text run.text font-size=14 color=muted font-family="system-ui"
+              elif item.kind == "code_block":
+                text run.text font-family="ui-monospace" font-size=15
+              else:
+                text run.text font-weight=(run.kind == "strong" || item.kind == "heading" ? 700 : run.kind == "entity" ? 600 : 400) font-style=(run.kind == "emph" || item.kind == "blockquote" ? "italic" : "normal")
+          for run, j in item.runs key=j:
+            if run.url != "" && expanded == j:
+              column position="relative" z-index=0 width="100%" padding=16 margin-top=18 gap=8 box-sizing="border-box" testId="typed-source":
+                PaintedField(tag=`source-${n}`, layers=coats, measure=measure, body=body)
+                text run.title class=readClass font-weight=700 font-size=19 color=ink
+                if run.excerpt != "":
+                  text run.excerpt class=readClass font-size=17 color=ink line-height=1.5
+                link "Open source ↗" href=run.url target="_blank" rel="noopener noreferrer" color=accent
         else:
           TexturePanel(block=item, highlight=point, focusIds=highlights, seed=`document-panel-${n}`, coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
 
@@ -3474,7 +3499,7 @@ component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: s
     column position="relative" z-index=0 width="100%" box-sizing="border-box" padding="16px 18px" gap=10 testId=`texture-${block.kind}`:
       PaintedField(tag=seed, layers=coats, measure=measure, body=body)
       if block.title != "":
-        text block.title class=readClass font-size=20 line-height=1.22 font-weight=600 color=ink
+        text block.title class=readClass font-size=20 line-height=1.22 font-weight=600 color=(block.kind == "claim" && focusIds.filter(id => id == block.section).length > 0 ? accent : ink)
       if block.image != "":
         image block.image width="100%" height=220 object-fit="contain" aria-label=block.alt
       if block.detail != "":
@@ -3510,7 +3535,17 @@ component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: s
               column align-items="center" width="100%":
                 text point.value font-size=24 font-weight=600 color=(selected == i || focusIds.filter(id => id == point.id).length > 0 ? accent : ink)
                 text point.label font-size=13 color=muted
-      elif block.kind == "matrix" || block.kind == "timeline":
+      elif block.kind == "matrix":
+        scroll width="100%" overflow-x="auto" overflow-y="hidden":
+          column min-width="100%" width="max-content" gap=10:
+            for line, i in block.grid key=i:
+              row width="100%" gap=12:
+                for cell, j in line.cells key=j:
+                  column width=(j == 0 ? 112 : 96) gap=2 flex-grow=1:
+                    text cell.text text-align=(cell.numeric ? "right" : "left") font-size=(i == 0 ? 13 : 16) font-weight=(i == 0 ? 600 : 400) color=(i == 0 ? muted : ink) overflow-wrap="anywhere"
+                    if cell.date != "":
+                      text cell.date color=muted font-size=12 text-align=(cell.numeric ? "right" : "left")
+      elif block.kind == "timeline":
         for entry, i in block.items key=i:
           column gap=4 width="100%":
             if block.kind == "timeline":

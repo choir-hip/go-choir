@@ -2,9 +2,11 @@ import {normalizeChoirDeskV4Response} from '../AutoradioLab/choir-desk-v4-model.
 
 type Item={id:string,target:string,focus:string[],label:string,value:string,detail:string}
 type Edge={from:number,to:number,path:string,relation:string}
-export type Panel={initial:ReturnType<typeof displayScenario>,model:string,image:string,alt:string,block:string,section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
+type Inline={kind:string,text:string,source:string,title:string,excerpt:string,url:string}
+type GridRow={cells:{text:string,numeric:boolean,date:string}[]}
+export type Panel={runs:Inline[],grid:GridRow[],initial:ReturnType<typeof displayScenario>,model:string,image:string,alt:string,block:string,section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
 function panel(section:string,kind:string,title:string,detail=''):Panel{
- return {initial:{params:[],outs:[]},model:'',image:'',alt:'',block:'',section,kind,title,detail,items:[],edges:[],bars:[],lines:[],dots:[]}
+ return {runs:[],grid:[],initial:{params:[],outs:[]},model:'',image:'',alt:'',block:'',section,kind,title,detail,items:[],edges:[],bars:[],lines:[],dots:[]}
 }
 
 // Keep the document order. A separate return lane lets cycles and skipped
@@ -86,12 +88,13 @@ export async function liveDesk(request:typeof fetch,origin:string,owner:string){
 }
 
 
-import {genericText,scenarioView,corpusImageURL,publicView,toTyped,typedText,v4View,V2_SCHEMA,V4_SCHEMA,type Obj,type TypedBlock,type V4ViewOut} from '../AutoradioLab/texture-v2.ts'
+import {spanText,genericText,scenarioView,corpusImageURL,publicView,toTyped,typedText,v4View,V2_SCHEMA,V4_SCHEMA,type Obj,type TypedBlock,type V4ViewOut} from '../AutoradioLab/texture-v2.ts'
 function visualPanels(section:string,{charts,graphs,scenes}:Pick<V4ViewOut,'charts'|'graphs'|'scenes'>){
  const rows:Panel[]=[]
    for(const chart of charts){
      const p=panel(section,'chart',chart.caption)
      p.block=chart.block
+     if(!section)p.detail=[chart.axisDetail,...chart.annotations.map(a=>a.text)].filter(Boolean).join('\n')
      p.items=chart.points.map(pt=>({id:pt.series,target:'',focus:[],label:pt.axis==='FreshMin'?'Minutes ago':pt.axis==='Sampled'?'Stories':pt.axis,value:pt.value,detail:pt.detail.endsWith(': '+pt.value)?pt.detail.slice(0,-pt.value.length-2):pt.detail}))
      // Counts and elapsed time have no common quantitative axis.
      if(!chart.points.some(pt=>pt.axis==='FreshMin')||chart.points.length===1){
@@ -137,19 +140,54 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean)
  const typed=ordered.map(row=>row.block).filter((b):b is TypedBlock=>!!b)
  const figures=new Map(visualPanels('',v4View(typed,'')).map(p=>[p.block,p]))
  const rows:Panel[]=[]
- function prose(n:Obj):string{
-   return typeof n.text==='string'?n.text:Array.isArray(n.content)?n.content.map(c=>c&&typeof c==='object'?prose(c):'').join(''):''
+ const numbers=new Map<string,number>()
+ function inline(row:Panel,kind:string,text:string,source=''){
+   if(source){
+     if(row.runs.at(-1)?.source===source)return
+     if(!numbers.has(source))numbers.set(source,numbers.size+1)
+     text='['+numbers.get(source)+']'
+   }
+   if(text)row.runs.push({kind,text,source,title:'',url:'',excerpt:''})
+ }
+ function prose(n:Obj,row:Panel,depth=0){
+   if(depth>20)return
+   const attrs=n.attrs as Obj|undefined
+   if(n.type==='source_ref'&&typeof attrs?.source_entity_id==='string')inline(row,'ref','',attrs.source_entity_id)
+   if(n.type==='hard_break')inline(row,'text','\n')
+   if(typeof n.text==='string')inline(row,'text',n.text)
+   if(Array.isArray(n.content))n.content.forEach((child,i)=>{
+     if(!child||typeof child!=='object')return
+     if(i&&['list_item','paragraph'].includes(child.type))inline(row,'text','\n')
+     if(n.type==='bullet_list'||n.type==='ordered_list')inline(row,'text',n.type==='bullet_list'?'•  ':String((Number(attrs?.start)||1)+i)+'.  ')
+     prose(child,row,depth+1)
+   })
  }
  for(const {node,block:b} of ordered){
    if(!b){
-     const text=prose(node)||genericText(node)
-     if(text)rows.push(panel('',node.type==='heading'?'heading':'para','',text))
+     const tag=String(node.type)
+     const row=panel('',['heading','blockquote','bullet_list','ordered_list','code_block','horizontal_rule','embed'].includes(tag)?tag:'paragraph','')
+     if(tag==='embed'){
+       const title=(node.attrs as Obj)?.title
+       row.title=typeof title==='string'?title:'Attachment'
+     }else prose(node,row)
+     if(!row.runs.length&&!row.title)row.detail=genericText(node)
+     if(row.runs.length||row.detail||row.title||tag==='horizontal_rule')rows.push(row)
+     continue
+   }
+   if(b.para){
+     const row=panel('','para','')
+     for(const span of b.para.spans){
+       inline(row,span.kind,spanText(span))
+       if(span.kind==='qty'&&span.as_of)inline(row,'date',' ('+span.as_of+')')
+       if(span.ref&&['ref','quote','qty'].includes(span.kind))inline(row,'ref','',span.ref.source_entity_id)
+     }
+     rows.push(row)
      continue
    }
    const figure=figures.get(b.id)
    if(figure){rows.push(figure);continue}
    if(b.claims){
-     for(const r of b.claims.rows)rows.push(panel('','claim',r.claim,[r.verdict,r.as_of].filter(Boolean).join(' · ')))
+     for(const r of b.claims.rows)rows.push({...panel('','claim',r.claim,[r.verdict,r.as_of].filter(Boolean).join(' · ')),block:b.id,section:r.id})
      continue
    }
    const row=panel('',b.type,'',typedText(b))
@@ -168,7 +206,9 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean)
      const m=b.matrix
      row.title=m.caption||''
      row.detail=''
-     row.items=m.rows.map((r,i)=>({id:String(i),target:'',focus:[],label:r.cells[0]?.value+'',value:'',detail:r.cells.map((c,j)=>[m.columns[j]?.label,[c.value,c.unit,c.as_of].filter(x=>x!==undefined&&x!=='').join(' ')].join('  ')).join('\n')}))
+     row.grid=[{cells:m.columns.map(c=>({text:c.label,numeric:c.numeric,date:''}))},...m.rows.map(r=>({cells:r.cells.map((c,i)=>({
+       text:c.value+(c.unit?(/^[\p{L}\p{N}]/u.test(c.unit)?' ':'')+c.unit:''),numeric:m.columns[i].numeric,date:c.as_of||''
+     }))}))]
    }else if(b.timeline){
      row.detail=''
      row.items=b.timeline.events.map((e,i)=>({id:String(i),target:'',focus:[],label:[e.at,e.status,e.resolves_by].filter(Boolean).join(' · '),value:'',detail:e.text}))
