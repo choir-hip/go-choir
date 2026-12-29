@@ -2510,5 +2510,11 @@ revision only when the front supplied a matching permalink. A missing
 pin, revoked story or substituted revision must never open latest.
 Test both orders and bodies, a fresh load, Back focus, refusal and the
 same numeric revision on two different stories. No server, layout or
-access changes. Orange client and yellow tests. Proof pending. Revert
+access changes. Orange client and yellow tests. Revert
 to restore the old opening behavior.
+
+The old package failed the pinned request assertion. On the new package
+Chromium and WebKit opened A, the private selection from A and B with
+the expected versions and refused withdrawal and substitution. The
+private selection made no new front request. The offline regressions
+and 168 unit tests passed. Deployed proof pending.

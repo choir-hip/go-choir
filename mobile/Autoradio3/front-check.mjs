@@ -11,13 +11,14 @@ export async function frontCheck(browser,base,intercept){
   const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'})
   page.setDefaultTimeout(6000)
   const id=k=>page.getByTestId(k)
-  const reads=[]
+  const reads=[],fronts=[]
   let current=A, mode='normal'
   try{
     await page.route('**/*',intercept)
-    await page.route('**/api/platform/publications/front**',r=>r.fulfill({json:{
-      stories:current.stories.map(s=>({...s,dek:''}))
-    }}))
+    await page.route('**/api/platform/publications/front**',r=>{
+      fronts.push(r.request().method())
+      return r.fulfill({json:{stories:current.stories.map(s=>({...s,dek:''}))}})
+    })
     await page.route('**/api/platform/publications/resolve**',r=>{
       const route=new URL(r.request().url()).searchParams.get('route')
       reads.push(route)
@@ -50,6 +51,21 @@ export async function frontCheck(browser,base,intercept){
     await opened(a)
     await page.goBack()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-1')
+    // Private selection moves the same correction target to the first
+    // row. It must still point to A and leave the global order alone.
+    await id('paper-mine').click()
+    await id('paper-choose-topics').click()
+    await id('topic-text').fill('112-108')
+    await id('topic-add').click()
+    await id('topics-done').click()
+    await id('paper-read-0').filter({hasText:a.title}).waitFor()
+    assert.equal(await id('paper-read-1').count(),0)
+    await id('paper-read-0').click()
+    await opened(a)
+    await page.goBack()
+    await id('section-front').click()
+    await id('paper-read-1').filter({hasText:a.title}).waitFor()
+    assert.deepEqual(fronts,['GET'])
     await show(B)
     await id('paper-read-0').click()
     await opened(b)
@@ -62,7 +78,9 @@ export async function frontCheck(browser,base,intercept){
       await id('reader-failed').waitFor()
       assert.equal(await id('reader-title').count()+await id('reader-share').count(),0)
     }
-    assert.deepEqual(reads,[a,b,a,a,a].map(s=>s.route.permalink))
+    assert.deepEqual(reads,[a,a,b,a,a,a].map(s=>s.route.permalink))
+    await show({...A,stories:A.stories.map(s=>s===a?{...a,route:b.route}:s)})
+    assert.ok(await id('paper-read-1').isDisabled())
     console.log('ok Paper preserves the displayed correction target and refuses substitution or withdrawal')
   }finally{await page.close()}
 }
