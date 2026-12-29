@@ -307,3 +307,8 @@ export async function findShows(query:string,active:boolean):Promise<{title:stri
 export async function showEpisodes(feed:string):Promise<Track[]>{
   return episodes(feed)
 }
+
+import {webAccount} from './session.ts'
+export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string}>{
+  return webAccount(op,address,owner)
+}

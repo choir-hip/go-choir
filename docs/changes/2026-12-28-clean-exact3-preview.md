@@ -832,3 +832,22 @@ Review found that a covered Shows route could lose resources, duplicate on
 relaunch or close Paper instead. A publisher could also hold the loader
 indefinitely or exhaust memory before parsing. Exercise stacked close and
 relaunch, cancellation, declared and chunked oversized responses.
+
+### Browser account in Exact 3 Settings
+
+Red. The appearance panel handed account work to another client. The
+conjecture is that the shared passkey ceremony and a fresh cookie read can
+confirm sign-in and sign-out here, including when a finish reply is lost.
+Protected surfaces are the existing session, assertion and logout endpoints.
+No server, grant, token storage or routing changes. The only Web-specific
+work converts browser WebAuthn options and assertions. No change to the
+shared-code rule. A malformed or changed session must stop the operation.
+A stalled browser request must end, and a signed-in listener must not see
+the sign-in prompt.
+
+Evidence is limited to unit cases and an intercepted browser ceremony with
+a disposable authenticator. Real account, cross-tab races, registration,
+recovery and private workspace acceptance remain open. Revert this client
+change and restore the previous preview with
+scripts/deploy-exact-web --site exact3 --rollback. A completed session
+change is independent of that rollback.
