@@ -85,3 +85,27 @@ test('unproved address and busy server have distinct guidance',async()=>{
   expect((await client('login','person@example.invalid','')).message).toMatch(message)
  }
 })
+
+test('switch refusal signs out locally and allows a fresh ceremony',async()=>{
+ const {client}=setup([{...out,reason:'account_switched'}])
+ expect((await client('check','','')).state).toBe('out')
+})
+test('deletion can be retried after an outage, but never after expiry or purge',async()=>{
+ for(const status of [0,503,400,409]){
+  let tries=0
+  const client=browserAccount('https://choir.news',async url=>{
+    if(String(url).endsWith('/session'))return Response.json(out)
+    if(String(url).endsWith('/begin'))return Response.json({publicKey:{}})
+    if(String(url).endsWith('/finish'))return Response.json({error:'account_deletion_pending',cancel_token:'offer'},{status:403})
+    tries++
+    if(!status)throw Error('offline')
+    return Response.json({},{status})
+  },async()=>({id:'fixture'}))
+  await client('login','person@example.invalid','')
+  const result=await client('cancel','','')
+  if(status===409)expect(result.message).toContain('cannot be cancelled')
+  if(status===400)expect(result.message).toContain('expired')
+  await client('cancel','','')
+  expect(tries).toBe(status===0||status===503?2:1)
+ }
+})

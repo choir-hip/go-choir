@@ -15,7 +15,6 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
       if(response.status===401||response.status===403)return {state:'out'} as const
       if(response.status!==200)return null
       const body=await response.json()
-      if(body?.authenticated===false&&body.reason==='account_switched')return null
       if(body?.authenticated===false)return {state:'out'} as const
       if(body?.authenticated!==true||typeof body.user?.id!=='string'||!body.user.id.trim()||typeof body.user.email!=='string')return null
       return {state:'signed',owner:body.user.id,email:body.user.email} as const
@@ -23,8 +22,10 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
   }
   return async function account(op:string,email:string,owner:string):Promise<AccountResult>{
     if(origin!=='https://choir.news')return unknown()
+    const retry=()=>result('deleting','Choir could not confirm cancellation. Check your connection and try again.')
+    const purging=()=>result('out','Removal has begun and cannot be cancelled.')
     const before=await session()
-    if(!before)return unknown()
+    if(!before)return offer&&op==='cancel'?retry():unknown()
     const out=result('out','Sign in with your Choir passkey.')
     const previous=offer
     offer=undefined
@@ -32,8 +33,16 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
       if(!previous||before.state!=='out')return changed()
       try{
         const reply=await postPublic(env,'/auth/account/delete/cancel',{cancel_token:previous.token})
-        if(reply.status!==200)return result('out','Could not cancel deletion. Sign in again to check the account.')
-      }catch{/* Only the cookie readback can confirm a session. */}
+        if(reply.status===409)return purging()
+        if(reply.status===400)return result('out','The offer expired. Sign in again to check this account.')
+        if(reply.status===503||reply.status===0){offer=previous;return retry()}
+        if(reply.status!==200)return unknown()
+      }catch{
+        const verified=await session()
+        if(verified?.state==='signed')return verified.email.toLowerCase()===previous.email.toLowerCase()?result('signed','Signed in to Choir',verified.owner):changed()
+        offer=previous
+        return retry()
+      }
       const after=await session()
       if(after?.state!=='signed')return unknown()
       return after.email.toLowerCase()===previous.email.toLowerCase()?result('signed','Signed in to Choir',after.owner):changed()
@@ -58,6 +67,7 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
         const {id,rawId,type,response}=credential as Record<string,unknown>
         const finish=await postPublic(env,'/auth/login/finish',{id,rawId,type,response})
         const body=finish.body as Record<string,unknown>|null
+        if(finish.status===403&&body?.error==='account_deletion_purging')return purging()
         if(finish.status===403&&body?.error==='account_deletion_pending'){
           if(typeof body.cancel_token!=='string'||!body.cancel_token)return result('out','This account is pending deletion. Sign in again to check its status.')
           offer={token:body.cancel_token,email}
@@ -72,4 +82,3 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
     }catch(e){return result('out',e instanceof CeremonyError&&e.kind==='cancelled'?'No passkey was used. Try again or recover your account.':ceremonyMessage(e,'signin',true))}
   }
 }
-

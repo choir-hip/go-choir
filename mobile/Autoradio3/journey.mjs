@@ -64,6 +64,7 @@ async function narrowJourney(browser) {
   const { page } = entry;
   const initialTitle = await page.locator('[data-testid="radio-onair-title"]').innerText();
   check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes('UP NEXT'), 'phone: one Playing Next queue');
+  await page.getByTestId('signedout-dismiss').waitFor()
   check(await page.locator('[data-testid="signedout-dismiss"]').count() === 1, 'phone: signed-out banner has dismiss');
   if (out) await page.screenshot({ path: path.join(out, 'web-phone-initial.png') });
 
@@ -231,6 +232,7 @@ async function wideJourney(browser) {
   const entry = await openPage(browser, { width: 1440, height: 1000 }, 'web-wide', true);
   const { page } = entry;
   if (out) await page.screenshot({ path: path.join(out, 'web-wide-initial.png') });
+  await page.getByTestId('signedout-banner').waitFor()
   check(await page.locator('[data-testid="signedout-banner"]').count() === 1, 'wide: signed-out banner visible');
   await page.locator('[data-testid="signedout-dismiss"]').click();
   await page.locator('[data-testid="radio-play"]').click();
