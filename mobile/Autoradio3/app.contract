@@ -100,9 +100,16 @@ type Track = {
   durationSeconds: number,
 }
 
-type InlineAttrs = { id:string?, source_entity_id:string? }
-type InlineNode = { type:string?, attrs:InlineAttrs? }
-type SourceParagraph = { content:InlineNode[]? }
+type InlineAttrs = { id:string?, source_entity_id:string?, display_mode:string? }
+// Finite source view for the 32-level script argument boundary.
+type SourceParagraph = { type:string?, text:string?, attrs:InlineAttrs?, content:SourceChild1[]? }
+type SourceChild1 = { type:string?, text:string?, attrs:InlineAttrs?, content:SourceChild2[]? }
+type SourceChild2 = { type:string?, text:string?, attrs:InlineAttrs?, content:SourceChild3[]? }
+type SourceChild3 = { type:string?, text:string?, attrs:InlineAttrs?, content:SourceChild4[]? }
+type SourceChild4 = { type:string?, text:string?, attrs:InlineAttrs?, content:SourceChild5[]? }
+type SourceChild5 = { type:string?, text:string?, attrs:InlineAttrs?, content:SourceChild6[]? }
+type SourceChild6 = { type:string?, text:string?, attrs:InlineAttrs?, content:SourceChild7[]? }
+type SourceChild7 = { type:string?, text:string?, attrs:InlineAttrs? }
 type SourceDocument = { content:SourceParagraph[]? }
 type BodyDoc = {
   doc:SourceDocument?,

@@ -1078,3 +1078,20 @@ undo it. Live appearance remains unproved.
 The player bar drops its internal navigation depth and the footer keeps a permalink and previous version without revision numbers.
 The regression checks that the deck count stays out of the visible bar.
 The footer check verifies the plain Previous version label and the actual v2 destination from v4 when v3 is missing.
+
+### Follow projected citations (orange, revert to undo)
+
+A blank line inside code can split one source node into several display
+blocks. A positional join could then show another passage from the same
+source. Check repeated and adjacent markers, nested lists and quotes, and
+ambiguous counts. Use the document's ordered anchors and omit uncertain
+bindings. The current host selector already excludes palette preview cards.
+
+The blocker is a mismatch between a tree, a flat display projection and
+Exact's finite source types. Recursive shapes fail admission. Unrolling
+the entire server JSON budget also exceeds the 64-level value and 32-level
+script argument bounds. Keep a finite source view covering quote, nested
+list and table cells. Traverse its nodes in order, group adjacent markers
+and decline ambiguous joins. The public endpoint and deadlines stay the
+same. Beyond eight node levels the reader can still show the source link
+but may omit the anchored quote.
