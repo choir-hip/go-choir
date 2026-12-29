@@ -2400,6 +2400,11 @@ by up to 49px and adjacent washes veiled paragraph endings. Hold prose
 metrics fixed. The overlap belongs to the background, so place row
 contents, search and the recording mismatch notice above it. The phone
 test on ee7dc29abb measured no movement through ten transitions.
-Keep the reader in control of scrolling. Check first playback, a filter
-that hides the current line, seeking, resume and completion. Proof pending.
+Keep the reader in control of scrolling. On the deployed preview at
+1fcd04e7d5, Chromium showsCheck passed first playback, a filter that hides
+the current line, seeking, resume, completion and mismatched timing with
+an intercepted account, transcript and ranged audio. Signed-out Chromium
+and WebKit loaded 62 episodes from the live ABC News feed, displayed
+description and notes, queued and played the first episode. Live signed-in
+transcript availability remains unproved.
 Orange client, yellow tests. Revert to undo.
