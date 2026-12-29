@@ -1,0 +1,49 @@
+package agentcore
+
+import (
+	"context"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/types"
+	"testing"
+)
+
+func TestOriginMateriality(t *testing.T) {
+	rt := new(Runtime)
+	prior := routerDispositionLookup{found: true, disp: types.CaptureDisposition{Kind: types.DispositionOpen, Inbox: deskmanifest.DocumentInbox("developing")}}
+	cache := map[string]routerDispositionLookup{"a": prior, "b": prior, "c": {}}
+	for _, first := range []bool{true, false} {
+		for _, newOrigin := range []bool{true, false} {
+			for _, title := range []string{"Bridge closes Friday", "Correction: Bridge stays open Friday"} {
+				a := store.EventMembership{CaptureID: "a", URL: "https://example.com/a", Title: "Bridge closes Friday"}
+				b := store.EventMembership{CaptureID: "b", URL: "https://example.org/b", Title: a.Title}
+				c := store.EventMembership{CaptureID: "c", URL: "https://example.com/c", Title: title}
+				want := captureRouteAttachQuiet
+				if newOrigin {
+					c.URL = "https://example.net/c"
+					want = captureRouteFeed
+				}
+				v := eventShadowView{EventID: "bridge", Headline: a.Title, Members: []store.EventMembership{a, b, c}, Origins: map[string]bool{}, Publishers: map[string]bool{}}
+				if first {
+					v.Members = []store.EventMembership{c, a, b}
+				}
+				for _, m := range v.Members {
+					p, o := eventMembershipCountedOrigin(m)
+					if o == "" {
+						t.Fatal("fixture origin missing")
+					}
+					v.Origins[o] = true
+					v.Publishers[p] = true
+				}
+				d, err := rt.evaluateCaptureRouteWithDispositions(context.Background(), "owner", "computer", v, routerPosteriorCounts{}, nil, false, cache)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("first=%t new=%t title=%q action=%s", first, newOrigin, title, d.Action)
+				if d.Action != want || d.StoryDoc != "developing" {
+					t.Fatalf("unexpected action %s doc %q", d.Action, d.StoryDoc)
+				}
+			}
+		}
+	}
+}

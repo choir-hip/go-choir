@@ -352,11 +352,19 @@ independent of any speculative database migration.
 
 Owner direction, December 29. The [front sample](../problems/autopaper-linux-75-triplicate-2026-12-27.md#does-shallow-coverage-extend-beyond-duplicate-openings)
 motivates a test. The unit of editorial work is a developing question.
-Separate four decisions currently easy to conflate.
+Follow one capture through the whole decision. Test whether missing the
+existing story divides evidence, creates competing documents and displaces
+other news. Hiding a duplicate at display time cannot pass that test.
 
 1. Capture identifies the claim, its original evidence and what changed.
-   Preserve the evidence even when it warrants no article.
-2. The beat decides what merits sustained investigation. Forecast which
+   Look for the continuing story across beats, earlier versions and cold
+   history. A retrieval timeout or an incomplete candidate list leaves the
+   match unresolved. Preserve the evidence even when it warrants no article.
+   When several captures arrive together, resolve them against each other
+   and recheck the chosen story before opening a competing route.
+2. The beat routes the evidence to a continuing account, holds it for
+   investigation, or explains what distinct question merits a new story.
+   Corroboration alone cannot justify opening a new document. Forecast which
    unresolved question could change the account, what would settle it and
    when to look again. Seek missing primary evidence and credible dissent
    across outlets. Preserve a watch when evidence is insufficient.
