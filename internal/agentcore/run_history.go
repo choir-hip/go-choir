@@ -29,10 +29,11 @@ type RunHistoryReader interface {
 type RunHistoryLifecycle interface {
 	CatalogPath() string
 	ComputerID() string
-	BindStartContext(ctx context.Context, computerID string)
+	BindStartContext(ctx context.Context, computerID string) (RunHistoryReader, error)
 	PauseForRematerialize(computerID string) error
 	ResumeAfterRollback(computerID string) (RunHistoryReader, error)
 	ReopenAfterRematerialize(computerID string) (RunHistoryReader, error)
+	FailRematerialize(computerID string, cause error) RunHistoryReader
 	Close() error
 }
 
@@ -85,17 +86,24 @@ func (rt *Runtime) SetRunHistoryReader(reader RunHistoryReader) {
 }
 
 // BindHistoryArchiveStartContext records the process lifetime context on an
-// installed history archive lifecycle without starting a refused catalog.
-func (rt *Runtime) BindHistoryArchiveStartContext(ctx context.Context, computerID string) {
+// installed history archive lifecycle and starts the catch-up worker if a
+// fresh catalog is already open (for example when RematerializeFromTape ran
+// before afterReplay). A startup-refused catalog stays refusing until a
+// verified rematerialize replaces it.
+func (rt *Runtime) BindHistoryArchiveStartContext(ctx context.Context, computerID string) error {
 	if rt == nil {
-		return
+		return nil
 	}
-	rt.runHistoryMu.RLock()
-	lifecycle := rt.runHistoryLifecycle
-	rt.runHistoryMu.RUnlock()
-	if lifecycle != nil {
-		lifecycle.BindStartContext(ctx, computerID)
+	rt.runHistoryMu.Lock()
+	defer rt.runHistoryMu.Unlock()
+	if rt.runHistoryLifecycle == nil {
+		return nil
 	}
+	reader, err := rt.runHistoryLifecycle.BindStartContext(ctx, computerID)
+	if reader != nil {
+		rt.runHistory = reader
+	}
+	return err
 }
 
 // CloseHistoryArchive quiesces runtime archive reads and closes the installed

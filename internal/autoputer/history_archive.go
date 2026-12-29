@@ -54,11 +54,29 @@ type historyArchiveRuntime struct {
 	computerID  string
 	db          *store.Store
 
-	runCtx  context.Context
-	started bool
-	paused  bool
-	closed  bool
-	refusal *historyread.RefusingHistoryReader
+	runCtx      context.Context
+	started     bool
+	paused      bool
+	closed      bool
+	closeFailed error
+	refusal     *historyread.RefusingHistoryReader
+}
+
+func (h *historyArchiveRuntime) failStartLocked(err error) {
+	if h.db != nil {
+		h.db.SetProjectionHistoryNotifier(nil)
+	}
+	if h.Worker != nil {
+		_ = h.Worker.Close()
+	}
+	if h.Reader != nil {
+		h.Reader.Close(err)
+	}
+	if h.Catalog != nil {
+		_ = h.Catalog.Close()
+	}
+	h.Catalog, h.Recorder, h.Reader, h.Worker = nil, nil, nil, nil
+	h.refusal = historyread.NewRefusingHistoryReader(err)
 }
 
 func buildHistoryArchiveComponents(catalogPath, computerID string, db *store.Store, eventClient *computerevent.HTTPClient, cipher *computerevent.PrivateArtifactCipher, keys computerevent.KeyResolver) (*historycatalog.Catalog, *historyread.ProjectionRecorder, *historyread.RunHistoryReader, *historyread.CatchUpWorker, error) {
@@ -177,16 +195,18 @@ func (h *historyArchiveRuntime) ComputerID() string {
 }
 
 // BindStartContext records the process lifetime context so a startup-refused
-// archive that is later cleanly reopened by RematerializeFromTape can launch
-// its fresh catch-up worker on the long-lived service context rather than the
-// short-lived rematerialize RPC context.
-func (h *historyArchiveRuntime) BindStartContext(ctx context.Context, computerID string) {
+// archive that is later cleanly reopened by RematerializeFromTape launches its
+// fresh catch-up worker on the long-lived service context. If a fresh archive
+// is already open (for example when RematerializeFromTape completed before
+// afterReplay), BindStartContext starts the worker immediately (idempotently,
+// never double-starting) and fails closed if Worker.Start returns an error.
+func (h *historyArchiveRuntime) BindStartContext(ctx context.Context, computerID string) (agentcore.RunHistoryReader, error) {
 	if h == nil {
-		return
+		return nil, nil
 	}
 	computerID = strings.TrimSpace(computerID)
 	if computerID != "" && computerID != h.computerID {
-		return
+		return nil, errors.New("autoputer: history archive computer mismatch")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -194,10 +214,23 @@ func (h *historyArchiveRuntime) BindStartContext(ctx context.Context, computerID
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
-		return
+		return nil, errors.New("autoputer: history archive is closed")
 	}
-	h.runCtx = ctx
-	h.started = true
+	if h.closeFailed != nil {
+		return h.refusal, h.closeFailed
+	}
+	if !h.started || h.runCtx == nil {
+		h.runCtx = ctx
+		h.started = true
+	}
+	if h.paused || h.Worker == nil {
+		return nil, nil
+	}
+	if err := h.Worker.Start(h.runCtx); err != nil {
+		h.failStartLocked(err)
+		return h.refusal, err
+	}
+	return nil, nil
 }
 
 // Start launches the one catch-up worker asynchronously. It performs no
@@ -218,18 +251,30 @@ func (h *historyArchiveRuntime) Start(ctx context.Context, computerID string) er
 	if h.closed {
 		return errors.New("autoputer: history archive is closed")
 	}
-	h.runCtx = ctx
-	h.started = true
+	if h.closeFailed != nil {
+		if h.refusal != nil {
+			return h.refusal.Error()
+		}
+		return h.closeFailed
+	}
+	if !h.paused && h.Worker == nil && h.refusal == nil {
+		return errors.New("autoputer: history archive is not configured")
+	}
+	if !h.started || h.runCtx == nil {
+		h.runCtx = ctx
+		h.started = true
+	}
 	if h.paused {
 		return nil
 	}
 	if h.Worker == nil {
-		if h.refusal != nil {
-			return h.refusal.Error()
-		}
-		return errors.New("autoputer: history archive is not configured")
+		return h.refusal.Error()
 	}
-	return h.Worker.Start(ctx)
+	if err := h.Worker.Start(h.runCtx); err != nil {
+		h.failStartLocked(err)
+		return err
+	}
+	return nil
 }
 
 // Backfill brings the catalog from its last contiguous verified tape step to
@@ -268,6 +313,11 @@ func (h *historyArchiveRuntime) PauseForRematerialize(computerID string) error {
 		h.mu.Unlock()
 		return errors.New("autoputer: history archive is closed")
 	}
+	if h.closeFailed != nil {
+		err := h.closeFailed
+		h.mu.Unlock()
+		return fmt.Errorf("autoputer: prior history archive close failed; refusing live-handle rename: %w", err)
+	}
 	if h.paused {
 		h.mu.Unlock()
 		return errors.New("autoputer: history archive is already paused")
@@ -303,7 +353,31 @@ func (h *historyArchiveRuntime) PauseForRematerialize(computerID string) error {
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		h.paused = false
+		h.closeFailed = err
+		h.refusal = historyread.NewRefusingHistoryReader(err)
+		return err
+	}
+	return nil
+}
+
+// FailRematerialize ends a paused rematerialize window in a fail-closed state
+// when store rollback or projection rebind failed and ResumeAfterRollback /
+// ReopenAfterRematerialize cannot safely run.
+func (h *historyArchiveRuntime) FailRematerialize(computerID string, cause error) agentcore.RunHistoryReader {
+	if h == nil {
+		return historyread.NewRefusingHistoryReader(cause)
+	}
+	computerID = strings.TrimSpace(computerID)
+	if computerID == "" || computerID != h.computerID {
+		return historyread.NewRefusingHistoryReader(cause)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.paused = false
+	h.refusal = historyread.NewRefusingHistoryReader(cause)
+	return h.refusal
 }
 
 // ResumeAfterRollback restores the original guest catalog and catch-up worker
@@ -324,6 +398,13 @@ func (h *historyArchiveRuntime) ResumeAfterRollback(computerID string) (agentcor
 		h.paused = false
 		err := errors.New("autoputer: history archive is closed")
 		return historyread.NewRefusingHistoryReader(err), err
+	}
+	if h.closeFailed != nil {
+		h.paused = false
+		return h.refusal, h.closeFailed
+	}
+	if !h.paused {
+		return nil, errors.New("autoputer: history archive is not paused")
 	}
 	if h.refusal != nil {
 		h.paused = false
@@ -346,12 +427,7 @@ func (h *historyArchiveRuntime) ResumeAfterRollback(computerID string) (agentcor
 			runCtx = context.Background()
 		}
 		if err := worker.Start(runCtx); err != nil {
-			h.db.SetProjectionHistoryNotifier(nil)
-			_ = worker.Close()
-			reader.Close(err)
-			_ = catalog.Close()
-			h.Catalog, h.Recorder, h.Reader, h.Worker = nil, nil, nil, nil
-			h.refusal = historyread.NewRefusingHistoryReader(err)
+			h.failStartLocked(err)
 			return h.refusal, err
 		}
 	}
@@ -376,6 +452,13 @@ func (h *historyArchiveRuntime) ReopenAfterRematerialize(computerID string) (age
 		h.paused = false
 		err := errors.New("autoputer: history archive is closed")
 		return historyread.NewRefusingHistoryReader(err), err
+	}
+	if h.closeFailed != nil {
+		h.paused = false
+		return h.refusal, h.closeFailed
+	}
+	if !h.paused {
+		return nil, errors.New("autoputer: history archive is not paused")
 	}
 	// Never open a leftover or stale/divergent catalog after a committed flip.
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
@@ -409,12 +492,7 @@ func (h *historyArchiveRuntime) ReopenAfterRematerialize(computerID string) (age
 			runCtx = context.Background()
 		}
 		if err := worker.Start(runCtx); err != nil {
-			h.db.SetProjectionHistoryNotifier(nil)
-			_ = worker.Close()
-			reader.Close(err)
-			_ = catalog.Close()
-			h.Catalog, h.Recorder, h.Reader, h.Worker = nil, nil, nil, nil
-			h.refusal = historyread.NewRefusingHistoryReader(err)
+			h.failStartLocked(err)
 			return h.refusal, err
 		}
 	}
@@ -432,29 +510,32 @@ func (h *historyArchiveRuntime) Close() error {
 	h.closed = true
 	h.started = false
 	h.paused = false
-	worker, reader, catalog, db := h.Worker, h.Reader, h.Catalog, h.db
-	h.Worker, h.Reader, h.Catalog, h.Recorder = nil, nil, nil, nil
+	h.runCtx = nil
 	h.mu.Unlock()
 
 	h.opMu.Lock()
 	h.opMu.Unlock()
 
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	worker, reader, catalog, db := h.Worker, h.Reader, h.Catalog, h.db
+	h.Worker, h.Reader, h.Catalog, h.Recorder = nil, nil, nil, nil
 	if db != nil {
 		db.SetProjectionHistoryNotifier(nil)
 	}
-	var workerErr error
+	var errs []error
 	if worker != nil {
-		workerErr = worker.Close()
+		if err := worker.Close(); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if reader != nil {
 		reader.Close(fmt.Errorf("%w: history archive closed", historycatalog.ErrUnavailable))
 	}
-	var closeErr error
 	if catalog != nil {
-		closeErr = catalog.Close()
+		if err := catalog.Close(); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	if workerErr != nil {
-		return workerErr
-	}
-	return closeErr
+	return errors.Join(errs...)
 }

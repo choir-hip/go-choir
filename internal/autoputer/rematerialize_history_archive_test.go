@@ -431,108 +431,165 @@ func TestRematerializeFromTapeClearsDivergentCatalogSameSequenceDifferentDigest(
 // startup installed a RefusingHistoryReader over a damaged catalog:
 //   - a failed rematerialize keeps the damaged catalog and startup refusal intact;
 //   - a verified rematerialize quarantines the damaged catalog, opens a clean
-//     catalog, starts the worker on the bound service context, and serves reads.
+//     catalog, and the fresh catch-up worker actually catches up the catalog to
+//     H1 and serves archive reads (hitting the host lookup, not hot fallback) in
+//     BOTH orderings: BindHistoryArchiveStartContext before RematerializeFromTape
+//     AND RematerializeFromTape before BindHistoryArchiveStartContext (HTTP
+//     arriving before afterReplay), with no double start on repeated binds.
 func TestRematerializeFromTapeStartupRefusalRollbackAndRecovery(t *testing.T) {
-	ctx := context.Background()
-	const computerID, ownerID = "computer-b2-startup-refusal", "user-b2"
-	fx := newHistoryGuestFixture(t, computerID, ownerID)
-	updaterRoot := filepath.Join(fx.dir, "updater")
-	digest1, _ := pinTestUpdaterRelease(t, updaterRoot, computerID, "<html>v1</html>")
-	pointUpdaterCurrent(t, updaterRoot, digest1)
+	for _, tc := range []struct {
+		name               string
+		bindBeforeRemat    bool
+	}{
+		{name: "bind-before-rematerialize", bindBeforeRemat: true},
+		{name: "rematerialize-before-bind", bindBeforeRemat: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			computerID := "computer-b2-startup-" + tc.name
+			const ownerID = "user-b2"
+			fx := newHistoryGuestFixture(t, computerID, ownerID)
+			updaterRoot := filepath.Join(fx.dir, "updater")
+			digest1, _ := pinTestUpdaterRelease(t, updaterRoot, computerID, "<html>v1</html>")
+			pointUpdaterCurrent(t, updaterRoot, digest1)
 
-	rt0, _ := newRematerializeHistoryRuntime(t, fx, updaterRoot)
-	fx.createRun(ownerID, fx.runID, fx.trajectory)
-	wantEvents := fx.appendRunEvents(fx.runID, fx.trajectory, types.EventRunStarted, types.EventRunProgress)
-	head1, err := fx.store.Head(ctx, computerID)
-	if err != nil || head1 == nil {
-		t.Fatal(err)
-	}
-	if err := fx.archive.Backfill(ctx, computerID, head1.Sequence, head1.CanonicalEventHead); err != nil {
-		t.Fatal(err)
-	}
-	bind1, err := rt0.BindCheckpointRestoreSet(ctx, computerID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkpoint1 := ownerRecoveryCheckpointForBind(t, computerID, bind1)
+			rt0, _ := newRematerializeHistoryRuntime(t, fx, updaterRoot)
+			fx.createRun(ownerID, fx.runID, fx.trajectory)
+			wantEvents := fx.appendRunEvents(fx.runID, fx.trajectory, types.EventRunStarted, types.EventRunProgress)
+			head1, err := fx.store.Head(ctx, computerID)
+			if err != nil || head1 == nil {
+				t.Fatal(err)
+			}
+			if err := fx.archive.Backfill(ctx, computerID, head1.Sequence, head1.CanonicalEventHead); err != nil {
+				t.Fatal(err)
+			}
+			bind1, err := rt0.BindCheckpointRestoreSet(ctx, computerID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkpoint1 := ownerRecoveryCheckpointForBind(t, computerID, bind1)
 
-	// Close and damage history-catalog.db on disk to trigger startup refusal.
-	reopenFreshGuestStore(t, fx)
-	catalogPath := store.HistoryCatalogPath(fx.storePath)
-	rawDB, err := sql.Open("sqlite", catalogPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := rawDB.Exec(`UPDATE history_catalog_tape_steps SET event_digest=? WHERE computer_id=? AND tape_seq=1`,
-		strings.Repeat("f", 64), computerID); err != nil {
-		_ = rawDB.Close()
-		t.Fatal(err)
-	}
-	if err := rawDB.Close(); err != nil {
-		t.Fatal(err)
-	}
+			// Close and damage history-catalog.db on disk to trigger startup refusal.
+			reopenFreshGuestStore(t, fx)
+			catalogPath := store.HistoryCatalogPath(fx.storePath)
+			rawDB, err := sql.Open("sqlite", catalogPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rawDB.Exec(`UPDATE history_catalog_tape_steps SET event_digest=? WHERE computer_id=? AND tape_seq=1`,
+				strings.Repeat("f", 64), computerID); err != nil {
+				_ = rawDB.Close()
+				t.Fatal(err)
+			}
+			if err := rawDB.Close(); err != nil {
+				t.Fatal(err)
+			}
 
-	archive, startupOpt, startupErr := historyArchiveStartupOption(catalogPath, computerID, fx.store, fx.client, fx.cipher, fx.keys)
-	if startupErr == nil || archive != nil || startupOpt == nil {
-		t.Fatalf("expected startup refusal option, got archive=%v opt=%v err=%v", archive, startupOpt != nil, startupErr)
-	}
-	rt, handler := newRematerializeHistoryRuntime(t, fx, updaterRoot, startupOpt)
-	t.Cleanup(func() { _ = rt.CloseHistoryArchive() })
-	serviceCtx, cancelService := context.WithCancel(ctx)
-	t.Cleanup(cancelService)
-	rt.BindHistoryArchiveStartContext(serviceCtx, computerID)
+			archive, startupOpt, startupErr := historyArchiveStartupOption(catalogPath, computerID, fx.store, fx.client, fx.cipher, fx.keys)
+			if startupErr == nil || archive != nil || startupOpt == nil {
+				t.Fatalf("expected startup refusal option, got archive=%v opt=%v err=%v", archive, startupOpt != nil, startupErr)
+			}
+			rt, handler := newRematerializeHistoryRuntime(t, fx, updaterRoot, startupOpt)
+			t.Cleanup(func() { _ = rt.CloseHistoryArchive() })
+			serviceCtx, cancelService := context.WithCancel(ctx)
+			t.Cleanup(cancelService)
+			if tc.bindBeforeRemat {
+				if err := rt.BindHistoryArchiveStartContext(serviceCtx, computerID); err != nil {
+					t.Fatalf("BindHistoryArchiveStartContext before rematerialize: %v", err)
+				}
+			}
 
-	// Before rematerialize: visible refusal.
-	if _, err := rt.ListRunEvents(ctx, ownerID, fx.runID, 0, 100); !errors.Is(err, historycatalog.ErrCorrupt) {
-		t.Fatalf("before rematerialize err=%v, want ErrCorrupt", err)
-	}
+			// Before rematerialize: visible refusal.
+			if _, err := rt.ListRunEvents(ctx, ownerID, fx.runID, 0, 100); !errors.Is(err, historycatalog.ErrCorrupt) {
+				t.Fatalf("before rematerialize err=%v, want ErrCorrupt", err)
+			}
 
-	// Failed rematerialize (bad witness) must preserve the damaged catalog and refusal.
-	badWitness := bind1.VMLocalContentWitness
-	badTables := map[string]string{}
-	for k, v := range badWitness.Tables {
-		badTables[k] = v
-	}
-	for k := range badTables {
-		badTables[k] = strings.Repeat("0", 64)
-		break
-	}
-	mutatedWitness, err := selfdevprotocol.WitnessFromDigestsCanonical(computerversion.StateDigests{
-		Database: badWitness.Database, SchemaHash: badWitness.SchemaHash, Tables: badTables,
-	}, badWitness.EventIndexTrimBoundary)
-	if err != nil {
-		t.Fatal(err)
-	}
-	badBind := bind1
-	badBind.VMLocalContentWitness = mutatedWitness
-	if _, err := rt.RematerializeFromTape(ctx, computerID, ownerRecoveryCheckpointForBind(t, computerID, badBind)); err == nil {
-		t.Fatal("expected witness mismatch refusal")
-	}
-	if _, err := rt.ListRunEvents(ctx, ownerID, fx.runID, 0, 100); !errors.Is(err, historycatalog.ErrCorrupt) {
-		t.Fatalf("after failed rematerialize err=%v, want preserved ErrCorrupt", err)
-	}
+			// Failed rematerialize (bad witness) must preserve the damaged catalog and refusal.
+			badWitness := bind1.VMLocalContentWitness
+			badTables := map[string]string{}
+			for k, v := range badWitness.Tables {
+				badTables[k] = v
+			}
+			for k := range badTables {
+				badTables[k] = strings.Repeat("0", 64)
+				break
+			}
+			mutatedWitness, err := selfdevprotocol.WitnessFromDigestsCanonical(computerversion.StateDigests{
+				Database: badWitness.Database, SchemaHash: badWitness.SchemaHash, Tables: badTables,
+			}, badWitness.EventIndexTrimBoundary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			badBind := bind1
+			badBind.VMLocalContentWitness = mutatedWitness
+			if _, err := rt.RematerializeFromTape(ctx, computerID, ownerRecoveryCheckpointForBind(t, computerID, badBind)); err == nil {
+				t.Fatal("expected witness mismatch refusal")
+			}
+			if _, err := rt.ListRunEvents(ctx, ownerID, fx.runID, 0, 100); !errors.Is(err, historycatalog.ErrCorrupt) {
+				t.Fatalf("after failed rematerialize err=%v, want preserved ErrCorrupt", err)
+			}
 
-	// Verified rematerialize quarantines the damaged catalog and recovers cleanly.
-	report, err := rt.RematerializeFromTape(ctx, computerID, checkpoint1)
-	if err != nil {
-		t.Fatalf("verified RematerializeFromTape over startup refusal: %v", err)
-	}
-	if report.QuarantinedCatalog == "" {
-		t.Fatal("damaged catalog was not quarantined")
-	}
-	if _, err := os.Stat(report.QuarantinedCatalog); err != nil {
-		t.Fatalf("quarantined damaged catalog missing: %v", err)
-	}
+			// Verified rematerialize quarantines the damaged catalog and opens a fresh one.
+			rpcCtx, cancelRPC := context.WithCancel(ctx)
+			report, err := rt.RematerializeFromTape(rpcCtx, computerID, checkpoint1)
+			cancelRPC()
+			if err != nil {
+				t.Fatalf("verified RematerializeFromTape over startup refusal: %v", err)
+			}
+			if report.QuarantinedCatalog == "" {
+				t.Fatal("damaged catalog was not quarantined")
+			}
+			if _, err := os.Stat(report.QuarantinedCatalog); err != nil {
+				t.Fatalf("quarantined damaged catalog missing: %v", err)
+			}
 
-	// Wait until the freshly started worker catches up and serves the archive.
-	deadline := time.Now().Add(10 * time.Second)
+			if !tc.bindBeforeRemat {
+				// Simulate afterReplay completing AFTER the early rematerialize RPC.
+				if err := rt.BindHistoryArchiveStartContext(serviceCtx, computerID); err != nil {
+					t.Fatalf("BindHistoryArchiveStartContext after rematerialize: %v", err)
+				}
+			}
+			// A repeated bind must be idempotent (no double start).
+			if err := rt.BindHistoryArchiveStartContext(serviceCtx, computerID); err != nil {
+				t.Fatalf("repeated BindHistoryArchiveStartContext: %v", err)
+			}
+
+			// Verify the fresh catch-up worker ACTUALLY catches up the new on-disk
+			// catalog to H1 (not merely hot-store fallback on ErrIncomplete).
+			waitCatalogPathHead(t, ctx, catalogPath, computerID, head1.Sequence, head1.CanonicalEventHead)
+
+			// Verify the HTTP route actually serves from the verified archive (host
+			// lookup count increases) with exact H1 parity.
+			historyCallsBefore := fx.client.CallCounts()["history"]
+			code, page, body := getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
+			if code != http.StatusOK || !reflect.DeepEqual(page.Events, wantEvents) {
+				t.Fatalf("recovered archive route did not serve H1: code=%d body=%s", code, body)
+			}
+			if fx.client.CallCounts()["history"] <= historyCallsBefore {
+				t.Fatalf("GET /api/runs/%s/events did not consult verified archive (history calls stayed %d)", fx.runID, historyCallsBefore)
+			}
+		})
+	}
+}
+
+func waitCatalogPathHead(t *testing.T, ctx context.Context, catalogPath, computerID string, wantSeq uint64, wantDigest string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var last historycatalog.TapeStep
+	var found bool
+	var err error
 	for {
-		code, page, body := getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
-		if code == http.StatusOK && reflect.DeepEqual(page.Events, wantEvents) {
-			break
+		var cat *historycatalog.Catalog
+		cat, err = historycatalog.Open(catalogPath)
+		if err == nil {
+			last, found, err = cat.LastTapeStep(ctx, computerID)
+			_ = cat.Close()
+			if err == nil && found && last.Sequence == wantSeq && last.EventDigest == wantDigest {
+				return
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("recovered archive route did not serve H1: code=%d body=%s", code, body)
+			t.Fatalf("catalog %s did not reach head %d/%s: last=%+v found=%v err=%v", catalogPath, wantSeq, wantDigest, last, found, err)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -684,4 +741,172 @@ func TestRematerializeFromTapeE2EQuiescesConcurrentArchiveRead(t *testing.T) {
 	if err := <-rematDone; err != nil {
 		t.Fatalf("RematerializeFromTape after quiescence: %v", err)
 	}
+}
+
+func TestHistoryArchiveLifecycleStateTrackingAndConcurrency(t *testing.T) {
+	t.Run("unpaused-resume-and-reopen-refuse-without-leaking-handles", func(t *testing.T) {
+		const computerID, ownerID = "computer-b2-unpaused", "user-b2"
+		fx := newHistoryGuestFixture(t, computerID, ownerID)
+		origCatalog, origWorker := fx.archive.Catalog, fx.archive.Worker
+		if _, err := fx.archive.ResumeAfterRollback(computerID); err == nil {
+			t.Fatal("ResumeAfterRollback while not paused succeeded")
+		}
+		if _, err := fx.archive.ReopenAfterRematerialize(computerID); err == nil {
+			t.Fatal("ReopenAfterRematerialize while not paused succeeded")
+		}
+		if fx.archive.Catalog != origCatalog || fx.archive.Worker != origWorker {
+			t.Fatal("unpaused resume/reopen replaced active handles")
+		}
+	})
+
+	t.Run("fail-rematerialize-clears-pause-and-refuses-start", func(t *testing.T) {
+		const computerID, ownerID = "computer-b2-fail-remat", "user-b2"
+		fx := newHistoryGuestFixture(t, computerID, ownerID)
+		if err := fx.archive.PauseForRematerialize(computerID); err != nil {
+			t.Fatalf("PauseForRematerialize: %v", err)
+		}
+		cause := errors.New("rollback reopen failed")
+		refusal := fx.archive.FailRematerialize(computerID, cause)
+		if refusal == nil {
+			t.Fatal("FailRematerialize returned nil reader")
+		}
+		if err := fx.archive.Start(context.Background(), computerID); !errors.Is(err, historycatalog.ErrCorrupt) {
+			t.Fatalf("Start after FailRematerialize = %v, want ErrCorrupt refusal", err)
+		}
+		if _, err := fx.archive.ResumeAfterRollback(computerID); err == nil {
+			t.Fatal("ResumeAfterRollback succeeded after FailRematerialize cleared pause")
+		}
+	})
+
+	t.Run("healthy-archive-rematerialized-before-start-then-started", func(t *testing.T) {
+		ctx := context.Background()
+		const computerID, ownerID = "computer-b2-healthy-early", "user-b2"
+		fx := newHistoryGuestFixture(t, computerID, ownerID)
+		updaterRoot := filepath.Join(fx.dir, "updater")
+		digest1, _ := pinTestUpdaterRelease(t, updaterRoot, computerID, "<html>v1</html>")
+		pointUpdaterCurrent(t, updaterRoot, digest1)
+
+		rt0, _ := newRematerializeHistoryRuntime(t, fx, updaterRoot)
+		fx.createRun(ownerID, fx.runID, fx.trajectory)
+		wantEvents := fx.appendRunEvents(fx.runID, fx.trajectory, types.EventRunStarted, types.EventRunProgress)
+		head1, err := fx.store.Head(ctx, computerID)
+		if err != nil || head1 == nil {
+			t.Fatal(err)
+		}
+		bind1, err := rt0.BindCheckpointRestoreSet(ctx, computerID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkpoint1 := ownerRecoveryCheckpointForBind(t, computerID, bind1)
+
+		reopenFreshGuestStore(t, fx)
+		fx.archive, err = openHistoryArchive(HistoryCatalogPath(fx.storePath), computerID, fx.store, fx.client, fx.cipher, fx.keys)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = fx.archive.Close() })
+		rt, handler := newRematerializeHistoryRuntime(t, fx, updaterRoot)
+
+		// Rematerialize BEFORE afterReplay calls fx.archive.Start.
+		if _, err := rt.RematerializeFromTape(ctx, computerID, checkpoint1); err != nil {
+			t.Fatalf("early RematerializeFromTape: %v", err)
+		}
+		serviceCtx, cancelService := context.WithCancel(ctx)
+		t.Cleanup(cancelService)
+		if err := fx.archive.Start(serviceCtx, computerID); err != nil {
+			t.Fatalf("Start after early rematerialize: %v", err)
+		}
+		// Repeated Start must be idempotent (no double start).
+		if err := fx.archive.Start(serviceCtx, computerID); err != nil {
+			t.Fatalf("repeated Start: %v", err)
+		}
+		waitCatalogHead(t, ctx, fx.archive.Catalog, computerID, head1.Sequence, head1.CanonicalEventHead)
+		historyCallsBefore := fx.client.CallCounts()["history"]
+		code, page, body := getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
+		if code != http.StatusOK || !reflect.DeepEqual(page.Events, wantEvents) {
+			t.Fatalf("GET after early rematerialize + Start: code=%d body=%s", code, body)
+		}
+		if fx.client.CallCounts()["history"] <= historyCallsBefore {
+			t.Fatalf("GET did not use verified archive (history calls stayed %d)", historyCallsBefore)
+		}
+	})
+
+	t.Run("concurrent-bind-during-startup-refused-rematerialize", func(t *testing.T) {
+		ctx := context.Background()
+		const computerID, ownerID = "computer-b2-concurrent-bind", "user-b2"
+		fx := newHistoryGuestFixture(t, computerID, ownerID)
+		updaterRoot := filepath.Join(fx.dir, "updater")
+		digest1, _ := pinTestUpdaterRelease(t, updaterRoot, computerID, "<html>v1</html>")
+		pointUpdaterCurrent(t, updaterRoot, digest1)
+
+		rt0, _ := newRematerializeHistoryRuntime(t, fx, updaterRoot)
+		fx.createRun(ownerID, fx.runID, fx.trajectory)
+		wantEvents := fx.appendRunEvents(fx.runID, fx.trajectory, types.EventRunStarted)
+		head1, err := fx.store.Head(ctx, computerID)
+		if err != nil || head1 == nil {
+			t.Fatal(err)
+		}
+		if err := fx.archive.Backfill(ctx, computerID, head1.Sequence, head1.CanonicalEventHead); err != nil {
+			t.Fatal(err)
+		}
+		bind1, err := rt0.BindCheckpointRestoreSet(ctx, computerID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkpoint1 := ownerRecoveryCheckpointForBind(t, computerID, bind1)
+
+		reopenFreshGuestStore(t, fx)
+		catalogPath := store.HistoryCatalogPath(fx.storePath)
+		rawDB, err := sql.Open("sqlite", catalogPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rawDB.Exec(`UPDATE history_catalog_tape_steps SET event_digest=? WHERE computer_id=? AND tape_seq=1`,
+			strings.Repeat("f", 64), computerID); err != nil {
+			_ = rawDB.Close()
+			t.Fatal(err)
+		}
+		if err := rawDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, startupOpt, startupErr := historyArchiveStartupOption(catalogPath, computerID, fx.store, fx.client, fx.cipher, fx.keys)
+		if startupErr == nil || startupOpt == nil {
+			t.Fatalf("expected startup refusal, got err=%v", startupErr)
+		}
+		rt, handler := newRematerializeHistoryRuntime(t, fx, updaterRoot, startupOpt)
+		t.Cleanup(func() { _ = rt.CloseHistoryArchive() })
+
+		serviceCtx, cancelService := context.WithCancel(ctx)
+		t.Cleanup(cancelService)
+
+		var wg sync.WaitGroup
+		bindErrs := make(chan error, 4)
+		for i := 0; i < 4; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				bindErrs <- rt.BindHistoryArchiveStartContext(serviceCtx, computerID)
+			}()
+		}
+		if _, err := rt.RematerializeFromTape(ctx, computerID, checkpoint1); err != nil {
+			t.Fatalf("RematerializeFromTape: %v", err)
+		}
+		wg.Wait()
+		close(bindErrs)
+		for err := range bindErrs {
+			if err != nil {
+				t.Fatalf("concurrent BindHistoryArchiveStartContext err: %v", err)
+			}
+		}
+
+		waitCatalogPathHead(t, ctx, catalogPath, computerID, head1.Sequence, head1.CanonicalEventHead)
+		historyCallsBefore := fx.client.CallCounts()["history"]
+		code, page, body := getRuntimeRunEvents(t, handler, fx.runID, ownerID, 0, 100)
+		if code != http.StatusOK || !reflect.DeepEqual(page.Events, wantEvents) {
+			t.Fatalf("GET after concurrent bind + rematerialize: code=%d body=%s", code, body)
+		}
+		if fx.client.CallCounts()["history"] <= historyCallsBefore {
+			t.Fatalf("GET did not consult verified archive (history calls stayed %d)", historyCallsBefore)
+		}
+	})
 }
