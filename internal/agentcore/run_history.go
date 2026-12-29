@@ -67,6 +67,16 @@ type ownerHistoryReader interface {
 	ReadOwnerEventsNewest(ctx context.Context, auth historycatalog.Authz, ownerID string, limit int, throughHead uint64, headDigest string) ([]types.EventRecord, error)
 }
 
+// A known startup failure takes precedence over head and scope checks.
+// Ordinary readers still require an exact head before they can be queried.
+func (rt *Runtime) historyReaderForRead() (RunHistoryReader, error) {
+	reader := rt.runHistoryReader()
+	if refused, ok := reader.(*historyread.RefusingHistoryReader); ok {
+		return nil, refused.Error()
+	}
+	return reader, nil
+}
+
 // historyReadHead returns the exact projection head (positive sequence and a
 // valid canonical event-head digest) that an archive read must match. A
 // missing, unreadable or malformed head is not a coverage claim: the caller
@@ -107,7 +117,11 @@ func (rt *Runtime) ListRunEventsOfKind(ctx context.Context, ownerID, runID strin
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	if reader, ok := rt.runHistoryReader().(runEventKindHistoryReader); ok {
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return nil, err
+	}
+	if reader, ok := history.(runEventKindHistoryReader); ok {
 		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 			events, err := reader.ReadRunEventsOfKind(ctx, rt.historyAuth(ownerID), runID, string(kind), headSeq, headDigest)
 			if err == nil {
@@ -127,7 +141,11 @@ func (rt *Runtime) ListTrajectoryEvents(ctx context.Context, ownerID, trajectory
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	if reader, ok := rt.runHistoryReader().(trajectoryHistoryReader); ok {
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return nil, err
+	}
+	if reader, ok := history.(trajectoryHistoryReader); ok {
 		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 			events, err := reader.ReadTrajectoryEvents(ctx, rt.historyAuth(ownerID), trajectoryID, limit, headSeq, headDigest)
 			if err == nil {
@@ -147,7 +165,11 @@ func (rt *Runtime) ListOwnerEventsAfter(ctx context.Context, ownerID string, aft
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	if reader, ok := rt.runHistoryReader().(ownerHistoryReader); ok {
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return nil, err
+	}
+	if reader, ok := history.(ownerHistoryReader); ok {
 		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 			events, err := reader.ReadOwnerEventsAfter(ctx, rt.historyAuth(ownerID), ownerID, after, limit, headSeq, headDigest)
 			if err == nil {
@@ -167,7 +189,11 @@ func (rt *Runtime) ListOwnerEventsNewest(ctx context.Context, ownerID string, li
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	if reader, ok := rt.runHistoryReader().(ownerHistoryReader); ok {
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return nil, err
+	}
+	if reader, ok := history.(ownerHistoryReader); ok {
 		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 			events, err := reader.ReadOwnerEventsNewest(ctx, rt.historyAuth(ownerID), ownerID, limit, headSeq, headDigest)
 			if err == nil {
@@ -198,8 +224,12 @@ func (rt *Runtime) ListRunMemoryEntries(ctx context.Context, ownerID, runID stri
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return nil, err
+	}
 	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
-	if reader, ok := rt.runHistoryReader().(runMemoryHistoryReader); ok && ownerID != "" && runID != "" {
+	if reader, ok := history.(runMemoryHistoryReader); ok && ownerID != "" && runID != "" {
 		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 			entries, err := reader.ReadRunMemoryEntries(ctx, rt.historyAuth(ownerID), ownerID, runID, headSeq, headDigest)
 			if err == nil {
@@ -220,8 +250,12 @@ func (rt *Runtime) ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, ag
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return nil, err
+	}
 	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
-	if reader, ok := rt.runHistoryReader().(runMemoryHistoryReader); ok && ownerID != "" && agentID != "" {
+	if reader, ok := history.(runMemoryHistoryReader); ok && ownerID != "" && agentID != "" {
 		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 			entries, err := reader.ReadRunMemoryEntriesForAgent(ctx, rt.historyAuth(ownerID), ownerID, agentID, kinds, headSeq, headDigest)
 			if err == nil {
@@ -244,10 +278,14 @@ func (rt *Runtime) LatestActorRunMemoryEntries(ctx context.Context, ownerID, com
 	if rt == nil || rt.store == nil {
 		return "", nil, errors.New("runtime: store unavailable")
 	}
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return "", nil, err
+	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	agentID, excludeRunID = strings.TrimSpace(agentID), strings.TrimSpace(excludeRunID)
 	if ownerID != "" && computerID != "" && agentID != "" {
-		if reader, ok := rt.runHistoryReader().(runMemoryCarryHistoryReader); ok {
+		if reader, ok := history.(runMemoryCarryHistoryReader); ok {
 			if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 				sourceRunID, entries, err := reader.ReadLatestActorRunMemoryEntries(ctx, rt.historyAuth(ownerID), ownerID, computerID, agentID, excludeRunID, headSeq, headDigest)
 				if err == nil {
@@ -270,11 +308,15 @@ func (rt *Runtime) MaxInboxCursorForAgent(ctx context.Context, ownerID, agentID,
 	if rt == nil || rt.store == nil {
 		return 0, errors.New("runtime: store unavailable")
 	}
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return 0, err
+	}
 	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
 	if strings.TrimSpace(agentID) == "" {
 		return 0, nil
 	}
-	if reader, ok := rt.runHistoryReader().(runMemoryHistoryReader); ok && ownerID != "" {
+	if reader, ok := history.(runMemoryHistoryReader); ok && ownerID != "" {
 		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 			entries, err := reader.ReadRunMemoryEntriesForAgent(ctx, rt.historyAuth(ownerID), ownerID, agentID, []string{"rlm_inbox_cursor"}, headSeq, headDigest)
 			if err == nil {
@@ -301,8 +343,12 @@ func (rt *Runtime) ListRunEvents(ctx context.Context, ownerID, runID string, aft
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
+	history, err := rt.historyReaderForRead()
+	if err != nil {
+		return nil, err
+	}
 	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
-	if reader := rt.runHistoryReader(); reader != nil && ownerID != "" && runID != "" {
+	if reader := history; reader != nil && ownerID != "" && runID != "" {
 		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
 			page, err := reader.ReadRunEvents(ctx, rt.historyAuth(ownerID), runID, after, limit, headSeq, headDigest)
 			if err == nil {

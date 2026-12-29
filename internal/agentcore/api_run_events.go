@@ -75,7 +75,13 @@ func (h *APIHandler) handleRunEvents(w http.ResponseWriter, r *http.Request, own
 	// verified guest catalog covers this run through the projection head, serve
 	// the page from sealed tape. Incomplete coverage falls back to the hot
 	// store; unavailable or corrupt tape is a visible refusal.
-	if history := h.rt.runHistoryReader(); history != nil && strings.TrimSpace(h.rt.cfg.ComputerID) != "" {
+	history, readErr := h.rt.historyReaderForRead()
+	if readErr != nil {
+		log.Printf("runtime api: archive run events: %v", readErr)
+		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to list run events"})
+		return
+	}
+	if history != nil && strings.TrimSpace(h.rt.cfg.ComputerID) != "" {
 		if headSeq, headDigest, okHead := h.rt.historyReadHead(readCtx); okHead {
 			auth := historycatalog.Authz{ComputerID: h.rt.cfg.ComputerID, OwnerID: ownerID, Capability: historycatalog.CapabilityRead}
 			page, aerr := history.ReadRunEvents(readCtx, auth, runID, after, limit, headSeq, headDigest)
