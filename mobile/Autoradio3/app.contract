@@ -781,14 +781,14 @@ component App:
       draft = question
       question = ""
   action startAsk:
-    if !desktop && settingsOpen:
-      settingsHome()
-      settingsOpen = false
     exitThreads()
     if !asking:
       accountRequest("check")
       if draft == "" && question == "" && resumedThread == "" && askDesk == "autoradio":
         pickSource()
+    if !desktop && settingsOpen:
+      settingsHome()
+      settingsOpen = false
     asking = true
   action hideAsk:
     exitThreads()
@@ -2008,6 +2008,7 @@ component App:
     launcherQuery = value
 
   action showSettings:
+    raiseWindow("Settings")
     if !settingsOpen:
       sampleError = false
       settingsHome()
@@ -2015,7 +2016,6 @@ component App:
     trayOpen = false
     trayFading = false
     settingsOpen = true
-    raiseWindow("Settings")
 
   action showLauncher:
     closeWindow("Settings")
