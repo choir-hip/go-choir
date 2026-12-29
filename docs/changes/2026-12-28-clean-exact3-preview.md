@@ -1785,3 +1785,9 @@ show its pictures in reading order after scope verification. Check a
 repeated illustration, a missing reference, another chapter and a
 changed account. No additional download, remote image, Texture write
 or file bytes in the Exact model. Revoke local URLs on chapter exit.
+
+Chromium decoded a 120 by 80 embedded PNG. Two occurrences shared one
+local URL which no longer resolved after chapter navigation. The test
+opened no Texture copy. The host without slots renders alternative text
+as an ordinary paragraph. The 130 unit tests and packaged theme suite
+passed. Real-device book layouts and memory pressure remain unproved.
