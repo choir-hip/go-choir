@@ -17,9 +17,9 @@ import (
 
 const (
 	ScenarioSchema = "choir.newsroom-offline-scenario.v2"
-	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v2"
+	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v3"
 	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v2"
-	ReceiptVersion = 2
+	ReceiptVersion = 3
 )
 
 // Scenario is the sealed offline input: seeded beats, desk policies, fixture
@@ -268,6 +268,7 @@ type WakeRecord struct {
 }
 
 type DeliveryOutcome struct {
+	SourceID     string    `json:"source_id,omitempty"`
 	DeliveryID   string    `json:"delivery_id"`
 	CaptureID    string    `json:"capture_id"`
 	BatchID      string    `json:"batch_id"`
@@ -297,17 +298,18 @@ type NoOpRecord struct {
 }
 
 type ResearchRequest struct {
-	SourceID      string    `json:"source_id"`
-	ID            string    `json:"id"`
-	DeskID        string    `json:"desk_id"`
-	DeskEntityID  string    `json:"desk_entity_id"`
-	IncidentID    string    `json:"incident_id,omitempty"`
-	CaptureID     string    `json:"capture_id,omitempty"`
-	QuestionKey   string    `json:"question_key"`
-	Question      string    `json:"question"`
-	At            time.Time `json:"at"`
-	Reason        string    `json:"reason"`
-	Justification string    `json:"justification"`
+	PriorRevisionIDs []string  `json:"prior_revision_ids,omitempty"`
+	SourceID         string    `json:"source_id"`
+	ID               string    `json:"id"`
+	DeskID           string    `json:"desk_id"`
+	DeskEntityID     string    `json:"desk_entity_id"`
+	IncidentID       string    `json:"incident_id,omitempty"`
+	CaptureID        string    `json:"capture_id,omitempty"`
+	QuestionKey      string    `json:"question_key"`
+	Question         string    `json:"question"`
+	At               time.Time `json:"at"`
+	Reason           string    `json:"reason"`
+	Justification    string    `json:"justification"`
 }
 
 type ResearchAttribution struct {
@@ -416,13 +418,16 @@ type NominationRecord struct {
 }
 
 type ReconciliationRecord struct {
-	At            time.Time `json:"at"`
-	IncidentID    string    `json:"incident_id"`
-	Action        string    `json:"action"`
-	PublicationID string    `json:"publication_id,omitempty"`
-	RevisionID    string    `json:"revision_id,omitempty"`
-	CompetesWith  []string  `json:"competes_with,omitempty"`
-	Reason        string    `json:"reason"`
+	NominationID   string    `json:"nomination_id,omitempty"`
+	RevisionNumber int       `json:"revision_number,omitempty"`
+	Significance   float64   `json:"significance,omitempty"`
+	At             time.Time `json:"at"`
+	IncidentID     string    `json:"incident_id"`
+	Action         string    `json:"action"`
+	PublicationID  string    `json:"publication_id,omitempty"`
+	RevisionID     string    `json:"revision_id,omitempty"`
+	CompetesWith   []string  `json:"competes_with,omitempty"`
+	Reason         string    `json:"reason"`
 }
 
 type ChallengeRecord struct {
