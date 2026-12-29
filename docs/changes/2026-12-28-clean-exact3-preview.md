@@ -876,5 +876,5 @@ Account replaces the former Full desktop link. Review found that browser
 assertion serialization included unnecessary extension results, a pending
 deletion lost its cancellation offer, and reload displayed signed-out copy
 before checking cookies. Request no extensions, submit only assertion
-fields, retain an offer in memory until the next account action and check
+fields, keep the one-use offer through outages, distinguish expiry from removal already underway and check
 the session on launch and return to the page. No change to server policy.
