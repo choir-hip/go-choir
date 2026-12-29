@@ -2183,9 +2183,19 @@ component App:
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
                   column width="100%" align-items="center" padding="6px 18px 164px" box-sizing="border-box":
                     column width="100%" max-width=720 gap=8:
-                      row align-items="center" width="100%":
-                        text "Shows" font-family="system-ui" font-size=22 font-weight=700 color=theme.fg flex=1
-                        button "Close" id="shows-close" press=leaveShows min-height=44 appearance="none" color=theme.accent
+                      if !desktop || feed != "":
+                        row align-items="center" width="100%" gap=12:
+                          if feed == "":
+                            text "Shows" font-size=22 font-weight=700 color=theme.fg
+                          elif episodeID == "":
+                            button "‹ All shows" focus=claimWindowControl press=selectShow("", "") min-height=44 color=theme.accent appearance="none"
+                          else:
+                            button "‹ Episodes" focus=claimWindowControl press=selectEpisode("") testId="episode-back" min-height=44 color=theme.accent appearance="none"
+                          box flex=1
+                          if feed != "" && episodeID == "":
+                            button (follows ? "Unfollow" : "Follow") focus=claimWindowControl press=toggleFollow testId="follow-show" min-height=44 color=theme.accent appearance="none"
+                          if !desktop:
+                            button "×" aria-label="Close Shows" focus=claimWindowControl id="shows-close" press=leaveShows min-width=44 min-height=44 font-size=23 appearance="none" color=theme.accent
                       if feed == "":
                         row width="100%" align-items="center" gap=10:
                           input type="search" input=editShowQuery value=showText aria-label="Search podcasts" placeholder="Search podcasts" testId="shows-query" min-width=0 flex=1 min-height=44 font-size=17 color=theme.fg background-color=theme.paper2
@@ -2209,11 +2219,8 @@ component App:
                                 if show.author != "":
                                   text show.author font-size=15 color=theme.muted
                       else:
-                        row align-items="center" width="100%" gap=12:
-                          button "‹ All shows" press=selectShow("", "") min-height=44 color=theme.accent appearance="none"
-                          box flex=1
-                          button (follows ? "Unfollow" : "Follow") press=toggleFollow testId="follow-show" min-height=44 color=theme.accent appearance="none"
-                        text showTitle class=theme.read font-size=26 font-weight=700 color=theme.fg
+                        if episodeID == "":
+                          text showTitle class=theme.read font-size=26 font-weight=700 color=theme.fg
                         if pending(episodes):
                           text "Loading episodes…" color=theme.muted
                         elif failed(episodes):
@@ -2229,7 +2236,6 @@ component App:
                                 text item.title class=theme.read font-size=19 text-align="left" color=theme.fg
                                 text (item.record == "" ? "Unavailable" : (savedTop(listening, item.id) > 0 ? `Resume at ${clock(savedTop(listening, item.id))}` : (item.end > 0 ? clock(item.end) : "Listen"))) font-size=14 color=theme.muted
                         else:
-                          button "‹ Episodes" press=selectEpisode("") testId="episode-back" min-height=44 color=theme.accent appearance="none"
                           for item in episodes.filter(t => t.id == episodeID) key=item.id:
                             text item.title class=theme.read font-size=24 font-weight=600 color=theme.fg
                             if item.record == "":
@@ -2388,13 +2394,14 @@ component App:
         for visit in privateWindows key=`${visit.address}|${currentOwner}`:
           DeskWindow(claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : "Texture"), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="6px 16px" box-sizing="border-box" gap=4:
-              if !desktop && ((editArea == visit.address && editorBound) || (visit.area == "Mail" && composing && mailBound) || visit.area == "Takes"):
+              if !desktop && visit.area == "Takes":
                 row width="100%" align-items="center":
                   text visit.area font-family="system-ui" font-size=24 color=theme.fg flex=1
                   button "Close" id=`kept-${visit.address}` press=dismissWindow(visit.address) min-height=44 appearance="none" color=theme.accent
               if visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer:
                 row width="100%" gap=16:
-                  button (mailDiscard ? "Discard draft" : "Cancel") press=cancelMail testId="cancel-mail" disabled=pending(receipt) min-height=44 color=theme.accent appearance="none"
+                  button (mailDiscard ? "Discard draft" : "Cancel") id=`kept-${visit.address}` focus=claimWindowControl press=cancelMail testId="cancel-mail" disabled=pending(receipt) min-height=44 color=theme.accent appearance="none"
+                  box flex=1
                   button "Save draft" press=saveMail testId="save-mail" disabled=(pickingMail || pending(stagedMail) || pending(receipt) || mailOutcome == "unknown" || mailOutcome == "saved") min-height=44 color=theme.accent appearance="none"
                 scroll width="100%" flex=1 min-height=0:
                   column width="100%" gap=10 padding-bottom=170:
@@ -2415,7 +2422,8 @@ component App:
                 button (mailDiscard ? "Discard draft" : "Forget this draft…") press=cancelMail disabled=pending(receipt) color=theme.accent min-height=44
               if editorBound && editArea == visit.address && visit.owner == editOwner && visit.computer == editComputer:
                 row width="100%" gap=16:
-                  button (confirmDiscard ? "Discard draft" : "Cancel") press=cancelEdit disabled=pending(written) min-height=44 color=theme.accent appearance="none"
+                  button (confirmDiscard ? "Discard draft" : "Cancel") id=`kept-${visit.address}` focus=claimWindowControl press=cancelEdit disabled=pending(written) min-height=44 color=theme.accent appearance="none"
+                  box flex=1
                   button (editDoc == "" ? "Create" : "Save") press=saveDocument testId="save-texture" disabled=(editLocked || (editDoc == "" && editTitle.trim() == "")) min-height=44 color=theme.accent appearance="none"
                 scroll width="100%" flex=1 min-height=0:
                   column width="100%" gap=10 padding-bottom=(desktop ? 16 : 156):
@@ -3039,6 +3047,9 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
       save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])), true)
       showingSource = false
     search = ""
+  action changeChapter(key: string):
+    if bound && listing.ticket == ticket && keyNow.startsWith("chapter:"):
+      save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1).concat([key])), false)
   action previousItem:
     save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)), false)
     showingSource = false
@@ -3075,7 +3086,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                   button "Reply" testId="reply-mail" focus=claim press=compose(listing.reply, listing.subject, keyNow.slice(8)) disabled=mailing color=accent min-height=44 appearance="none"
                 else:
                   button (mailbox ? "New message" : "New") testId="compose-mail" focus=claim press=compose("", "", "") disabled=mailing color=accent min-height=44 appearance="none"
-                if !mailbox:
+                if keyNow.startsWith("draft:"):
                   button "Drafts" testId="mail-drafts" focus=claim press=selectFolder("drafts") color=accent min-height=44 appearance="none"
               if web && (area == "Files" || area == "Imported documents") && (keyNow == "" || keyNow.startsWith("folder:")):
                 button (busyUpload ? "Uploading…" : "Upload file") testId=`upload-${area}` focus=claim press=uploadFile(area, keyNow, ticket) disabled=busyUpload min-height=44 color=accent appearance="none"
@@ -3109,14 +3120,6 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
         elif listing.error:
           text (showPdf ? "Could not open these pages. Go back to download the original or open the text." : "Could not open this item. Check your connection and computer, then refresh.") color=ink
         else:
-          if web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:"):
-            if keyNow.toLowerCase().endsWith(".pdf") && !showPdf:
-              button "View pages" testId="pdf-pages" press=openPages appearance="none" min-height=44 color=accent
-            button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
-            if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
-              text "This file is too large to download in this browser." color=muted
-            elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
-              text "Could not download this file. Check your connection and refresh." color=muted
           if web && (area == "Files" || area == "Imported documents") && (keyNow == "" || keyNow.startsWith("folder:")):
             if destination == ticket && !busyUpload && ((outcome != "" && outcome != "cancelled" && outcome != "done")):
               text (outcome == "check" ? "Check the folder before retrying. A temporary .part file may remain." : outcome == "invalid" ? "Choose a supported file with a valid name." : outcome == "large" ? "This file exceeds the size limit." : "Could not upload. Check the folder and account.") color=muted
@@ -3134,13 +3137,23 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
             scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
               row width="max-content" gap=16:
                 for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
-                  button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? ink : accent) appearance="none"
+                  button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none"
           if area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
-          if listing.preview.length > 0 && !keyNow.startsWith("chapter:"):
-            button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
           scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
-            column width="100%" gap=8 padding-bottom=180:
+            column width="100%" gap=8 padding-bottom=160 max-width=720 margin="0px auto":
+              if (web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:")) || (listing.preview.length > 0 && listing.body != ""):
+                row width="100%" align-items="center" gap=18 flex-wrap="wrap":
+                  if listing.preview.length > 0 && listing.body != "":
+                    button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
+                  if web && keyNow.startsWith("file:"):
+                    if keyNow.toLowerCase().endsWith(".pdf") && !showPdf:
+                      button "View pages" testId="pdf-pages" press=openPages appearance="none" min-height=44 color=accent
+                    button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
+                    if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
+                      text "This file is too large to download in this browser." color=muted
+                    elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
+                      text "Could not download this file. Check your connection and refresh." color=muted
               if area == "Mail" && !mailbox:
                 text listing.title color=ink font-size=21 font-weight=600 line-height=1.2 overflow-wrap="anywhere"
                 if listing.envelope != "":
@@ -3197,6 +3210,8 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                         text row.title color=ink font-size=16 line-clamp=1 text-align="left" font-weight=(row.unread ? 600 : 400)
                         if row.snippet != "":
                           text row.snippet color=muted font-size=14 line-height=1.35 line-clamp=2 text-align="left"
+                elif keyNow.startsWith("chapter:"):
+                  button (row.detail == "previous" ? "‹ " + row.title : row.title + " ›") testId=`chapter-${row.detail}` press=changeChapter(row.key) text-align=(row.detail == "previous" ? "left" : "right") width="100%" min-height=44 color=accent appearance="none"
                 elif row.key == "extract":
                   if keyNow == copyKey && !extracting && copyId != "":
                     button "Read Texture copy" testId="read-copy" press=openItem(copyId) min-height=44 color=accent
@@ -3206,9 +3221,15 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                       text "Could not confirm a copy. Check Textures before retrying." color=muted
                 else:
                   button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
-                    column width="100%" gap=4 align-items="flex-start":
-                      text row.title color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2
-                      text row.detail color=muted text-align="left" font-size=14 line-clamp=1
+                    row width="100%" align-items="center" gap=10:
+                      column flex=1 min-width=0 gap=4 align-items="flex-start":
+                        text row.title color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2 overflow-wrap="anywhere"
+                        if row.detail != "" && !row.key.startsWith("file:") && !row.key.startsWith("folder:"):
+                          text row.detail color=muted text-align="left" font-size=14 line-clamp=1
+                      if row.key.startsWith("file:"):
+                        text row.detail color=muted font-size=13
+                      elif row.key.startsWith("folder:"):
+                        text "Folder  ›" color=accent font-size=14
               if listing.more != "":
                 button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent
 

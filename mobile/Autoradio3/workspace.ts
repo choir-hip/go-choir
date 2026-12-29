@@ -1,3 +1,4 @@
+import {readableDocument,readDocument} from './document.ts'
 import {parseEpub,EpubError} from '../AutoradioLab/epub.ts'
 import {shelf} from './library.ts'
 import {takesOf,mineOf,blocksOf} from '../AutoradioLab/takes-model.ts'
@@ -5,7 +6,7 @@ import {computerPage} from './computer.ts'
 import {publicationRoute} from './publication-route.ts'
 import {items as activityItems} from '../AutoradioLab/activity-model.ts'
 import {safeFilename} from '../AutoradioLab/mail-model.ts'
-import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
+import {MEMORY_MAX,encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
 import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
 
 import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
@@ -346,8 +347,13 @@ export function workspace(request:typeof fetch,browserOrigin:string){
               const chapter=book.chapters.find(c=>c.href===selection[1])
               if(!chapter)return refusal()
               result.title=chapter.title||result.title
+              const index=book.chapters.indexOf(chapter)
+              for(const i of [index-1,index+1]){
+                const other=book.chapters[i]
+                if(other)result.rows.push({key:'chapter:'+JSON.stringify([path,other.href]),title:other.title||'Chapter '+(i+1),detail:i<index?'previous':'next'})
+              }
               result.preview=chapter.blocks.map(b=>({kind:b.kind==='heading'?'h':b.kind,level:b.level,
-                text:(b.marker?b.marker+' ':'')+b.text,href:''}))
+                text:(b.marker?b.marker.trimEnd()+' ':'')+b.text,href:''}))
             }else{
               for(const [index,c] of book.chapters.entries())result.rows.push({key:'chapter:'+JSON.stringify([path,c.href]),title:c.title||'Chapter '+(index+1),detail:''})
               if(!book.chapters.length)result.body='This book has no readable chapters.'
@@ -357,6 +363,14 @@ export function workspace(request:typeof fetch,browserOrigin:string){
             result.body=error instanceof EpubError?error.message:'Could not open this book. Check the file and connection.'
           }
           if(!selection)result.rows.push({key:'extract',title:'Open as Texture',detail:'Creates a copy if needed'})
+        }else if(readableDocument(path)){
+          try{
+            const bytes=await originalBytes(await get(endpoint+'?disposition=inline'),Math.min(MEMORY_MAX,maxBytes(kind)))
+            result.preview=await readDocument(path,bytes)
+          }catch(error){
+            result.body=error instanceof RangeError?'This file is too large to preview.':'Could not read the original text. Try downloading the file.'
+          }
+          if(extractable(path))result.rows.push({key:'extract',title:'Open as Texture',detail:'Creates a copy if needed'})
         }else if(extractable(path)){
           result.body='Open a Texture copy to read extracted text. An existing copy can differ from the file.'
           result.rows.push({key:'extract',title:'Open as Texture',detail:'Creates a copy if needed'})

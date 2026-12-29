@@ -1532,3 +1532,19 @@ the marker exactly when playback controls exist. History separates the
 listener and desk turns. Source paint uses the unabridged public quote,
 canonical host or pub address. Mail uses the response date. Window controls
 cancel queued focus when chosen. Public citation fixtures passed locally.
+
+### Read office files in place
+
+A Word or slide file offered only a Texture copy, which can be older than
+the original. Check paragraph order, deleted text, slide relationships,
+untrusted remote resources, inflated sizes, HTML scripts and changed scope
+before displaying a read-only text preview. Preserve download and the
+explicit copy action on failure. Orange client change. Revert to restore
+copy-only behavior. No live document proof yet.
+
+Word, OpenDocument text, PowerPoint and HTML now show text in reading
+order with no remote resources. Layout and pictures are omitted. Four
+local parser and scope tests passed. Chapter links replace the chapter in
+place so Back reaches contents. File actions scroll away, folder hints
+sit beside names, and Shows, composition and editing lose repeated headers.
+The active Mail tab uses the same accent as Paper. Revert for prior chrome.

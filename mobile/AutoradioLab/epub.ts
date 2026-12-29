@@ -834,3 +834,6 @@ export async function parseEpub(data: Uint8Array, tick?: () => Promise<void>): P
   }
   return { title: opf.title, author: opf.author, language: opf.language, chapters, images, warnings };
 }
+
+// The original-file reader shares these bounded archive and token primitives.
+export {Zip, scanTokens, attr}

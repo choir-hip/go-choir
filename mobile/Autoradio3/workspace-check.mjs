@@ -23,7 +23,7 @@ export async function workspaceCheck(page,base){
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
   '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
-  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'},{name:'Zoo.epub',type:'file'}],
+  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'},{name:'Zoo.epub',type:'file'},{name:'Zzz.docx',type:'file'}],
   '/api/texture/documents/book':{doc_id:'book',title:'Zine',current_revision_id:'page'},
   '/api/texture/revisions/page':{doc_id:'book',revision_id:'page',content:'Extracted pages'},
   '/api/texture/edition':{found:true,doc_id:'n'},
@@ -109,6 +109,11 @@ export async function workspaceCheck(page,base){
      assert.equal(r.request().postDataJSON().move_to,'/Notes/One 2.md')
      responses['/api/files/Notes'].push({name:'One 2.md',type:'file'})
      return r.fulfill({json:{status:'moved'}})
+   }
+   if(p==='/api/files/Imported documents/Zzz.docx'){
+     const path=new URL('../AutoradioLab/test-epub.ts',import.meta.url).pathname
+     assert.equal(r.request().method(),'GET')
+     return r.fulfill({body:execFileSync('bun',['-e',`import {makeZip} from ${JSON.stringify(path)}; process.stdout.write(makeZip([{name:'word/document.xml',data:'<w:p><w:r><w:t>Original paragraph</w:t></w:r></w:p>'}]))`])})
    }
    if(p==='/api/files/Imported documents/Zoo.epub'){
      const path=new URL('../AutoradioLab/test-epub.ts',import.meta.url).pathname
@@ -312,14 +317,23 @@ export async function workspaceCheck(page,base){
   await id('item-Imported documents-0').click()
   await id('body-Imported documents').filter({hasText:'Private text'}).waitFor()
   await id('back-Imported documents').click()
+  await id('item-Imported documents-3').click()
+  await id('body-Imported documents').filter({hasText:'Original paragraph'}).waitFor()
+  assert.equal(await id('source-Imported documents').count(),0)
+  assert.equal(copies,0)
+  await id('back-Imported documents').click()
   await id('item-Imported documents-2').click()
   await id('item-Imported documents-1').filter({hasText:'Second Chapter'}).click()
+  await id('body-Imported documents').filter({hasText:'Quoted words here.'}).waitFor()
+  await id('chapter-previous').click()
+  await id('chapter-next').click()
   await id('body-Imported documents').filter({hasText:'Quoted words here.'}).waitFor()
   assert.equal(copies,0)
   await id('back-Imported documents').click()
   await id('item-Imported documents-0').filter({hasText:'First Chapter'}).waitFor()
   await id('back-Imported documents').click()
   await id('item-Imported documents-1').click()
+  await id('pdf-pages').waitFor()
   assert.equal(pdfReads,0)
   await id('pdf-pages').click()
   const viewer=page.locator('iframe[title="Zine.pdf"]')
