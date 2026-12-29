@@ -437,8 +437,10 @@ quality and total inference on the same arrivals. Couple K9 research with
 [K23 storage](choir-delivery-and-paper-substrate-2026-12-22.md) through
 one reader inventory, replay proof and recovery boundary. K27 owns editorial
 outcomes. K23 owns physical storage changes. Start K23 SR/S0 and K27 N0 together.
-K27 N1–N7 cover model-driven world understanding and learning. N8–N9
-share edition fixtures with K26. N10 requires K23 S1. K26 remains primary
+K27 N0 and K26 share a two-revision development example now. Trace actual
+reader order and historical article targets before changing ranking.
+K27 N1–N7 test precommitted forecasts at Capture, story, beat and front.
+N8–N9 verify shared and private editions with K26. N10 requires K23 S1. K26 remains primary
 and owns clients, routing and releases. Coordinate API changes and deploys
 with its lead. Owner direction on December 29 assigns K23 and K27 to one
 lead with Astra medium and Neon high implementing, Gemini Helium and

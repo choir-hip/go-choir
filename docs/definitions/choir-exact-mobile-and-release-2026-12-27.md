@@ -136,6 +136,10 @@ owner_rulings:
     decision: Minimal disposable inbox layout probe then stop
     said: 'Run just the minimal disposable inbox layout probe on Web and both phones, separately from Port Carrier. One question: does an incoming layout change preserve unsent draft, focus and playback? Use real playback if feasible, clearly distinguish a counter/mock. Include interruption before network response in draft checks where feasible given the iPhone loss. No additional app shell, persistence protocol, or branch model. Record actual outcomes including failures and report to me, then stop. No production edits.'
     read_as: Separate independent fixture projects asked only that question; draft/focus/playback survived layout v2/v3 and an interrupted delayed request on Web, iPhone and Moto with real tone playback. No product code, persistence, branch model or further fixture expansion; M2 probe work stops after recording the result.
+  - on: 2026-12-29
+    decision: Replace the earlier clients
+    said: "no backwards compatibility with svelte. looking to delete the svelte (and exact 2) once exact 3 works excellently."
+    read_as: Retire each client after proving its replacement. Preserve user work and links. No Svelte adapter.
 now:
   status: working
   slice: 'Clean client parity work and outstanding mobile acceptance after iOS 1.2 release'
@@ -188,6 +192,32 @@ then from later interpretation. A permitted fork starts independent history
 with provenance. Keep the conversation private and require separate authority
 to revise the original. Applying another Texture's rendering technique
 does not copy its permissions. These principles leave release order intact.
+
+## Front page proof with K27
+
+Use [K27’s two development editions](choir-persistent-newsroom-2026-12-27.md#first-implementation--one-front-texture-across-two-revisions)
+as a shared reader check. Keep M2 disposable experiments closed where
+settled. In M3 trace the global page through publicFront, paperStories,
+listings and openReader. Preserve the existing design as the first source
+revision. Record discrepancies now. K27 N8 owns the live edition contract
+and the joint deployed proof. Neither mission waits for the other to start.
+
+Compare the ordered revision references actually shown and opened on Web,
+iOS and Android. Keep A open as B arrives. Verify that opening A’s lead
+still targets A’s story revision, an explicit refresh selects B and
+reopening A after restart reproduces A within current access. Test a
+withdrawal and a private reorder. No reader action should commission a new
+global edition. Preserve the identity of a story independently of audio
+queue membership. Keep editorial scores separate from layout assessments.
+
+Use the [App Modules study](../design/exact-3-app-modules-2026-12-29.md)
+to distinguish trusted host operations from author code. A checked-in
+layout with new data proves projection only. Before claiming programmable
+Textures, demonstrate a new interaction reused by a second Texture without
+a new provider or release, with access revocation and replay. This research
+does not gate parity or authorize loading generated code into the shell.
+Before deleting earlier trees prove clean builds independent of AutoradioLab
+staging inputs and inventory remaining consumers on each target.
 
 ## Replacement work still open
 

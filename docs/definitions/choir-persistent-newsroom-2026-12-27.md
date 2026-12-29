@@ -50,7 +50,7 @@ boundaries:
   protected_surfaces: [tape and evidence, canonical Texture writes, route projection, acceptance, provider calls, checkpoint and restore, privacy]
   heresy_delta: None. A change of canonical home or restore scope requires a separate owner ruling.
 stations:
-  - {id: N0, name: Freeze editorial baseline, scope: Capture ordered evidence and blind labels with total usage, class: yellow, review: none, depends_on: [], carrier: none, status: working}
+  - {id: N0, name: Freeze editorial baseline, scope: Freeze ordered evidence and blind labels with total usage and replay one revision-pinned development edition with K26, class: yellow, review: none, depends_on: [], carrier: none, status: working}
   - {id: S0, name: K23 storage contract, scope: Measure an isolated sealed copy and inventory desk readers and restore classes, class: yellow, review: none, depends_on: [], carrier: K23, status: working}
   - {id: N1, name: Persistent desk runtime, scope: Run model turns with separate beat and front histories and measured inference, class: red, review: two seats, depends_on: [N0, S0], carrier: none, status: pending}
   - {id: N2, name: Beat world models, scope: Maintain incidents and beliefs with uncertainty and contrary evidence, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
@@ -59,21 +59,25 @@ stations:
   - {id: N5, name: Continuing publications, scope: Revise through Texture and preserve legitimate distinct angles, class: red, review: two seats, depends_on: [N4], carrier: none, status: pending}
   - {id: N6, name: Front world model, scope: Deliberate across beats and challenge omissions and commission missing coverage, class: red, review: two seats, depends_on: [N5], carrier: none, status: pending}
   - {id: N7, name: Nowcasting and learning, scope: Test current judgments and settle predictions and demonstrate changed decisions, class: red, review: two seats, depends_on: [N6], carrier: none, status: pending}
-  - {id: N8, name: Shared edition, scope: Publish an ordered revision contract for K26 and digest consumers, class: red, review: two seats, depends_on: [N7], carrier: none, status: pending}
+  - {id: N8, name: Shared edition, scope: Publish the front Texture with ordered pinned transclusions and verify the K26 and digest projections, class: red, review: two seats, depends_on: [N7], carrier: none, status: pending}
   - {id: N9, name: Private personalization, scope: Preserve a shared editorial baseline through selection and listening, class: red, review: two seats, depends_on: [N8], carrier: none, status: pending}
   - {id: S1, name: K23 recovery proof, scope: Consume the K23 recovery receipt for newsroom state, class: red, review: two seats, depends_on: [S0], carrier: K23, status: pending}
   - {id: N10, name: Paired decision and release, scope: Compare held-out arms before activation and prove seven live editions and learning, class: red, review: two seats, depends_on: [N9, S1], carrier: none, status: pending}
 decisions_for_the_owner:
   - {id: D1, question: "May private world state change home?", why: Moving authority changes privacy and restore, options: [retain current authority, authorize a separate migration], default: Keep private state on its computer and expose only authorized derived views.}
 owner_rulings:
+  - on: 2026-12-29
+    decision: Forecast attribution at every scale
+    said: "the precommitted forecast is essential. the nowcast and pastcast are means of calibrating a forecast. the forecast scoring is a proxy to assign trust to nowcasts and pastcasts"
+    read_as: Capture, story, beat and front each own predictions. Preserve each basis and settle separately.
   - on: 2026-12-27
     decision: Persistent editorial trajectories
     said: "it is important that beat desks (and front page) have their own trajectories, processing and modeling the world over time, making predictions which are effectively subscriptions to get more information from the world."
 now:
   status: working
   slice: N0 and S0
-  source_ref: 'origin/main 7233599a9e'
-  deploy_identity: '2026-12-29 staging 7233599a9e3b, Paper 66ce65251ff8, health OK, disk 82.5%, no open alerts'
+  source_ref: 'origin/main dfa4029207'
+  deploy_identity: 'Current unknown. Last recorded 2026-12-29 staging 7233599a9e3b, Paper 66ce65251ff8, health OK, disk 82.5%, no open alerts'
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
     id: K27-C1
@@ -94,9 +98,9 @@ now:
   belief:
     believed_state: 'Scripted replay landed separately at 330a72ebbf. The durable adapter is under K23 reconciliation. Live beat and front deliberation remain unproved.'
     main_uncertainty: Will trajectory maintenance and front deliberation consume more than they save?
-    next_observation: Costed incident-to-publication baseline and reader inventory at one sealed head.
+    next_observation: Compare ordered publication and revision pairs at selection, render and open for one costed development edition at a sealed head.
   blocker_or_risk: Missing historical traces can bias comparisons. Freeze prospective arrivals before scoring.
-  next_action: 'Build the N0 freeze and usage path and reconcile reader identities with K23 S0. Agree edition examples with K26 before client integration.'
+  next_action: 'Reconcile existing N0 work against main and K23 S0. Trace one development edition through the Exact 3 reader and freeze the two-revision example below before any ranking change.'
 receipts: []
 ---
 
@@ -171,6 +175,47 @@ Score the investor separately from the producer against independent outcomes.
 Include a promising newcomer and a dissenting account. Report lost discoveries
 as well as savings. No live allocation, new spend or change to the acceptance
 criteria below follows from this proposed comparison.
+
+## First implementation — one front Texture across two revisions
+
+**N0 development proof.** Use the existing replay and a development stream
+outside the sealed holdout. Start with one beat, one unfolding story, one
+credible competing lead and the global front. Reuse existing precommitment
+records and edition witnesses. Keep the current Exact 3 layout and ranking
+as controls. Trace the actual feed through selection, display and article
+open. The host’s canonical 60-row render record cannot establish the order
+seen by a client requesting 100. Preserve both observations with their
+cutoffs. Never reconstruct a missing forecast after seeing the outcome.
+
+1. Before exposing later evidence, freeze A. Bind the front Texture identity
+   and revision to its Exact source and dependency revisions, decision clock,
+   ordered transclusions (publication, revision and stable part), lead and
+   consequential omissions. Keep restricted evidence on its computer.
+   Record the four [distinct forecasts](../learning-engine.md#one-port-closure-at-four-scales)
+   with their own identifiers and exact pastcast and nowcast bases. For a
+   scripted replay label every scripted choice. It proves mechanics only.
+2. Introduce a correction and a delayed outcome. Produce B under the same
+   Texture identity. Replay A cold after B. Require identical A order,
+   historical article targets and forecast bases. Reject a missing pin,
+   silently substituted latest revision or future evidence. Withhold
+   inaccessible content after revocation. Replaying never repeats effects.
+3. Hand K26 the public A and B projections plus expected ordered references.
+   Independently compare the opened revisions, including a case where the
+   same route has different content. A private reader’s order or playback
+   choices cannot change either global record. Capture mismatches before
+   changing production code. No new live writer or public API in N0.
+
+**N1–N8 implementation.** Replace scripted decisions with actual REPL
+precommitments under the existing station gates. The front must predict
+comparative importance against a named alternative before publishing.
+Include a case where the story prediction succeeds and the lead loses.
+Score matured predictions by task and horizon against the frozen baseline.
+Keep unresolved cases visible. Require a subsequent decision that cites the
+settlement and revised explanation. Never award four independent successes
+for one repeated forecast. Test ranking with layout held fixed before
+testing a layout change with order fixed. N8 publishes the approved public
+projection. Reuse the same contract for category Textures. General execution
+of new Exact source and live trust-based spending remain separate decisions.
 
 ## December 29 acceptance by station
 
