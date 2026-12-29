@@ -494,7 +494,7 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 	if p.batchTx != nil {
 		cur, err := p.applyEventsTx(ctx, p.batchTx, p.batchCur, epoch, expected, events)
 		if err != nil {
-			return Cursor{}, err
+			return Cursor{}, errors.Join(err, p.RollbackBatch())
 		}
 		p.batchCur = cur
 		return cur, nil
@@ -729,7 +729,7 @@ func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, inserted map[s
 			rows.Close()
 			return Cursor{}, err
 		}
-		if inserted != nil && !inserted[id] {
+		if !inserted[id] {
 			fmt.Fprintf(prior, "%d\x00%s\x00%s\n", seq, id, hash)
 			priorHead = seq
 		}
@@ -740,8 +740,8 @@ func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, inserted map[s
 		return Cursor{}, err
 	}
 	rows.Close()
-	if inserted != nil && (count-len(inserted) != cur.EventCount || priorHead != cur.HeadSequence ||
-		(cur.EventCount != 0 || cur.HeadDigest != "") && hex.EncodeToString(prior.Sum(nil)) != cur.HeadDigest) {
+	if count-len(inserted) != cur.EventCount || priorHead != cur.HeadSequence ||
+		(cur.EventCount != 0 || cur.HeadDigest != "") && hex.EncodeToString(prior.Sum(nil)) != cur.HeadDigest {
 		return Cursor{}, fmt.Errorf("%w: prior event log disagrees with cursor", ErrStaleCursor)
 	}
 	headDigest := hex.EncodeToString(h.Sum(nil))
@@ -912,29 +912,10 @@ func MigrateRebuildDerived(ctx context.Context, path string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM editorial_event_docs`); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT event_id, event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
+	events, err := (&Projection{db: db, batchTx: tx}).VerifiedEvents(ctx, cur)
 	if err != nil {
 		return err
 	}
-	var events []Event
-	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			rows.Close()
-			return err
-		}
-		var ev Event
-		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-			rows.Close()
-			return fmt.Errorf("editorial migration: decode event %s: %w", id, err)
-		}
-		events = append(events, ev)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
 	for _, ev := range events {
 		scope := newApplyScope()
 		if err := applyEventObjectsTx(ctx, tx, ev, scope); err != nil {

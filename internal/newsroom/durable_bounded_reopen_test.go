@@ -1026,6 +1026,11 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 
 func TestIntentUpgradeContinuity(t *testing.T) {
 	const box = "newsroom-intents:a:b"
+	// Pre-inbox writers left both fields empty. The first inbox writer
+	// used CommitInboxRecords, which assigned a positive sequence.
+	if err := checkLegacyIntentRange([]types.CommitmentRecord{{}}, box, 0); err != nil {
+		t.Fatal(err)
+	}
 	one := types.CommitmentRecord{Inbox: box, InboxSeq: 1}
 	two := types.CommitmentRecord{Inbox: box, InboxSeq: 2}
 	if err := checkLegacyIntentRange([]types.CommitmentRecord{two, {}, one}, box, 2); err != nil {
@@ -1035,6 +1040,7 @@ func TestIntentUpgradeContinuity(t *testing.T) {
 		head int64
 		rows []types.CommitmentRecord
 	}{
+		{0, []types.CommitmentRecord{{Inbox: box}}}, {0, []types.CommitmentRecord{{InboxSeq: 1}}},
 		{2, []types.CommitmentRecord{two}}, {0, []types.CommitmentRecord{one}}, {1, []types.CommitmentRecord{two}},
 		{2, []types.CommitmentRecord{two, two}}, {0, []types.CommitmentRecord{{Inbox: "newsroom-intents:c:d", InboxSeq: 1}}},
 	} {

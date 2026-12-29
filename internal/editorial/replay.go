@@ -702,24 +702,36 @@ func materializePublicationTx(ctx context.Context, tx *sql.Tx, pubID string) (pu
 }
 
 func attachManifestTx(ctx context.Context, tx *sql.Tx, vs *versionState, maxSeq *uint64) error {
-	var edgeJSON string
-	var edgeSeq uint64
-	err := tx.QueryRowContext(ctx, `SELECT edge_json, sequence FROM editorial_edges WHERE from_id=? AND kind='has_manifest' ORDER BY sequence ASC, op_index ASC LIMIT 1`, vs.CanonicalID).Scan(&edgeJSON, &edgeSeq)
-	if errors.Is(err, sql.ErrNoRows) {
-		vs.ManifestMissing = true
-		return nil
-	}
+	// Match the host's first live edge by creation time. Decode timestamps
+	// before ordering so offsets and fractional seconds compare correctly.
+	rows, err := tx.QueryContext(ctx, `SELECT edge_json, sequence FROM editorial_edges WHERE from_id=? AND kind='has_manifest' ORDER BY sequence,op_index,edge_id`, vs.CanonicalID)
 	if err != nil {
 		return err
 	}
-	if edgeSeq > *maxSeq {
-		*maxSeq = edgeSeq
-	}
+	defer rows.Close()
 	var edge objectgraph.Edge
-	if err := json.Unmarshal([]byte(edgeJSON), &edge); err != nil {
+	found := false
+	for rows.Next() {
+		var raw string
+		var seq uint64
+		if err := rows.Scan(&raw, &seq); err != nil {
+			return err
+		}
+		var candidate objectgraph.Edge
+		if err := json.Unmarshal([]byte(raw), &candidate); err != nil {
+			return err
+		}
+		if seq > *maxSeq {
+			*maxSeq = seq
+		}
+		if !candidate.Tombstone && (!found || candidate.CreatedAt.Before(edge.CreatedAt)) {
+			edge, found = candidate, true
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return err
 	}
-	if edge.Tombstone {
+	if !found {
 		vs.ManifestMissing = true
 		return nil
 	}
