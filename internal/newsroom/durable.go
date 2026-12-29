@@ -469,6 +469,8 @@ func (e *Engine) bootstrapDurableFresh(ctx context.Context) (*Engine, error) {
 	}
 	e.intentInbox = newsroomIntentInbox(e.sc.OwnerID, e.sc.ComputerID)
 	e.intentInboxSeq = 0
+	e.noOpInbox = newsroomNoOpInbox(e.sc.OwnerID, e.sc.ComputerID)
+	e.noOpInboxSeq = 0
 	baselineBatch := Batch{ID: "", At: e.sc.Start}
 	staged, err := e.stageDurableCheckpoint(writeCtx, tx, baselineBatch, 1, "", nil)
 	if err != nil {
@@ -481,6 +483,7 @@ func (e *Engine) bootstrapDurableFresh(ctx context.Context) (*Engine, error) {
 	}
 	e.applyStagedCheckpoint(staged, 1)
 	e.projEvents = nil
+	e.noops = nil
 	e.guest.ResetWorldMachineSnapshotCache()
 	restoreWM()
 	return e, nil
@@ -567,6 +570,28 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 			return durableBatchIntent{}, fmt.Errorf("batch intent %s digest %s does not match input %s", rec.RecordID, intent.BatchDigest, got)
 		}
 		return intent, nil
+	}
+
+	wantNoOpInbox := newsroomNoOpInbox(e.sc.OwnerID, e.sc.ComputerID)
+	if e.noOpInbox != "" {
+		if e.noOpInbox != wantNoOpInbox {
+			return fmt.Errorf("durable newsroom: noop inbox %q does not match %q", e.noOpInbox, wantNoOpInbox)
+		}
+		noOpHead, err := e.guest.InboxHead(ctx, e.sc.OwnerID, e.sc.ComputerID, e.noOpInbox)
+		if err != nil {
+			return fmt.Errorf("read durable noop inbox head: %w", err)
+		}
+		if noOpHead != e.noOpInboxSeq {
+			return fmt.Errorf("durable newsroom: checkpoint noop_inbox_seq %d does not match inbox head %d", e.noOpInboxSeq, noOpHead)
+		}
+	} else {
+		noOpHead, err := e.guest.InboxHead(ctx, e.sc.OwnerID, e.sc.ComputerID, wantNoOpInbox)
+		if err != nil {
+			return fmt.Errorf("read legacy noop inbox head: %w", err)
+		}
+		if noOpHead > 0 {
+			return fmt.Errorf("durable newsroom: legacy checkpoint missing noop_inbox while inbox head is %d", noOpHead)
+		}
 	}
 
 	var intents []types.CommitmentRecord
@@ -744,11 +769,13 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 			ID: intent.BatchID, Digest: intent.BatchDigest, InputRecordID: rec.RecordID,
 			At: intent.Batch.At, InterruptedAt: batchClosedAt, Reason: "interrupted by a restart",
 		}
-		e.processedIDs[intent.BatchID] = true
-		if e.batchDigests == nil {
-			e.batchDigests = map[string]string{}
+		if e.intentInbox == "" {
+			e.processedIDs[intent.BatchID] = true
+			if e.batchDigests == nil {
+				e.batchDigests = map[string]string{}
+			}
+			e.batchDigests[intent.BatchID] = intent.BatchDigest
 		}
-		e.batchDigests[intent.BatchID] = intent.BatchDigest
 		if intent.PreviousProcessedBatches >= e.processedBatches {
 			e.processedBatches = intent.PreviousProcessedBatches + 1
 		}
@@ -762,6 +789,12 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 	}
 	if !changed {
 		return nil
+	}
+	if e.intentInbox == "" {
+		e.intentInbox = wantIntentInbox
+	}
+	if e.noOpInbox == "" {
+		e.noOpInbox = wantNoOpInbox
 	}
 	nextVer := e.persistVer + 1
 	tx := e.guest.BeginGuestTx(e.sc.OwnerID, e.sc.ComputerID)
@@ -797,6 +830,9 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 	}
 	e.applyStagedCheckpoint(staged, nextVer)
 	e.projEvents = nil
+	e.noops = nil
+	e.processedIDs = map[string]bool{}
+	e.batchDigests = map[string]string{}
 	e.guest.ResetWorldMachineSnapshotCache()
 	restoreWM()
 	return nil

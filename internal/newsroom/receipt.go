@@ -37,6 +37,16 @@ func (e *Engine) BuildReceipt() Receipt {
 		head.WorldMachineEntities = len(snap.Entities)
 		head.WorldMachineDigest = shaHex(mustJSON(worldSnapshotDigest(snap)))
 	}
+	var noops []NoOpRecord
+	if e.durable != nil && e.noOpInbox != "" {
+		loaded, err := e.loadDurableNoOps(context.Background())
+		if err != nil {
+			return Receipt{}
+		}
+		noops = loaded
+	} else {
+		noops = append([]NoOpRecord(nil), e.noops...)
+	}
 	r := Receipt{
 		Schema:           ReceiptSchema,
 		Version:          ReceiptVersion,
@@ -53,7 +63,7 @@ func (e *Engine) BuildReceipt() Receipt {
 		Scores:           append([]ScoreRecord(nil), e.scores...),
 		DeliveryOutcomes: append([]DeliveryOutcome(nil), e.deliveryOutcomes...),
 		Conflicts:        append([]ConflictRecord(nil), e.conflicts...),
-		NoOps:            append([]NoOpRecord(nil), e.noops...),
+		NoOps:            noops,
 		Editions:         append([]EditionRecord(nil), e.editions...),
 		Restart:          e.restart,
 		InterruptedBatches: func() []InterruptedBatchRecord {

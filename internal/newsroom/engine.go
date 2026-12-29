@@ -117,6 +117,8 @@ type Engine struct {
 	persistVer     uint64
 	intentInbox    string
 	intentInboxSeq int64
+	noOpInbox      string
+	noOpInboxSeq   int64
 	commitmentIDs  map[string]bool
 	// batchWakeStart indexes wakes appended in the current batch so durable
 	// learning records do not scan the full wake history on each wake.
@@ -520,11 +522,17 @@ func (e *Engine) processScenarioBatch(ctx context.Context, batch Batch) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if batch.ID != "" && e.processedIDs[batch.ID] {
-		if prev := e.batchDigests[batch.ID]; prev != "" && prev != shaHex(mustJSON(batch)) {
-			return fmt.Errorf("newsroom batch %q conflicts with already accepted batch content", batch.ID)
+	if batch.ID != "" {
+		prev, found, err := e.lookupAcceptedBatchDigest(ctx, batch.ID)
+		if err != nil {
+			return err
 		}
-		return nil
+		if found {
+			if prev != "" && prev != shaHex(mustJSON(batch)) {
+				return fmt.Errorf("newsroom batch %q conflicts with already accepted batch content", batch.ID)
+			}
+			return nil
+		}
 	}
 	if e.durable != nil {
 		return e.processDurableBatchRun(ctx, batch)
@@ -598,7 +606,7 @@ func (e *Engine) processScenarioBatchCore(ctx context.Context, batch Batch) erro
 	}
 	e.processedBatches++
 	e.lastBatchAt = at
-	if batch.ID != "" {
+	if batch.ID != "" && e.durable == nil {
 		if e.processedIDs == nil {
 			e.processedIDs = map[string]bool{}
 		}

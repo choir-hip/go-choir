@@ -232,6 +232,8 @@ type durableEngineDelta struct {
 	ProjectionCursor   editorial.Cursor          `json:"projection_cursor"`
 	IntentInbox        string                    `json:"intent_inbox,omitempty"`
 	IntentInboxSeq     int64                     `json:"intent_inbox_seq,omitempty"`
+	NoOpInbox          string                    `json:"noop_inbox,omitempty"`
+	NoOpInboxSeq       int64                     `json:"noop_inbox_seq,omitempty"`
 	Restart            *RestartRecord            `json:"restart,omitempty"`
 	RestartSet         bool                      `json:"restart_set,omitempty"`
 
@@ -298,6 +300,7 @@ func diffEngineSnapshot(prev, cur *durableEngineSnapshot, version uint64, batch 
 		ProcessedBatches: cur.ProcessedBatches, LastBatchAt: cur.LastBatchAt,
 		ProjSeq: cur.ProjSeq, ProjectionCursor: cur.ProjectionCursor,
 		IntentInbox: cur.IntentInbox, IntentInboxSeq: cur.IntentInboxSeq,
+		NoOpInbox: cur.NoOpInbox, NoOpInboxSeq: cur.NoOpInboxSeq,
 	}
 	if !jsonBytesEqual(prev.Restart, cur.Restart) {
 		d.Restart = cur.Restart
@@ -353,7 +356,9 @@ func diffEngineSnapshot(prev, cur *durableEngineSnapshot, version uint64, batch 
 	d.ScoresAppend = append([]ScoreRecord(nil), cur.Scores[len(prev.Scores):]...)
 	d.DeliveryOutcomesAppend = append([]DeliveryOutcome(nil), cur.DeliveryOutcomes[len(prev.DeliveryOutcomes):]...)
 	d.ConflictsAppend = append([]ConflictRecord(nil), cur.Conflicts[len(prev.Conflicts):]...)
-	d.NoOpsAppend = append([]NoOpRecord(nil), cur.NoOps[len(prev.NoOps):]...)
+	if len(cur.NoOps) > len(prev.NoOps) {
+		d.NoOpsAppend = append([]NoOpRecord(nil), cur.NoOps[len(prev.NoOps):]...)
+	}
 	d.OpenObligationsUpsert, d.OpenObligationsDelete = diffStringMap(prev.OpenObligations, cur.OpenObligations)
 	d.ObligationOrderAppend = diffStringSliceSet(prev.ObligationOrder, cur.ObligationOrder)
 	d.EmittedUpsert, d.EmittedDelete = diffStringMap(prev.Emitted, cur.Emitted)
@@ -416,12 +421,29 @@ func applyEngineDelta(s *durableEngineSnapshot, d *durableEngineDelta) error {
 	if d.IntentInboxSeq > 0 {
 		s.IntentInboxSeq = d.IntentInboxSeq
 	}
+	if d.NoOpInbox != "" {
+		if s.NoOpInbox != "" && s.NoOpInbox != d.NoOpInbox {
+			return fmt.Errorf("engine delta noop_inbox %q does not match %q", d.NoOpInbox, s.NoOpInbox)
+		}
+		s.NoOpInbox = d.NoOpInbox
+	}
+	if d.NoOpInboxSeq < s.NoOpInboxSeq {
+		return fmt.Errorf("engine delta noop_inbox_seq %d regressed below %d", d.NoOpInboxSeq, s.NoOpInboxSeq)
+	}
+	if d.NoOpInboxSeq > 0 {
+		s.NoOpInboxSeq = d.NoOpInboxSeq
+	}
 	if d.RestartSet {
 		s.Restart = d.Restart
 	}
-	s.ProcessedBatchIDs = append(s.ProcessedBatchIDs, d.ProcessedBatchIDsAdd...)
-	sort.Strings(s.ProcessedBatchIDs)
-	s.ProcessedBatchDigests = applyStringMap(s.ProcessedBatchDigests, d.ProcessedBatchDigestsAdd, nil)
+	if s.IntentInbox != "" && len(d.ProcessedBatchIDsAdd) == 0 && len(d.ProcessedBatchDigestsAdd) == 0 {
+		s.ProcessedBatchIDs = nil
+		s.ProcessedBatchDigests = nil
+	} else {
+		s.ProcessedBatchIDs = append(s.ProcessedBatchIDs, d.ProcessedBatchIDsAdd...)
+		sort.Strings(s.ProcessedBatchIDs)
+		s.ProcessedBatchDigests = applyStringMap(s.ProcessedBatchDigests, d.ProcessedBatchDigestsAdd, nil)
+	}
 	s.InterruptedBatches = applyStringMap(s.InterruptedBatches, d.InterruptedBatchesAdd, nil)
 	s.SourceKeys = applyStringMap(s.SourceKeys, d.SourceKeysUpsert, d.SourceKeysDelete)
 	s.Captures = applyStringMap(s.Captures, d.CapturesUpsert, d.CapturesDelete)
@@ -478,7 +500,11 @@ func applyEngineDelta(s *durableEngineSnapshot, d *durableEngineDelta) error {
 	s.Scores = append(s.Scores, d.ScoresAppend...)
 	s.DeliveryOutcomes = append(s.DeliveryOutcomes, d.DeliveryOutcomesAppend...)
 	s.Conflicts = append(s.Conflicts, d.ConflictsAppend...)
-	s.NoOps = append(s.NoOps, d.NoOpsAppend...)
+	if s.NoOpInbox != "" && len(d.NoOpsAppend) == 0 {
+		s.NoOps = nil
+	} else {
+		s.NoOps = append(s.NoOps, d.NoOpsAppend...)
+	}
 	s.OpenObligations = applyStringMap(s.OpenObligations, d.OpenObligationsUpsert, d.OpenObligationsDelete)
 	s.ObligationOrder = append(s.ObligationOrder, d.ObligationOrderAppend...)
 	s.Emitted = applyStringMap(s.Emitted, d.EmittedUpsert, d.EmittedDelete)

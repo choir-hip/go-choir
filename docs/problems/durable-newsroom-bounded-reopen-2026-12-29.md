@@ -43,7 +43,29 @@ After (this patch, `TestDurableBoundedColdReopenScaling`, `K = 8`, 2 beat desks,
 - `N=127` (`v=128`, max-tail `base=121`): `total_snapshot_reads=32` (`8/8/16`), `intents_listed=0`, `proj_rows_read=1`, `engine_anchor_bytes=100961`, `total_snapshot_bytes=131735`, `elapsed=89.5ms`.
 - `N=128` (`v=129`, anchored `base=129`): `total_snapshot_reads=4` (`1/1/2`), `intents_listed=0`, `proj_rows_read=1`, `engine_anchor_bytes=103113`, `total_snapshot_bytes=120517`, `elapsed=39.8ms`.
 
-Note the explicitly measured remaining linear byte growth in `engine_anchor_bytes`: `70,776` bytes at `N=8` to `103,113` bytes at `N=128` (~`269 bytes/tick` from inline `ProcessedBatchIDs`, `ProcessedBatchDigests`, and `NoOps`), while snapshot record reads (`4..32`), batch intents listed (`0` on clean reopen, `1` on mid-batch crash), and projection event rows read (`1`) remain constant `O(1)` across 16x history growth (`N=8..128`).
+Note the explicitly measured remaining linear byte growth in `engine_anchor_bytes` at `2306ecb78f`: `70,776` bytes at `N=8` to `103,113` bytes at `N=128` (~`269 bytes/tick` from inline `ProcessedBatchIDs`, `ProcessedBatchDigests`, and `NoOps`), which caused quadratic cumulative anchor bytes (`283,974 B` at 16 ticks -> `1,856,735 B` at 128 ticks; `94,658 -> 109,220 B/anchor`).
+
+After separating processed batch IDs/digests and no-ops from hot state (`TestDurableFixedActiveSetConstantAnchorBytesAndLinearCumulativeGrowth`, fixed active set post-settlement, `K = 8`, 2 beat desks):
+- `ticks=16` (`v=25`, `3` anchors): `engine_anchor_bytes=71,059`, `cumulative_anchor_bytes=272,963` (`90,987.7 B/anchor`).
+- `ticks=32` (`v=41`, `5` anchors): `engine_anchor_bytes=71,059`, `cumulative_anchor_bytes=454,941` (`90,988.2 B/anchor`).
+- `ticks=64` (`v=73`, `9` anchors): `engine_anchor_bytes=71,059`, `cumulative_anchor_bytes=818,897` (`90,988.6 B/anchor`).
+- `ticks=128` (`v=137`, `17` anchors): `engine_anchor_bytes=71,063`, `cumulative_anchor_bytes=1,546,829` (`90,989.9 B/anchor`; `+4 B` total from 2->3 digit counters only; `0 B/tick` structural growth).
+
+Cold reopen scaling (`TestDurableBoundedColdReopenScaling`, `N=7..128`):
+- `N=8..128`: `total_snapshot_reads` stays strictly in `[4, 32]`, `intents_listed=0`, `proj_rows_read=1`, `eng_anchor_bytes` stays flat (`69,110 B` at `N=8`, `69,114 B` at `N=16..63`, `69,169 B` at `N=127..128` after one 60s horizon settlement), and `coldReceipt.Digest == liveReceipt.Digest` byte-for-byte with `0` hot-memory `processedIDs`, `batchDigests`, or `noops`.
+
+Clean no-crash vs retained interrupted-batch point-read scaling (`TestDurableFixedActiveSetConstantAnchorBytesAndLinearCumulativeGrowth` and `TestDurableRetainedInterruptedBatchPointReadCostScaling`, `K = 8`, 2 beat desks):
+- **Clean no-crash fixture (`I=0`, `N=128` ticks, `v=137`):** `snap_reads=4`, `intents_listed=0`, `interrupted_reads=0`, `interrupted_bytes=0`, `eng_anchor_bytes=71,063`.
+- **Axis A — varying retained interrupted batches `I` (`8` clean ticks after):**
+  - `I=0` (`v=13`): `interrupted_reads=0`, `interrupted_bytes=0`, `intents_listed=0`, `eng_anchor_bytes=71,055`
+  - `I=1` (`v=14`): `interrupted_reads=1`, `interrupted_bytes=645`, `intents_listed=0`, `eng_anchor_bytes=71,365` (`+310 B`)
+  - `I=4` (`v=17`): `interrupted_reads=4`, `interrupted_bytes=2,580`, `intents_listed=0`, `eng_anchor_bytes=72,226` (`+1,171 B`)
+  - `I=8` (`v=21`): `interrupted_reads=8`, `interrupted_bytes=5,162`, `intents_listed=0`, `eng_anchor_bytes=73,370` (`+2,315 B`)
+  - `I=16` (`v=29`): `interrupted_reads=16`, `interrupted_bytes=10,330`, `intents_listed=0`, `eng_anchor_bytes=75,658` (`+4,603 B`; `~288 B` inline per retained `InterruptedBatchRecord`, `~645 B` decoded intent excerpt per point read)
+- **Axis B — fixed `I=4` retained interrupted batches while clean ticks scale `N=16..128`:**
+  - `N=16` (`v=25`): `snap_reads=4`, `intents_listed=0`, `interrupted_reads=4`, `interrupted_bytes=2,580`, `eng_anchor_bytes=72,227`
+  - `N=64` (`v=73`): `snap_reads=4`, `intents_listed=0`, `interrupted_reads=4`, `interrupted_bytes=2,580`, `eng_anchor_bytes=72,227`
+  - `N=128` (`v=137`): `snap_reads=4`, `intents_listed=0`, `interrupted_reads=4`, `interrupted_bytes=2,580`, `eng_anchor_bytes=72,231` (`+4 B` from 2->3 digit counters only; point reads and bytes stay strictly invariant to `N`).
 
 ## Reframing
 
@@ -109,29 +131,112 @@ Note the explicitly measured remaining linear byte growth in `engine_anchor_byte
 9. Keyset pagination (`ListCommitmentRecordsBySubjectRefPage`) silently truncates
    results when matching records span multiple pages.
 
+## Structural assessment: S1 quadratic cumulative anchor bytes on fixed-set ticks (2026-12-29)
+
+### Failure mechanism at `2306ecb78f`
+
+Even with periodic verified anchors at fixed interval `K = 8`, keeping
+append-only batch-audit history inline inside `durableEngineSnapshot`
+(`ProcessedBatchIDs`, `ProcessedBatchDigests`, and `NoOps`) causes each
+anchor's serialized byte size to grow linearly `O(N)` even under pure no-op
+ticks on a fixed active set (`70,776 B` at `N=8` to `103,113 B` at `N=128`,
+`~269 B/tick`). Writing `N / K` anchors of size `S_active + c * m * K`
+produces **quadratic cumulative anchor bytes**:
+
+`sum_{m=1..N/K} (S_active + c*m*K) = (N/K)*S_active + (c/(2*K))*N^2 = Theta(N^2)`.
+
+Tuning `K` (anchor interval) only divides the quadratic constant and worsens
+cold-reopen tail reads; it does not eliminate `O(N^2)`.
+
+### Structural separation (no history deletion, no new authority, no caps)
+
+1. **Processed batch ID/digest lookup via existing guest commitment record:**
+   Every durable batch already commits an immutable commitment record at
+   canonical ID `newsroom:batch:<batchID>` (unique B-tree lookup via
+   `GetCommitmentRecord`) containing `durableBatchIntent{BatchID, BatchDigest, Batch, ...}`.
+   Duplicate/conflict checks (`CaptureAdapter.Submit`, `processScenarioBatch`,
+   `processDurableBatchRun`) perform `O(1)` guest-backed point lookups with
+   full body-digest verification instead of copying `ProcessedBatchIDs` /
+   `ProcessedBatchDigests` into every hot anchor snapshot.
+2. **No-op audit history via scoped indexed inbox + lazy full receipt reconstruction:**
+   `NoOpRecord` entries are read only by `BuildReceipt()` and never by active
+   desk/routing/publication state. Each durable batch with non-empty no-ops
+   commits one system commitment record `newsroom:audit:noops:<ver>` to scoped
+   inbox `newsroom-noops:<owner>:<computer>` (zero actor wakes, existing
+   `idx_og_objects_record_inbox_seq`) inside the same atomic checkpoint
+   `CommitInboxRecords` + `GuestTx`. The hot snapshot carries only
+   `(NoOpInbox, NoOpInboxSeq)` (~45 bytes constant), cross-checked against
+   `front` trajectory refs and `InboxHead` on reopen. `BuildReceipt()` lazily
+   reconstructs all `NoOpRecord`s over `(0, NoOpInboxSeq]` with strict
+   sequence-continuity checking, preserving byte-for-byte identical receipts
+   and digests without loading no-op history during cold reopen or copying it
+   into anchors.
+3. **Legacy compatibility:** Legacy pre-separation stores retain inline
+   `ProcessedBatchIDs` / `ProcessedBatchDigests` / `NoOps` on read and flush
+   legacy `NoOps` in order into `newsroom-noops` on the first upgraded commit.
+
+### Additional failure list (written before tests and code)
+
+10. Under `N = 8, 16, 32, 64, 128, 160` no-op ticks on a fixed active set,
+    `EngineAnchorBytes` grows with `N` instead of stabilizing at a constant
+    hot payload, and cumulative anchor bytes grow superlinearly (`> 2.1x` when
+    doubling `N` from `64` to `128`).
+11. Cold `OpenDurable` loads `ProcessedBatchIDs`, `ProcessedBatchDigests`, or
+    `NoOps` into memory on an upgraded store, or `BuildReceipt()` after cold
+    reopen differs from a live uninterrupted run's `Receipt.Digest` or loses
+    any tick/duplicate no-op record.
+12. Submitting a duplicate batch ID (from before multiple anchors), a
+    conflicting payload under an accepted batch ID, or a corrupted stored
+    `newsroom:batch:<id>` record fails to match exact duplicate/conflict/refusal
+    semantics via guest-backed point lookup.
+13. Tampering `noop_inbox` / `noop_inbox_seq` on the front trajectory or engine
+    checkpoint, creating a sequence gap in `newsroom-noops`, or deleting a
+    `newsroom:audit:noops:<ver>` record is accepted silently.
+
 ## Remaining unbounded dimensions (recorded explicitly)
 
-- **Anchor payload size (`O(N_history)` bytes inside `durableEngineSnapshot` / desk / front):**
-  Snapshot *record read count*, batch intent scan count, and projection event scan
-  count are bounded `O(1)` at fixed active set, but append-only audit fields kept
-  inline inside `durableEngineSnapshot` (`ProcessedBatchIDs`, `ProcessedBatchDigests`,
-  `NoOps`, `Wakes`, `DeliveryOutcomes`, `Captures`, `Editions`, etc.) still grow
-  linearly in serialized JSON bytes as `N` increases. Measured explicitly in tests.
-- **Physical `state.db` size (`O(N)`):** Append-only history is never deleted, and
-  periodic anchors add amortized `O(anchor_bytes / K)` per batch.
-- **Deleted-projection disaster rebuild (`O(N)` delta walk):** Rebuilding a deleted
-  or severely lagging `editorial.db` (`cur.HeadSequence < anchorCursor.HeadSequence`)
+- **Material editorial/world-model history inside hot snapshots (`O(N_material)`):**
+  With `ProcessedBatchIDs`, `ProcessedBatchDigests`, and `NoOps` separated out,
+  hot anchor size is constant `O(1)` (`0 bytes/tick` growth) under fixed-active-set
+  no-op ticks, and cumulative anchor bytes grow strictly linearly `O(N)`.
+  However, *material* append-only history still carried inline inside
+  `durableEngineSnapshot` / desk / front snapshots — including `Captures`,
+  `SourceKeys`, `Predictions`, `Wakes`, `Research` runs/reuses, `Publications`
+  and revisions, `Nominations`, `Editions`, `WitnessStates`, `Lessons`,
+  `Scores`, `DeliveryOutcomes`, `Conflicts`, `InterruptedBatches`, `Emitted`,
+  `CommitmentIDs`, and per-desk `Incidents`/`Decisions` — still grows linearly
+  with *material* events (new stories, new captures, new editions, new wakes).
+  Separating settled/cold material history into archive-backed or paginated
+  storage without losing replay/witness parity is a separate K23/K27 slice.
+- **Physical `state.db` size (`O(N)`):** Append-only delta history, batch
+  intents, no-op audit records, and periodic anchors are never deleted; under
+  fixed-set ticks, cumulative anchor bytes grow linearly as `(N / K) * S_active`.
+- **Deleted-projection disaster rebuild (`O(N)` delta walk):** Rebuilding a
+  deleted or severely lagging `editorial.db` (`cur.HeadSequence < anchorCursor.HeadSequence`)
   walks the unbroken historical delta chain `V..2` to replay every committed
   projection event. Ordinary reopen and single-batch projection crashes stay `O(1)`.
-- **Crash-interrupted batch evidence recovery:** When an uncommitted batch intent
-  actually exists, recovering its partial research casts/reports runs keyset-paginated
-  `ListCommitmentRecordsBySubjectRefPage(..., "batch_id", ...)` (no silent cap,
-  but evaluates body JSON across `(owner, computer)` commitment records); clean
-  reopen performs `0` such queries.
-- **Legacy pre-inbox stores prior to upgrade:** A store created before `intent_inbox`
-  paginates all legacy intents on open until its next commit records `intent_inbox`.
-- **On-demand full accessors:** Explicit calls to `Engine.ProjectionEvents()` or
-  `worldmachine.Store.Snapshot()` still read the full log/snapshot when requested.
+- **Retained crash-interrupted batch point reads and inline records (`O(I)`):**
+  On clean no-crash stores (`I = 0`), cold reopen performs `0` interrupted-batch
+  point reads (`0 B`). Each crash-interrupted batch retained in
+  `e.interruptedBatches` adds `1` point read (`GetCommitmentRecord` by
+  `InputRecordID`, `~645 B` decoded intent excerpt for a 1-capture batch, `O(I)`
+  total) on every subsequent cold reopen to hydrate `e.interruptedCaptures`,
+  plus `~288 B` inline per `InterruptedBatchRecord` inside `durableEngineSnapshot`
+  (independent of clean tick count `N`, verified flat across `N = 16, 64, 128`).
+  Separating `InterruptedBatches` / `interruptedCaptures` into an archive or
+  indexed lookup if crash counts `I` ever grow large is a separate slice.
+- **Crash-interrupted batch evidence recovery:** When an uncommitted batch
+  intent actually exists, recovering its partial research casts/reports runs
+  keyset-paginated `ListCommitmentRecordsBySubjectRefPage(..., "batch_id", ...)`
+  (no silent cap, but evaluates body JSON across `(owner, computer)` commitment
+  records); clean reopen performs `0` such queries.
+- **Legacy pre-inbox stores prior to upgrade:** A store created before
+  `intent_inbox` / `noop_inbox` paginates all legacy intents on open until its
+  next commit records `intent_inbox` and `noop_inbox`.
+- **On-demand full accessors (`O(N)` when explicitly called):** Explicit calls
+  to `Engine.BuildReceipt()` (reads `noOpInbox` `(0, NoOpInboxSeq]`),
+  `Engine.ProjectionEvents()`, `Engine.WitnessEdition()`, or
+  `worldmachine.Store.Snapshot()` read full history on demand.
 
 ### Full reads after bounded reopen
 

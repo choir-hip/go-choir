@@ -607,6 +607,51 @@ func TestDurableAnchorAndIntentInboxCorruptionRefusals(t *testing.T) {
 			},
 		},
 		{
+			name: "front_noop_inbox_seq_mismatch_head",
+			mutate: func(t *testing.T, guestDir string) {
+				updateTrajectoryRefsInGuest(t, guestDir, sc.OwnerID, sc.ComputerID, frontTID, map[string]string{
+					durableNoOpInboxSeqRef: "999",
+				})
+				tamperCommitmentRecordInDB(t, guestDir, engineRecordID(persistVer), func(rec *types.CommitmentRecord) {
+					var d durableEngineDelta
+					_ = json.Unmarshal(rec.Learning.DeskTrajectory.State, &d)
+					d.NoOpInboxSeq = 999
+					rec.Learning.DeskTrajectory.State, _ = json.Marshal(d)
+				})
+			},
+		},
+		{
+			name: "front_noop_inbox_seq_disagrees_with_engine",
+			mutate: func(t *testing.T, guestDir string) {
+				updateTrajectoryRefsInGuest(t, guestDir, sc.OwnerID, sc.ComputerID, frontTID, map[string]string{
+					durableNoOpInboxSeqRef: "1",
+				})
+			},
+		},
+		{
+			name: "front_noop_inbox_wrong_scope",
+			mutate: func(t *testing.T, guestDir string) {
+				updateTrajectoryRefsInGuest(t, guestDir, sc.OwnerID, sc.ComputerID, frontTID, map[string]string{
+					durableNoOpInboxRef: "newsroom-noops:other-owner:other-comp",
+				})
+			},
+		},
+		{
+			name: "front_partial_noop_inbox_refs",
+			mutate: func(t *testing.T, guestDir string) {
+				deleteTrajectorySubjectRefKeysInDB(t, guestDir, frontTID, durableNoOpInboxSeqRef)
+			},
+		},
+		{
+			name: "beat_trajectory_unexpectedly_carries_noop_inbox_refs",
+			mutate: func(t *testing.T, guestDir string) {
+				updateTrajectoryRefsInGuest(t, guestDir, sc.OwnerID, sc.ComputerID, sportsTID, map[string]string{
+					durableNoOpInboxRef:    newsroomNoOpInbox(sc.OwnerID, sc.ComputerID),
+					durableNoOpInboxSeqRef: "12",
+				})
+			},
+		},
+		{
 			name: "forged_anchor_digest_and_payload_breaks_lineage_parity",
 			mutate: func(t *testing.T, guestDir string) {
 				// Rewrite BOTH the sports anchor payload (dropping its incidents) AND
@@ -698,6 +743,54 @@ func TestDurableAnchorAndIntentInboxCorruptionRefusals(t *testing.T) {
 		}
 		if err == nil {
 			t.Fatalf("OpenDurable accepted missing retained interrupted intent record")
+		}
+	})
+
+	// Deleted or tampered noop audit record must fail closed on lazy receipt reconstruction.
+	t.Run("deleted_and_tampered_noop_audit_record_refused", func(t *testing.T) {
+		workDir := t.TempDir()
+		copyDirContents(t, baseDir, workDir)
+		// Tick 6 was committed at version 8 -> noOpAuditRecordID(8).
+		deleteCommitmentRecordInDB(t, filepath.Join(workDir, "guest"), noOpAuditRecordID(8))
+		reopened := openDurableTest(t, sc, workDir, false, nil)
+		defer reopened.Close()
+		if _, err := reopened.loadDurableNoOps(ctx); err == nil {
+			t.Fatalf("loadDurableNoOps accepted deleted noop audit record")
+		}
+		if r := reopened.BuildReceipt(); r.Schema != "" {
+			t.Fatalf("BuildReceipt returned non-zero receipt despite noop audit gap")
+		}
+
+		workDir2 := t.TempDir()
+		copyDirContents(t, baseDir, workDir2)
+		tamperCommitmentRecordInDB(t, filepath.Join(workDir2, "guest"), noOpAuditRecordID(8), func(rec *types.CommitmentRecord) {
+			rec.Observation.Excerpt = `[]`
+		})
+		reopened2 := openDurableTest(t, sc, workDir2, false, nil)
+		defer reopened2.Close()
+		if _, err := reopened2.loadDurableNoOps(ctx); err == nil {
+			t.Fatalf("loadDurableNoOps accepted tampered noop audit payload")
+		}
+		if r := reopened2.BuildReceipt(); r.Schema != "" {
+			t.Fatalf("BuildReceipt returned non-zero receipt despite tampered noop audit payload")
+		}
+	})
+
+	// Corrupted stored batch intent record must be refused on duplicate lookup.
+	t.Run("corrupted_batch_intent_refused_on_duplicate_lookup", func(t *testing.T) {
+		workDir := t.TempDir()
+		copyDirContents(t, baseDir, workDir)
+		tamperCommitmentRecordInDB(t, filepath.Join(workDir, "guest"), "newsroom:batch:"+sc.Batches[0].ID, func(rec *types.CommitmentRecord) {
+			var intent durableBatchIntent
+			_ = json.Unmarshal([]byte(rec.Observation.Excerpt), &intent)
+			intent.BatchDigest = strings.Repeat("0", 64)
+			raw, _ := json.Marshal(intent)
+			rec.Observation.Excerpt = string(raw)
+		})
+		reopened := openDurableTest(t, sc, workDir, false, nil)
+		defer reopened.Close()
+		if err := reopened.Adapter().Submit(ctx, batchToCaptureBatch(sc.Batches[0])); err == nil {
+			t.Fatalf("Submit accepted duplicate lookup against corrupted batch intent record")
 		}
 	})
 }
@@ -849,12 +942,14 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 	persistVer := eng.persistVer
 	_ = eng.Close()
 
-	// Downgrade the store into a legacy pre-intent-inbox, mixed v1/v2 delta store,
+	// Downgrade the store into a legacy pre-intent-inbox, pre-noop-inbox, mixed v1/v2 delta store
+	// with inline ProcessedBatchIDs/ProcessedBatchDigests and a legacy inline NoOpRecord,
 	// AND inject a legacy AppendCommitmentRecord uncommitted intent (without inbox).
 	guestDir := filepath.Join(dir, "guest")
 	frontTID := deskTrajectoryID(sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID)
 	sportsID := worldmachine.NewsroomBeatEntityID("sports")
-	deleteTrajectorySubjectRefKeysInDB(t, guestDir, frontTID, durableIntentInboxRef, durableIntentInboxSeqRef)
+	deleteTrajectorySubjectRefKeysInDB(t, guestDir, frontTID, durableIntentInboxRef, durableIntentInboxSeqRef, durableNoOpInboxRef, durableNoOpInboxSeqRef)
+	legacyNoOp := NoOpRecord{BatchID: sc.Batches[0].ID, At: sc.Batches[0].At, Kind: "legacy_marker", Reason: "pre-separation noop preserved across upgrade"}
 	for v := uint64(1); v <= persistVer; v++ {
 		tamperCommitmentRecordInDB(t, guestDir, engineRecordID(v), func(rec *types.CommitmentRecord) {
 			if v == 1 {
@@ -864,6 +959,8 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 				}
 				s.IntentInbox = ""
 				s.IntentInboxSeq = 0
+				s.NoOpInbox = ""
+				s.NoOpInboxSeq = 0
 				rec.Learning.DeskTrajectory.State, _ = json.Marshal(s)
 				return
 			}
@@ -873,8 +970,15 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 			}
 			d.IntentInbox = ""
 			d.IntentInboxSeq = 0
+			d.NoOpInbox = ""
+			d.NoOpInboxSeq = 0
+			if d.BatchID != "" {
+				d.ProcessedBatchIDsAdd = []string{d.BatchID}
+				d.ProcessedBatchDigestsAdd = map[string]string{d.BatchID: d.BatchDigest}
+			}
 			if v == 2 {
 				d.Schema = legacyEngineDeltaSchema
+				d.NoOpsAppend = []NoOpRecord{legacyNoOp}
 			}
 			rec.Learning.DeskTrajectory.State, _ = json.Marshal(d)
 		})
@@ -978,8 +1082,12 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 
 	after := openDurableTest(t, sc, dir, false, nil)
 	defer after.Close()
-	if got := after.BuildReceipt().Digest; got != wantDigest {
-		t.Fatalf("post-upgrade reopen digest %s != %s", got, wantDigest)
+	afterReceipt := after.BuildReceipt()
+	if afterReceipt.Digest != wantDigest {
+		t.Fatalf("post-upgrade reopen digest %s != %s", afterReceipt.Digest, wantDigest)
+	}
+	if len(afterReceipt.NoOps) != 17 || afterReceipt.NoOps[0].Kind != "legacy_marker" {
+		t.Fatalf("legacy noop lost or reordered across upgrade: got len=%d first=%+v", len(afterReceipt.NoOps), afterReceipt.NoOps)
 	}
 
 	// Duplicate batch from BEFORE anchor v=9 is an idempotent no-op.
@@ -1062,5 +1170,322 @@ func TestIntentUpgradeContinuity(t *testing.T) {
 	}
 	if _, err := nextIntentSequence(nil, rec, 0); err == nil {
 		t.Fatal("accepted empty receipt")
+	}
+}
+
+func sumCommittedAnchorBytes(t *testing.T, guest *choirstore.Store, ownerID, computerID string, deskIDs []string, maxVer uint64) (total int, count int, lastEngine int) {
+	t.Helper()
+	ctx := context.Background()
+	for v := uint64(1) + durableAnchorInterval; v <= maxVer; v += durableAnchorInterval {
+		rec, err := guest.GetCommitmentRecord(ctx, ownerID, computerID, engineAnchorRecordID(v))
+		if err != nil || rec == nil || rec.Learning == nil || rec.Learning.DeskTrajectory == nil {
+			t.Fatalf("missing engine anchor v%d: rec=%v err=%v", v, rec, err)
+		}
+		lastEngine = len(rec.Learning.DeskTrajectory.State)
+		total += lastEngine
+		count++
+		for _, deskID := range deskIDs {
+			srec, err := guest.GetCommitmentRecord(ctx, ownerID, computerID, snapshotAnchorRecordID(deskID, v))
+			if err != nil || srec == nil || srec.Learning == nil || srec.Learning.DeskTrajectory == nil {
+				t.Fatalf("missing snapshot anchor %s v%d: rec=%v err=%v", deskID, v, srec, err)
+			}
+			total += len(srec.Learning.DeskTrajectory.State)
+		}
+	}
+	return total, count, lastEngine
+}
+
+// Failure list #10-11 (written before separating batch IDs/digests and no-ops
+// from hot snapshots): fixed-set no-op ticks must keep hot anchor byte size
+// constant O(1) and cumulative anchor bytes strictly linear O(N) through 128+
+// ticks, while preserving byte-for-byte cold BuildReceipt() parity.
+func TestDurableFixedActiveSetConstantAnchorBytesAndLinearCumulativeGrowth(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	dir := t.TempDir()
+	eng := openDurableTest(t, sc, dir, true, nil)
+	for i := 0; i < 3; i++ {
+		if err := eng.ProcessBatch(ctx, i); err != nil {
+			t.Fatalf("batch %d: %v", i, err)
+		}
+	}
+	// Advance past prediction horizons first so the active working set is fixed
+	// before measuring pure no-op tick anchor scaling across 128+ ticks.
+	baseAt := eng.lastBatchAt.Add(12 * time.Hour)
+	for i := 0; i < 5; i++ {
+		cb := CaptureBatch{
+			ID:   fmt.Sprintf("settle-warmup-%02d", i),
+			At:   baseAt.Add(time.Duration(i) * time.Second),
+			Tick: true,
+		}
+		if err := eng.Adapter().Submit(ctx, cb); err != nil {
+			t.Fatalf("warmup tick %d: %v", i, err)
+		}
+	}
+	// Now at 8 batches (persistVer = 9, first periodic anchor). Submit 128 more
+	// pure no-op ticks (total 136 batches -> persistVer = 137, 17 periodic anchors).
+	at := eng.lastBatchAt.Add(time.Second)
+	deskIDs := make([]string, 0, len(eng.trajectoryDesks()))
+	for id := range eng.trajectoryDesks() {
+		deskIDs = append(deskIDs, id)
+	}
+	type checkpoint struct {
+		ticks      int
+		ver        uint64
+		anchors    int
+		cumBytes   int
+		lastEngine int
+	}
+	var points []checkpoint
+	for i := 1; i <= 128; i++ {
+		cb := CaptureBatch{
+			ID:   fmt.Sprintf("fixed-set-noop-%03d", i),
+			At:   at.Add(time.Duration(i) * time.Second),
+			Tick: true,
+		}
+		if err := eng.Adapter().Submit(ctx, cb); err != nil {
+			t.Fatalf("noop tick %d: %v", i, err)
+		}
+		if i == 16 || i == 32 || i == 64 || i == 128 {
+			cum, cnt, lastEng := sumCommittedAnchorBytes(t, eng.guest, sc.OwnerID, sc.ComputerID, deskIDs, eng.persistVer)
+			points = append(points, checkpoint{ticks: i, ver: eng.persistVer, anchors: cnt, cumBytes: cum, lastEngine: lastEng})
+			t.Logf("fixed-set ticks=%3d ver=%3d anchors=%2d engine_anchor_bytes=%d cumulative_anchor_bytes=%d bytes_per_anchor=%.1f",
+				i, eng.persistVer, cnt, lastEng, cum, float64(cum)/float64(cnt))
+		}
+	}
+	liveReceipt := eng.BuildReceipt()
+	if err := eng.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	// Hot engine anchor payload must stay O(1) constant across 16 -> 128 ticks
+	// (only scalar counter digits like persist_version/seq can vary by <= 32 bytes).
+	firstHot := points[0].lastEngine
+	lastHot := points[len(points)-1].lastEngine
+	if delta := lastHot - firstHot; delta > 32 || delta < -32 {
+		t.Fatalf("hot engine anchor grew across fixed-set ticks: ticks=16 (%d B) -> ticks=128 (%d B), delta=%d B (want <= 32 B)",
+			firstHot, lastHot, delta)
+	}
+	// Cumulative anchor bytes must scale linearly with anchor count (not quadratically):
+	// average bytes/anchor at 128 ticks must stay within 1% of 16 ticks.
+	avg16 := float64(points[0].cumBytes) / float64(points[0].anchors)
+	avg128 := float64(points[len(points)-1].cumBytes) / float64(points[len(points)-1].anchors)
+	if avg128 > avg16*1.01 {
+		t.Fatalf("cumulative anchor bytes grew superlinearly: avg16=%.1f B/anchor, avg128=%.1f B/anchor", avg16, avg128)
+	}
+
+	// Cold reopen must keep processedIDs/batchDigests/noops out of hot memory
+	// AND lazily reconstruct the exact byte-for-byte Receipt.Digest.
+	opts := DurableOptions{
+		GuestStorePath: filepath.Join(dir, "guest"),
+		ProjectionPath: filepath.Join(dir, "editorial.db"),
+	}
+	reopened, err := OpenDurable(ctx, sc, opts)
+	if err != nil {
+		t.Fatalf("cold reopen after 128+ ticks: %v", err)
+	}
+	defer reopened.Close()
+	if len(reopened.processedIDs) != 0 || len(reopened.batchDigests) != 0 || len(reopened.noops) != 0 {
+		t.Fatalf("cold reopen retained linear audit history in hot memory: processedIDs=%d batchDigests=%d noops=%d",
+			len(reopened.processedIDs), len(reopened.batchDigests), len(reopened.noops))
+	}
+	coldReceipt := reopened.BuildReceipt()
+	if coldReceipt.Digest != liveReceipt.Digest {
+		t.Fatalf("cold receipt digest %s != live %s", coldReceipt.Digest, liveReceipt.Digest)
+	}
+	if len(coldReceipt.NoOps) != len(liveReceipt.NoOps) || len(coldReceipt.NoOps) < 133 {
+		t.Fatalf("cold receipt NoOps=%d live=%d, want equal and >= 133", len(coldReceipt.NoOps), len(liveReceipt.NoOps))
+	}
+	m, err := measureDurableColdReload(ctx, sc, opts)
+	if err != nil {
+		t.Fatalf("measure clean 128-tick store: %v", err)
+	}
+	if m.InterruptedBatchIntentsRead != 0 || m.InterruptedBatchIntentBytes != 0 {
+		t.Fatalf("clean no-crash fixture read interrupted intents: reads=%d bytes=%d, want 0/0",
+			m.InterruptedBatchIntentsRead, m.InterruptedBatchIntentBytes)
+	}
+	t.Logf("clean-no-crash n_ticks=128 ver=%d snap_reads=%d intents_listed=%d interrupted_reads=%d interrupted_bytes=%d eng_anchor_bytes=%d",
+		m.PersistVersion, m.TotalSnapshotRecords, m.BatchIntentsListed, m.InterruptedBatchIntentsRead, m.InterruptedBatchIntentBytes, m.EngineAnchorBytes)
+}
+
+// Quantifies retained interrupted-batch point reads and decoded intent bytes
+// separately from clean no-crash fixtures:
+//   - Axis A: increasing retained interrupted batches I in {0, 1, 4, 8, 16} ->
+//     O(I) point reads and O(I) intent excerpt bytes on cold reopen.
+//   - Axis B: fixed I = 4 retained interrupted batches while clean no-op ticks
+//     grow N in {16, 64, 128} -> constant interrupted point reads/bytes and
+//     constant hot anchor bytes (0 B/tick growth).
+func TestDurableRetainedInterruptedBatchPointReadCostScaling(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+
+	// Helper creates a store with batches 0..2 committed, followed by `interrupted`
+	// crash-interrupted (and recovered) capture batches and `cleanTicks` no-op ticks.
+	buildStore := func(t *testing.T, interrupted int, cleanTicks int) (string, DurableOptions, Receipt, []string) {
+		t.Helper()
+		dir := t.TempDir()
+		opts := DurableOptions{
+			GuestStorePath: filepath.Join(dir, "guest"),
+			ProjectionPath: filepath.Join(dir, "editorial.db"),
+		}
+		eng := openDurableTest(t, sc, dir, true, nil)
+		for i := 0; i < 3; i++ {
+			if err := eng.ProcessBatch(ctx, i); err != nil {
+				t.Fatalf("prefix batch %d: %v", i, err)
+			}
+		}
+		// Advance past prediction horizons so the active working set is fixed.
+		at := eng.lastBatchAt.Add(12 * time.Hour)
+		if err := eng.Adapter().Submit(ctx, CaptureBatch{ID: "interrupted-scale-warmup", At: at, Tick: true}); err != nil {
+			t.Fatalf("warmup tick: %v", err)
+		}
+		if err := eng.Close(); err != nil {
+			t.Fatalf("close after warmup: %v", err)
+		}
+
+		var interruptedCapIDs []string
+		for k := 0; k < interrupted; k++ {
+			crashID := fmt.Sprintf("interrupted-cost-%02d", k)
+			capID := fmt.Sprintf("cap-interrupted-cost-%02d", k)
+			interruptedCapIDs = append(interruptedCapIDs, capID)
+			at = at.Add(time.Minute)
+			crashed := openDurableWithHooks(t, sc, dir, false, nil, crashHooks("after_intent", crashID, ""))
+			cb := CaptureBatch{
+				ID: crashID,
+				At: at,
+				Captures: []worldmachine.CaptureIngestInput{captureInputFromDelivery(Delivery{
+					DeliveryID:  fmt.Sprintf("del-int-%02d", k),
+					CaptureID:   capID,
+					Publisher:   "wire-int",
+					URL:         fmt.Sprintf("https://example.invalid/wire-int/%02d", k),
+					Title:       fmt.Sprintf("Interrupted sports report %02d", k),
+					Body:        fmt.Sprintf("Interrupted capture payload %02d held only as intent identity", k),
+					Entities:    []string{"entity:basketball", "entity:nba"},
+					Kind:        "report",
+					AvailableAt: at,
+					DeliveredAt: at,
+				})},
+			}
+			if err := crashed.Adapter().Submit(ctx, cb); !errors.Is(err, errCrashInjected) {
+				_ = crashed.Close()
+				t.Fatalf("crash %d err=%v, want injected", k, err)
+			}
+			_ = crashed.Close()
+			// Reopen once to close and record the interrupted batch durably.
+			rec := openDurableTest(t, sc, dir, false, nil)
+			if _, ok := rec.interruptedBatches[crashID]; !ok {
+				_ = rec.Close()
+				t.Fatalf("crash %d not recorded in interruptedBatches", k)
+			}
+			_ = rec.Close()
+		}
+
+		if cleanTicks > 0 {
+			eng = openDurableTest(t, sc, dir, false, nil)
+			for i := 0; i < cleanTicks; i++ {
+				at = at.Add(time.Second)
+				cb := CaptureBatch{
+					ID:   fmt.Sprintf("post-int-tick-%03d", i),
+					At:   at,
+					Tick: true,
+				}
+				if err := eng.Adapter().Submit(ctx, cb); err != nil {
+					_ = eng.Close()
+					t.Fatalf("post-int tick %d: %v", i, err)
+				}
+			}
+			receipt := eng.BuildReceipt()
+			_ = eng.Close()
+			return dir, opts, receipt, interruptedCapIDs
+		}
+		eng = openDurableTest(t, sc, dir, false, nil)
+		receipt := eng.BuildReceipt()
+		_ = eng.Close()
+		return dir, opts, receipt, interruptedCapIDs
+	}
+
+	// Axis A: varying retained interrupted batches I = 0, 1, 4, 8, 16 (with 8 clean ticks after).
+	var axisABytes []int
+	for _, interrupted := range []int{0, 1, 4, 8, 16} {
+		_, opts, wantReceipt, capIDs := buildStore(t, interrupted, 8)
+		m, err := measureDurableColdReload(ctx, sc, opts)
+		if err != nil {
+			t.Fatalf("AxisA I=%d measure: %v", interrupted, err)
+		}
+		if m.BatchIntentsListed != 0 {
+			t.Fatalf("AxisA I=%d uncommitted intents_listed=%d, want 0", interrupted, m.BatchIntentsListed)
+		}
+		if m.InterruptedBatchIntentsRead != interrupted {
+			t.Fatalf("AxisA I=%d interrupted_reads=%d, want %d", interrupted, m.InterruptedBatchIntentsRead, interrupted)
+		}
+		if interrupted == 0 && m.InterruptedBatchIntentBytes != 0 {
+			t.Fatalf("AxisA I=0 interrupted_bytes=%d, want 0", m.InterruptedBatchIntentBytes)
+		}
+		if interrupted > 0 && m.InterruptedBatchIntentBytes == 0 {
+			t.Fatalf("AxisA I=%d interrupted_bytes=0, want > 0", interrupted)
+		}
+		reopened, err := OpenDurable(ctx, sc, opts)
+		if err != nil {
+			t.Fatalf("AxisA I=%d reopen: %v", interrupted, err)
+		}
+		if got := reopened.BuildReceipt().Digest; got != wantReceipt.Digest {
+			_ = reopened.Close()
+			t.Fatalf("AxisA I=%d receipt digest %s != %s", interrupted, got, wantReceipt.Digest)
+		}
+		for _, cid := range capIDs {
+			if reopened.interruptedCaptures[cid] == nil {
+				_ = reopened.Close()
+				t.Fatalf("AxisA I=%d missing hydrated interrupted capture %s", interrupted, cid)
+			}
+		}
+		_ = reopened.Close()
+		axisABytes = append(axisABytes, m.InterruptedBatchIntentBytes)
+		t.Logf("interrupted-axis-A I=%2d clean_ticks=  8 ver=%3d snap_reads=%2d intents_listed=%d interrupted_reads=%2d interrupted_bytes=%5d eng_anchor_bytes=%d elapsed=%s",
+			interrupted, m.PersistVersion, m.TotalSnapshotRecords, m.BatchIntentsListed, m.InterruptedBatchIntentsRead, m.InterruptedBatchIntentBytes, m.EngineAnchorBytes, m.Elapsed)
+	}
+	if !(axisABytes[0] == 0 && axisABytes[1] > 0 && axisABytes[2] > axisABytes[1] && axisABytes[3] > axisABytes[2] && axisABytes[4] > axisABytes[3]) {
+		t.Fatalf("expected strictly increasing O(I) interrupted intent bytes for I=0,1,4,8,16, got %v", axisABytes)
+	}
+
+	// Axis B: fixed I = 4 retained interrupted batches while clean ticks scale 16 -> 64 -> 128.
+	var prevIntBytes int
+	var prevAnchorBytes int
+	for idx, cleanTicks := range []int{16, 64, 128} {
+		_, opts, wantReceipt, _ := buildStore(t, 4, cleanTicks)
+		m, err := measureDurableColdReload(ctx, sc, opts)
+		if err != nil {
+			t.Fatalf("AxisB N=%d measure: %v", cleanTicks, err)
+		}
+		if m.InterruptedBatchIntentsRead != 4 {
+			t.Fatalf("AxisB N=%d interrupted_reads=%d, want constant 4", cleanTicks, m.InterruptedBatchIntentsRead)
+		}
+		if m.BatchIntentsListed != 0 {
+			t.Fatalf("AxisB N=%d intents_listed=%d, want 0", cleanTicks, m.BatchIntentsListed)
+		}
+		if m.TotalSnapshotRecords > int(durableAnchorInterval)*(len(sc.Beats)+2) {
+			t.Fatalf("AxisB N=%d snap_reads=%d exceeds bound", cleanTicks, m.TotalSnapshotRecords)
+		}
+		if idx == 0 {
+			prevIntBytes = m.InterruptedBatchIntentBytes
+			prevAnchorBytes = m.EngineAnchorBytes
+		} else {
+			if m.InterruptedBatchIntentBytes != prevIntBytes {
+				t.Fatalf("AxisB N=%d interrupted_bytes=%d != N=16 %d (must stay constant as clean ticks grow)", cleanTicks, m.InterruptedBatchIntentBytes, prevIntBytes)
+			}
+			if diff := m.EngineAnchorBytes - prevAnchorBytes; diff > 32 || diff < -32 {
+				t.Fatalf("AxisB N=%d eng_anchor_bytes=%d drifted from N=16 %d by %d B (want <= 32 B)", cleanTicks, m.EngineAnchorBytes, prevAnchorBytes, diff)
+			}
+		}
+		reopened, err := OpenDurable(ctx, sc, opts)
+		if err != nil {
+			t.Fatalf("AxisB N=%d reopen: %v", cleanTicks, err)
+		}
+		if got := reopened.BuildReceipt().Digest; got != wantReceipt.Digest {
+			_ = reopened.Close()
+			t.Fatalf("AxisB N=%d receipt digest %s != %s", cleanTicks, got, wantReceipt.Digest)
+		}
+		_ = reopened.Close()
+		t.Logf("interrupted-axis-B I= 4 clean_ticks=%3d ver=%3d snap_reads=%2d intents_listed=%d interrupted_reads=%2d interrupted_bytes=%5d eng_anchor_bytes=%d elapsed=%s",
+			cleanTicks, m.PersistVersion, m.TotalSnapshotRecords, m.BatchIntentsListed, m.InterruptedBatchIntentsRead, m.InterruptedBatchIntentBytes, m.EngineAnchorBytes, m.Elapsed)
 	}
 }

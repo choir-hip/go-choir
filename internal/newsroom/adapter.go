@@ -64,8 +64,12 @@ func (a *CaptureAdapter) Submit(ctx context.Context, cb CaptureBatch) error {
 	}
 	batch = norm.Batches[0]
 	digest := shaHex(mustJSON(batch))
-	if prev, ok := e.batchDigests[batch.ID]; ok {
-		if prev != digest {
+	prev, found, err := e.lookupAcceptedBatchDigest(ctx, batch.ID)
+	if err != nil {
+		return err
+	}
+	if found {
+		if prev != "" && prev != digest {
 			return fmt.Errorf("capture batch %q conflicts with already processed batch", batch.ID)
 		}
 		return nil

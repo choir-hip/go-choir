@@ -170,6 +170,15 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 		at = e.sc.Start
 	}
 	at = at.UTC()
+	var batchNoOps []NoOpRecord
+	prevNoOpInbox, prevNoOpSeq := e.noOpInbox, e.noOpInboxSeq
+	restoreNoOpMeta := func() {
+		e.noOpInbox, e.noOpInboxSeq = prevNoOpInbox, prevNoOpSeq
+	}
+	if e.noOpInbox != "" && len(e.noops) > 0 {
+		batchNoOps = append([]NoOpRecord(nil), e.noops...)
+		e.noOpInboxSeq++
+	}
 	curEngine := e.captureEngineSnapshot(nextVer)
 	curDesks := map[string]*durableDeskSnapshot{}
 	for deskID := range e.desks {
@@ -338,7 +347,7 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 		lrs = append(lrs, engineAnchorLR)
 	}
 
-	records := make([]types.CommitmentRecord, 0, len(lrs))
+	records := make([]types.CommitmentRecord, 0, len(lrs)+1)
 	for _, lr := range lrs {
 		recordID := "newsroom:learning:" + lr.DecisionID + ":" + lr.Stroke
 		if lr.Action == durableSnapshotAction || lr.Action == durableEngineAction ||
@@ -347,17 +356,47 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 		}
 		records = append(records, learningCommitmentRecord(e.sc.OwnerID, e.sc.ComputerID, recordID, lr, at))
 	}
+	var wantNoOpRecID string
+	if len(batchNoOps) > 0 {
+		noOpRec, err := newNoOpAuditRecord(e.sc.OwnerID, e.sc.ComputerID, nextVer, batchNoOps, at)
+		if err != nil {
+			restoreNoOpMeta()
+			return nil, err
+		}
+		wantNoOpRecID = noOpRec.RecordID
+		records = append(records, noOpRec)
+	}
 	req := types.CommitInboxRecordsRequest{
 		OwnerID: e.sc.OwnerID, ComputerID: e.sc.ComputerID,
 		CommandID: fmt.Sprintf("newsroom:state:%020d", nextVer), Records: records,
 	}
 	digest, err := choirstore.ComputeCommitInboxRecordsDigest(req)
 	if err != nil {
+		restoreNoOpMeta()
 		return nil, err
 	}
 	req.CommandDigest = digest
-	if _, err := tx.CommitInboxRecords(writeCtx, req); err != nil {
+	commitReceipt, err := tx.CommitInboxRecords(writeCtx, req)
+	if err != nil {
+		restoreNoOpMeta()
 		return nil, fmt.Errorf("stage learning checklist v%d: %w", nextVer, err)
+	}
+	if wantNoOpRecID != "" {
+		matched := false
+		for _, rr := range commitReceipt.Records {
+			if rr.RecordID == wantNoOpRecID {
+				if rr.InboxSeq != e.noOpInboxSeq {
+					restoreNoOpMeta()
+					return nil, fmt.Errorf("stage noop audit v%d: assigned inbox seq %d != expected %d", nextVer, rr.InboxSeq, e.noOpInboxSeq)
+				}
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			restoreNoOpMeta()
+			return nil, fmt.Errorf("stage noop audit v%d: missing receipt for %s", nextVer, wantNoOpRecID)
+		}
 	}
 	for _, deskID := range deskIDs {
 		tid := deskTrajectoryID(e.sc.OwnerID, e.sc.ComputerID, deskID)
@@ -376,11 +415,18 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 			patch[durableAnchorEngineDigestRef] = anchorEngineDigest
 			patch[durableAnchorStateDigestRef] = anchorStateDigests[deskID]
 		}
-		if deskID == worldmachine.NewsroomFrontEntityID && e.intentInbox != "" {
-			patch[durableIntentInboxRef] = e.intentInbox
-			patch[durableIntentInboxSeqRef] = strconv.FormatInt(e.intentInboxSeq, 10)
+		if deskID == worldmachine.NewsroomFrontEntityID {
+			if e.intentInbox != "" {
+				patch[durableIntentInboxRef] = e.intentInbox
+				patch[durableIntentInboxSeqRef] = strconv.FormatInt(e.intentInboxSeq, 10)
+			}
+			if e.noOpInbox != "" {
+				patch[durableNoOpInboxRef] = e.noOpInbox
+				patch[durableNoOpInboxSeqRef] = strconv.FormatInt(e.noOpInboxSeq, 10)
+			}
 		}
 		if _, err := tx.UpdateTrajectorySubjectRefs(writeCtx, e.sc.OwnerID, tid, patch, at); err != nil {
+			restoreNoOpMeta()
 			return nil, fmt.Errorf("stage trajectory refs %s: %w", deskID, err)
 		}
 	}
@@ -481,12 +527,12 @@ func (e *Engine) persistCanonicalResearchRecord(ctx context.Context, batchID, qu
 func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runErr error) {
 	digest := shaHex(mustJSON(batch))
 	if batch.ID != "" {
-		if e.processedIDs[batch.ID] || (e.batchDigests != nil && e.batchDigests[batch.ID] != "") {
-			prev := e.batchDigests[batch.ID]
-			if prev == "" {
-				prev = digest
-			}
-			if prev != digest {
+		prev, found, err := e.lookupAcceptedBatchDigest(ctx, batch.ID)
+		if err != nil {
+			return err
+		}
+		if found {
+			if prev != "" && prev != digest {
 				return fmt.Errorf("newsroom batch %q conflicts with already accepted batch content", batch.ID)
 			}
 			return nil
@@ -512,19 +558,27 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 	rt.active = true
 	e.wm = tx.WorldMachine()
 	prevIntentInbox, prevIntentSeq := e.intentInbox, e.intentInboxSeq
+	prevNoOpInbox, prevNoOpSeq := e.noOpInbox, e.noOpInboxSeq
+	prevNoOps := append([]NoOpRecord(nil), e.noops...)
+	if e.noOpInbox != "" {
+		e.noops = nil
+	}
 	restoreWM := func() {
 		e.wm = rt.realWM
 		rt.tx = nil
 		rt.active = false
 	}
 	if err := e.proj.BeginBatch(ctx, e.projEpoch, e.projCursor.Expectation()); err != nil {
+		e.noops = prevNoOps
 		restoreWM()
 		return fmt.Errorf("begin editorial batch: %w", err)
 	}
 	rollback := func() {
 		_ = e.proj.RollbackBatch()
 		e.projEvents = nil
+		e.noops = prevNoOps
 		e.intentInbox, e.intentInboxSeq = prevIntentInbox, prevIntentSeq
+		e.noOpInbox, e.noOpInboxSeq = prevNoOpInbox, prevNoOpSeq
 		restoreWM()
 	}
 	if err := e.processScenarioBatchCore(ctx, batch); err != nil {
@@ -536,6 +590,9 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 		if intentSeq > e.intentInboxSeq {
 			e.intentInboxSeq = intentSeq
 		}
+	}
+	if e.noOpInbox == "" {
+		e.noOpInbox = newsroomNoOpInbox(e.sc.OwnerID, e.sc.ComputerID)
 	}
 	nextVer := e.persistVer + 1
 	start := rt.batchProjStart
@@ -561,27 +618,34 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 		// the editorial projection transaction committed.
 		_ = e.proj.RollbackBatch()
 		e.projEvents = nil
+		e.noops = nil
 		restoreWM()
 		return err
 	}
 	if err := rt.hooks.beforeProjection(batch.ID); err != nil {
 		_ = e.proj.RollbackBatch()
 		e.projEvents = nil
+		e.noops = nil
 		restoreWM()
 		return err
 	}
 	if err := e.proj.CommitBatch(ctx); err != nil {
 		e.projEvents = nil
+		e.noops = nil
 		restoreWM()
 		return fmt.Errorf("commit editorial projection batch: %w", err)
 	}
 	if err := rt.hooks.afterProjection(batch.ID); err != nil {
 		e.projEvents = nil
+		e.noops = nil
 		restoreWM()
 		return err
 	}
 	e.applyStagedCheckpoint(staged, nextVer)
 	e.projEvents = nil
+	e.noops = nil
+	e.processedIDs = map[string]bool{}
+	e.batchDigests = map[string]string{}
 	e.guest.ResetWorldMachineSnapshotCache()
 	restoreWM()
 	return nil

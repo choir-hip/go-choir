@@ -195,3 +195,15 @@ edge replacement, truncated migration and failed batch rollback. The
 pre-inbox writer at 291ddb94dc omitted Inbox. The writer at 90c8c3a03b
 already used CommitInboxRecords, so tagged zero sequences remain invalid.
 No staging proof. Revert before activation to undo.
+
+### Separate batch history from checkpoints
+
+Red. The periodic checkpoints copied every processed batch ID and no-op,
+so even idle ticks accumulated quadratic retained bytes. Resolve duplicates
+through guest intent records, store no-op audit records atomically with
+the checkpoint and reconstruct them on receipt reads. Sort the forecast
+IDs before accumulating scores for deterministic replay. No new authority
+or history deletion. Local fixture measurements separate anchor bytes from
+reads and retained interruptions. Growing editorial state and retained
+interruptions remain unbounded. No staging or Paper scale proof. Discard
+before activation. After use, retain compatible readers for the new cursors.
