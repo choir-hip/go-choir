@@ -47,10 +47,12 @@ function reading(selector) {
 // same address, title and palette as the full client before Web lowering.
 const alpha=new Set([1,2].flatMap(tier=>groundPaint('card|360x420',tier).coats.map(c=>c.opacity)))
 const inks=new Set()
+const pigments=new Set()
 const docks=[['radio','radio:','Autoradio'],['paper','paper:front','Autopaper'],['textures','textures:','Textures']]
 for(const palette of cards.flat()){
  for(const tier of [1,2]) for(const value of groundTones(palette,tier).veil) alpha.add(value)
- const {glow,glowWarm,halo,deep,deepWarm}=groundTones(palette)
+ const {glow,glowWarm,halo,deep,deepWarm,dabs}=groundTones(palette,2)
+ for(const dab of dabs) for(const coat of dab.coats) pigments.add(coat.fill)
  for(const color of [glow,glowWarm,halo,deep,deepWarm,palette.paper,palette.paper2]) inks.add(color)
  for(const [key,address,title] of docks){
    const {paint}=dockPaintFor(address,title,{...palette,fieldMode:palette.id.startsWith('rothko')?'color-field':''})
@@ -95,6 +97,7 @@ const output=source.replace('// READING_STYLES',styles)
  .replace('animation=trayMotion','animation=(trayFading ? '+trayTiming('Out')+' : '+trayTiming('In')+')')
  .replace('trayFadeMs',trayExitDuration())
  .replaceAll('opacity=coat.alpha','opacity='+opacity([...alpha].sort((a,b)=>a-b)))
+ .replace('active ? coat.ink : quietInk','active ? '+finite('coat.ink',pigments,'quietInk')+' : quietInk')
  .replace('fill=coat.ink','fill='+finite('coat.ink',inks,'body'))
  .replaceAll('class=theme.read','class='+reading('palette_read'))
  .replaceAll('class=readClass','class='+reading('readClass'))
