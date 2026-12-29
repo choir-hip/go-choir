@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -590,12 +591,8 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 	if _, err := verifyBatchIndexRoot(ctx, e.guest, e.sc.OwnerID, e.sc.ComputerID, e.batchIndexRoot, e.batchIndexCount); err != nil {
 		return err
 	}
-	if e.batchIndexRoot != "" {
-		if e.batchIndexCount < uint64(len(e.interruptedBatches)) {
-			return fmt.Errorf("durable newsroom: batch_index_count %d smaller than interrupted_batches count %d", e.batchIndexCount, len(e.interruptedBatches))
-		}
-	} else if e.processedBatches > len(e.processedIDs)+len(e.interruptedBatches) {
-		return fmt.Errorf("durable newsroom: checkpoint has %d processed batches without batch_index_root or legacy processed_batch_ids", e.processedBatches)
+	if err := checkBatchCoverage(e.processedBatches, e.batchIndexCount, maps.Keys(e.processedIDs), e.interruptedBatches); err != nil {
+		return err
 	}
 
 	var intents []types.CommitmentRecord
