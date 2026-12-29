@@ -12,7 +12,7 @@ export async function workspaceCheck(page,base){
   '/api/texture/edition':{found:true,doc_id:'n'},
   '/api/texture/documents':{documents:[{doc_id:'n',title:'Field notes'}]},
   '/api/texture/documents/n':{document:{doc_id:'n',current_revision_id:'r',title:'Field notes'}},
-  '/api/texture/revisions/r':{revision:{doc_id:'n',revision_id:'r',version_number:4,parent_revision_id:'v2',content:'Notebook body'}},
+  '/api/texture/revisions/r':{revision:{doc_id:'n',revision_id:'r',version_number:4,parent_revision_id:'v2',content:'# Notebook body\n\n[Read](https://example.invalid/story)'}},
   '/api/texture/revisions/v2':{doc_id:'n',revision_id:'v2',version_number:2,content:'Previous text'},
   '/api/email/messages':{messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
   '/api/email/messages/m':{message:{id:'m',subject:'A note'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
@@ -40,6 +40,11 @@ export async function workspaceCheck(page,base){
   await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
   await open('notebook')
   await id('body-My notebook').filter({hasText:'Notebook body'}).waitFor()
+  await id('body-My notebook').getByRole('heading',{name:'Notebook body'}).waitFor()
+  assert.equal(await id('body-My notebook').locator('a').getAttribute('href'),'https://example.invalid/story')
+  await id('source-My notebook').click()
+  assert.match(await id('body-My notebook').innerText(),/\[Read\]/)
+  await id('source-My notebook').click()
   await open('textures')
   await id('item-Textures-0').click()
   await id('body-Textures').filter({hasText:'Notebook body'}).waitFor()

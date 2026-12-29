@@ -1004,3 +1004,13 @@ a direct URL has no prior stack entry. Route all desktop close controls
 through the frame action. Consume the next route activation only for a
 close that changes navigation, including reset and skipped closed entries.
 Check a direct Reader with a kept revision and an in-content close.
+
+### Reading Markdown in private windows
+
+A document opened as uninterrupted source text. Share the existing
+reader's Markdown parser across clients. Preview headings, paragraphs,
+lists, quoted material, code and table rows. Keep source one action away.
+Display HTTPS destinations with their hosts. Never fetch embedded images
+or interpret HTML. Reject credential-bearing and unsafe links. Test
+source fidelity, switching documents, code fences and link destinations.
+Orange, revert the shared extraction and preview to restore plain text.
