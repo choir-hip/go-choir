@@ -510,7 +510,7 @@ func (s *Service) ImportVectorFile(ctx context.Context, path string) (VectorImpo
 		if len(inputs) == 0 {
 			break
 		}
-		got, refusals, failed, err := s.embedInputs(ctx, "import_sample", inputs)
+		got, refusals, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{Shape: "import_sample", Caller: CaptureReadySourceVectorImport, Unit: EmbedderUnitBulk}, inputs, nil)
 		if err != nil {
 			return res, err
 		}
@@ -730,7 +730,7 @@ func (s *Service) ImportVectorFile(ctx context.Context, path string) (VectorImpo
 			return nil
 		}
 		defer func() { capBatch = nil }()
-		if err := s.store.writeCaptureVectors(ctx, capBatch); err != nil {
+		if err := s.store.writeCaptureVectorsWithSource(ctx, capBatch, CaptureReadySourceVectorImport); err != nil {
 			if ctx.Err() != nil {
 				return err
 			}

@@ -189,13 +189,16 @@ func (s *Store) SearchVectors(ctx context.Context, req VectorSearchRequest) (res
 		// than the unit's slot is refused by the server (embedder.
 		// InputRefusedError); like any other failure it is "unavailable", not
 		// an error to the caller.
-		emb := s.searchEmbedder()
+		emb, unit := s.searchEmbedderWithUnit()
 		if emb == nil {
 			res.Unavailable = "no embedder is configured"
 			return res, nil
 		}
 		doneEmbed := s.retrievalTimer(retrievalVectorEmbed)
-		vs, err := emb.Embed(ctx, []string{embedder.QueryInput(req.Query)})
+		vs, err := s.embedWithUsage(ctx, emb, embedCallOpts{
+			Shape: "query", Caller: "vector_search", Unit: unit, Attempt: 1,
+			OwnerID: req.Owner, ComputerID: req.Computer,
+		}, []string{embedder.QueryInput(req.Query)})
 		doneEmbed("query", 1, err)
 		if err != nil {
 			res.Unavailable = "the embedder did not answer: " + err.Error()

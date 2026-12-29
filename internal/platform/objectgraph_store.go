@@ -152,8 +152,9 @@ func (o *ObjectGraphStore) PutObject(ctx context.Context, obj objectgraph.Object
 	if bodyRef != "" {
 		inlineBody = nil
 	}
+	var inserted bool
 	_, err = o.execObjectWrite(ctx, obj, func(x sqlExecer) (bool, error) {
-		_, err := x.ExecContext(ctx, `INSERT INTO og_objects
+		err := x.QueryRowContext(ctx, `INSERT INTO og_objects
 		(canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (canonical_id) DO UPDATE SET
@@ -168,17 +169,18 @@ func (o *ObjectGraphStore) PutObject(ctx context.Context, obj objectgraph.Object
 			metadata = excluded.metadata,
 			updated_at = excluded.updated_at,
 			tombstone = excluded.tombstone,
-			superseded_by = excluded.superseded_by`,
+			superseded_by = excluded.superseded_by
+		RETURNING (xmax = 0)`,
 			obj.CanonicalID, string(obj.ObjectKind), obj.OwnerID, obj.ComputerID,
 			obj.VersionID, obj.ContentHash, inlineBody, bodyRef, len(obj.Body), string(obj.Metadata),
 			objectTime(obj.CreatedAt), objectTime(obj.UpdatedAt), obj.Tombstone,
-			obj.SupersededBy)
+			obj.SupersededBy).Scan(&inserted)
 		return err == nil, err
 	})
 	if err != nil {
 		return fmt.Errorf("platform objectgraph: put object: %w", err)
 	}
-	o.store.indexCaptures(ctx, false, obj)
+	o.store.indexCapturesWithOrigin(ctx, inserted, CaptureIngestSourcePut, obj)
 	return nil
 }
 
@@ -222,8 +224,17 @@ func (o *ObjectGraphStore) InsertObjectIfAbsent(ctx context.Context, obj objectg
 	if !inserted {
 		return false, nil
 	}
-	o.store.indexCaptures(ctx, true, obj)
+	o.store.indexCapturesWithOrigin(ctx, true, CaptureIngestSourceWrite, obj)
 	return true, nil
+}
+
+// ObserveCaptureRedelivery records a repeated delivery of an already-tracked
+// capture without altering its host-observed ingested_at or ready_at timestamps.
+func (o *ObjectGraphStore) ObserveCaptureRedelivery(ctx context.Context, captureID string) {
+	if o == nil || o.store == nil {
+		return
+	}
+	o.store.observeCaptureRedelivery(ctx, captureID)
 }
 
 func (o *ObjectGraphStore) GetObject(ctx context.Context, id string) (_ objectgraph.Object, err error) {
@@ -1091,6 +1102,8 @@ func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var insertedCaptures []objectgraph.Object
+	var updatedCaptures []objectgraph.Object
 	for _, obj := range batch.Objects {
 		bodyRef, err := o.externalizeBody(obj.Body)
 		if err != nil {
@@ -1100,7 +1113,8 @@ func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch
 		if bodyRef != "" {
 			inlineBody = nil
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO og_objects
+		var inserted bool
+		if err := tx.QueryRowContext(ctx, `INSERT INTO og_objects
 			(canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (canonical_id) DO UPDATE SET
@@ -1115,12 +1129,20 @@ func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch
 				metadata = excluded.metadata,
 				updated_at = excluded.updated_at,
 				tombstone = excluded.tombstone,
-				superseded_by = excluded.superseded_by`,
+				superseded_by = excluded.superseded_by
+			RETURNING (xmax = 0)`,
 			obj.CanonicalID, string(obj.ObjectKind), obj.OwnerID, obj.ComputerID,
 			obj.VersionID, obj.ContentHash, inlineBody, bodyRef, len(obj.Body), string(obj.Metadata),
 			objectTime(obj.CreatedAt), objectTime(obj.UpdatedAt), obj.Tombstone,
-			obj.SupersededBy); err != nil {
+			obj.SupersededBy).Scan(&inserted); err != nil {
 			return fmt.Errorf("platform objectgraph: batch put object %s: %w", obj.CanonicalID, err)
+		}
+		if obj.ObjectKind == objectgraph.WebCaptureObjectKind {
+			if inserted {
+				insertedCaptures = append(insertedCaptures, obj)
+			} else {
+				updatedCaptures = append(updatedCaptures, obj)
+			}
 		}
 		if err := o.store.writeLookupKey(ctx, tx, obj); err != nil {
 			return fmt.Errorf("platform objectgraph: batch put object %s: %w", obj.CanonicalID, err)
@@ -1146,7 +1168,12 @@ func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("platform objectgraph: batch commit: %w", err)
 	}
-	o.store.indexCaptures(ctx, false, batch.Objects...)
+	if len(insertedCaptures) > 0 {
+		o.store.indexCapturesWithOrigin(ctx, true, CaptureIngestSourcePut, insertedCaptures...)
+	}
+	if len(updatedCaptures) > 0 {
+		o.store.indexCapturesWithOrigin(ctx, false, CaptureIngestSourcePut, updatedCaptures...)
+	}
 	return nil
 }
 

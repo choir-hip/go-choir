@@ -66,6 +66,15 @@ type Store struct {
 	// walkFreeLogged is set once the free-space reading has said which volume it
 	// measures (receipt_walk.go).
 	walkFreeLogged atomic.Bool
+	// nowFn overrides the host clock in deterministic tests; nil means time.Now().UTC().
+	nowFn func() time.Time
+}
+
+func (s *Store) clockNow() time.Time {
+	if s != nil && s.nowFn != nil {
+		return s.nowFn().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // SetArtifactsRoot configures the filesystem CAS root used to externalize
@@ -305,6 +314,12 @@ func (s *Store) Bootstrap(ctx context.Context) error {
 	}
 	if _, err := s.corpus().ExecContext(ctx, youtubeSchemaDDL); err != nil {
 		return fmt.Errorf("platform store: bootstrap youtube schema: %w", err)
+	}
+	if err := s.ensureCaptureReadinessTable(ctx); err != nil {
+		return fmt.Errorf("platform store: bootstrap capture readiness schema: %w", err)
+	}
+	if err := s.ensureEmbeddingUsageTable(ctx); err != nil {
+		return fmt.Errorf("platform store: bootstrap embedding usage schema: %w", err)
 	}
 	return nil
 }

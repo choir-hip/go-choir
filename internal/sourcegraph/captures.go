@@ -228,6 +228,7 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 			cfg.AfterWrite(ctx, id, req.Title, text)
 		}
 		if _, err := graph.GetObject(ctx, id); err == nil {
+			graph.ObserveCaptureRedelivery(ctx, id)
 			result.Repeated++
 			result.Repeats = append(result.Repeats, captured)
 			continue
@@ -284,6 +285,7 @@ func WriteCaptures(ctx context.Context, graph *objectgraph.Service, bodies BodyS
 		if !created {
 			// Another writer created it between the lookup and this insert;
 			// its capture stands (problems/w1-panel-capture-boundary-and-lost-items-2026-10-11.md).
+			graph.ObserveCaptureRedelivery(ctx, id)
 			result.Repeated++
 			result.Repeats = append(result.Repeats, captured)
 			notifyWritten()

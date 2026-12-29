@@ -422,12 +422,22 @@ pin (`fe13242`, 2026-10-15), the Hub's LFS listing and llama.cpp's tree on
 - **Health.** `GET http://127.0.0.1:8090/health` (the query unit: 8091): 200 when the model is loaded, 503 while loading.
 - **Calls.** `POST /v1/embeddings` with `{"input": [text, ...]}` (one call for a batch). The server
   returns each mean-pooled vector L2-normalised at 768 dimensions (verify on first run: section
-  0.2 says the raw pooled vector is not unit length, so a caller must not rely on it).
+  0.2 says the raw pooled vector is not unit length, so a caller must not rely on it). As of
+  2026-12-29 (`internal/embedder/embedder.go`, `EmbedWithUsage`), the client also reads any
+  server-reported `usage` (`prompt_tokens`, `total_tokens`) and `model` from the same single
+  response without making a second request; missing or malformed usage stays explicitly unreported.
 - **What corpusd stores.** The first 256 values, normalised again (Matryoshka), as `halfvec(256)`
   with the model's hash (the file's SHA-256 above). The input strings are the card's:
   documents `title: <title> | text: <passage>` (a story passage carries the story's title; a
   capture's single vector is its title and lead passage), queries `task: search result | query: <q>`.
-  The server adds `<bos>` and `<eos>`.
+  The server adds `<bos>` and `<eos>`. Beside `vec_captures`, corpusd (built 2026-12-29, not deployed)
+  maintains `capture_readiness` (host-observed `ingested_at` and immutable first-eligibility `ready_at`
+  for `vector_stored`, `vector_refused`, or `owner_excluded`; never backfilled for historic captures;
+  zero raw private material; host-internal read at `GET /internal/platform/vectors/capture-readiness`)
+  and `embedding_usage_records` (one durable per-call ledger row for every bulk/query/image embedder
+  call including retries, refusals, and failures, with item/byte/rune counts, reported or explicitly
+  missing token counts, `latency_ms`, and sanitized `error_class`; zero raw text; host-internal read
+  at `GET /internal/platform/vectors/embedding-usage`).
 - **pgvector.** `postgresql_17.pkgs.pgvector` 0.8.7 in the pin, with `halfvec` and HNSW on
   `halfvec_cosine_ops`. It is not a trusted extension, so `CREATE EXTENSION vector` is run as
   `postgres` by `go-choir-postgresql-roles` in the `graph` database; corpusd's code only checks

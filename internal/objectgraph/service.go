@@ -49,6 +49,24 @@ func NewService(cfg Config) *Service {
 	return s
 }
 
+// CaptureRedeliveryObserver is an optional durable-store extension notified
+// when a capture write matches an already-stored capture (redelivery). It is
+// observational only and never modifies object graph state.
+type CaptureRedeliveryObserver interface {
+	ObserveCaptureRedelivery(ctx context.Context, captureID string)
+}
+
+// ObserveCaptureRedelivery notifies the durable store (when it implements
+// CaptureRedeliveryObserver) that captureID was redelivered.
+func (s *Service) ObserveCaptureRedelivery(ctx context.Context, captureID string) {
+	if s == nil || captureID == "" {
+		return
+	}
+	if obs, ok := s.durable.(CaptureRedeliveryObserver); ok {
+		obs.ObserveCaptureRedelivery(ctx, captureID)
+	}
+}
+
 func (s *Service) CreateObject(ctx context.Context, req CreateObjectRequest) (Object, error) {
 	obj, store, err := s.newObject(req)
 	if err != nil {
