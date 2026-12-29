@@ -2,8 +2,10 @@ package newsroomfreeze
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/llmcost"
@@ -76,14 +78,52 @@ func stripModelSeparators(s string) string {
 	return s
 }
 
+// UnresolvedActiveCatalogModels returns every active model in
+// internal/modelcatalog.SupportedModels() that has no approved rate in
+// internal/llmcost. No rate is invented; calls to these models fail closed
+// until internal/llmcost adds an approved row.
+func UnresolvedActiveCatalogModels() []UnresolvedCatalogModel {
+	seen := map[string]bool{}
+	var out []UnresolvedCatalogModel
+	for _, m := range modelcatalog.SupportedModels() {
+		lookupMod := normalizeModelForLookup(m.Provider, m.ID)
+		if _, ok := llmcost.LookupProviderPricing(m.Provider, lookupMod); ok {
+			continue
+		}
+		prov := strings.ToLower(strings.TrimSpace(m.Provider))
+		mod := strings.ToLower(strings.TrimSpace(m.ID))
+		key := prov + "\x00" + mod
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, UnresolvedCatalogModel{
+			Provider:    prov,
+			ModelID:     mod,
+			DisplayName: strings.TrimSpace(m.DisplayName),
+			Reason:      "absent_from_internal_llmcost_no_invented_rate",
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Provider != out[j].Provider {
+			return out[i].Provider < out[j].Provider
+		}
+		return out[i].ModelID < out[j].ModelID
+	})
+	return out
+}
+
 // DefaultAuthorizedCostSchedule builds the comparable authorized price schedule
 // exclusively from existing approved repository sources:
 //  1. Every pricing row in internal/llmcost.KnownModels().
 //  2. Every active model in internal/modelcatalog.SupportedModels() whose
 //     (provider, id) resolves through internal/llmcost.LookupProviderPricing
-//     using gateway Bedrock prefix normalization (no invented rates).
-//  3. Local host embeddinggemma-300m pinned to internal/embedder.ModelHash at
-//     $0.00 API USD (explicit local host compute basis).
+//     using gateway Bedrock prefix normalization (no invented rates). Any
+//     active model absent from internal/llmcost is explicitly listed in
+//     UnresolvedActiveModels (never silently dropped and never invented).
+//  3. Local host EmbeddingGemma 2 served as "embeddinggemma-2"
+//     (internal/embedder/embedder.go:28-30,166; nix/embedder.nix:60) pinned to
+//     the full internal/embedder.ModelHash at $0.00 API USD.
 func DefaultAuthorizedCostSchedule() CostSchedule {
 	seen := map[string]bool{}
 	var entries []PriceEntry
@@ -118,6 +158,7 @@ func DefaultAuthorizedCostSchedule() CostSchedule {
 	// Ensure active modelcatalog models routed via a provider alias (e.g.
 	// opencode-go/deepseek-v4.1-flash or bedrock/us.anthropic.claude-sonnet-4-6)
 	// carry an explicit provider-scoped row sourced directly from llmcost.
+	// Models absent from llmcost are recorded explicitly in UnresolvedActiveModels.
 	for _, m := range modelcatalog.SupportedModels() {
 		lookupMod := normalizeModelForLookup(m.Provider, m.ID)
 		p, ok := llmcost.LookupProviderPricing(m.Provider, lookupMod)
@@ -131,15 +172,21 @@ func DefaultAuthorizedCostSchedule() CostSchedule {
 		addEntry(m.Provider, lookupMod, p, basis)
 	}
 
-	entries = append(entries, PriceEntry{
-		Provider:     "local",
-		Model:        "embeddinggemma-300m",
-		BillingBasis: "local_host_compute_zero_api_usd:" + embedder.ModelHash[:12],
-	})
+	// Local host EmbeddingGemma 2 identity from internal/embedder/embedder.go:28-30,166
+	// and nix/embedder.nix:60 (embeddinggemma-2-Q8_0.gguf).
+	localBasis := "local_host_compute_zero_api_usd:" + embedder.ModelHash
+	for _, localID := range []string{"embeddinggemma-2", "embeddinggemma-2-q8_0.gguf", embedder.ModelHash} {
+		entries = append(entries, PriceEntry{
+			Provider:     "local",
+			Model:        localID,
+			BillingBasis: localBasis,
+		})
+	}
 
 	norm, err := normalizeCostSchedule(CostSchedule{
-		ScheduleID: "choir-authorized-llmcost-catalog-v2",
-		Entries:    entries,
+		ScheduleID:             "choir-authorized-llmcost-catalog-v3",
+		Entries:                entries,
+		UnresolvedActiveModels: UnresolvedActiveCatalogModels(),
 	})
 	if err != nil {
 		panic(err)
@@ -293,7 +340,8 @@ func percentileInt64(vals []int64, pct float64) int64 {
 	}
 	cp := append([]int64(nil), vals...)
 	sort.Slice(cp, func(i, j int) bool { return cp[i] < cp[j] })
-	idx := int(float64(len(cp)-1) * pct)
+	// Nearest-rank percentile: ceil(pct * n) - 1 so tail p95 never under-reports small samples.
+	idx := int(math.Ceil(pct*float64(len(cp)))) - 1
 	if idx < 0 {
 		idx = 0
 	}
@@ -341,12 +389,29 @@ func cleanIncidentRefs(incidentID string, refs []string) []string {
 	return out
 }
 
-// AccountUsage verifies manifest+intake, validates full cost, retry, failure,
-// latency, backlog, and per-day monitoring coverage for one arm, deduplicates
-// shared work once in order-independent fashion, preserves zero-publication
-// day overhead, distinguishes missing usage from zero usage, and reconstructs
-// the blind-verified denominator directly from blindInputs when supplied.
+// AccountUsage produces a K27 N0 acceptance-eligible UsageReport by verifying
+// manifest+intake, validating full cost, retry, failure, latency, backlog,
+// decision-stage linkage, and per-day monitoring coverage for one arm,
+// deduplicating shared work once in order-independent fashion, preserving
+// zero-publication day overhead, and reconstructing the blind-verified
+// denominator directly from blindInputs. It refuses nil blindInputs so a
+// missing-denominator report can never masquerade as an acceptance artifact.
 func AccountUsage(manifest Manifest, canonicalIntake []byte, ledger UsageLedger, blindInputs *BlindLabelInputs) (UsageReport, error) {
+	if blindInputs == nil {
+		return UsageReport{}, fmt.Errorf("acceptance usage report requires verified blind label inputs and custody precommitments (use AccountUsageDiagnostic for non-acceptance raw totals)")
+	}
+	return accountUsageInternal(manifest, canonicalIntake, ledger, blindInputs)
+}
+
+// AccountUsageDiagnostic computes raw multi-stage usage, failure, latency, and
+// backlog totals WITHOUT a blind-verified denominator. It emits distinct
+// UsageDiagnosticSchema with AcceptanceEligible=false and NonAcceptanceReason
+// so it can never be mistaken for an acceptance-eligible K27 N0 UsageReport.
+func AccountUsageDiagnostic(manifest Manifest, canonicalIntake []byte, ledger UsageLedger) (UsageReport, error) {
+	return accountUsageInternal(manifest, canonicalIntake, ledger, nil)
+}
+
+func accountUsageInternal(manifest Manifest, canonicalIntake []byte, ledger UsageLedger, blindInputs *BlindLabelInputs) (UsageReport, error) {
 	if err := VerifyManifest(manifest, canonicalIntake); err != nil {
 		return UsageReport{}, fmt.Errorf("verify manifest for usage accounting: %w", err)
 	}
@@ -366,7 +431,7 @@ func AccountUsage(manifest Manifest, canonicalIntake []byte, ledger UsageLedger,
 
 	var labelsAudit *LabelAuditReport
 	if blindInputs != nil {
-		rep, err := AuditBlindLabels(manifest, canonicalIntake, blindInputs.Packet, blindInputs.Key, blindInputs.Submission)
+		rep, err := AuditBlindLabels(manifest, canonicalIntake, blindInputs.Packet, blindInputs.Key, blindInputs.Commitment, blindInputs.Receipt, blindInputs.Submission)
 		if err != nil {
 			return UsageReport{}, fmt.Errorf("reconstruct blind label audit: %w", err)
 		}
@@ -380,6 +445,16 @@ func AccountUsage(manifest Manifest, canonicalIntake []byte, ledger UsageLedger,
 	winEnd, err := parseStrictTime(manifest.WindowEnd)
 	if err != nil {
 		return UsageReport{}, fmt.Errorf("manifest window_end: %w", err)
+	}
+	editionIndexByID := make(map[string]int, len(manifest.Editions))
+	editionTimes := make([]time.Time, len(manifest.Editions))
+	for i, ed := range manifest.Editions {
+		t, err := parseStrictTime(ed.Clock)
+		if err != nil {
+			return UsageReport{}, fmt.Errorf("manifest edition %q clock: %w", ed.EditionID, err)
+		}
+		editionIndexByID[ed.EditionID] = i
+		editionTimes[i] = t
 	}
 	days, err := windowUTCDays(winStart, winEnd, manifest.WindowClass == WindowHoldout7D)
 	if err != nil {
@@ -523,6 +598,27 @@ func AccountUsage(manifest Manifest, canonicalIntake []byte, ledger UsageLedger,
 		}
 		if at.Before(winStart) || at.After(winEnd) || (manifest.WindowClass == WindowHoldout7D && !at.Before(winEnd)) {
 			return UsageReport{}, fmt.Errorf("usage record %q occurred_at %s outside window [%s, %s]", rec.RecordID, canonicalTime(at), manifest.WindowStart, manifest.WindowEnd)
+		}
+		eid := strings.TrimSpace(rec.EditionID)
+		if eid != "" {
+			if _, ok := editionIndexByID[eid]; !ok {
+				return UsageReport{}, fmt.Errorf("usage record %q references unknown edition_id %q", rec.RecordID, eid)
+			}
+		}
+		if rec.Stage == StageBeatDecision || rec.Stage == StageFrontDecision {
+			if strings.TrimSpace(rec.DecisionID) == "" {
+				return UsageReport{}, fmt.Errorf("usage record %q (%s) missing required decision_id", rec.RecordID, rec.Stage)
+			}
+			if eid == "" {
+				return UsageReport{}, fmt.Errorf("usage record %q (%s) missing required edition_id", rec.RecordID, rec.Stage)
+			}
+			edIdx := editionIndexByID[eid]
+			if at.After(editionTimes[edIdx]) {
+				return UsageReport{}, fmt.Errorf("usage record %q (%s) occurred after edition %q clock %s", rec.RecordID, rec.Stage, eid, canonicalTime(editionTimes[edIdx]))
+			}
+			if edIdx > 0 && !at.After(editionTimes[edIdx-1]) {
+				return UsageReport{}, fmt.Errorf("usage record %q (%s) occurred at %s on or before prior edition clock %s", rec.RecordID, rec.Stage, canonicalTime(at), canonicalTime(editionTimes[edIdx-1]))
+			}
 		}
 		dayKey := at.UTC().Format("2006-01-02")
 		da := dayMap[dayKey]
@@ -766,11 +862,32 @@ func AccountUsage(manifest Manifest, canonicalIntake []byte, ledger UsageLedger,
 		}
 	}
 
+	if labelsAudit == nil {
+		return UsageReport{
+			Schema:                      UsageDiagnosticSchema,
+			AcceptanceEligible:          false,
+			NonAcceptanceReason:         "missing_blind_label_denominator_diagnostic_only",
+			Scope:                       manifest.Scope,
+			ManifestSHA256:              manifest.ManifestSHA256,
+			CostScheduleSHA256:          manifest.CostScheduleSHA256,
+			ArmID:                       armID,
+			Days:                        daysOut,
+			ByStage:                     stagesOut,
+			Totals:                      totals,
+			SharedWork:                  sharedOut,
+			PerIncident:                 perIncident,
+			PerCorrectlyCoveredIncident: nil,
+		}, nil
+	}
 	return UsageReport{
 		Schema:                      UsageReportSchema,
+		AcceptanceEligible:          true,
 		Scope:                       manifest.Scope,
 		ManifestSHA256:              manifest.ManifestSHA256,
 		CostScheduleSHA256:          manifest.CostScheduleSHA256,
+		LabelAuditSHA256:            labelsAudit.ReportSHA256,
+		CommitmentSHA256:            labelsAudit.CommitmentSHA256,
+		LabelReceiptSHA256:          labelsAudit.LabelReceiptSHA256,
 		ArmID:                       armID,
 		Days:                        daysOut,
 		ByStage:                     stagesOut,

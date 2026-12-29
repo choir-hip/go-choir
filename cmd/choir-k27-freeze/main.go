@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/newsroomfreeze"
 )
@@ -21,7 +23,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: choir-k27-freeze <freeze|certify-holdout|cut|audit-decisions|blind-pack|audit-labels|account-usage|gaps> [flags]")
+		fmt.Fprintln(stderr, "usage: choir-k27-freeze <freeze|certify-holdout|cut|audit-decisions|blind-pack|seal-labels|audit-labels|account-usage|gaps> [flags]")
 		return 2
 	}
 	sub := args[0]
@@ -37,6 +39,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAuditDecisions(rest, stdout, stderr)
 	case "blind-pack":
 		return runBlindPack(rest, stdout, stderr)
+	case "seal-labels":
+		return runSealLabels(rest, stdout, stderr)
 	case "audit-labels":
 		return runAuditLabels(rest, stdout, stderr)
 	case "account-usage":
@@ -90,18 +94,96 @@ func loadIntakeForFreeze(intakePath, devScenarioPath string) (newsroomfreeze.Int
 	return newsroomfreeze.ParseIntakeJSON(raw)
 }
 
-func writeJSONOutput(outPath string, v any, mode os.FileMode, stdout, stderr io.Writer) int {
+func stageAtomicFile(outPath string, raw []byte, mode os.FileMode) (string, error) {
+	dir := filepath.Dir(outPath)
+	base := filepath.Base(outPath)
+	f, err := os.CreateTemp(dir, "."+base+".tmp-*")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := f.Name()
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+	}
+	if err := f.Chmod(mode); err != nil {
+		cleanup()
+		return "", err
+	}
+	if _, err := f.Write(raw); err != nil {
+		cleanup()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	return tmpPath, nil
+}
+
+// writeExclusiveFile creates a brand-new file at outPath with strict mode,
+// refusing any pre-existing file, symlink (including dangling symlinks), or
+// directory via Lstat + O_CREATE|O_EXCL.
+func writeExclusiveFile(outPath string, raw []byte, mode os.FileMode) error {
+	if _, err := os.Lstat(outPath); err == nil {
+		return fmt.Errorf("refusing to overwrite existing output path %q", outPath)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	f, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return fmt.Errorf("create exclusive %q: %w", outPath, err)
+	}
+	cleanup := func() {
+		_ = f.Close()
+		_ = os.Remove(outPath)
+	}
+	if err := f.Chmod(mode); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(outPath)
+		return err
+	}
+	return nil
+}
+
+func writeFileAtomic(outPath string, raw []byte, mode os.FileMode) error {
+	tmpPath, err := stageAtomicFile(outPath, raw, mode)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func marshalIndentedJSON(v any) ([]byte, error) {
 	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(raw, '\n'), nil
+}
+
+func writeJSONOutput(outPath string, v any, mode os.FileMode, stdout, stderr io.Writer) int {
+	raw, err := marshalIndentedJSON(v)
 	if err != nil {
 		fmt.Fprintf(stderr, "encode json: %v\n", err)
 		return 1
 	}
-	raw = append(raw, '\n')
 	if outPath == "" {
 		_, _ = stdout.Write(raw)
 		return 0
 	}
-	if err := os.WriteFile(outPath, raw, mode); err != nil {
+	if err := writeFileAtomic(outPath, raw, mode); err != nil {
 		fmt.Fprintf(stderr, "write %s: %v\n", outPath, err)
 		return 1
 	}
@@ -137,7 +219,7 @@ func runFreeze(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *canonOut != "" {
-		if err := os.WriteFile(*canonOut, canon, 0o644); err != nil {
+		if err := writeFileAtomic(*canonOut, canon, 0o644); err != nil {
 			fmt.Fprintf(stderr, "freeze: write canonical intake: %v\n", err)
 			return 1
 		}
@@ -206,7 +288,20 @@ func runCut(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	var cut newsroomfreeze.DeskCut
-	if idx, err := strconv.Atoi(*editionArg); err == nil {
+	matchedID := false
+	for _, ed := range m.Editions {
+		if ed.EditionID == *editionArg {
+			matchedID = true
+			break
+		}
+	}
+	if matchedID {
+		cut, err = newsroomfreeze.ProjectCutByID(m, canon, *editionArg)
+		if err != nil {
+			fmt.Fprintf(stderr, "cut: %v\n", err)
+			return 1
+		}
+	} else if idx, convErr := strconv.Atoi(*editionArg); convErr == nil {
 		cut, err = newsroomfreeze.ProjectCut(m, canon, idx)
 		if err != nil {
 			fmt.Fprintf(stderr, "cut: %v\n", err)
@@ -287,15 +382,37 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 	intakePath := fs.String("intake", "", "exact canonical intake JSON file")
 	devScenario := fs.String("dev-scenario", "", "development fixture scenario JSON")
 	armsPath := fs.String("arms", "", "arm edition outputs JSON array")
-	saltHex := fs.String("salt", "", "hex blinding salt (>=32 hex chars)")
+	saltHex := fs.String("salt", "", "hex blinding salt (>=32 hex chars; prefer --salt-file to avoid argv exposure)")
+	saltFile := fs.String("salt-file", "", "file containing hex blinding salt (>=32 hex chars)")
 	packetOut := fs.String("packet-out", "", "blind packet output path")
-	keyOut := fs.String("key-out", "", "sealed unblind key output path (written mode 0600)")
+	keyOut := fs.String("key-out", "", "sealed unblind key output path (must not exist; created exclusively mode 0600)")
+	commitmentOut := fs.String("commitment-out", "", "external pre-labeling custody commitment output path")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *manifestPath == "" || *armsPath == "" || *saltHex == "" || *packetOut == "" || *keyOut == "" {
-		fmt.Fprintln(stderr, "blind-pack: --manifest, --arms, --salt, --packet-out, and --key-out are required")
+	if (*saltHex == "") == (*saltFile == "") {
+		fmt.Fprintln(stderr, "blind-pack: supply exactly one of --salt or --salt-file")
 		return 2
+	}
+	if *manifestPath == "" || *armsPath == "" || *packetOut == "" || *keyOut == "" || *commitmentOut == "" {
+		fmt.Fprintln(stderr, "blind-pack: --manifest, --arms, --packet-out, --key-out, and --commitment-out are required")
+		return 2
+	}
+	if _, err := os.Lstat(*keyOut); err == nil {
+		fmt.Fprintf(stderr, "blind-pack: REFUSED: key output %q already exists (never overwrite sealed key or inherit permissions)\n", *keyOut)
+		return 1
+	} else if !os.IsNotExist(err) {
+		fmt.Fprintf(stderr, "blind-pack: stat %s: %v\n", *keyOut, err)
+		return 1
+	}
+	salt := *saltHex
+	if *saltFile != "" {
+		rawSalt, err := os.ReadFile(*saltFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "blind-pack: read salt-file: %v\n", err)
+			return 1
+		}
+		salt = strings.TrimSpace(string(rawSalt))
 	}
 	m, err := readManifest(*manifestPath)
 	if err != nil {
@@ -317,25 +434,133 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "blind-pack: %v\n", err)
 		return 1
 	}
-	packet, key, err := newsroomfreeze.BuildBlindPacket(m, canon, arms, *saltHex)
+	packet, key, commitment, err := newsroomfreeze.BuildBlindPacket(m, canon, arms, salt)
 	if err != nil {
 		fmt.Fprintf(stderr, "blind-pack: REFUSED: %v\n", err)
 		return 1
 	}
-	if code := writeJSONOutput(*packetOut, packet, 0o644, stdout, stderr); code != 0 {
-		return code
+	packetRaw, err := marshalIndentedJSON(packet)
+	if err != nil {
+		fmt.Fprintf(stderr, "blind-pack: encode packet: %v\n", err)
+		return 1
 	}
-	if code := writeJSONOutput(*keyOut, key, 0o600, stdout, stderr); code != 0 {
-		return code
+	keyRaw, err := marshalIndentedJSON(key)
+	if err != nil {
+		fmt.Fprintf(stderr, "blind-pack: encode key: %v\n", err)
+		return 1
+	}
+	commitmentRaw, err := marshalIndentedJSON(commitment)
+	if err != nil {
+		fmt.Fprintf(stderr, "blind-pack: encode commitment: %v\n", err)
+		return 1
+	}
+	// Stage packet and commitment temp files first, then atomically create the
+	// exclusive 0600 key file (refusing existing paths and symlinks) BEFORE
+	// committing commitment and packet so neither is left behind on key error.
+	packetTmp, err := stageAtomicFile(*packetOut, packetRaw, 0o644)
+	if err != nil {
+		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *packetOut, err)
+		return 1
+	}
+	commitmentTmp, err := stageAtomicFile(*commitmentOut, commitmentRaw, 0o644)
+	if err != nil {
+		_ = os.Remove(packetTmp)
+		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *commitmentOut, err)
+		return 1
+	}
+	if err := writeExclusiveFile(*keyOut, keyRaw, 0o600); err != nil {
+		_ = os.Remove(packetTmp)
+		_ = os.Remove(commitmentTmp)
+		fmt.Fprintf(stderr, "blind-pack: REFUSED: %v\n", err)
+		return 1
+	}
+	if err := os.Rename(commitmentTmp, *commitmentOut); err != nil {
+		_ = os.Remove(packetTmp)
+		_ = os.Remove(commitmentTmp)
+		_ = os.Remove(*keyOut)
+		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *commitmentOut, err)
+		return 1
+	}
+	if err := os.Rename(packetTmp, *packetOut); err != nil {
+		_ = os.Remove(packetTmp)
+		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *packetOut, err)
+		return 1
 	}
 	return writeJSONOutput("", map[string]any{
-		"packet_sha256": packet.PacketSHA256,
-		"key_sha256":    key.KeySHA256,
-		"items":         len(packet.Items),
+		"packet_sha256":     packet.PacketSHA256,
+		"key_sha256":        key.KeySHA256,
+		"commitment_sha256": commitment.CommitmentSHA256,
+		"items":             len(packet.Items),
 	}, 0o644, stdout, stderr)
 }
 
-func loadBlindInputs(packetPath, keyPath, labelsPath string) (newsroomfreeze.BlindLabelInputs, error) {
+func runSealLabels(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("seal-labels", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	manifestPath := fs.String("manifest", "", "frozen manifest JSON file")
+	intakePath := fs.String("intake", "", "exact canonical intake JSON file")
+	devScenario := fs.String("dev-scenario", "", "development fixture scenario JSON")
+	packetPath := fs.String("packet", "", "blind packet JSON file")
+	commitmentPath := fs.String("commitment", "", "external blind custody commitment JSON file")
+	labelsPath := fs.String("labels", "", "blind label submission JSON file")
+	sealedAt := fs.String("sealed-at", "", "RFC3339 timestamp when blind labels and dispute resolutions were sealed before unblinding")
+	receiptOut := fs.String("receipt-out", "", "external pre-unblinding label custody receipt output path (default stdout)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *manifestPath == "" || *packetPath == "" || *commitmentPath == "" || *labelsPath == "" || *sealedAt == "" {
+		fmt.Fprintln(stderr, "seal-labels: --manifest, --packet, --commitment, --labels, and --sealed-at are required")
+		return 2
+	}
+	m, err := readManifest(*manifestPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: %v\n", err)
+		return 1
+	}
+	canon, err := loadCanonicalIntakeForVerification(*intakePath, *devScenario)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: %v\n", err)
+		return 1
+	}
+	pRaw, err := os.ReadFile(*packetPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: %v\n", err)
+		return 1
+	}
+	packet, err := newsroomfreeze.ParseBlindPacketJSON(pRaw)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: REFUSED: %v\n", err)
+		return 1
+	}
+	cRaw, err := os.ReadFile(*commitmentPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: %v\n", err)
+		return 1
+	}
+	commitment, err := newsroomfreeze.ParseBlindCommitmentJSON(cRaw)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: REFUSED: %v\n", err)
+		return 1
+	}
+	lRaw, err := os.ReadFile(*labelsPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: %v\n", err)
+		return 1
+	}
+	sub, err := newsroomfreeze.ParseBlindLabelsJSON(lRaw)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: REFUSED: %v\n", err)
+		return 1
+	}
+	receipt, err := newsroomfreeze.SealBlindLabels(m, canon, packet, commitment, sub, *sealedAt)
+	if err != nil {
+		fmt.Fprintf(stderr, "seal-labels: REFUSED: %v\n", err)
+		return 1
+	}
+	return writeJSONOutput(*receiptOut, receipt, 0o644, stdout, stderr)
+}
+
+func loadBlindInputs(packetPath, keyPath, commitmentPath, receiptPath, labelsPath string) (newsroomfreeze.BlindLabelInputs, error) {
 	pRaw, err := os.ReadFile(packetPath)
 	if err != nil {
 		return newsroomfreeze.BlindLabelInputs{}, err
@@ -352,6 +577,22 @@ func loadBlindInputs(packetPath, keyPath, labelsPath string) (newsroomfreeze.Bli
 	if err != nil {
 		return newsroomfreeze.BlindLabelInputs{}, err
 	}
+	cRaw, err := os.ReadFile(commitmentPath)
+	if err != nil {
+		return newsroomfreeze.BlindLabelInputs{}, err
+	}
+	commitment, err := newsroomfreeze.ParseBlindCommitmentJSON(cRaw)
+	if err != nil {
+		return newsroomfreeze.BlindLabelInputs{}, err
+	}
+	rRaw, err := os.ReadFile(receiptPath)
+	if err != nil {
+		return newsroomfreeze.BlindLabelInputs{}, err
+	}
+	receipt, err := newsroomfreeze.ParseLabelCustodyReceiptJSON(rRaw)
+	if err != nil {
+		return newsroomfreeze.BlindLabelInputs{}, err
+	}
 	lRaw, err := os.ReadFile(labelsPath)
 	if err != nil {
 		return newsroomfreeze.BlindLabelInputs{}, err
@@ -360,7 +601,13 @@ func loadBlindInputs(packetPath, keyPath, labelsPath string) (newsroomfreeze.Bli
 	if err != nil {
 		return newsroomfreeze.BlindLabelInputs{}, err
 	}
-	return newsroomfreeze.BlindLabelInputs{Packet: packet, Key: key, Submission: sub}, nil
+	return newsroomfreeze.BlindLabelInputs{
+		Packet:     packet,
+		Key:        key,
+		Commitment: commitment,
+		Receipt:    receipt,
+		Submission: sub,
+	}, nil
 }
 
 func runAuditLabels(args []string, stdout, stderr io.Writer) int {
@@ -371,13 +618,15 @@ func runAuditLabels(args []string, stdout, stderr io.Writer) int {
 	devScenario := fs.String("dev-scenario", "", "development fixture scenario JSON")
 	packetPath := fs.String("packet", "", "blind packet JSON file")
 	keyPath := fs.String("key", "", "sealed unblind key JSON file")
+	commitmentPath := fs.String("commitment", "", "external pre-labeling custody commitment JSON file")
+	receiptPath := fs.String("receipt", "", "external pre-unblinding label custody receipt JSON file")
 	labelsPath := fs.String("labels", "", "blind label submission JSON file")
 	outPath := fs.String("out", "", "audit report output path (default stdout)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *manifestPath == "" || *packetPath == "" || *keyPath == "" || *labelsPath == "" {
-		fmt.Fprintln(stderr, "audit-labels: --manifest, --packet, --key, and --labels are required")
+	if *manifestPath == "" || *packetPath == "" || *keyPath == "" || *commitmentPath == "" || *receiptPath == "" || *labelsPath == "" {
+		fmt.Fprintln(stderr, "audit-labels: --manifest, --packet, --key, --commitment, --receipt, and --labels are required")
 		return 2
 	}
 	m, err := readManifest(*manifestPath)
@@ -390,12 +639,12 @@ func runAuditLabels(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "audit-labels: %v\n", err)
 		return 1
 	}
-	bi, err := loadBlindInputs(*packetPath, *keyPath, *labelsPath)
+	bi, err := loadBlindInputs(*packetPath, *keyPath, *commitmentPath, *receiptPath, *labelsPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "audit-labels: REFUSED: %v\n", err)
 		return 1
 	}
-	report, err := newsroomfreeze.AuditBlindLabels(m, canon, bi.Packet, bi.Key, bi.Submission)
+	report, err := newsroomfreeze.AuditBlindLabels(m, canon, bi.Packet, bi.Key, bi.Commitment, bi.Receipt, bi.Submission)
 	if err != nil {
 		fmt.Fprintf(stderr, "audit-labels: REFUSED: %v\n", err)
 		return 1
@@ -410,9 +659,12 @@ func runAccountUsage(args []string, stdout, stderr io.Writer) int {
 	intakePath := fs.String("intake", "", "exact canonical intake JSON file")
 	devScenario := fs.String("dev-scenario", "", "development fixture scenario JSON")
 	usagePath := fs.String("usage", "", "usage ledger JSON file")
-	packetPath := fs.String("packet", "", "optional blind packet JSON file (reconstructs denominator directly)")
-	keyPath := fs.String("key", "", "optional sealed unblind key JSON file")
-	labelsPath := fs.String("labels", "", "optional blind label submission JSON file")
+	packetPath := fs.String("packet", "", "blind packet JSON file (required for acceptance report)")
+	keyPath := fs.String("key", "", "sealed unblind key JSON file (required for acceptance report)")
+	commitmentPath := fs.String("commitment", "", "external blind custody commitment JSON file (required for acceptance report)")
+	receiptPath := fs.String("receipt", "", "external pre-unblinding label custody receipt JSON file (required for acceptance report)")
+	labelsPath := fs.String("labels", "", "blind label submission JSON file (required for acceptance report)")
+	diagnosticWithoutLabels := fs.Bool("diagnostic-without-labels", false, "emit explicit non-acceptance diagnostic totals without blind label denominator")
 	outPath := fs.String("out", "", "usage report output path (default stdout)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -420,6 +672,19 @@ func runAccountUsage(args []string, stdout, stderr io.Writer) int {
 	if *manifestPath == "" || *usagePath == "" {
 		fmt.Fprintln(stderr, "account-usage: --manifest and --usage are required")
 		return 2
+	}
+	hasAnyBlind := *packetPath != "" || *keyPath != "" || *commitmentPath != "" || *receiptPath != "" || *labelsPath != ""
+	hasAllBlind := *packetPath != "" && *keyPath != "" && *commitmentPath != "" && *receiptPath != "" && *labelsPath != ""
+	if *diagnosticWithoutLabels {
+		if hasAnyBlind {
+			fmt.Fprintln(stderr, "account-usage: --diagnostic-without-labels cannot be combined with blind label flags")
+			return 2
+		}
+	} else {
+		if !hasAllBlind {
+			fmt.Fprintln(stderr, "account-usage: REFUSED: acceptance usage report requires --packet, --key, --commitment, --receipt, and --labels (or pass --diagnostic-without-labels for explicit non-acceptance diagnostic totals)")
+			return 2
+		}
 	}
 	m, err := readManifest(*manifestPath)
 	if err != nil {
@@ -441,21 +706,20 @@ func runAccountUsage(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "account-usage: REFUSED: %v\n", err)
 		return 1
 	}
-	var blindIn *newsroomfreeze.BlindLabelInputs
-	hasAnyBlind := *packetPath != "" || *keyPath != "" || *labelsPath != ""
-	if hasAnyBlind {
-		if *packetPath == "" || *keyPath == "" || *labelsPath == "" {
-			fmt.Fprintln(stderr, "account-usage: supply all three of --packet, --key, and --labels together")
-			return 2
-		}
-		bi, err := loadBlindInputs(*packetPath, *keyPath, *labelsPath)
+	if *diagnosticWithoutLabels {
+		report, err := newsroomfreeze.AccountUsageDiagnostic(m, canon, ledger)
 		if err != nil {
 			fmt.Fprintf(stderr, "account-usage: REFUSED: %v\n", err)
 			return 1
 		}
-		blindIn = &bi
+		return writeJSONOutput(*outPath, report, 0o644, stdout, stderr)
 	}
-	report, err := newsroomfreeze.AccountUsage(m, canon, ledger, blindIn)
+	bi, err := loadBlindInputs(*packetPath, *keyPath, *commitmentPath, *receiptPath, *labelsPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "account-usage: REFUSED: %v\n", err)
+		return 1
+	}
+	report, err := newsroomfreeze.AccountUsage(m, canon, ledger, &bi)
 	if err != nil {
 		fmt.Fprintf(stderr, "account-usage: REFUSED: %v\n", err)
 		return 1
