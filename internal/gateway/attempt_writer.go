@@ -83,6 +83,7 @@ func (j *attemptJournal) write(r AttemptReceipt) {
 	s := &j.stats
 	if s.Sealed != nil {
 		s.AfterClose++
+		s.WritesOK = false
 		return
 	}
 	s.Last++
@@ -136,11 +137,13 @@ func (j *attemptJournal) run(appendFile journalAppend, opening JournalBounds) {
 		}
 		return appendFile(j.path+".writers", append(data, '\n'), inventoryBytes)
 	}
-	log.Printf("gateway: attempt writer opened id=%s", opening.WriterID)
 	if inventory(opening) != nil {
 		j.mu.Lock()
 		j.stats.StorageErrors++
 		j.mu.Unlock()
+		log.Printf("gateway: attempt writer opening failed id=%s", opening.WriterID)
+	} else {
+		log.Printf("gateway: attempt writer opened id=%s", opening.WriterID)
 	}
 	var batch bytes.Buffer
 	enc := json.NewEncoder(&batch)
@@ -177,6 +180,7 @@ func (j *attemptJournal) run(appendFile journalAppend, opening JournalBounds) {
 				}
 				j.mu.Lock()
 				s.AfterClose = j.stats.AfterClose
+				s.WritesOK = s.WritesOK && s.AfterClose == 0
 				j.stats = s
 				j.mu.Unlock()
 				log.Printf("gateway: attempt writer closed id=%s last=%d synced=%d lost=%d errors=%d writes_ok=%t", s.WriterID, s.Last, s.Synced, s.Lost, s.StorageErrors, s.WritesOK)
