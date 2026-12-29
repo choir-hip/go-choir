@@ -48,13 +48,12 @@ export function presentMedia(name:string,bytes:Uint8Array<ArrayBuffer>,mime:stri
 }
 // Exact Web has no srcdoc binding. Keep the original in an opaque,
 // scriptless frame with no URL, remote loads or persisted copy.
-import {sanitized} from '../AutoradioLab/mail-sanitize.ts'
 export function presentOriginal(html:string){
   const frame=document.createElement('iframe')
   frame.title='Original message'
   frame.setAttribute('sandbox','')
   frame.referrerPolicy='no-referrer'
-  frame.srcdoc=sanitized(html)
+  frame.srcdoc=html
   return present(frame,null,'text/html')
 }
 function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes:Uint8Array<ArrayBuffer>|null,mime:string){

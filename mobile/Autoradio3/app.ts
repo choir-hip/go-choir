@@ -1,3 +1,4 @@
+import {sanitized} from '../AutoradioLab/mail-sanitize.ts'
 import {crumbsOf,sortEntries,sortKey} from '../AutoradioLab/files-model.ts'
 import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts';
 // Pure transforms for the clean Exact 3 Autoradio client: the public front
@@ -458,7 +459,7 @@ export function folderOrder(rows:LibraryRow[],order:string,descending:boolean,ti
 export async function originalMail(owner:string,computer:string,key:string,ticket:string):Promise<{ticket:string,slot:string}>{
   if(!owner||!computer||!key.startsWith('message:'))throw Error('No message')
   let slot=''
-  await workspace(fetch,browserOrigin(),undefined,html=>{slot=presentOriginal(html)})(owner,computer,'Mail',key)
+  await workspace(fetch,browserOrigin(),undefined,html=>{slot=presentOriginal(sanitized(html))})(owner,computer,'Mail',key)
   if(!slot)throw Error('No formatted message')
   return {ticket,slot}
 }
