@@ -1907,3 +1907,7 @@ mixed paragraphs dropped source markers and emphasis, the grid read like
 one sentence, and the first halo overlapped the title. Test fixture order,
 inline references, quantities, labels, annotations and aligned cells before
 adjusting the shared view. Revert to undo.
+
+At 390px each styled phrase started a new line and the third table
+column extended past the field. Apply the existing inline prose flow,
+fit small grids and reserve horizontal scrolling for wider ones.

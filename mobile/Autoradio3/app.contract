@@ -3467,7 +3467,7 @@ component DocumentBlock(predictions: Projection[], adjust: action(string, number
         elif item.kind == "horizontal_rule":
           text "·   ·   ·" width="100%" text-align="center" color=muted
         elif item.runs.length > 0:
-          box width="100%" display="block" class=readClass font-size=(item.kind == "heading" ? 23 : 18) font-weight=(item.kind == "heading" ? 700 : 400) color=ink line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere" padding-left=(item.kind == "blockquote" ? 16 : 0) box-sizing="border-box":
+          box testId="typed-prose" width="100%" display="block" class=readClass font-size=(item.kind == "heading" ? 23 : 18) font-weight=(item.kind == "heading" ? 700 : 400) color=ink line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere" padding-left=(item.kind == "blockquote" ? 16 : 0) box-sizing="border-box":
             for run, j in item.runs key=j:
               if run.url != "":
                 button run.text press=cite(j) aria-expanded=(expanded == j) appearance="none" color=accent font-size=14 testId="typed-citation"
@@ -3536,15 +3536,15 @@ component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: s
                 text point.value font-size=24 font-weight=600 color=(selected == i || focusIds.filter(id => id == point.id).length > 0 ? accent : ink)
                 text point.label font-size=13 color=muted
       elif block.kind == "matrix":
-        scroll width="100%" overflow-x="auto" overflow-y="hidden":
-          column min-width="100%" width="max-content" gap=10:
+        scroll testId="typed-grid" width="100%" overflow-x="auto" overflow-y="hidden":
+          column width="100%" gap=12:
             for line, i in block.grid key=i:
-              row width="100%" gap=12:
+              row width="100%" gap=6:
                 for cell, j in line.cells key=j:
-                  column width=(j == 0 ? 112 : 96) gap=2 flex-grow=1:
+                  column flex=1 min-width=(line.cells.length > 3 ? 92 : 0) gap=3:
                     text cell.text text-align=(cell.numeric ? "right" : "left") font-size=(i == 0 ? 13 : 16) font-weight=(i == 0 ? 600 : 400) color=(i == 0 ? muted : ink) overflow-wrap="anywhere"
                     if cell.date != "":
-                      text cell.date color=muted font-size=12 text-align=(cell.numeric ? "right" : "left")
+                      text cell.date color=muted font-size=11 overflow-wrap="anywhere" text-align=(cell.numeric ? "right" : "left")
       elif block.kind == "timeline":
         for entry, i in block.items key=i:
           column gap=4 width="100%":
