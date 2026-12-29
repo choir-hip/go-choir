@@ -176,25 +176,28 @@ type editionWitnessState struct {
 }
 
 type frontState struct {
-	deskID               string
-	seenNomination       map[string]bool
-	pending              []string
-	pendingSet           map[string]bool
-	inbox                []string
-	lastNominationID     string
-	nominationByID       map[string]NominationRecord
-	reconciliations      []ReconciliationRecord
-	challenges           []ChallengeRecord
-	commissions          []CommissionRecord
-	editions             []string
-	predictions          []string
-	lessons              []LessonRecord
-	decisions            []DecisionRecord
-	noOpNominations      int
-	latestByIncident     map[string]NominationRecord
-	challengeByIncident  map[string]int
-	commissionByIncident map[string]int
-	reconciledPairs      map[string]bool
+	deskID           string
+	seenNomination   map[string]bool
+	pending          []string
+	pendingSet       map[string]bool
+	inbox            []string
+	lastNominationID string
+	nominationByID   map[string]NominationRecord
+	reconciliations  []ReconciliationRecord
+	// Derived from the append-only reconciliations. Rebuild once on cold replay.
+	selectedByPublication  map[string]ReconciliationRecord
+	indexedReconciliations int
+	challenges             []ChallengeRecord
+	commissions            []CommissionRecord
+	editions               []string
+	predictions            []string
+	lessons                []LessonRecord
+	decisions              []DecisionRecord
+	noOpNominations        int
+	latestByIncident       map[string]NominationRecord
+	challengeByIncident    map[string]int
+	commissionByIncident   map[string]int
+	reconciledPairs        map[string]bool
 }
 
 func newFrontState() *frontState {

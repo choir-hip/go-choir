@@ -152,7 +152,13 @@ func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pend
 	}
 	justification := fmt.Sprintf("material question %q on %s incident %s (capture %s): answer can change the beat trajectory or publication decision; shared equivalent questions run once",
 		key, pq.deskSlug, pq.incidentID, pq.captureID)
+	source := e.captures[pq.captureID].delivery
+	sourceID := source.SourceID
+	if sourceID == "" {
+		sourceID = source.Publisher
+	}
 	return ResearchRequest{
+		SourceID:      sourceID,
 		ID:            reqID,
 		DeskID:        pq.deskID,
 		DeskEntityID:  pq.deskID,
@@ -176,13 +182,13 @@ func (e *Engine) completeResearchRun(run *ResearchRun, fixture ResearchFixture, 
 	run.ResultID = run.ID + ":result"
 	run.Reports = nil
 	run.Attributions = nil
-	for _, req := range run.Requests {
+	for i, req := range run.Requests {
 		run.Attributions = append(run.Attributions, ResearchAttribution{
 			DeskID: req.DeskEntityID, DeskEntityID: req.DeskEntityID,
 			IncidentID: req.IncidentID, CaptureID: req.CaptureID,
 			RequestID: req.ID, ResultID: run.ResultID,
 		})
-		run.Reports = append(run.Reports, newResearchReportRecord(req, run, fixture, at))
+		run.Reports = append(run.Reports, newResearchReportRecord(req, run.Casts[i], run, fixture, at))
 	}
 	if obID := walkID("obligation", inquiryKind, run.QuestionKey); e.openObligations[obID].ID != "" {
 		delete(e.openObligations, obID)
@@ -263,17 +269,19 @@ func newResearchCastRecord(req ResearchRequest, seq int) types.CommitmentRecord 
 			Resolver:     fixtureResearchActor,
 			ForecastKind: "research_question",
 		},
-		EmitterKind:  types.CommitmentEmitterAgent,
-		Addressee:    fixtureResearchActor,
+		EmitterKind: types.CommitmentEmitterAgent,
+		Addressee:   fixtureResearchActor,
+		// The actor is shared. Separate topic inboxes carry independent work.
+		Inbox: fixtureResearchActor + ":" + shaHex([]byte(req.QuestionKey)), SenderInbox: req.DeskEntityID,
 		EvidenceRefs: []string{req.CaptureID},
 		SubjectRefs: map[string]string{
-			"question_key": req.QuestionKey, "incident_id": req.IncidentID,
+			"source_id": req.SourceID, "question_key": req.QuestionKey, "incident_id": req.IncidentID,
 		},
 		PSuccess: &p,
 	}
 }
 
-func newResearchReportRecord(req ResearchRequest, run *ResearchRun, fixture ResearchFixture, at time.Time) types.CommitmentRecord {
+func newResearchReportRecord(req ResearchRequest, cast types.CommitmentRecord, run *ResearchRun, fixture ResearchFixture, at time.Time) types.CommitmentRecord {
 	atStr := at.UTC().Format(time.RFC3339Nano)
 	sourceRef := fixture.EvidenceSource
 	if strings.TrimSpace(sourceRef) == "" && len(fixture.EvidenceCaptureIDs) > 0 {
@@ -311,13 +319,14 @@ func newResearchReportRecord(req ResearchRequest, run *ResearchRun, fixture Rese
 			}},
 			StopReason: "completed",
 		},
-		EmitterKind:  types.CommitmentEmitterAgent,
-		Addressee:    req.DeskEntityID,
-		ParentID:     fmt.Sprintf(inquiryKind+":cast:%s:%d", req.ID, len(run.Casts)),
+		EmitterKind: types.CommitmentEmitterAgent,
+		Addressee:   req.DeskEntityID,
+		ParentID:    cast.RecordID,
+		Inbox:       cast.SenderInbox, SenderInbox: cast.Inbox,
 		RelatedIDs:   []string{run.ID, run.ResultID},
 		EvidenceRefs: append([]string(nil), fixture.EvidenceCaptureIDs...),
 		SubjectRefs: map[string]string{
-			"question_key": run.QuestionKey, "incident_id": req.IncidentID,
+			"source_id": req.SourceID, "question_key": run.QuestionKey, "incident_id": req.IncidentID,
 		},
 		Final: true,
 	}

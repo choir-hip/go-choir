@@ -120,3 +120,32 @@ show all three unexpected prior records accepted before and refused after.
 Both uncached race suites passed with the same pinned CLI receipt.
 This check is specific to a fresh private store. Revert and recreate the
 disposable replay to undo.
+
+### December 29 — source and topic routing in replay
+
+Red for receipt identity and edition selection. Revert this change and
+regenerate offline fixtures to roll back. No new authority, dependency,
+runtime deployment, or change to the guest desk protocol surface.
+
+The live source scheduler already addresses a mailbox by source ID. In
+replay, a delivery may now name that feed independently of its publisher.
+Older fixtures use publisher as the source label. Identical reporting at a
+publisher URL is still a duplicate. Changed content there can enter another
+vertical. Normalize question keys before grouping. One fixture investigator
+uses separate inboxes per canonical question. Each report replies to the
+requesting cast, including when two beats share one investigation.
+The front now checks the exact reconciled publication revision and uses
+the nominating beat's significance. The projection only knows how to
+render the latest article, so a missed selection refuses the edition
+before prediction. It cannot yet compose a retained older selection.
+
+Three pre-fix failures reproduced in TestDeskRouting. Uncached newsroom
+and replay CLI tests, vet and the focused race test passed. Against
+acb664b57 the standard fixture's articles and editions were identical.
+Only research records, duplicate explanations and digest changed. Current
+CLI stdout SHA-256 is
+`dc6120f110ded4e5a3f87de5df8bf2afdb568834413dcf4c5b6ea00733c89af3`.
+The earlier beat-front overlay documents the old behavior only.
+This fixture does not implement live topic scheduling, research retrieval,
+authored Exact pages, or durable guest checkpoint migration. Recheck
+receipt and replay compatibility when combining with K23.

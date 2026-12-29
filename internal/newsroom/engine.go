@@ -173,7 +173,7 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 	seenResearch := map[string]bool{}
 	for i := range sc.Research {
 		f := &sc.Research[i]
-		f.QuestionKey = strings.TrimSpace(f.QuestionKey)
+		f.QuestionKey = strings.ToLower(strings.TrimSpace(f.QuestionKey))
 		f.Question = strings.TrimSpace(f.Question)
 		if f.QuestionKey == "" || f.Question == "" {
 			return Scenario{}, fmt.Errorf("research fixture %d needs question_key and question", i)
@@ -214,6 +214,7 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 		seenDelivery := map[string]bool{}
 		for j := range b.Deliveries {
 			d := &b.Deliveries[j]
+			d.SourceID = strings.TrimSpace(d.SourceID)
 			d.DeliveryID = strings.TrimSpace(d.DeliveryID)
 			d.CaptureID = strings.TrimSpace(d.CaptureID)
 			d.Publisher = strings.ToLower(strings.TrimSpace(d.Publisher))
@@ -239,10 +240,10 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 				d.AvailableAt = d.AvailableAt.UTC()
 			}
 			d.Entities = normalizeStrings(d.Entities)
-			d.Questions = normalizeStrings(d.Questions)
 			for q := range d.Questions {
 				d.Questions[q] = strings.ToLower(d.Questions[q])
 			}
+			d.Questions = normalizeStrings(d.Questions)
 		}
 		if b.Edition != nil {
 			b.Edition.ID = strings.TrimSpace(b.Edition.ID)
@@ -596,7 +597,10 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	}
 	availableAt = availableAt.UTC()
 	digest := deliveryDigest(d)
-	sourceKey := d.Publisher + "|" + normalizeURL(d.URL)
+	// A poll may cover several verticals, and the same page may change.
+	// Deduplicate identical reporting across feeds without using the feed as
+	// an independent publisher or confusing a URL with immutable evidence.
+	sourceKey := shaHex(mustJSON([]string{d.Publisher, normalizeURL(d.URL), d.Title, d.Body, d.Kind}))
 
 	if existing, ok := e.captures[d.CaptureID]; ok {
 		if existing.digest != digest {
@@ -631,7 +635,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 		prior := e.captures[priorID]
 		e.noops = append(e.noops, NoOpRecord{
 			BatchID: bs.batch.ID, At: bs.at, Kind: "duplicate_source", Ref: priorID,
-			Reason: "same publisher and URL already captured",
+			Reason: "same publisher, URL and report already captured",
 		})
 		beatID, incidentID := "", ""
 		if prior != nil {
@@ -640,7 +644,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 		e.deliveryOutcomes = append(e.deliveryOutcomes, DeliveryOutcome{
 			DeliveryID: d.DeliveryID, CaptureID: d.CaptureID, BatchID: bs.batch.ID, At: bs.at,
 			Status: "duplicate_source", BeatID: beatID, IncidentID: incidentID,
-			Material: false, Reason: "same publisher and URL already captured",
+			Material: false, Reason: "same publisher, URL and report already captured",
 		})
 		return nil
 	}
@@ -1353,6 +1357,7 @@ func deliveryDigest(d Delivery) string {
 	// Content identity for duplicate/conflict detection; delivery and observed
 	// timestamps are excluded so an identical redelivery is a duplicate.
 	payload := struct {
+		SourceID  string   `json:"source_id,omitempty"`
 		CaptureID string   `json:"capture_id"`
 		Publisher string   `json:"publisher"`
 		URL       string   `json:"url"`
@@ -1361,7 +1366,7 @@ func deliveryDigest(d Delivery) string {
 		Entities  []string `json:"entities"`
 		Kind      string   `json:"kind"`
 	}{
-		CaptureID: d.CaptureID, Publisher: d.Publisher, URL: normalizeURL(d.URL),
+		SourceID: d.SourceID, CaptureID: d.CaptureID, Publisher: d.Publisher, URL: normalizeURL(d.URL),
 		Title: d.Title, Body: d.Body, Entities: normalizeStrings(d.Entities),
 		Kind: d.Kind,
 	}
