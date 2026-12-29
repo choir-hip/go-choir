@@ -1,4 +1,4 @@
-import {documentPanels,type Panel} from './desk.ts'
+import {documentPanels,tablePanel,type Panel} from './desk.ts'
 import {canon} from '../AutoradioLab/texture-body.ts'
 
 // The server projects text and citations, omitting inline Markdown marks
@@ -15,7 +15,7 @@ import {computerPage} from './computer.ts'
 import {publicationRoute} from './publication-route.ts'
 import {items as activityItems} from '../AutoradioLab/activity-model.ts'
 import {safeFilename} from '../AutoradioLab/mail-model.ts'
-import {MEMORY_MAX,encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
+import {MEMORY_MAX,parseCsv,withoutPartialUTF8,encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
 import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows,longDate,shortDate,isUnread} from '../AutoradioLab/mail-model.ts'
 
 import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
@@ -405,7 +405,14 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         }else if(extractable(path)){
           result.body='Open a Texture copy to read extracted text. An existing copy can differ from the file.'
           result.rows.push({key:'extract',title:'Open as Texture',detail:'Creates a copy if needed'})
-        }else if(!['text','code','markdown','csv'].includes(kind))result.body='This file needs a document or media viewer.'
+        }else if(kind==="csv"){
+          const bytes=await originalBytes(await get(endpoint+"?disposition=inline"),maxBytes(kind))
+          const cut=bytes.length>256000
+          const rows=parseCsv(new TextDecoder().decode(cut?withoutPartialUTF8(bytes.subarray(0,256000)):bytes),path.toLowerCase().endsWith(".tsv")?"\t":",",301)
+          if(cut)rows.pop() // never present a partial record as complete
+          if(rows.length)result.panels=[tablePanel(rows,cut)]
+          else result.body=cut?"First row too large to preview. Download the original.":"Empty file"
+        }else if(!["text","code","markdown"].includes(kind))result.body='This file needs a document or media viewer.'
         else result.body=await readText(await get(endpoint+'?disposition=inline'),maxBytes(kind))||'Empty file'
         if(kind==='markdown')result.preview=markdown(result.body)
       }else{

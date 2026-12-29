@@ -289,3 +289,15 @@ test('chapter pictures pass only through the verified host, with fallback text f
  const noSlots=await fixture({'/api/files/A.epub?disposition=inline':new Response(bytes)},false,()=>[]).run('a','c','Files',chapter)
  expect(noSlots.preview.find(b=>b.text==='Harbour')?.kind).toBe('paragraph')
 })
+
+test('Files aligns quoted, ragged and tab-separated rows and identifies limited previews',async()=>{
+ const read=async(name:string,s:string)=>(await fixture({['/api/files/'+name+'?disposition=inline']:new Response(s)}).run('a','c','Files','file:/'+name)).panels[0]
+ const csv=await read('a.csv','City,Count\r\n"Port, Maine",42\r\nLondon')
+ expect(csv.grid.map(r=>r.cells.map(c=>c.text))).toEqual([['City','Count'],['Port, Maine','42'],['London','']])
+ expect(csv.grid[1].cells[1].numeric).toBe(true)
+ expect((await read('a.tsv','Name\tValue\nA\t"two\nlines"')).grid[1].cells[1].text).toBe('two\nlines')
+ const sample=await read('a.csv',('x,'.repeat(13)+'y\n').repeat(301))
+ expect(sample.grid.length).toBe(300)
+ expect(sample.grid[0].cells.length).toBe(12)
+ expect(sample.title).toContain('Preview')
+})

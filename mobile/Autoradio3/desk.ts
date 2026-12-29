@@ -249,3 +249,16 @@ function displayScenario({params,outs}:ReturnType<typeof scenarioView>){
    outs:outs.map(({name,text,unit,ok,error})=>({name,text,unit,ok,error})),
  }
 }
+
+export function tablePanel(rows:string[][],cut:boolean):Panel{
+ const sample=rows.slice(0,300)
+ const columns=Math.max(...sample.map(r=>r.length))
+ const width=Math.min(columns,12)
+ const label=cut||rows.length>300||columns>width?'Preview · '+sample.length+' rows × '+width+' columns':''
+ const table=panel('file','matrix',label)
+ table.grid=sample.map(row=>({cells:Array.from({length:width},(_,i)=>{
+   const text=row[i]??''
+   return {text,numeric:/^[+-]?\d+(?:\.\d+)?%?$/.test(text),date:''}
+ })}))
+ return table
+}
