@@ -456,3 +456,15 @@ for every parent. Require a distinct parent per request, even across
 beats. Refuse an edition before forecasting if its latest article
 revision has no corresponding beat selection. Preserve a valid sibling
 selection from the same incident. Use no live writer or schema migration.
+
+### Recheck of 9b0ae9630f
+
+Text equality alone suppresses a new question or a different vertical.
+Keep the source report distinct from the tasks it can prompt. A new
+question about already-held text should reuse the evidence without
+manufacturing a second independent source. Test canonical redelivery
+and multi-topic requests separately. A changed receipt needs an explicit
+schema version. Reconciliation must retain the beat's actual judgment,
+refuse future, nonfinite or stale selections, and distinguish an update
+to an older sibling from the opening of another account. Test that after
+acceptance mutating a nomination map cannot change a recorded selection.
