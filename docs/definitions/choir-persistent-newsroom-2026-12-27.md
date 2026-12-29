@@ -504,13 +504,13 @@ questions share one investigation across sources and interested beats.
 Different questions from a single capture can proceed independently.
 Return each result through the original cast to its own requesting desk
 and incident. Never copy a grant with an evidence reference. The offline
-fixture assigns the investigation to the first requesting topic desk in
-acceptance order. Its canonical question key identifies the work within
-that inbox. It does not infer equivalence from semantic similarity.
+fixture assigns the research desk a working beat from the first request
+in acceptance order. Its canonical question key joins requests across
+beats. This choice preserves the inbox as other desks join. It does not infer equivalence from semantic similarity.
 
 Research, stories and beat desks maintain the vertical history of a
-subject. Membership can overlap. A beat selects exact story revisions
-and authors its own account. The front composes those decisions, and
+subject. Membership can overlap. The editor covering a beat selects exact
+story revisions and authors a synthesis. The front composes those decisions, and
 personal editions and Autoradio make their own selections. Each desk
 uses the same precommitment, evidence, settlement and learning protocol.
 Track responsibility by its own forecast and the revision it predicted
@@ -545,3 +545,67 @@ each edition and preserves the original revisions. Folding a quiet desk
 back into a parent is a separate lifecycle decision. For example, a Mumbai
 report can inform both India and health without creating another copy of
 the story or another poll of its source.
+
+### The desk network and the beat graph
+
+A **desk** is a continuing responsibility. A **beat** is a vertical
+subject. A **Texture** is the versioned work the desks learn from.
+Capture, research, story development, editorial synthesis, the front,
+personal editions and Autoradio are desk responsibilities. Each can
+process independent work concurrently. A beat such as India spans many
+responsibilities. A desk can serve many beats. “India desk” is shorthand
+for a particular responsibility exercised on that beat.
+
+Follow a Mumbai hospital closure. One source poll can deliver evidence
+about both health and India. Research can check the closure and funding
+in parallel. A shared investigation returns one answer to both desks.
+The story desk revises the existing account. The editors covering India
+and health can each place that exact revision in different contexts.
+The front can give the development one slot with both perspectives.
+Evidence references preserve provenance and convey no new authority.
+
+Measure two separate changes. More concurrent work on a desk may drain
+a queue with the same subjects and history. A new sub-beat recognizes
+a persistent distinction in the subject matter. Pressure prompts a
+search for that distinction. It cannot by itself establish one. Parent
+editors combine child reports without retiring the child subject.
+
+The learning hypothesis concerns the connections between desks. A desk
+predicts how useful a downstream contribution will be before requesting
+it. Retain the requesting and responding desks, beat, exact versions,
+forecast, cost and independently observed outcome. Test whether that
+history improves the next routing decision on fresh evidence. Compare
+with unchanged routing and with scaling concurrency alone. A desk's
+choice to feature work cannot by itself settle the prediction of value.
+
+### The learning test
+
+Think of a request as activating a connection. The dated cast and
+reply preserve which connection was used and what was known then.
+A later outcome can change both a desk's written understanding and
+the trust placed in this particular connection. This is local learning
+with delayed feedback. It requires no differentiable global loss.
+
+For the hospital example, research forecasts whether a second source
+will confirm a closure by noon. The editor separately forecasts whether
+obtaining that confirmation will improve its prediction of disruption
+to emergency services. A confirmed closure with uninterrupted service
+can reward accurate research and expose a bad allocation decision.
+To measure the value of the request, compare the editor's forecast
+before and after the answer against the same independent outcome.
+Compare to a no-request replay too. A single realized outcome alone
+cannot establish what the alternative decision would have achieved.
+
+Keep the score specific to the requester, respondent, task and horizon.
+Compare against the precommitted base rate, discount sparse evidence
+and retain opportunities to learn about unfamiliar desks. Never
+transfer grants with trust. Count an original investigation once in
+compute accounting and once per dependent vertical in workload
+analysis. A lookup after settlement earns no second investigation.
+
+Replay identical arrivals with fixed routing, with concurrency changes
+alone, with lessons alone, with learned routing alone and with both.
+Hold evidence and compute budget constant. Measure forecast skill,
+latency, missed developments, duplicate coverage and reader judgment.
+Then test whether adding a sub-beat improves on the best fixed subject
+graph. These comparisons are proposed research, not measured gains.
