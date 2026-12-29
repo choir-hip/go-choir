@@ -158,6 +158,10 @@ test('legacy navigation never feeds an unknown route to the renderer',()=>{
  const address=scopedHTML(minimal).split('const routeAddress=')[1].split(';history[')[0]
  const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/exact3/'+path))
  for(const name of ['takes','activity','computers'])expect(read('p/'+name)).toBe('/?entry='+name)
+ expect(read('p/notebook/topics/x')).toBe('/?entry=notebook')
+ expect(read('p/shows/latest')).toBe('/shows?tab=Latest')
+ expect(read('p/imported/Notes.epub')).toBe('/?entry=imported&target=file%3A%2FImported%20documents%2FNotes.epub')
+ expect(JSON.parse(new URL(read('p/mailbox/thread/m1'),'https://example.invalid').searchParams.get('target')!.slice(7))).toEqual({id:'m1',cursor:'',folder:'inbox'})
  expect(read('p/settings/account')).toBe('/?entry=settings&target=account')
  expect(read('p/paper/section/world')).toBe('/paper?section=world')
  expect(read('p/file/Reports')).toBe('/?entry=file&target=folder%3A%2FReports')

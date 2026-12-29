@@ -1884,3 +1884,11 @@ document to prose loses charts and lets the editor attempt unsupported
 writes. Exercise ordered public charts, private read-only charts, hidden
 claim removal and the existing v1 autosave path. Reuse Exact's document
 projection and the Desk panels. Presentation only, revert to undo.
+
+The first search check only covered phones. Desktop Radio also needs a
+home address while Shows stays open. Test reload at both widths. Resolve
+legacy mail threads, Imported paths, Notebook and Shows tabs inside their
+apps. Notebook subpaths without a corresponding page open the notebook.
+Public charts require the full nodes omitted by the v1 paragraph shape.
+Re-read only the pinned public revision without credentials, comparing its
+version and projection before rendering. Roll back by reverting.

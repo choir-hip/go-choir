@@ -305,7 +305,7 @@ source resolveStory(encoded: string) -> Resolved:
 
 routes nav:
   home "/" ?entry: string = "" & target: string = ""
-    shows "/shows"
+    shows "/shows" ?tab: string = ""
     paper "/paper" ?section: string = "" & cursor: string = "" identity
     recover "/recover"
     emailLink "/signin/email"
@@ -1027,7 +1027,7 @@ component App:
   resource scope = openWorkspace(currentOwner, "", "scope", "", scopeTicket) when (privateWindows.length > 0 || (asking && browsing)) && currentOwner != "" && !pending(account) && page.visibilityState != "hidden" as shape LibraryPage else empty()
   derive checkingScope = pending(account) || page.visibilityState == "hidden" || (currentOwner != "" && pending(scope))
   derive confirmedComputer = !checkingScope && currentOwner != "" && !failed(scope) && scope.ticket == scopeTicket && !scope.error ? scope.computer : ""
-  derive initialTarget = (entryArea == "Files" && entryTarget.startsWith("folder:") || entryArea == "Textures" && entryTarget.startsWith("doc:") || entryArea == "Mail" && (entryTarget == "drafts" || entryTarget == "quarantine" || entryTarget == "sent" || entryTarget.startsWith("message:") || entryTarget.startsWith("draft:"))) ? entryTarget : ""
+  derive initialTarget = (entryArea == "Files" && entryTarget.startsWith("folder:") || entryArea == "Imported documents" && (entryTarget.startsWith("file:/Imported documents/") || entryTarget.startsWith("folder:/Imported documents/")) || entryArea == "Textures" && entryTarget.startsWith("doc:") || entryArea == "Mail" && (entryTarget == "drafts" || entryTarget == "quarantine" || entryTarget == "sent" || entryTarget.startsWith("thread:") || entryTarget.startsWith("message:") || entryTarget.startsWith("draft:"))) ? entryTarget : ""
   action bindComputer:
     if confirmedComputer != "":
       privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=(v.area == entryArea && initialTarget != "" ? [initialTarget] : [])) : v)
@@ -1351,7 +1351,7 @@ component App:
   state focusRequested = false
   derive homeId = match stack(nav).filter(entry => entry.name == "home").at(0) { case some(home) => home.id, case none => -1 }
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
+  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden && e.id == homeId) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
@@ -1398,6 +1398,10 @@ component App:
   task leaveEntry when appEntry != "" && openedEntry == top(nav).id && (appEntry == "settings" ? !trayOpen : visibleAddresses.filter(a => a == entryArea).length == 0):
     after(1, clearEntry)
   action routeWindow:
+    if top(nav).name == "shows":
+      let tab = searchParam(top(nav), "tab")
+      if tab == "Latest" || tab == "YouTube" || tab == "Playlists" || tab == "Subscriptions" || tab == "Podcasts":
+        selectShelf(tab)
     if appEntry != "":
       openedEntry = top(nav).id
       if appEntry == "settings":
@@ -1724,7 +1728,9 @@ component App:
     radioHidden = false
     raiseWindow("home")
     closeMenu()
-    if !desktop && (paperOpen || readerOpen || showsOpen):
+    if desktop && top(nav).name != "home":
+      nav = push(nav, path("home"))
+    elif !desktop && (paperOpen || readerOpen || showsOpen):
       returnToRadio()
 
   action launchPaper:
@@ -2553,7 +2559,7 @@ component App:
 
         for e in stack(nav).filter(entry => entry.name == "reader" || entry.name == "shows" || entry.name == "paper") key=e.id:
           if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
-            DeskWindow(slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            DeskWindow(slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
                   column width="100%" align-items="center" padding="6px 18px 164px" box-sizing="border-box":

@@ -75,6 +75,14 @@ function previewAddress(location) {
     try{tail=decodeURIComponent(appPath.slice(3)).replace(/[/]$/,'')}catch{return '/'}
     if(/[\\\x00-\x1f]/.test(tail)||tail.split('/').some(x=>x==='.'||x==='..'))return '/'
     if(tail==='mail'||tail==='mailbox/inbox')return entry('mailbox')
+    if(/^mailbox[/]thread[/][a-z0-9_-]+$/i.test(tail))return entry('mailbox','thread:'+JSON.stringify({id:tail.slice(15),cursor:'',folder:'inbox'}))
+    if(/^mailbox[/](message|draft)[/][a-z0-9_-]+$/i.test(tail))return entry('mailbox',tail.slice(8).replace('/',':'))
+    if(tail.startsWith('notebook/'))return entry('notebook')
+    if(tail.startsWith('imported/'))return entry('imported',(/\.[a-z0-9]+$/i.test(tail)?'file:':'folder:')+'/Imported documents/'+tail.slice(9).replace(/^[/]+/,''))
+    if(tail.startsWith('shows/')){
+      const tab=['Latest','Podcasts','YouTube','Playlists','Subscriptions'].find(x=>x.toLowerCase()===tail.slice(6).toLowerCase())
+      return tab?'/shows?tab='+tab:'/shows'
+    }
     if(tail==='library')return entry('imported')
     if(tail==='onboarding')return '/paper?edition=mine'
     if(tail==='paper/front')return '/paper'
