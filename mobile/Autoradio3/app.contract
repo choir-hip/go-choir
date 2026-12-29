@@ -3090,11 +3090,8 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   action previousVersion(key: string):
     resetEdit()
     openItem(key)
-  action focusBlank:
-    if isNew && bound && !editingHere:
-      focus(`writing-${visit.address}`)
   view:
-    WritingTimers(sheet=sheet, dirty=dirty, sending=sending, problem=problem, editSerial=editSerial, closing=closing, leave=leave, protectedDraft=protectedDraft, isNew=isNew, bound=bound, editingHere=editingHere, waiting=pending(written), persist=persist, settle=settle, finishWriting=finishWriting, focusBlank=focusBlank)
+    WritingTimers(sheet=sheet, dirty=dirty, sending=sending, problem=problem, editSerial=editSerial, closing=closing, leave=leave, protectedDraft=protectedDraft, isNew=isNew, bound=bound, editingHere=editingHere, waiting=pending(written), persist=persist, settle=settle, finishWriting=finishWriting, address=visit.address)
     if sheet:
       column width="100%" flex=1 min-height=0 max-width=720 margin="0px auto" padding-bottom=clearance box-sizing="border-box" testId=`body-${area}`:
         row width="100%" gap=14 align-items="center" flex-shrink=0:
@@ -3367,11 +3364,11 @@ component Transcript(tag: string, turns: LibraryBlock[], desk: string, ink: stri
           text turn.text white-space="pre-wrap" overflow-wrap="anywhere" text-align=(turn.kind == "user" ? "right" : "left") width="100%" font-size=(turn.kind == "user" ? 16 : 13) color=muted
 
 
-component WritingTimers(sheet: bool, dirty: bool, sending: bool, problem: string, editSerial: number, closing: bool, leave: string, protectedDraft: bool, isNew: bool, bound: bool, editingHere: bool, waiting: bool, persist: action(), settle: action(), finishWriting: action(), focusBlank: action()):
+component WritingTimers(sheet: bool, dirty: bool, sending: bool, problem: string, editSerial: number, closing: bool, leave: string, protectedDraft: bool, isNew: bool, bound: bool, editingHere: bool, waiting: bool, persist: action(), settle: action(), finishWriting: action(), address: string):
   state focused = false
   action firstFocus:
     focused = true
-    focusBlank()
+    focus(`writing-${address}`)
   task pauseWriting when sheet && dirty && !sending && problem == "" key=editSerial:
     after((isNew ? 1500 : 1100), persist)
   task flushWriting when sheet && dirty && !sending && problem == "" && (closing || leave != ""):

@@ -1606,3 +1606,9 @@ Red. Existing owner, computer, parent and citation checks remain authoritative.
 No new grants. Only changed documents schedule writes, one snapshot at a time. Back and close flush edits before leaving. Test with intercepted
 Chromium and unit fixtures for partial failure, typing, sizing, history,
 conflicts, switching and readback. Live writes unproved. Roll back by revert.
+
+Compiler assessment. A dynamic Exact window can own a keyed read only
+when it owns no timers. Local edit state cannot supply that read's key
+or use the row family's aggregate request status. Keep identity at the
+visit level, use ticket equality, and separate timer ownership from reads.
+The keyboard and draft belong to the mounted window across acknowledgments.
