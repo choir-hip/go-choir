@@ -195,6 +195,10 @@ type Service struct {
 	// frontRender is the front render record's last-recorded state
 	// (front_render_record.go).
 	frontRender frontRenderState
+	// paperObs holds the fixed-clock Paper observation writer state and
+	// read-only obligations seam (paper_observations.go).
+	paperObs      paperObservationState
+	paperObsClock func() time.Time
 	// backfillMu admits one cites_capture backfill at a time
 	// (publication_related_backfill.go).
 	backfillMu sync.Mutex
