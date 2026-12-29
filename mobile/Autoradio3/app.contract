@@ -3422,10 +3422,10 @@ component App:
               scroll width="100%" flex=1 min-height=0:
                 column width="100%" gap=20 padding="0 24px 28px" box-sizing="border-box":
 
-                  button press=chooseTheme("default") testId="theme-default" --sample-paper=default_paper --sample-inks=default_previewInks aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
+                  button press=chooseTheme("default") testId="theme-default" --sample-paper=default_paper --sample-paper2=default_paper2 --sample-inks=default_previewInks aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
                     text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=default_fg
                   for card in palettes key=card.id:
-                    button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none" --sample-inks=card.previewInks --sample-paper=card.paper:
+                    button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none" --sample-inks=card.previewInks --sample-paper=card.paper --sample-paper2=card.paper2:
                       row width="100%" min-height=64 align-items="center" padding="8px 12px" gap=8 box-sizing="border-box":
                         column flex=1 min-width=0 gap=4 align-items="flex-start":
                           text card.name color=card.fg font-size=17 font-weight=600
@@ -4143,9 +4143,12 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
       openItem(copyId)
   mutation original as shape UploadResult
   state originalTicket = ""
+  state originalFile = ""
+  derive ownDownload = originalTicket == ticket && originalFile == fileTarget
   action download:
     if canAct && !pending(original):
       originalTicket = ticket
+      originalFile = fileTarget
       send original = saveOriginal(owner, computer, area, fileTarget)
   derive history = visit.trail
   state search = ""
@@ -4415,10 +4418,10 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                     button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" appearance="none" press=requestCopy disabled=extracting min-height=44 color=accent
                     if fileTarget == copyKey && !extracting:
                       text "Could not confirm a copy. Check Textures before retrying." color=muted
-                button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
-                if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
+                button (ownDownload && pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
+                if ownDownload && !pending(original) && (original?.state ?? "") == "large":
                   text "This file is too large to download in this browser." color=muted
-                elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
+                elif ownDownload && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
                   text "Could not download this file. Check your connection and refresh." color=muted
           if listing.slot != "":
             column flex=1 min-height=0 width="100%" padding-bottom=8 box-sizing="border-box":

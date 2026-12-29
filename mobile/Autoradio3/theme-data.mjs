@@ -34,7 +34,7 @@ function choice(key,selector) {
  return values.slice(1).reduceRight((rest,value,n)=>'('+selector+' == '+literal(ids[n+1])+' ? '+value+' : '+rest+')',values[0])
 }
 const bindings=keys.map(k=>'derive palette_'+k+' = '+choice(k,'chosenPalette'))
-for(const key of ['fg','paper','previewInks'])bindings.push('derive default_'+key+' = '+literal(cards[0][0][key]))
+for(const key of ['fg','paper','paper2','previewInks'])bindings.push('derive default_'+key+' = '+literal(cards[0][0][key]))
 // Let the static host see literal families, including every fallback.
 const stacks=[...new Set(cards.flat().map(c=>c.read))]
 if(stacks.some(stack=>!stack)) throw Error('Empty reading family')
