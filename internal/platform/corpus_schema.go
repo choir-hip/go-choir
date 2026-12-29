@@ -113,16 +113,39 @@ CREATE TABLE IF NOT EXISTS og_objects (
 -- semantics require a new function and index name. Explicit ISO date and
 -- offset only. Preserve nanoseconds outside the microsecond PostgreSQL cast.
 -- Unreadable metadata is located by creation time for Go to reject.
-CREATE OR REPLACE FUNCTION paper_publication_epoch_v1(meta text, created timestamptz)
+CREATE OR REPLACE FUNCTION paper_publication_epoch_v2(meta text, created timestamptz)
 RETURNS numeric LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $clock$
 DECLARE
+    stamp text;
     parts text[];
+    day date;
+    zone_seconds integer := 0;
 BEGIN
-    parts := regexp_match(btrim(meta::json->>'published_at', E' \t\n\r'),
-        '^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{1,2}:[0-9]{2}:[0-9]{2})([.,][0-9]+){0,1}(Z|[+-][0-9]{2}:[0-9]{2})$');
-    IF parts IS NULL THEN RETURN extract(epoch FROM created); END IF;
-    RETURN extract(epoch FROM (parts[1] || parts[3])::timestamptz)
-        + ('0.' || left(coalesce(substr(parts[2],2),''),9))::numeric;
+    -- encoding/json matches folded field names and keeps the last
+    -- non-null string. Use ordinality even for duplicate keys.
+    SELECT v INTO stamp FROM json_each_text(meta::json) WITH ORDINALITY AS kv(k,v,n)
+      WHERE translate(k,'ABCDEFGHIJKLMNOPQRSTUVWXYZſ','abcdefghijklmnopqrstuvwxyzs') = 'published_at'
+        AND v IS NOT NULL ORDER BY n DESC LIMIT 1;
+    -- The Unicode White_Space set used by strings.TrimSpace.
+    stamp := btrim(stamp, U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000');
+    parts := regexp_match(stamp,
+      '^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{1,2}):([0-9]{2}):([0-9]{2})([.,][0-9]+){0,1}(Z|[+-][0-9]{2}:[0-9]{2})$');
+    IF parts IS NULL OR parts[4]::int>23 OR parts[5]::int>59 OR parts[6]::int>59 THEN
+        RETURN extract(epoch FROM created);
+    END IF;
+    IF parts[8] <> 'Z' THEN
+        -- Match time.Parse, including its accepted offset endpoints.
+        IF substr(parts[8],2,2)::int>24 OR right(parts[8],2)::int>60 THEN
+            RETURN extract(epoch FROM created);
+        END IF;
+        zone_seconds := (substr(parts[8],2,2)::int*3600 + right(parts[8],2)::int*60)
+                        * CASE left(parts[8],1) WHEN '-' THEN -1 ELSE 1 END;
+    END IF;
+    day := make_date(CASE parts[1] WHEN '0000' THEN -1 ELSE parts[1]::int END,
+                     parts[2]::int,parts[3]::int);
+    RETURN (day - DATE '1970-01-01')::bigint*86400 + parts[4]::int*3600
+        + parts[5]::int*60 + parts[6]::int - zone_seconds
+        + ('0.' || left(coalesce(substr(parts[7],2),''),9))::numeric;
 EXCEPTION WHEN data_exception THEN
     RETURN extract(epoch FROM created);
 END;

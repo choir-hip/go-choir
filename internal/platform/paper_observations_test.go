@@ -1996,6 +1996,9 @@ func TestPaperObservationRunSlotDelayedGuestDriftAndBlockedMutations(t *testing.
 		if blRec.SampleClock != wantDelayed || blRec.Backlog.ObservedAt != wantDelayed || blRec.SlotDriftMS != 65000 {
 			t.Fatalf("backlog must reflect post-delay clock %s, got sample=%s obs=%s drift=%d", wantDelayed, blRec.SampleClock, blRec.Backlog.ObservedAt, blRec.SlotDriftMS)
 		}
+		if edRec.Backlog != nil {
+			t.Error("missed edition includes delayed backlog")
+		}
 		if edRec.Edition == nil || edRec.Edition.Status != PaperEditionUnavailable || edRec.Edition.UnavailableReason != "slot_drift_exceeds_live_window" {
 			t.Fatalf("delayed guest crossing 60s MUST withhold edition, got %+v", edRec.Edition)
 		}
@@ -2462,11 +2465,21 @@ func TestPaperObservationArchiveIsolation(t *testing.T) {
  SELECT 'archive-'||i,'choir.publication_version','paper-owner','x','{bad',?,? FROM generate_series(1,50001) i`, start.Add(-time.Hour), end); err != nil {
 		t.Fatal(err)
 	}
+	// Build over populated history, outside MigrateRetrieval.
+	store.kickPaperEventIndex(ctx)
+	store.kickPaperEventIndex(ctx)
+	deadline := time.Now().Add(45 * time.Second)
+	for store.retrievalState.paperIndexBuilding.Load() {
+		if time.Now().After(deadline) {
+			t.Fatal("event index build timed out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	read(paperObsDefaultEventsScanCap, 0, "")
 	plan := explainPlan(t, db, `SELECT canonical_id FROM og_objects WHERE object_kind='choir.publication_version'
-		AND paper_publication_epoch_v1(metadata,created_at)>?::bigint
-		AND paper_publication_epoch_v1(metadata,created_at)<=?::bigint AND owner_id=? LIMIT 50001`, start.Unix(), end.Unix(), "paper-owner")
-	assertPlanIndex(t, "interval events", plan, "idx_paper_event_clock_v1")
+		AND paper_publication_epoch_v2(metadata,created_at)>?::bigint
+		AND paper_publication_epoch_v2(metadata,created_at)<=?::bigint AND owner_id=? LIMIT 50001`, start.Unix(), end.Unix(), "paper-owner")
+	assertPlanIndex(t, "interval events", plan, "idx_paper_event_clock_v2")
 	read(1, 0, "")
 	var cid string
 	for i, at := range []time.Time{start, end.Add(time.Nanosecond), end, start.Add(time.Nanosecond)} {
@@ -2490,4 +2503,47 @@ func TestPaperObservationArchiveIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	read(2, 0, "edition_events_version_tombstoned")
+}
+
+func TestPaperObservationIndexIndependent(t *testing.T) {
+	_, store, _ := newPaperObsFixture(t)
+	if _, err := store.corpus().Exec("DROP INDEX IF EXISTS idx_paper_event_clock_v2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MigrateRetrieval(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.corpusIndexExists(context.Background(), "og_objects", "idx_paper_event_clock_v2"); err != nil || ok {
+		t.Fatalf("migration built event index: %v %v", ok, err)
+	}
+}
+
+func TestPaperObservationClockParity(t *testing.T) {
+	_, store, _ := newPaperObsFixture(t)
+	created := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, raw := range []string{
+		`{"Published_At":"2026-12-29T09:00:00Z"}`,
+		`{"published_at":"\u00a0\u000b2026-12-29T09:00:00.000000001Z\u0085"}`,
+		`{"published_at":"2025-01-01T00:00:00Z","PUBLISHED_AT":"2026-12-29T09:00:00,1234567899+05:30"}`,
+		`{"published_at":"2026-12-29T09:00:00-20:30"}`,
+		`{"published_at":"2026-12-29T09:00:00+24:00"}`,
+		`{"published_at":"2026-12-29T24:00:00Z"}`,
+		`{"published_at":"2026-12-29T23:59:60Z"}`,
+		`{"published_at":"0000-02-29T00:00:00Z"}`,
+		`{"published_at":"9999-12-31T23:59:59.999999999Z"}`,
+		`{"published_at":"2026-12-29T09:00:00Z","published_at":null}`,
+	} {
+		var m versionMetadata
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			t.Fatal(err)
+		}
+		at, err := parsePaperTimestamp(m.PublishedAt)
+		if err != nil {
+			at = created
+		}
+		var same bool
+		if err := store.corpus().QueryRow(`SELECT paper_publication_epoch_v2(?,?)=(?::bigint + ?::bigint * 0.000000001)`, raw, created, at.Unix(), at.Nanosecond()).Scan(&same); err != nil || !same {
+			t.Errorf("clock %s want %s err=%v", raw, at, err)
+		}
+	}
 }
