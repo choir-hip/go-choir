@@ -1,0 +1,70 @@
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+)
+
+func TestScopedPriorExclusion(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestPlatformStore(t)
+	og := NewObjectGraphStore(s)
+	base := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	for _, n := range []int{19, 20, 41} {
+		url := fmt.Sprintf("https://example.com/reused/%d", n)
+		insert := func(owner, computer, page, title string, i int) string {
+			o := testCapture(t, owner, computer, fmt.Sprintf("report-%d-%d", n, i), title, page, base.Add(time.Duration(i)*time.Second))
+			if _, err := og.InsertObjectIfAbsent(ctx, o); err != nil {
+				t.Fatal(err)
+			}
+			return o.CanonicalID
+		}
+		first := insert("a", "one", url, "Battery patch", 0)
+		second := insert("a", "one", url, "Scheduler patch", 1)
+		var incoming []string
+		for i := 2; i < n+2; i++ {
+			incoming = append(incoming, insert("a", "one", url, "Recapture", i))
+		}
+		insert("b", "one", url, "Foreign", n+2)
+		insert("a", "two", url, "Different computer", n+3)
+		insert("a", "one", url+"-other", "Different article", n+4)
+		raw, err := json.Marshal(incoming)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{url, url + "-unknown"} {
+			rows, err := s.corpus().QueryContext(ctx, `SELECT capture_id FROM proj_capture_index
+    WHERE owner_id=? AND computer_id=? AND canonical_key=?
+    AND NOT EXISTS (SELECT 1 FROM json_array_elements_text(?::json) batch(id)
+    WHERE batch.id=capture_id)
+    ORDER BY fetched_at DESC NULLS LAST,capture_id LIMIT ?`,
+				"a", "one", captureURLKey(p), string(raw), defaultRelatedTuning().MaxSiblings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want []string
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, id)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			rows.Close()
+			if p == url {
+				want = []string{second, first}
+			}
+			t.Logf("incoming=%d same_page=%t prior=%d", n, p == url, len(got))
+			if !slices.Equal(got, want) {
+				t.Fatalf("wrong prior IDs %v want %v", got, want)
+			}
+		}
+	}
+}
