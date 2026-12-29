@@ -1,3 +1,4 @@
+import {askCheck} from "./ask-check.mjs"
 import {accountCheck} from './account-check.mjs'
 import {showsCheck} from './shows-check.mjs'
 import {desktopCheck,revisionCheck} from './desktop-check.mjs'
@@ -52,6 +53,7 @@ try {
    if(root) await revisionCheck(page,base)
    if(root) await showsCheck(page,base)
    if(root) await accountCheck(page,base)
+   if(root) await askCheck(page,base)
    await page.setViewportSize({width:1440,height:900})
    await page.goto(base+'paper')
    await id('paper-radio').waitFor({timeout:15000})

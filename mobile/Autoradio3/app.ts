@@ -298,3 +298,8 @@ import {webAccount} from './account-host.ts'
 export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string}>{
   return webAccount(op,address,owner)
 }
+
+import {ask} from './ask.ts'
+export async function submitAsk(owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string,send:boolean):Promise<{state:string,answer:string,computer:string,thread:string,id:string,owner:string}>{
+  return ask({owner,computer,thread,id,words,address,title},send)
+}

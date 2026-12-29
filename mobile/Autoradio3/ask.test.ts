@@ -1,0 +1,68 @@
+// Lost replies, changed computer, wrong desk, late account changes, mixed
+// thread results and empty/oversize questions must never become success.
+import {expect,test} from 'bun:test'
+import {askClient,readAnswer} from './ask.ts'
+const target={kind:'desk',slug:'autoradio'}
+const turn={owner:'person',computer:'desk',thread:'thread',id:'turn',words:'Question',address:'/pub/a/v1',title:'A'}
+const prompt={target,thread_id:'thread',turn_id:'turn',role:'user',text:'Question'}
+const reply={...prompt,role:'desk',turn_id:'turn.r',parent_turn_id:'turn',text:'Answer',status:'completed'}
+const thread={thread_id:'thread',target,rows:[prompt,reply]}
+test('match both identities, desk and parent before displaying a reply',()=>{
+ expect(readAnswer(thread,turn)).toBe('Answer')
+ for(const change of [{parent_turn_id:'other'},{turn_id:'wrong'},{thread_id:'other'},{target:{...target,slug:'research'}},{status:'failed'}]){
+   expect(readAnswer({...thread,rows:[prompt,{...reply,...change}]},turn)).toBe('')
+ }
+ expect(readAnswer({...thread,thread_id:'other'},turn)).toBe('')
+ expect(readAnswer({...thread,rows:[reply]},turn)).toBe('')
+})
+function fixture(changeAt=99,computer='desk'){
+ let checks=0
+ const posts:unknown[]=[]
+ const run=askClient(async(url,init)=>{
+  const path=new URL(String(url)).pathname
+  expect(init?.redirect).toBe('error')
+  if(path==='/auth/session')return Response.json({authenticated:true,user:{id:++checks>=changeAt?'other':'person'}})
+  if(path==='/api/compute/status')return Response.json({computers:[{computer_id:computer,current:true}]})
+  expect(new Headers(init?.headers).get('X-Choir-Computer')).toBe('desk')
+  if(path==='/api/chat/turns'){posts.push(JSON.parse(String(init?.body)));throw Error('lost reply')}
+  if(path==='/api/chat/threads/thread')return Response.json(thread)
+  throw Error('unexpected route')
+ })
+ return {run,posts}
+}
+test('reconcile a lost answer without a second POST and retain context',async()=>{
+ const {run,posts}=fixture()
+ expect((await run(turn,true)).answer).toBe('Answer')
+ expect((await run(turn,false)).answer).toBe('Answer')
+ expect(posts).toEqual([{turn_id:'turn',thread_id:'thread',words:'Question',target,page:{address:'/pub/a/v1',title:'A'}}])
+})
+test('refuse a changed computer or identity and withhold late replies',async()=>{
+ for(const {run,posts} of [fixture(1),fixture(2),fixture(99,'other')]){
+  expect((await run(turn,true)).answer).toBe('')
+  expect(posts).toHaveLength(0)
+ }
+ expect((await fixture(3).run(turn,true)).answer).toBe('')
+})
+test('empty or oversize questions never post',async()=>{
+ const {run,posts}=fixture()
+ for(const words of ['  ','é'.repeat(1001)])expect((await run({...turn,words},true)).answer).toBe('')
+ expect(posts).toHaveLength(0)
+})
+test('session changes after dispatch never claim the question was unsent',async()=>{
+ const {run,posts}=fixture(3)
+ expect((await run(turn,true)).state).toBe('uncertain-owner')
+ expect(posts).toHaveLength(1)
+})
+test('settled failures, missing replies and explicit rejections are different outcomes',async()=>{
+ for(const [http,status,expected] of [[400,'','refused'],[429,'','refused'],[200,'failed','failed'],[200,'interrupted','failed'],[200,'','unknown'],[503,'','unknown']] as const){
+   const run=askClient(async url=>{
+    const path=new URL(String(url)).pathname
+    if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'person'}})
+    if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'desk'}]})
+    if(path==='/api/chat/turns')return new Response('',{status:http})
+    return status?Response.json({...thread,rows:[prompt,{...reply,status}]}):new Response('',{status:404})
+   })
+   expect((await run(turn,true)).state).toBe(expected)
+ }
+ expect((await fixture(99,'other').run(turn,false)).state).toBe('uncertain-owner')
+})

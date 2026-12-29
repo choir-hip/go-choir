@@ -202,6 +202,7 @@ type Viewport = {
   prefersColorScheme: string,
 }
 
+type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type AccountResult = { state: string, owner: string, message: string }
 
 type PageInfo = {
@@ -536,6 +537,59 @@ component App:
     if !accountOpen:
       accountRequest("check")
     accountOpen = !accountOpen
+  state asking = false
+  state expandedAsk = false
+  state draftOwner = ""
+  state draft = ""
+  state question = ""
+  state sourceAddress = ""
+  state sourceTitle = ""
+  mutation response as shape AskResult
+  derive currentOwner = (account?.state ?? "") == "signed" ? (account?.owner ?? "") : ""
+  derive ownsDraft = currentOwner != "" && draftOwner == currentOwner
+  derive ownsReply = ownsDraft && question != "" && (response?.owner ?? "") == currentOwner
+  derive uncertainAsk = ownsReply && ((response?.state ?? "") == "unknown" || (response?.state ?? "") == "uncertain-owner")
+  action pickSource:
+    sourceAddress = readerOpen ? (identityOk ? revisionUrl : "") : (hasTrack ? current.route : "")
+    sourceTitle = readerOpen ? (identityOk ? articleTitle : "") : (hasTrack ? current.title : "")
+  action newAsk:
+    if !pending(response):
+      question = ""
+      pickSource()
+  action restoreAsk:
+    if !pending(response) && draft == "":
+      draft = question
+      question = ""
+  action startAsk:
+    asking = true
+    accountRequest("check")
+    if draft == "" && question == "":
+      pickSource()
+  action hideAsk:
+    asking = false
+  action expandAsk:
+    expandedAsk = !expandedAsk
+  action clearSource:
+    sourceTitle = ""
+    sourceAddress = ""
+  action editDraft(value: string):
+    draft = value
+    draftOwner = currentOwner
+  action postAsk:
+    if ownsDraft && !uncertainAsk && draft.trim() != "" && !pending(response) && !pending(account):
+      send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : "", ownsReply ? (response?.thread ?? "") : "", "", draft.trim(), sourceAddress, sourceTitle, true)
+      question = draft.trim()
+      draft = ""
+  action checkAsk:
+    if ownsReply && !pending(response) && !pending(account):
+      send response = submitAsk(currentOwner, response?.computer ?? "", response?.thread ?? "", response?.id ?? "", question, sourceAddress, sourceTitle, false)
+  action forgetAsk:
+    draft = ""
+    question = ""
+    draftOwner = ""
+    clearSource()
+  task discardChangedDraft when !pending(account) && draftOwner != "" && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != draftOwner)):
+    after(1, forgetAsk)
   state launcherQuery = ""
   derive queryText = launcherQuery.trim().toLowerCase()
   derive launcherHits = listings.filter(item => queryText != "" && item.title.toLowerCase().includes(queryText))
@@ -883,6 +937,7 @@ component App:
       openReader(page, 0)
 
   action toggleMenu:
+    asking = false
     if trayOpen:
       closeMenu()
     else:
@@ -1764,6 +1819,52 @@ component App:
             button press=dismissNotice testId="signedout-dismiss" flex-shrink=0 aria-label="Dismiss sign-in reminder" appearance="none" width=44 height=44:
               text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
 
+        if asking && !trayVisible:
+          column width="100%" pointer-events="auto" padding="12px 18px" box-sizing="border-box" gap=8 background-color=theme.paper2 testId="ask-panel":
+            row width="100%" align-items="center" gap=10:
+              text "Ask Autoradio" class=theme.read font-size=20 flex=1 color=theme.fg
+              button (expandedAsk ? "Collapse" : "Expand") press=expandAsk testId="ask-expand" min-height=44 appearance="none" color=theme.accent
+              button "Close" press=hideAsk testId="ask-close" min-height=44 appearance="none" color=theme.accent
+            if pending(account):
+              text "Checking account…" color=theme.muted
+            elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
+              button "Check account again" testId="ask-reconnect" press=accountRequest("check") color=theme.accent min-height=44
+            elif currentOwner == "":
+              text "Open Settings and sign in to ask Autoradio." color=theme.fg
+            elif draftOwner == "" || ownsDraft:
+              if sourceTitle != "":
+                row width="100%" gap=6 align-items="center":
+                  text `About · ${sourceTitle}` flex=1 line-clamp=1 color=theme.muted
+                  if question == "":
+                    button "Remove" press=clearSource appearance="none" color=theme.accent min-height=44
+              if question != "":
+                scroll width="100%" height=(expandedAsk ? viewport.height * 0.36 : 100):
+                  column width="100%" gap=8:
+                    text question testId="ask-question" color=theme.muted
+                    if pending(response):
+                      text "Waiting for Autoradio…" color=theme.fg
+                    elif failed(response) || !ownsReply:
+                      text "Could not confirm delivery." color=theme.fg
+                    elif (response?.state ?? "") == "answered":
+                      text (response?.answer ?? "") testId="ask-answer" color=theme.fg class=theme.read
+                    elif uncertainAsk:
+                      text "Delivery is uncertain. Check this turn before sending again." color=theme.fg
+                      button "Check delivery" testId="ask-check" press=checkAsk min-height=44 appearance="none" color=theme.accent
+                    elif (response?.state ?? "") == "failed":
+                      text "Autoradio received the question but could not finish the reply." color=theme.fg
+                    elif (response?.state ?? "") == "refused":
+                      text "Choir declined the request. Check the question and your account." color=theme.fg
+                    else:
+                      text "Not sent. Check your account, computer and question length." color=theme.fg
+                if !pending(response):
+                  row width="100%" gap=12:
+                    if draft == "" && !uncertainAsk && (response?.state ?? "") != "answered":
+                      button "Edit question" press=restoreAsk testId="ask-restore" min-height=44 appearance="none" color=theme.accent
+                    button (uncertainAsk ? "Leave unverified and start new" : "New question") testId="ask-new" press=newAsk min-height=44 appearance="none" color=theme.accent
+              row width="100%" gap=8:
+                input value=draft input=editDraft testId="ask-draft" placeholder="Ask a question" aria-label="Ask Autoradio" flex=1 min-width=0 min-height=44 color=theme.fg background-color=theme.paper
+                button "Send" testId="ask-send" press=postAsk disabled=(draft.trim() == "" || pending(response) || uncertainAsk) min-height=44 appearance="none" color=theme.accent
+
         if trayVisible:
           column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=(viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
             column testId="menu-sheet" position="relative" width="100%" height="100%" min-height=0 background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) z-index=0 border-radius=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : theme.radius) box-shadow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "none" : theme.shadow) overflow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "visible" : "hidden"):
@@ -1930,6 +2031,8 @@ component App:
             button press=toggleMenu aria-expanded=trayOpen testId="bar-mark" id="simplex-button" aria-label=(trayOpen ? "Close Simplex menu" : "Open Simplex menu") appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                 SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
+            if !trayOpen && !asking && page.platform == "web":
+              button "Ask" testId="ask-open" press=startAsk min-width=44 min-height=44 appearance="none" color=theme.accent
             if hasTrack:
               column flex=1 min-width=0 gap=4:
                 row align-items="center" gap=8:
