@@ -408,3 +408,13 @@ The regression suite measured 0, 3, 12, 23 and 45 additional index node
 reads at 0, 1, 4, 8 and 16 interruptions respectively. At four retained
 interruptions and 16, 64 and 128 clean ticks it measured 12, 12 and 13
 additional node reads. Earlier constant counts measure only intent reads.
+
+### Identity coverage is a set property
+
+The previous guard added the lengths of two collections, but historical
+interruptions may also appear in the processed list. One interruption can
+then hide one missing committed ID. A duplicate list entry or blank ID
+has the same problem. Use one distinct-identity check for checkpoint load
+and recovery, including the indexed count when available. A complete
+overlapping legacy set must still open. An interruption-only checkpoint
+with full identity evidence is valid even without committed deliveries.

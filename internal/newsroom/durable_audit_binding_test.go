@@ -818,10 +818,27 @@ func TestRecoveryRejectsPartialBatchHistory(t *testing.T) {
 	if e.processedBatches != 2 || len(e.interruptedBatches) != 1 || len(e.processedIDs) != 0 {
 		t.Fatal("unexpected fixture")
 	}
+	e.processedBatches++
+	if err := e.recoverDurableState(ctx); err == nil {
+		t.Error("index count below processed count accepted")
+	}
+	e.processedBatches--
 	// Restore the pre-index shape that retained only the interruption.
 	e.batchIndexRoot, e.batchIndexCount = "", 0
 	if err := e.recoverDurableState(ctx); err == nil {
 		t.Fatal("interruption masked missing committed identity")
+	}
+	e.processedIDs = map[string]bool{b.ID: true}
+	if err := e.recoverDurableState(ctx); err == nil {
+		t.Error("overlapping interruption counted twice")
+	}
+	e.processedIDs = map[string]bool{"": true}
+	if err := e.recoverDurableState(ctx); err == nil {
+		t.Error("blank ID counted as committed")
+	}
+	e.processedIDs = map[string]bool{b.ID: true, sc.Batches[0].ID: true}
+	if err := e.recoverDurableState(ctx); err != nil {
+		t.Fatalf("complete overlapping legacy set: %v", err)
 	}
 }
 

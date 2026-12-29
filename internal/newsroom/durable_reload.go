@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -632,8 +633,8 @@ func loadEngineCheckpointChainAnchored(
 	} else if !isValidSHA256Hex(full.BatchIndexRoot) {
 		return nil, nil, editorial.Cursor{}, 0, recordsRead, anchorBytes, totalBytes, fmt.Errorf("durable newsroom: engine missing valid batch_index_root for batch_index_count %d", full.BatchIndexCount)
 	}
-	if full.BatchIndexRoot == "" && full.ProcessedBatches > len(full.ProcessedBatchIDs)+len(full.InterruptedBatches) {
-		return nil, nil, editorial.Cursor{}, 0, recordsRead, anchorBytes, totalBytes, fmt.Errorf("durable newsroom: engine has %d processed batches with neither authenticated batch_index_root nor legacy processed_batch_ids", full.ProcessedBatches)
+	if err := checkBatchCoverage(full.ProcessedBatches, full.BatchIndexCount, slices.Values(full.ProcessedBatchIDs), full.InterruptedBatches); err != nil {
+		return nil, nil, editorial.Cursor{}, 0, recordsRead, anchorBytes, totalBytes, err
 	}
 	return full, journal, anchorCursor, baseVer, recordsRead, anchorBytes, totalBytes, nil
 }

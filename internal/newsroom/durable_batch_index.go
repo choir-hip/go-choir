@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"iter"
 	"sort"
 	"strconv"
 	"strings"
@@ -812,4 +813,33 @@ func parseStrictPositiveVersionRef(raw string) (uint64, error) {
 // Empty inbox and sequence zero are an exact position for legacy records.
 func (entry durableBatchIndexEntry) matchesIntentPosition(rec types.CommitmentRecord) bool {
 	return entry.InputRecordID != "" && rec.RecordID == entry.InputRecordID && rec.Inbox == entry.IntentInbox && rec.InboxSeq == entry.IntentInboxSeq
+}
+
+// Interrupted IDs may also appear in the old processed list. Only distinct
+// identities count. Indexed checkpoints need no historical enumeration.
+func checkBatchCoverage(processed int, indexed uint64, ids iter.Seq[string], interrupted map[string]InterruptedBatchRecord) error {
+	if processed < 0 {
+		return fmt.Errorf("durable newsroom: negative processed batch count")
+	}
+	if indexed != 0 {
+		if indexed < uint64(processed) || indexed < uint64(len(interrupted)) {
+			return fmt.Errorf("durable newsroom: batch_index_count %d insufficient for %d processed and %d interrupted batches", indexed, processed, len(interrupted))
+		}
+		return nil
+	}
+	seen := make(map[string]struct{})
+	for id := range ids {
+		if strings.TrimSpace(id) != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	for id := range interrupted {
+		if strings.TrimSpace(id) != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	if len(seen) < processed {
+		return fmt.Errorf("durable newsroom: only %d distinct legacy batch identities for %d processed batches", len(seen), processed)
+	}
+	return nil
 }

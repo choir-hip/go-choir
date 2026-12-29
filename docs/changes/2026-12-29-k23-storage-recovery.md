@@ -251,3 +251,11 @@ failed before the correction and the full uncached newsroom suite passed
 afterwards. Metrics include retained-interruption index walks separately.
 The unreleased separated format without checkpoint evidence has no
 automatic migration. Same red boundary and rollback as above.
+
+Checkpoint load and recovery now count distinct nonblank legacy identities
+across processed and interrupted records. An interruption recorded twice
+could hide a missing committed ID. Indexed stores check the root count
+against processed and interrupted counts without walking history. The
+overlap, blank ID and undersized index cases failed before the fix and
+the uncached newsroom suite passed afterwards. Red checkpoint correction,
+no authority change or new exceptions. Revert before activation.
