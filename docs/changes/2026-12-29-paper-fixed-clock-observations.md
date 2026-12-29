@@ -37,7 +37,7 @@ succeeding 200 on real advancing clocks). Pool selection,
 `route_bare` match `ListFrontStories` + `frontRowOf` + `frontrank.RankScored`
 parity on live snapshots (while future-dated versions under clock skew are
 deliberately excluded to prevent future leakage); interval availability events
-are scanned inside the same transaction via `idx_og_objects_kind_owner` without
+are selected inside the same transaction via `idx_paper_event_clock_v1` without
 an `updated_at ±1s` prefilter (handling `updated_at`/`published_at` skew),
 preserve immutable public Autopaper versions whose parent was later merged
 (`publication_state="merged"`), and fail closed as `unavailable` when parent
@@ -74,3 +74,32 @@ existing page-render record and front ranking remain unchanged).
 Undo: Revert this commit; optionally remove
 `<artifactsRoot>/paper-observations/` (derived observational logs only; zero
 effect on canonical publications, rankings, or guest state).
+
+### December 29 interval isolation
+
+Use a partial expression index on publication time and owner. Retrieval
+migration builds it concurrently and repairs an interrupted build. Keep
+the exact nanosecond fraction separate from PostgreSQL's microsecond
+timestamp conversion. The cap applies after interval selection. Tombstoned
+versions in the window withhold an observation. A malformed or absent
+publication clock falls back to creation time for selection, so damage
+with an unknowable original clock can only be attributed to that fallback
+window. An old damaged version may still prevent reading its own parent
+when the current front requires that history.
+
+An explicit snapshot lookup reports ledger anomalies as errors. A live
+snapshot identifies an omitted backlog as unrequested and a missed exact
+cutoff discards a delayed guest sample. The score file remains outside the
+database snapshot. The index adds host storage and its build and steady
+state cost have not been measured on Paper.
+
+Rollback the reader and retrieval migration first. Once all dependent
+processes have stopped, remove the derived index idx_paper_event_clock_v1
+before the function paper_publication_epoch_v1(text,timestamptz).
+
+Proof on the local PostgreSQL fixture. Before correction an empty hour
+returned scan overflow. A damaged ledger slot returned HTTP 409. Afterward
+the uncached race run matching TestPaperObservation, TestHostPaperObligations
+and TestEdgesIndex passed, including 50,001 older damaged rows, the index
+plan with sequential scans disabled, nanosecond cutoffs and HTTP 500 on
+damage. This does not establish production planner choice or throughput.
