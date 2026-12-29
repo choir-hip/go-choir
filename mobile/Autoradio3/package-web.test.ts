@@ -33,7 +33,7 @@ test('slow-host decision runs before the first application script',()=>{
  const scripts=html.match(/<script>.*?<\/script>/gs) || []
  expect(scripts).toHaveLength(2)
  const flags=new Set<string>()
- const document={documentElement:{setAttribute:(k:string)=>flags.add(k),hasAttribute:(k:string)=>flags.has(k)}}
+ const document={addEventListener(){},documentElement:{setAttribute:(k:string)=>flags.add(k),hasAttribute:(k:string)=>flags.has(k)}}
  const w={navigator:{deviceMemory:4},document,addEventListener(){}} as any
  new Function('window','document',scripts[0].slice(8,-9))(w,document)
  expect(w.choirWeb.slow()).toBe(true)
@@ -105,4 +105,28 @@ test('Safari page zoom sets the minimum before focus and leaves pinch zoom alone
  events.get('resize')!()
  expect(y).toBe(55)
  expect(minimum).toBe('17px')
+})
+
+test('the prompt preserves touch Return, composition, held keys and disabled delivery',()=>{
+ let key:Function=()=>{}, clicks=0, coarse=true, disabled=false
+ const doc={addEventListener:(name:string,fn:Function)=>{if(name==='keydown')key=fn},
+  querySelector:()=>({disabled,click(){clicks++}})}
+ keyboardLayout({document:doc,addEventListener(){},matchMedia:()=>({matches:coarse})})
+ const press=(options={})=>{
+  let prevented=false
+  key({key:'Enter',target:{matches:()=>true},preventDefault(){prevented=true},...options})
+  return prevented
+ }
+ expect(press()).toBe(false)
+ coarse=false
+ expect(press({isComposing:true})).toBe(false)
+ expect(press({keyCode:229})).toBe(false)
+ expect(press({shiftKey:true})).toBe(false)
+ expect(press({repeat:true})).toBe(true)
+ disabled=true
+ expect(press()).toBe(true)
+ expect(clicks).toBe(0)
+ disabled=false
+ expect(press()).toBe(true)
+ expect(clicks).toBe(1)
 })

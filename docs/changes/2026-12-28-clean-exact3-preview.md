@@ -1714,3 +1714,8 @@ sideways in the single line and paragraph breaks are stripped. Check the
 idle and growing height, keyboard and Send clearance, Shift+Enter, Enter,
 composition and pending-turn suppression, multiline wire text and collapse
 after sending. The shared prompt stays mounted through history and reply.
+
+Chromium and WebKit exercised multiline entry, a short visual viewport,
+history and uncertain-reply recovery. Chromium replayed the original
+clip with only its predecessor in Heard. All 127 app unit tests passed.
+Touch Return adds a line. Desktop Enter sends and Shift+Enter adds a line.
