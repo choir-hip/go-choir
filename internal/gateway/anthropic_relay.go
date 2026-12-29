@@ -803,7 +803,22 @@ func (h *Handler) HandleAnthropicRelay(w http.ResponseWriter, r *http.Request) {
 	// be carried to another host whatever client was configured.
 	client := *relay.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var attempt *attemptCall
+	if route.path == "/v1/messages" && h.attempts != nil {
+		attempt = h.attempts.start("anthropic_relay", computerID, r.Header.Get("X-Choir-Desk"), r.Header.Get("X-Choir-Run"), "", "anthropic", model)
+		attempt.dispatch(model)
+	}
 	resp, err := client.Do(up)
+	if attempt != nil {
+		if resp != nil {
+			attempt.row.HTTPStatus = resp.StatusCode
+		}
+		if err != nil {
+			defer attempt.end(true, err)
+		} else if resp.StatusCode >= 300 {
+			defer attempt.end(true, errors.New("relay HTTP failure"))
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil && r.Context().Err() != nil {
 			// The request may have reached Anthropic: charge its input as
@@ -844,6 +859,7 @@ func (h *Handler) HandleAnthropicRelay(w http.ResponseWriter, r *http.Request) {
 
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
+	var transferErr error
 	tap := newUsageTap(strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream"))
 	var out int64
 	buf := make([]byte, 32<<10)
@@ -852,6 +868,7 @@ func (h *Handler) HandleAnthropicRelay(w http.ResponseWriter, r *http.Request) {
 		if n > 0 {
 			tap.write(buf[:n])
 			if _, werr := w.Write(buf[:n]); werr != nil {
+				transferErr = werr
 				break
 			}
 			out += int64(n)
@@ -860,12 +877,22 @@ func (h *Handler) HandleAnthropicRelay(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if rerr != nil {
+			if rerr != io.EOF {
+				transferErr = rerr
+			}
 			break
 		}
 	}
 	u := tap.finish()
 	relay.recordUsage(u)
 	relay.charge(computerID, u)
+	if attempt != nil {
+		attempt.relayUsage(u, tap.model)
+		if tap.streamError {
+			transferErr = errors.New("relay stream error")
+		}
+		attempt.end(true, transferErr)
+	}
 	log.Printf("gateway: anthropic relay %s credential=%s model=%s path=%s status=%d bytes_in=%d bytes_out=%d tokens=%d+%d cached=%d day_spent=%d dur=%s desk=%s run=%s",
 		computerID, relay.credentialKind(), logModelField(model), route.path, resp.StatusCode, len(body), out, u.InputTokens, u.OutputTokens, u.CachedInputTokens, relay.spentToday(computerID), time.Since(started).Round(time.Millisecond), callerDesk, callerRun)
 }
@@ -973,12 +1000,14 @@ func (r *AnthropicRelay) recordUsage(u relayUsage) {
 // reply in a bounded buffer. A counter it cannot read is zero; the reply is
 // never altered.
 type usageTap struct {
-	sse     bool
-	line    bytes.Buffer
-	skip    bool
-	json    bytes.Buffer
-	overrun bool
-	usage   relayUsage
+	model       string
+	streamError bool
+	sse         bool
+	line        bytes.Buffer
+	skip        bool
+	json        bytes.Buffer
+	overrun     bool
+	usage       relayUsage
 }
 
 func newUsageTap(sse bool) *usageTap { return &usageTap{sse: sse} }
@@ -991,13 +1020,23 @@ type usageFields struct {
 }
 
 type usageCarrier struct {
-	Usage   *usageFields `json:"usage"`
+	Model   json.RawMessage `json:"model"`
+	Usage   *usageFields    `json:"usage"`
 	Message *struct {
-		Usage *usageFields `json:"usage"`
+		Model json.RawMessage `json:"model"`
+		Usage *usageFields    `json:"usage"`
 	} `json:"message"`
 }
 
 func (t *usageTap) take(c usageCarrier) {
+	// RawMessage keeps malformed model metadata from affecting billing decode.
+	model := c.Model
+	if c.Message != nil && len(c.Message.Model) > 0 {
+		model = c.Message.Model
+	}
+	if len(model) > 0 {
+		_ = json.Unmarshal(model, &t.model)
+	}
 	for _, f := range []*usageFields{c.Usage, func() *usageFields {
 		if c.Message != nil {
 			return c.Message.Usage
@@ -1063,6 +1102,14 @@ func (t *usageTap) write(p []byte) {
 func (t *usageTap) handleLine(line []byte) {
 	line = bytes.TrimSpace(line)
 	data, ok := bytes.CutPrefix(line, []byte("data:"))
+	if ok && bytes.Contains(data, []byte(`"error"`)) {
+		var event struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(data, &event) == nil && event.Type == "error" {
+			t.streamError = true
+		}
+	}
 	if !ok || !bytes.Contains(data, []byte(`"usage"`)) {
 		return
 	}

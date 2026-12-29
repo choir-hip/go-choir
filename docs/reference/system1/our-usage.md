@@ -362,10 +362,12 @@ J is one day: rerun after the next full day before reading a trend; the 13+ bin 
 The gateway appends private mode 0600 JSONL to `inference-attempts.jsonl` in
 the directory of `GATEWAY_JEV_RECEIPT_PATH`. Parse as
 `gateway.AttemptReceipt`, schema `choir.gateway_attempt.v1`. This file covers
-authenticated inference after provider resolution (including OpenAI chat)
+authenticated inference after provider resolution (including OpenAI chat),
+Anthropic relay Messages dispatches after authorization and budget checks,
 and enabled Jev Decide calls from guests and host scoring. Authentication,
 malformed route requests, disabled routes, search, images, embeddings and
-credential refresh are outside this population. The separate required Jev
+credential refresh are outside this population. Relay pre-dispatch refusals,
+model listing and token counting are excluded. The separate required Jev
 distribution file retains its original semantics. Never export it as usage.
 
 - Each process writer has a UUID and a one-based append sequence. Each
@@ -377,19 +379,30 @@ distribution file retains its original semantics. Never export it as usage.
   needs exactly one final outcome. Status is succeeded, failed or refused.
   `http_status` is upstream only. A failed parse or required receipt write
   can have HTTP 200. See `error_class` for timeout, cancelled, limited, held,
-  http, transport, response, receipt or local. A new guest request is a new
+  http, transport, response, receipt, circuit_open, quota or local. Quota
+  includes typed budget refusals. A failed refresh after a 401 can leave
+  the inference outcome classified as HTTP 401. A new guest request is a new
   admission even on retry. Redirects and retries inside net/http are opaque.
 - UTC `occurred_at` is admission time or dispatch start. Latency in ms runs
   from admission for attempt 1 or local refusal, then from each retry.
   `upstream_ms` runs from Do through processing until return or next dispatch
   (Jev through body read). Jev `queued_ms` measures limiter acquisition.
   Missing timings mean unobserved. Stage is the route (inference, openai_chat,
-  jev). Editorial stage needs separate evidence.
+  jev, anthropic_relay). Editorial stage needs separate evidence.
 - Provider is the resolved route. Requested and selected models distinguish
   the request from the concrete dispatch choice. Served model requires an
   upstream model field. Served provider is the adapter name for inference
-  or the reported Jev provider. Absent values stay unknown.
-- `usage_source` is unknown, provider_normalized or openrouter_decisions.
+  or the reported Jev provider. Absent values stay unknown. Local refusals
+  have no selected model. Jev only takes metadata from 2xx responses.
+  Model, provider, desk and site names outside the compiled public vocabulary
+  are represented by `sha256:` plus lowercase hex of the field bytes. A
+  digest identifies an opaque value and establishes no pricing authority.
+  Pass original desk names to IndexGuestRuns for matching.
+- `usage_source` is unknown, provider_normalized, anthropic_relay or
+  openrouter_decisions. The relay uses the bounded JSON/SSE billing tap.
+  Positive uncached input plus reads and unsplit writes yields whole input.
+  Missing or zero counters stay unknown. Client abort estimates stay in the
+  budget only. Partial streams can have partial usage even on HTTP 200.
   Cache reads and writes (5m, 1h and unsplit) are subsets of input. Do not
   sum them into input. Normalized zero totals and zero writes lack presence
   information and are omitted. Jev retains explicit zero and upstream
@@ -405,4 +418,8 @@ distribution file retains its original semantics. Never export it as usage.
   admissions, write errors, missing required fields or absent independent
   window boundaries. An entire missing writer or lost tail can escape local
   detection. Writes sync per row, log failures and preserve provider results.
-  No backfill, automatic rotation or production coverage is claimed.
+  BenchmarkAttemptJournal measured 17.9 ms per two-row call on disposable
+  Mac storage (100 sequential iterations, 2026-12-29), including open, append,
+  sync and close. Each retry adds one row. Keep admission durable before
+  dispatch and measure staging tail latency and deadline effects before
+  accepting a window. No backfill, rotation or production coverage is claimed.
