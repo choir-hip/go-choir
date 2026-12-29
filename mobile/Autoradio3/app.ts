@@ -450,3 +450,10 @@ import {packageChange} from './package-change.ts'
 export async function requestPackage(owner:string,computer:string,key:string,op:string):Promise<{state:string}>{
   return {state:await packageChange(fetch,browserOrigin(),owner,computer,key,op)}
 }
+
+import {members} from './session.ts'
+export async function signedMembers(owner:string,tick:number):Promise<{owner:string,tick:number,rows:{id:string,email:string,active:boolean}[]}>{
+  const rows=await members(browserOrigin(),fetch)
+  if(!owner||!rows.some(row=>row.active&&row.id===owner))throw Error('Account changed')
+  return {owner,tick,rows}
+}

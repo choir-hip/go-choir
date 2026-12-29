@@ -5,6 +5,25 @@ const result=(state:string,message:string,owner=''):AccountResult=>({state,owner
 const unknown=()=>result('unavailable','Could not confirm this browser’s account. Check again before continuing.')
 const changed=()=>result('changed','The account changed. Check the current account before continuing.')
 
+export async function members(origin:string,request:typeof fetch){
+  if(origin!=='https://choir.news')throw Error('Browser session required')
+  const response=await request(origin+'/auth/accounts',{credentials:'include',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(8000)})
+  if(response.status!==200)throw Error('Accounts unavailable')
+  const data=await response.json()
+  const seen=new Set<string>()
+  if(!Array.isArray(data))throw Error('Invalid list')
+  const rows:{id:string,email:string,active:boolean}[]=[]
+  for(const entry of data){
+    if(entry?.signed_in!==true)continue
+    const {user_id:id,email,active}=entry
+    if(typeof id!=='string'||!id.trim()||typeof email!=='string'||!email.trim()||typeof active!=='boolean'||seen.has(id))throw Error('Invalid member')
+    seen.add(id)
+    rows.push({id,email,active})
+  }
+  if(rows.filter(m=>m.active).length>1)throw Error('Ambiguous membership')
+  return rows
+}
+
 export function browserAccount(origin:string,request:typeof fetch,assertion:(options:unknown)=>Promise<unknown>){
   let offer:{token:string,email:string}|undefined
   const timed=(url:RequestInfo|URL,init?:RequestInit)=>request(url,{...init,signal:AbortSignal.timeout(init?.method==='POST'?CEREMONY_TIMEOUT_MS:8000)})
@@ -47,11 +66,32 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
       return after.email.toLowerCase()===previous.email.toLowerCase()?result('signed','Signed in to Choir',after.owner):changed()
     }
     if(op==='check')return before.state==='signed'?result('signed','Signed in to Choir',before.owner):out
+    async function switchTo(id:string,expected:string){
+      if(!id||id===expected)return changed()
+      const list=await members(origin,request).catch(()=>null)
+      if(!list)return unknown()
+      if(!list.some(m=>m.id===id)||list.find(m=>m.active)?.id!==(expected||id))return changed()
+      try{await postPublic(env,'/auth/accounts/switch',{user_id:id})}catch{/* Read back once. */}
+      const after=await session()
+      if(!after)return unknown()
+      return after.state==='signed'&&after.owner===id?result('signed','Signed in to Choir',id):changed()
+    }
+    if(op==='switch'){
+      if(!owner||before.state!=='signed'||before.owner!==owner)return changed()
+      return switchTo(email,owner)
+    }
     if(op==='logout'){
       if(before.state==='out')return out
       if(!owner||before.owner!==owner)return changed()
-      try{await postPublic(env,'/auth/logout',{})}catch{/* A reply can be lost. Check the browser again. */}
-      return (await session())?.state==='out'?out:unknown()
+      let next=''
+      try{
+        const reply=await postPublic(env,'/auth/logout',{})
+        const target=(reply.body as {next_user_id?:unknown}|null)?.next_user_id
+        if(reply.status===200&&typeof target==='string'&&target!==owner)next=target
+      }catch{/* A reply can be lost. Check the browser again. */}
+      const after=await session()
+      if(after?.state!=='out')return unknown()
+      return next?switchTo(next,''):out
     }
     if(op!=='login'||before.state!=='out'||owner)return changed()
     email=email.trim()

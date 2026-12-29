@@ -8,10 +8,16 @@ export async function accountCheck(page,base){
  const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}})
  const rpId=new URL(base).hostname
  const pattern='**/auth/**'
- let signed=false,finishes=0
+ let signed=false,finishes=0,current='fixture',switches=0
  await page.route(pattern,async r=>{
   const path=new URL(r.request().url()).pathname
-  if(path==='/auth/session')return r.fulfill({json:signed?{authenticated:true,user:{id:'fixture',email:'listener@example.invalid'}}:{authenticated:false}})
+  if(path==='/auth/session')return r.fulfill({json:signed?{authenticated:true,user:{id:current,email:'listener@example.invalid'}}:{authenticated:false}})
+  if(path==='/auth/accounts')return r.fulfill({json:['fixture','second'].map(user_id=>({user_id,email:user_id+'@example.invalid',active:user_id===current,signed_in:true}))})
+  if(path==='/auth/accounts/switch'){
+   current=r.request().postDataJSON().user_id
+   switches++
+   return r.fulfill({json:{authenticated:true}})
+  }
   if(path==='/auth/login/begin')return r.fulfill({json:{publicKey:{challenge:Buffer.alloc(32,1).toString('base64url'),rpId,userVerification:'required'}}})
   if(path==='/auth/login/finish'){
    const data=r.request().postDataJSON()
@@ -45,6 +51,9 @@ export async function accountCheck(page,base){
   await id('bar-mark').click()
   await id('menu-settings').click()
   await id('account-open').click()
+  await id('switch-member-1').click()
+  await id('current-member').filter({hasText:'second@example.invalid'}).waitFor()
+  assert.equal(switches,1)
   await id('account-logout').click()
   await id('account-address').waitFor()
   assert.equal(await id('account-address').inputValue(),'')

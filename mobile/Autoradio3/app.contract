@@ -235,6 +235,8 @@ type MailReceipt = { attempt: number, owner: string, computer: string, state: st
 type DeskRow = { section: string, title: string, detail: string }
 type DeskPage = { rows: DeskRow[], stale: bool, measured: string, generation: number }
 type LibraryPage = { reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
+type MemberRow = { id: string, email: string, active: bool }
+type MemberList = { owner: string, tick: number, rows: MemberRow[] }
 type AccountResult = { state: string, owner: string, message: string }
 
 type PageInfo = {
@@ -551,6 +553,12 @@ component App:
   state accountOpen = false
   state addressInput = ""
   mutation account as shape AccountResult
+  derive accountBusy = composing || editArea != "" || draft != "" || uncertainAsk || pending(response) || pending(written) || pending(approvalReply) || pending(receipt) || pending(stagedMail) || pending(extracted) || pending(uploaded) || pending(commandResult) || pending(computerReceipt)
+  resource roster = signedMembers(currentOwner, scopeGeneration) when trayOpen && settingsOpen && accountOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" as shape MemberList else empty()
+  action switchMember(id: string):
+    if !accountBusy && !pending(account) && roster.owner == currentOwner && roster.tick == scopeGeneration && !pending(roster) && !failed(roster):
+      scopeGeneration = scopeGeneration + 1
+      send account = accountAction("switch", id, currentOwner)
   action editAddress(value: string):
     addressInput = value
   action accountRequest(op: string):
@@ -2536,7 +2544,15 @@ component App:
                       button "Leave deletion scheduled" press=accountRequest("check") min-height=44 color=theme.fg
                     elif (account?.state ?? "") == "signed":
                       text (account?.message ?? "") role="status" color=theme.fg
-                      button "Sign out" testId="account-logout" press=accountRequest("logout") min-height=44 color=theme.accent
+                      if accountBusy:
+                        text "Finish your current draft or request before changing accounts." color=theme.muted
+                      if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
+                        for member, n in roster.rows key=member.id:
+                          if member.active:
+                            text member.email testId="current-member" color=theme.fg
+                          else:
+                            button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
+                      button "Sign out" disabled=accountBusy testId="account-logout" press=accountRequest("logout") min-height=44 color=theme.accent
                     else:
                       text (account?.message ?? "") role="status" color=theme.fg
                       input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2

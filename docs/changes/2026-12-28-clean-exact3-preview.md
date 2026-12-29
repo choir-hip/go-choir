@@ -1371,3 +1371,13 @@ current computer and effective install again before explicit confirmation.
 Test a withdrawn installed release, changed authority, pending review,
 replaced install, and a lost reply. No change to review requirements,
 grants or package execution. Local fixtures only. Revert to undo.
+
+### Switch signed-in browser accounts
+
+Exact 3 ignored other signed-in members and the next account on logout.
+Red, browser session. Preserve server membership authority. Verify active
+and chosen membership before a switch and reconcile against the session
+afterwards. Check stale or vanished targets, transport loss, a wrong final
+identity, logout handoff and pending drafts. No token storage or change to
+server authentication. Revert client changes to roll back. Browser and
+unit fixtures only until live account acceptance.

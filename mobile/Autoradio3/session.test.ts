@@ -109,3 +109,34 @@ test('deletion can be retried after an outage, but never after expiry or purge',
   expect(tries).toBe(status===400||status===409?1:2)
  }
 })
+
+test('member switch and logout handoff reconcile only the chosen owner, never retry',async()=>{
+ const roster=[{user_id:'a',email:'a@example.invalid',active:true,signed_in:true},{user_id:'b',email:'b@example.invalid',active:false,signed_in:true}]
+ let current='a',target='b',loss=false
+ const posts:string[]=[]
+ const run=browserAccount('https://choir.news',async(url,opts)=>{
+   const path=new URL(url).pathname
+   if(path==='/auth/session')return Response.json(current?{authenticated:true,user:{id:current,email:current+'@example.invalid'}}:out)
+   if(path==='/auth/accounts')return Response.json(roster.map(m=>({...m,active:m.user_id===(current||'b')})))
+   posts.push(path)
+   if(path==='/auth/logout'){current='';return Response.json({next_user_id:'b'})}
+   expect(JSON.parse(String(opts?.body))).toEqual({user_id:'b'})
+   current=target
+   if(loss)throw Error('lost')
+   return Response.json({})
+ },async()=>null)
+ expect((await run('switch','b','old')).state).toBe('changed')
+ expect((await run('switch','unknown','a')).state).toBe('changed')
+ roster[1].signed_in=false
+ expect((await run('switch','b','a')).state).toBe('changed')
+ roster[1].signed_in=true
+ expect(posts).toHaveLength(0)
+ loss=true
+ expect((await run('switch','b','a')).owner).toBe('b')
+ expect(posts).toEqual(['/auth/accounts/switch'])
+ current='a';loss=false;target='other'
+ expect((await run('switch','b','a')).state).toBe('changed')
+ current='a';target='b'
+ expect((await run('logout','','a')).owner).toBe('b')
+ expect(posts.slice(2)).toEqual(['/auth/logout','/auth/accounts/switch'])
+})
