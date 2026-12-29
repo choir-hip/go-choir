@@ -1816,3 +1816,10 @@ real response arrived. Paper stayed healthy. Undo that release with
 Browser Back to a bookmarked app must raise it each time the route becomes
 current. The entry id only gates cleanup on close. The phone fixture returns
 from Paper to Mail before opening Account. Live traversal unproved.
+
+Choir Desk belongs in the launcher. The earlier projection discarded the
+Texture blocks, leaving disconnected sentences. Preserve chart geometry,
+directed endpoints and scene words in the shared view and draw selectable
+Exact panels over measured theme fields. Test with an unrelated temperature
+series, stale public graphs and refused owner data. Live appearance unproved.
+Rollback by reverting the Desk change.

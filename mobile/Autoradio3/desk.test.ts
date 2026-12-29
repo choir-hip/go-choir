@@ -1,3 +1,4 @@
+import chart from "./desk-chart.test.json"
 import {test,expect} from 'bun:test'
 import {fallbackChoirDeskV4Bundles} from '../AutoradioLab/choir-desk-v4-model.ts'
 import {deskPage} from './desk.ts'
@@ -38,4 +39,20 @@ test('owner readings require matching session on both sides, otherwise use the p
    const result=await liveDesk(request,'https://choir.news','me')
    expect(JSON.stringify(result).includes('Private detail')).toBe(mode==='ok')
  }
+})
+
+test('Texture panels keep directed edges, selectable values and scene steps',()=>{
+ const textures=fallbackChoirDeskV4Bundles()
+ textures[0].bodyDoc.doc.content.push(chart)
+ const {rows}=deskPage({...sample,textures},Date.parse(sample.measuredAt))
+ const graph=rows.find(r=>r.kind==='graph')!
+ expect(graph.items.length).toBeGreaterThan(1)
+ expect(graph.edges.length).toBeGreaterThan(0)
+ for(const edge of graph.edges){
+   expect(graph.items[edge.from]).toBeDefined()
+   expect(graph.items[edge.to]).toBeDefined()
+   expect(edge.path).toContain('M')
+ }
+ expect(rows.find(r=>r.kind==='chart')!.items[0].value).not.toBe('')
+ expect(rows.find(r=>r.kind==='scene')!.items[0].detail).not.toMatch(/^\[/)
 })

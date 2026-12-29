@@ -781,7 +781,7 @@ export type V4TextItem = { key: string; text: string; focused: boolean };
 export type V4ChartBar = { key: string; x: number; y: number; w: number; h: number; tone: string; focused: boolean };
 export type V4ChartLine = { key: string; d: string; tone: string; focused: boolean };
 export type V4ChartDot = { key: string; x: number; y: number; tone: string; selected: boolean; focused: boolean };
-export type V4ChartPointBtn = { key: string; stateKey: string; label: string; detail: string; selected: boolean; focused: boolean };
+export type V4ChartPointBtn = { axis: string; value: string; key: string; stateKey: string; label: string; detail: string; selected: boolean; focused: boolean };
 export type V4ChartView = {
   block: string; kind: string; caption: string; axisDetail: string; active: boolean;
   bars: V4ChartBar[]; lines: V4ChartLine[]; dots: V4ChartDot[];
@@ -789,13 +789,13 @@ export type V4ChartView = {
   selectedDetail: string; refIds: string[];
 };
 export type V4GraphNodeView = { id: string; stateKey: string; label: string; status: string; detail: string; x: number; y: number; selected: boolean; focused: boolean };
-export type V4GraphEdgeView = { key: string; d: string; summary: string };
+export type V4GraphEdgeView = { from: string; to: string; relation: string; key: string; d: string; summary: string };
 export type V4GraphView = {
   block: string; layout: string; caption: string; active: boolean;
   nodes: V4GraphNodeView[]; edges: V4GraphEdgeView[];
   selectedDetail: string; refIds: string[];
 };
-export type V4SceneCueView = { id: string; label: string; startFrame: number; summary: string; active: boolean };
+export type V4SceneCueView = { words: string; id: string; label: string; startFrame: number; summary: string; active: boolean };
 export type V4SceneView = {
   block: string; caption: string; fps: number; durationFrames: number;
   frame: number; clockLabel: string; targetLabel: string; spokenText: string;
@@ -929,7 +929,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
             bars.push({ key: pkey, x: r1(bx), y: r1(top), w: r1(barW), h: r1(bh), tone: s.tone, focused: sFocused });
           }
           dots.push({ key: pkey, x: r1(cx - 3), y: r1(cy - 3), tone: s.tone, selected, focused: sFocused });
-          if (points.length < 24) points.push({ key: pkey, stateKey: `pt:${b.id}`, label: `${p.x}: ${fmtVal(p.y)}`, detail, selected, focused: sFocused });
+          if (points.length < 24) points.push({ axis: String(p.x), value: fmtVal(p.y), key: pkey, stateKey: `pt:${b.id}`, label: `${p.x}: ${fmtVal(p.y)}`, detail, selected, focused: sFocused });
         });
       });
       const annotations: V4TextItem[] = c.annotations.map((a) => ({ key: `ann:${a.id}`, text: `Note at ${a.x}: ${a.label}`, focused: focusedIDs.has(a.id) }));
@@ -990,7 +990,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
       });
       const edges: V4GraphEdgeView[] = g.edges.map((e, i) => {
         const p1 = pos.get(e.from) ?? [0, 0], p2 = pos.get(e.to) ?? [0, 0];
-        return { key: `${e.from}-${e.to}-${i}`, d: `M${p1[0]} ${p1[1]} L${p2[0]} ${p2[1]}`, summary: `${labelById.get(e.from) ?? e.from} ${e.kind} ${labelById.get(e.to) ?? e.to}${e.label ? ` (${e.label})` : ''}` };
+        return { from: e.from, to: e.to, relation: e.label || e.kind, key: `${e.from}-${e.to}-${i}`, d: `M${p1[0]} ${p1[1]} L${p2[0]} ${p2[1]}`, summary: `${labelById.get(e.from) ?? e.from} ${e.kind} ${labelById.get(e.to) ?? e.to}${e.label ? ` (${e.label})` : ''}` };
       });
       graphs.push({ block: b.id, layout: g.layout, caption: g.caption, active: isActive, nodes, edges, selectedDetail, refIds: [...new Set(refsOfBlock(b).map((r) => r.source_entity_id))] });
     }
@@ -1006,7 +1006,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
       const prevFrame = hasPrev ? s.cues[idx - 1].start_frame : resetFrame;
       const nextFrame = hasNext ? s.cues[idx + 1].start_frame : st.clamped_frame;
       const cues: V4SceneCueView[] = s.cues.map((c, i) => ({
-        id: c.id,
+        id: c.id, words: c.spoken_text,
         label: `${i + 1}. ${formatNumber(c.start_frame / s.fps)}s`,
         startFrame: c.start_frame,
         summary: `[${formatNumber(c.start_frame / s.fps)}s-${formatNumber(c.end_frame / s.fps)}s] ${c.spoken_text}`,

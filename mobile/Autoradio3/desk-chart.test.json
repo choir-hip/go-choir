@@ -1,0 +1,8 @@
+{
+  "type":"chart","id":"sample_temperature","kind":"bar","x_mode":"category","caption":"Temperature",
+  "series":[{"id":"temp","label":"Degrees","tone":"primary","points":[
+    {"x":"Morning","y":11,"ref":{"source_entity_id":"src_paper"}},
+    {"x":"Evening","y":19,"ref":{"source_entity_id":"src_paper"}}
+  ]}],
+  "derived_from":[{"source_entity_id":"src_paper"}]
+}

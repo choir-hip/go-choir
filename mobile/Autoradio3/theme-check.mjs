@@ -121,20 +121,21 @@ try {
      const endpoint='**/api/desk/choir/textures'
      const mod=new URL('../AutoradioLab/choir-desk-v4-model.ts',import.meta.url).pathname
      const textures=JSON.parse(execFileSync('bun',['-e',`import {fallbackChoirDeskV4Bundles as bundles} from ${JSON.stringify(mod)};console.log(JSON.stringify(bundles()))`],{encoding:'utf8'}))
+     textures[0].bodyDoc.doc.content.push(JSON.parse(fs.readFileSync(new URL("./desk-chart.test.json",import.meta.url))))
      let tier='owner'
      await page.route(endpoint,r=>r.fulfill({json:{schemaVersion:'choir.desk.textures.v4',tier,textures,stale:true}}))
      await page.setViewportSize({width:390,height:844})
      await page.goto(base)
      await id('bar-mark').click()
-     await id('menu-settings').click()
- await id('settings-page').waitFor()
- await id('menu-choir-desk').click()
+     await id('launcher-grid').getByTestId('menu-choir-desk').click()
      await id('desk-error').waitFor()
      tier='public'
      await id('desk-refresh').click()
      await id('desk-reading').waitFor()
      for(const section of ['Health','Architecture','Briefing']){
        await id('desk-'+section).click()
+       if(section!=='Health')await id('texture-graph').first().locator('path').first().waitFor()
+       if(section==='Briefing')await id('texture-chart').first().waitFor()
        await page.locator('[data-testid^="desk-detail-"]').first().click()
        await id('desk-expanded').waitFor()
      }

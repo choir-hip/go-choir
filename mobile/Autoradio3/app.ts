@@ -471,8 +471,8 @@ export async function controlComputer(owner:string,id:string,op:string):Promise<
   return computerAction(fetch,browserOrigin(),owner,id,op)
 }
 
-import {readDesk,liveDesk} from './desk.ts'
-export async function deskReading(generation:number,live:boolean,owner:string):Promise<{rows:{section:string,title:string,detail:string}[],stale:boolean,measured:string,generation:number}>{
+import {readDesk,liveDesk,type Panel} from './desk.ts'
+export async function deskReading(generation:number,live:boolean,owner:string):Promise<{rows:Panel[],stale:boolean,measured:string,generation:number}>{
   return {...await (live?liveDesk(fetch,browserOrigin(),owner):readDesk()),generation}
 }
 

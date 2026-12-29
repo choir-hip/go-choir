@@ -1,26 +1,55 @@
 import {normalizeChoirDeskV4Response} from '../AutoradioLab/choir-desk-v4-model.ts'
 
+type Item={label:string,value:string,detail:string}
+type Edge={from:number,to:number,path:string,relation:string}
+export type Panel={section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
+function panel(section:string,kind:string,title:string,detail=''):Panel{
+ return {section,kind,title,detail,items:[],edges:[],bars:[],lines:[],dots:[]}
+}
+
+// Keep the document order. A separate return lane lets cycles and skipped
+// stages bypass the intervening nodes, including in a narrow desktop frame.
+function connector(from:number,to:number){
+ const y=24+from*48, end=24+to*48
+ if(to===from+1)return `M38 ${y+7}V${end-9}m-4 -5l4 5 4 -5`
+ const x=from<to?16:4
+ return `M31 ${y}H${x+8}Q${x} ${y} ${x} ${y+(from<to?8:-8)}V${end-8}Q${x} ${end} ${x+8} ${end}H29m-5 -4l5 4 -5 4`
+}
+
 export function deskPage(raw:unknown,now:number){
  const v=normalizeChoirDeskV4Response(raw,'','','public',now)
  if(!v||(raw as {tier:string}).tier!=='public')throw Error('Unavailable public readings')
- const rows:{section:string,title:string,detail:string}[]=[]
+ const rows:Panel[]=[]
  for(const [section,claims,charts,graphs,scenes] of [
    ['Briefing',v.briefingClaims,v.briefingCharts,v.briefingGraphs,v.briefingScenes],
    ['Health',v.healthClaims,v.healthCharts,[],v.healthScenes],
    ['Architecture',v.archClaims,[],v.archGraphs,v.archScenes]
  ] as const){
-   const add=(title:string,detail:string)=>rows.push({section,title,detail})
-   for(const block of claims)for(const row of block.rows)add(row.claim,'')
+   for(const block of claims)for(const row of block.rows)rows.push(panel(section,'claim',row.claim))
    for(const chart of charts){
-     add(chart.caption,'')
-     for(const point of chart.points)add(point.label,point.detail)
+     const p=panel(section,'chart',chart.caption)
+     p.items=chart.points.map(pt=>({label:pt.axis==='FreshMin'?'Minutes ago':pt.axis==='Sampled'?'Stories':pt.axis,value:pt.value,detail:pt.detail}))
+     p.bars=chart.bars
+     p.lines=chart.lines
+     p.dots=chart.dots
+     rows.push(p)
    }
    for(const graph of graphs){
-     add(graph.caption,'')
-     for(const node of graph.nodes)add(node.label,node.detail)
-     for(const edge of graph.edges)add(edge.summary,'')
+     const p=panel(section,'graph',graph.caption)
+     const index=new Map(graph.nodes.map((node,i)=>[node.id,i]))
+     p.items=graph.nodes.map(node=>({label:node.label,value:node.status==='neutral'?'':node.status,detail:node.detail.replace(node.label+' (neutral): ','')}))
+     for(const edge of graph.edges){
+       const from=index.get(edge.from),to=index.get(edge.to)
+       if(from===undefined||to===undefined)continue
+       p.edges.push({from,to,path:connector(from,to),relation:edge.relation})
+     }
+     rows.push(p)
    }
-   for(const scene of scenes)add(scene.caption,scene.cues.map(c=>c.summary).join('\n'))
+   for(const scene of scenes){
+     const p=panel(section,'scene',scene.caption)
+     p.items=scene.cues.map(c=>({label:c.label,value:'',detail:c.words}))
+     rows.push(p)
+   }
  }
  return {rows,stale:v.stale,measured:v.measuredAt}
 }
@@ -50,8 +79,8 @@ export async function liveDesk(request:typeof fetch,origin:string,owner:string){
    const doc=normalizeTelemetry(body,now)
    if(!doc||doc.tier!==(privileged?'owner':'public'))throw Error('Unexpected telemetry')
    const v=telemetryView(doc,now)
-   const rows:{section:string,title:string,detail:string}[]=[]
-   const add=(title:string,detail='')=>rows.push({section:'Live',title,detail})
+   const rows:Panel[]=[]
+   const add=(title:string,detail='')=>rows.push(panel('Live','reading',title,detail))
    add((privileged?'Owner diagnostics':'Public Paper')+' · '+v.healthWord)
    if(v.health.summary)add(v.health.summary)
    if(v.health.newestStoryMin>=0)add('Newest story · '+v.health.newestStoryMin+' min ago')
