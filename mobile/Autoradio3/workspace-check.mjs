@@ -365,6 +365,8 @@ export async function workspaceCheck(page,base){
   await id('bar-mark').click()
   await id('menu-settings').click()
   await id('menu-activity').click()
+  await id('activity-status').filter({hasText:'2 new'}).waitFor()
+  await id('frame-Activity').getByText('The paper and you',{exact:true}).waitFor()
   await id('item-Activity-0').filter({hasText:'Saved my notebook'}).click()
   await id('body-Activity').filter({hasText:'Notebook body'}).waitFor()
   await id('back-Activity').click()

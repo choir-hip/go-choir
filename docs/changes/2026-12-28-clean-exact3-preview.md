@@ -2133,3 +2133,10 @@ theme checks. Revert these presentation changes to undo.
 Palette samples now bind both ground colors. Download feedback follows the
 selected file as well as the directory visit. A refused Markdown download
 must not show an error on the next PDF. Revert these bindings to undo.
+Activity (orange, revert to undo). The chronological list lost event category,
+unseen state and the clock context. Group the loaded page by computer, desk
+and paper, preserve order inside each group, show the local radio state and
+derive age from the server time. Test interleaved events, unseen major events,
+a minor event, activation and focus return. Reading never advances seen state.
+
+Restoring Shows across intervening Paper and Radio visits now reuses the duplicate Radio navigation entry. Closing Shows retires its earlier history copies as well. Covered by the desktop Shows fixture. Revert this restoration change to undo.
