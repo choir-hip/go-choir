@@ -824,3 +824,9 @@ passed on repeat after a search-clear timeout. Live proof pending.
 Open documents and focus across reload, private workspace isolation and
 drafts remain open. Revert this change and restore the previous preview
 with scripts/deploy-exact-web --site exact3 --rollback.
+
+The empty queue exposed an activation race. Chromium delivered the next
+Enter to Browse Paper at 1892 ms and focused Paper at 1900 ms. The new
+window was still inert. Raise it with the navigation change and let an
+immediate queue action supersede deferred page focus. Assert the first
+mounted queue control is interactive and receives the key itself.

@@ -1020,9 +1020,20 @@ try {
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-browse-paper"]'),null,{timeout:3000})
     await page.waitForTimeout(500)
     check(reads===5 && (await queued()).length===0,'refills respect removed routes after clip replacement and exhaustion')
+    await page.evaluate(()=>{
+      const observer=new MutationObserver(()=>{
+        const button=document.querySelector('[data-testid="paper-queue-4"]')
+        if(!button)return
+        window.paperReady=!button.closest('[inert]')
+        observer.disconnect()
+      })
+      observer.observe(document.body,{subtree:true,childList:true})
+      document.addEventListener('keydown',event=>{if(event.key==='Enter')window.paperKey=event.target.dataset.testid},true)
+    })
     await page.getByTestId('radio-browse-paper').click()
     await page.getByTestId('paper-queue-4').press('Enter',{timeout:3000})
     await page.getByTestId('paper-radio').click()
+    check(await page.evaluate(()=>window.paperReady && window.paperKey==='paper-queue-4'),'Browse Paper activates the queue on its first mounted frame')
     check((await queued()).join('|')==='Sample 4','Paper explicitly restores a removed story once')
     await context.close();
   }

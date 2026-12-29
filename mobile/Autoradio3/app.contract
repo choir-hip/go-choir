@@ -589,6 +589,7 @@ component App:
   state seeded = false
   state noticeOpen = true
   state fromPaper = false
+  state paperActionEntry = -1
   state paperOrigin = ""
   state retainedFront: FrontFeed[] = []
   state radioOrigin = ""
@@ -930,6 +931,10 @@ component App:
         if immediate:
           startAt(index + 1, otherUpcoming.length)
         tracks = reordered
+        if paperOpen:
+          paperActionEntry = paperEntryId
+          returnFocus = false
+          focusRequested = false
         focus(focusTarget)
 
   action toggleAll():
@@ -966,7 +971,13 @@ component App:
       focus("browse-paper")
 
   action browsePaper:
-    if readerOpen:
+    // The destination must accept keyboard input in the navigation commit.
+    order = recency.filter(name => name != "paper").concat(["paper"])
+    closedPaper = 0
+    paperActionEntry = -1
+    if desktop && visitingPaper:
+      focusRequested = true
+    elif readerOpen:
       nav = replace(nav, path("paper"))
     else:
       nav = push(nav, path("paper"))
@@ -1121,7 +1132,7 @@ component App:
 
   action enterPaper:
     fromPaper = true
-    if !returnFocus:
+    if !returnFocus && paperActionEntry != paperEntryId:
       focus("paper-radio")
 
   task enteredPaper when paperOpen:
