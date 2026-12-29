@@ -8,9 +8,9 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 // without a Contract PaintedField need their own host drawing.
 // A selectable row is one field, including any accessory controls.
 const lists=['item-','latest-episode-','show-','subscription-','followed-','transcript-line','skill-','notebook-line-','launcher-hit','theme-','voice-','computer-','chapter-']
-const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="voice-menu"])').join(',')+',button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
+const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="voice-menu"]):not([data-testid="computer-refresh"])').join(',')+',button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
 const queueSelector='[data-testid^="radio-next-"]:has(>button[data-testid^="radio-next-play-"]),[data-testid^="radio-heard-"]:has(>button)'
-const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
+const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="file-actions"],[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
@@ -39,9 +39,11 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const row=el.matches(rowSelector)
     const sample=tag.startsWith('theme-')?getComputedStyle(el):null
     const swatch=(key:string,fallback:string)=>sample?.getPropertyValue('--sample-'+key).trim()||fallback
-    const palette=sample?{...theme,paper:swatch('paper',paper),paper2:swatch('paper',paper2),fg:swatch('fg',fg),accent:swatch('accent',accent),accent2:swatch('secondary',accent2)}:theme
+    const sampleInks=swatch('inks',inks).replaceAll('|',';')
+    const [face,quiet,primary,secondary,onPrimary,positive,negative]=sampleInks.split(';')
+    const palette=sample?{...theme,id:tag.slice(6),paper:swatch('paper',paper),paper2:swatch('paper',paper2),fg:face,muted:quiet,accent:primary,accent2:secondary,onAccent:onPrimary,success:positive,danger:negative}:theme
     const tint=sample?groundTones(palette):tones
-    const key=seed+'|'+w+'x'+h+'|'+palette.paper
+    const key=seed+'|'+w+'x'+h+'|'+palette.paper+'|'+sampleInks
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
     const card=row||tag.startsWith('shelf-entry-')||el.matches(queueSelector)||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
     const g=groundPaint(seed+'|'+w+'x'+h)
@@ -77,7 +79,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       rule.style.setProperty('box-sizing','border-box','important')
       rule.style.setProperty('padding-inline','14px','important')
       rule.style.setProperty('margin-block',sample?'2px':'7px','important')
-      rule.style.setProperty('text-align','left','important')
+      if(!tag.startsWith('chapter-'))rule.style.setProperty('text-align','left','important')
     }
     rule.style.setProperty('--control-image','url("data:image/svg+xml,'+encodeURIComponent(svg+'</svg>')+'")')
     el.setAttribute('data-rothko',el.dataset.rothkoId!)
