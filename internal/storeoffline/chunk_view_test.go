@@ -1,6 +1,7 @@
 package storeoffline
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -17,6 +18,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/filecas"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
 	"github.com/yusefmosiah/go-choir/internal/storetables"
+	"github.com/yusefmosiah/go-choir/internal/versionfence"
 )
 
 // Single connection, synthetic ciphertext source. Only the state file is
@@ -24,7 +26,7 @@ import (
 type chunkView struct {
 	ctx    context.Context
 	record snapshot.Record
-	chunks map[string][]byte
+	source *pinnedSource
 	key    []byte
 	cut    int64
 	cached int
@@ -62,9 +64,11 @@ func (v *chunkView) load(i int) error {
 	}
 	v.discard()
 	id := v.record.Manifest.Files[0].Chunks[i]
-	b, ok := v.chunks[id]
-	if !ok {
-		return fs.ErrNotExist
+	// One cut plus framing. The synthetic source never stores larger
+	// ciphertext than the existing raw chunk format.
+	b, err := v.source.get(id, v.cut+4096)
+	if err != nil {
+		return err
 	}
 	plain, err := filecas.OpenChunk(v.key, v.record.ComputerID, id, b)
 	if err != nil {
@@ -117,16 +121,62 @@ func (v *chunkView) verify() (string, error) {
 	return fmt.Sprintf("%x", content.Sum(nil)), nil
 }
 
+const chunkSchema = "choir.synthetic-chunk-measurement"
+
 type syntheticReading struct {
-	physical Physical
-	logical  Logical
-	hash     string
-	opens    int
+	raw   []byte
+	opens int
+	read  int64
 }
 
-// Mirrors the v2 state-file checks in snapshot.restoreOne and
-// agentcore.VerifySnapshotFile. No install, fallback root, or tape replay.
-func measureSynthetic(ctx context.Context, cipher *computerevent.PrivateArtifactCipher, computer string, envelope []byte, pin [32]byte, chunks map[string][]byte, now time.Time, afterScan func()) (*syntheticReading, error) {
+// This independent schema has no file stamp. ID pins the entire encrypted
+// record, including the authenticated manifest, geometry and page digest.
+func decodeChunkReport(raw []byte, pin [32]byte, r snapshot.Record, contentSHA string) (*Report, error) {
+	var rep Report
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rep); err != nil {
+		return nil, err
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return nil, errors.New("trailing report data")
+	}
+	canonical, err := json.Marshal(rep)
+	if err != nil || !bytes.Equal(canonical, raw) {
+		return nil, errors.New("noncanonical chunk report")
+	}
+	h := rep.Snapshot
+	if rep.Schema != chunkSchema || rep.SchemaVersion != 1 || h.File != (FileStamp{}) ||
+		h.ID != fmt.Sprintf("%x", pin) || !validSHA256(contentSHA) ||
+		rep.Physical.PageSize != int64(r.PageSize) || rep.Physical.PageCount != r.PageCount {
+		return nil, errors.New("report does not match pinned source")
+	}
+	if err := checkExpected(h, Options{ExpectedComputerID: r.ComputerID, ExpectedHead: r.StoreHead, ExpectedHeadSequence: r.StoreHeadSequence, ExpectedContentSHA256: contentSHA}); err != nil {
+		return nil, err
+	}
+	if err := validateReportBody(&rep, r.PlaintextSize); err != nil {
+		return nil, err
+	}
+	return &rep, nil
+}
+
+// The synthetic event and trusted record hash are supplied independently
+// of the source. There is no lookup, fallback root, install or tape replay.
+func measureSynthetic(ctx context.Context, cipher *computerevent.PrivateArtifactCipher, computer, dir string, pin [32]byte, now time.Time, afterScan func()) (*syntheticReading, error) {
+	// Use the same logical clock as the reference, measuring only this run.
+	started := time.Now()
+	src, err := pinDirectory(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer src.root.Close()
+	if err := src.pin("record"); err != nil {
+		return nil, err
+	}
+	envelope, err := src.get("record", computerevent.MaxPrivatePlaintextBytes)
+	if err != nil {
+		return nil, err
+	}
 	if sha256.Sum256(envelope) != pin {
 		return nil, errors.New("record changed")
 	}
@@ -138,28 +188,32 @@ func measureSynthetic(ctx context.Context, cipher *computerevent.PrivateArtifact
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return nil, err
 	}
-	if meta.MediaType != snapshot.RecordMediaType || r.Version != snapshot.VersionPageDigest ||
-		r.ComputerID != computer || r.WitnessRoot != "" || r.SchemaHash != "" ||
-		!computerevent.IsSHA256(r.PageDigest) || r.Manifest.ComputerID != computer || len(r.Manifest.Files) != 1 {
-		return nil, errors.New("invalid v2 state record")
+	if meta.MediaType != snapshot.RecordMediaType || r.Version != snapshot.VersionPageDigest || len(r.Partitions) != 0 {
+		return nil, errors.New("expected standalone v2 state record")
 	}
-	if err := r.Manifest.VerifyRoot(); err != nil {
+	if err := r.CheckForm(computer); err != nil {
+		return nil, err
+	}
+	cut, err := r.StateChunkBytes()
+	if err != nil {
 		return nil, err
 	}
 	entry := r.Manifest.Files[0]
-	if entry.Path != snapshot.StateFileName || entry.Size != r.PlaintextSize || entry.Size <= 0 ||
-		r.PageSize < 512 || r.PageSize > 65536 || r.PageSize&(r.PageSize-1) != 0 ||
-		entry.Size%int64(r.PageSize) != 0 || r.PageCount != entry.Size/int64(r.PageSize) ||
-		r.PagesPerChunk <= 0 || r.PagesPerChunk > 2*snapshot.ChunkSize/r.PageSize ||
-		int64(len(entry.Chunks)) != 1+(r.PageCount-1)/int64(r.PagesPerChunk) {
-		return nil, errors.New("invalid state file geometry")
+	// Bound both factors before trusting the cut. SQLite permits only
+	// power-of-two pages from 512 through 65536 bytes.
+	if entry.Size <= 0 || r.PageSize < 512 || r.PageSize > 65536 || r.PageSize&(r.PageSize-1) != 0 ||
+		r.PagesPerChunk > 2*snapshot.ChunkSize/r.PageSize || r.PageCount != entry.Size/int64(r.PageSize) {
+		return nil, errors.New("invalid SQLite page geometry")
+	}
+	if err := src.bind(entry.Chunks); err != nil {
+		return nil, err
 	}
 	key, err := cipher.ExportKeyForEscrow(ctx, computer)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(key)
-	view := &chunkView{ctx: ctx, record: r, chunks: chunks, key: key, cut: int64(r.PagesPerChunk * r.PageSize)}
+	view := &chunkView{ctx: ctx, record: r, source: src, key: key, cut: cut}
 	defer view.discard()
 	hash, err := view.verify()
 	if err != nil {
@@ -198,12 +252,22 @@ func measureSynthetic(ctx context.Context, cipher *computerevent.PrivateArtifact
 	if check != "ok" {
 		return nil, errors.New("quick_check failed")
 	}
-	head, err := readSnapshotHead(ctx, tx, r.Manifest.Root, viewSize(entry.Size))
+	head, err := readSnapshotHead(ctx, tx, fmt.Sprintf("%x", pin))
 	if err != nil {
 		return nil, err
 	}
-	if head.ComputerID != computer || head.HeadSequence != r.StoreHeadSequence || head.CanonicalEventHead != r.StoreHead {
-		return nil, errors.New("projection head mismatch")
+	regFence, err := versionfence.ProductionStoreRegistry()
+	if err != nil {
+		return nil, err
+	}
+	markers, _, err := versionfence.ReadStoreMarkers(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	expected := versionfence.SnapshotRef{SnapshotID: r.Manifest.Root, ComputerID: computer, Sequence: r.StoreHeadSequence, CanonicalHead: r.StoreHead}
+	actual := versionfence.SnapshotRef{SnapshotID: r.Manifest.Root, ComputerID: head.ComputerID, Sequence: head.HeadSequence, CanonicalHead: head.CanonicalEventHead}
+	if err := regFence.CheckRestore(versionfence.RestoreManifest{Snapshot: actual, Floor: r.StoreFloor, Markers: markers}, expected); err != nil {
+		return nil, err
 	}
 	reading, err := storetables.ReadComplete(ctx, tx)
 	if err != nil {
@@ -233,5 +297,47 @@ func measureSynthetic(ctx context.Context, cipher *computerevent.PrivateArtifact
 	if end != hash {
 		return nil, errors.New("input changed")
 	}
-	return &syntheticReading{physical, logical, hash, view.opens}, nil
+	if err := src.check(); err != nil {
+		return nil, err
+	}
+	final, err := src.get("record", computerevent.MaxPrivatePlaintextBytes)
+	if err != nil {
+		return nil, err
+	}
+	if sha256.Sum256(final) != pin {
+		return nil, errors.New("record changed")
+	}
+	head.ContentSHA256 = hash
+	finished := now.Add(time.Since(started))
+	bounds := Bounds{
+		StartedAt: now, FinishedAt: finished, ElapsedMillis: finished.Sub(now).Milliseconds(),
+		ReadTransaction: "single read-only immutable transaction",
+		Complete:        true, InputUnchanged: true, SidecarsAbsent: true, BatchRows: 2000,
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		bounds.Deadline = deadline.UTC()
+	}
+	rep := Report{
+		Schema: chunkSchema, SchemaVersion: 1, State: StateComplete,
+		Snapshot: head, Bounds: bounds, Scope: Scope, ReadingNotes: ReadingNotes,
+		Physical: physical, Logical: logical,
+	}
+	rep.ReportSHA256, err = CanonicalReportSHA256(&rep)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(rep)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := decodeChunkReport(encoded, pin, r, hash); err != nil {
+		return nil, err
+	}
+	if err := src.check(); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &syntheticReading{raw: encoded, opens: view.opens, read: src.read}, nil
 }

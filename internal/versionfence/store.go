@@ -84,7 +84,16 @@ func openReadOnly(ctx context.Context, statePath string) (*sql.DB, error) {
 	return db, nil
 }
 
-func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, bool, error) {
+// StoreReader is an open connection or read transaction over one store.
+type StoreReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// ReadStoreMarkers reads the same markers for path-based and VFS readers.
+// The returned bool identifies a genesis store. Callers must still check
+// the markers and captured floor against the reader registry.
+func ReadStoreMarkers(ctx context.Context, db StoreReader) ([]KindMarker, bool, error) {
 	var hasMeta int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'store_meta'`).Scan(&hasMeta); err != nil {
 		return nil, false, fmt.Errorf("%w: inspect store_meta: %v", ErrMalformed, err)
@@ -175,7 +184,7 @@ func readStoreMarkers(ctx context.Context, db *sql.DB) ([]KindMarker, bool, erro
 	return markers, false, nil
 }
 
-func legacyPresplitStore(ctx context.Context, db *sql.DB) (bool, error) {
+func legacyPresplitStore(ctx context.Context, db StoreReader) (bool, error) {
 	for _, table := range []string{"og_objects", "choir_events"} {
 		var count int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = 'body'`, table).Scan(&count); err != nil {
@@ -197,7 +206,7 @@ func storeMarkersFromPath(ctx context.Context, statePath string) ([]KindMarker, 
 		return nil, false, fmt.Errorf("%w: open state: %v", ErrMalformed, err)
 	}
 	defer db.Close()
-	return readStoreMarkers(ctx, db)
+	return ReadStoreMarkers(ctx, db)
 }
 
 func readWorkspaceBounds(workspacePath string) (epoch, floorVersion uint64, err error) {

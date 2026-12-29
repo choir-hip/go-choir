@@ -146,7 +146,7 @@ type Snapshot struct {
 	ReducerVersion            int       `json:"reducer_version"`
 	CredentialRevocationEpoch uint64    `json:"credential_revocation_epoch,omitempty"`
 	ContentSHA256             string    `json:"content_sha256"`
-	File                      FileStamp `json:"file"`
+	File                      FileStamp `json:"file,omitzero"`
 }
 
 // FileStamp identifies the exact file measured.
@@ -379,10 +379,12 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	snapshot, err := readSnapshotHead(ctx, tx, snapshotID, before)
+	snapshot, err := readSnapshotHead(ctx, tx, snapshotID)
 	if err != nil {
 		return nil, err
 	}
+	dev, ino := sysIdentity(before)
+	snapshot.File = FileStamp{Device: dev, Inode: ino, Bytes: before.Size(), ModifiedAt: before.ModTime().UTC()}
 	snapshot.ContentSHA256 = contentSHA
 	if err := checkExpected(snapshot, opts); err != nil {
 		return nil, err
@@ -496,7 +498,7 @@ func sealedDSN(abs string) string {
 	return u.String()
 }
 
-func readSnapshotHead(ctx context.Context, tx *sql.Tx, snapshotID string, before os.FileInfo) (Snapshot, error) {
+func readSnapshotHead(ctx context.Context, tx *sql.Tx, snapshotID string) (Snapshot, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT computer_id, sequence, canonical_event_head, desired_event_head, effective_event_head, reducer_version, credential_revocation_epoch FROM computer_event_projection_heads ORDER BY computer_id`)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("storeoffline: read projection head: %w", err)
@@ -527,7 +529,6 @@ func readSnapshotHead(ctx context.Context, tx *sql.Tx, snapshotID string, before
 	if strings.TrimSpace(h.computer) == "" || strings.TrimSpace(h.canonical) == "" {
 		return Snapshot{}, errors.New("storeoffline: projection head row has no computer or canonical head")
 	}
-	dev, ino := sysIdentity(before)
 	return Snapshot{
 		ID:                        snapshotID,
 		ComputerID:                h.computer,
@@ -537,12 +538,6 @@ func readSnapshotHead(ctx context.Context, tx *sql.Tx, snapshotID string, before
 		EffectiveEventHead:        h.effective,
 		ReducerVersion:            h.reducerVersion,
 		CredentialRevocationEpoch: h.credentialRevocationEpoch,
-		File: FileStamp{
-			Device:     dev,
-			Inode:      ino,
-			Bytes:      before.Size(),
-			ModifiedAt: before.ModTime().UTC(),
-		},
 	}, nil
 }
 
@@ -648,6 +643,12 @@ func ValidateReport(rep *Report) error {
 	if rep.Schema != SchemaName || rep.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("storeoffline: report schema %q version %d is not %q version %d", rep.Schema, rep.SchemaVersion, SchemaName, SchemaVersion)
 	}
+	return validateReportBody(rep, rep.Snapshot.File.Bytes)
+}
+
+// validateReportBody checks the common accounting and digest after the
+// caller validates the schema and supplies its independently bound byte size.
+func validateReportBody(rep *Report, inputBytes int64) error {
 	if rep.State != StateComplete || !rep.Bounds.Complete || !rep.Bounds.InputUnchanged || !rep.Bounds.SidecarsAbsent {
 		return fmt.Errorf("storeoffline: report is not complete: state=%q bounds=%+v", rep.State, rep.Bounds)
 	}
@@ -660,7 +661,7 @@ func ValidateReport(rep *Report) error {
 	rebuilt, err := buildPhysical(&storetables.Reading{
 		Header: storetables.Header{PageSize: p.PageSize, PageCount: p.PageCount, FileBytes: p.FileBytes, AutoVacuum: p.AutoVacuum, FreelistCount: p.FreelistPages, FreeBytes: p.FreelistBytes},
 		Trees:  p.Trees, Tables: storetables.TableTotals(p.Trees), UnattributedBytes: p.OtherBytes,
-	}, rep.Snapshot.File.Bytes)
+	}, inputBytes)
 	if err != nil {
 		return err
 	}
