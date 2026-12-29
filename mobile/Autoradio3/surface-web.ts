@@ -95,6 +95,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     :is(${rowSelector}):not([data-testid^="chapter-"],[data-testid^="mode-"]){text-align:left!important}
     ${settingsRow}[data-testid^="mode-"]{padding-inline:3px!important}
     ${settingsRow}{padding-block:8px!important}
+    [data-testid="account-field"]>:not(button,input){margin-block:6px}
   `
   document.head.append(stylesheet)
   const rules=new Map<HTMLElement,CSSStyleRule>()
@@ -124,7 +125,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const gap=list&&el.parentElement?parseFloat(getComputedStyle(el.parentElement).rowGap)||0:0
     const key=gap+'|'+seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
-    const card=row||tag.startsWith('shelf-entry-')||queue||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
+    const card=row||tag.startsWith('shelf-entry-')||queue||el.matches('[data-testid=mail-fields],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
     const field=list?listField(seed,w,h,gap):null
     const g=field?.ground??groundPaint(seed+'|'+w+'x'+h)
     const body=card?palette.paper2:paper
