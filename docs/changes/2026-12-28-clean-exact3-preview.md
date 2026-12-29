@@ -878,3 +878,9 @@ deletion lost its cancellation offer, and reload displayed signed-out copy
 before checking cookies. Request no extensions, submit only assertion
 fields, keep the one-use offer through outages, distinguish expiry from removal already underway and check
 the session on launch and return to the page. No change to server policy.
+
+Repeated refusal findings came from treating transport status as the
+lifetime of an offer. The server owns that lifetime. Spend the offer on
+confirmed success, expiry, purge, explicit dismissal or an account change.
+For any other cancellation failure reconcile the cookie first. An unresolved
+offer stays available to the person, with no automatic second request.
