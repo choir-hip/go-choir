@@ -59,6 +59,24 @@ export function keyboardLayout(win) {
   view.addEventListener('scroll',schedule)
 }
 
+// Read legacy bookmarks only at the preview root. In particular, never
+// reinterpret an account fragment as a public navigation request.
+function previewAddress(location) {
+  const path=location.pathname.slice('/exact3'.length).replace(/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read)[/]$/,'/$1') || '/'
+  const root=path==='/'
+  const hash=root && location.hash.startsWith('#/pub/texture/')
+  const raw=hash ? location.hash.slice(1) : root ? new URLSearchParams(location.search).get('page') : path
+  const match=raw?.match(/^\/pub\/texture\/([^/]+)(\/v[1-9][0-9]{0,8})?\/?$/)
+  if(match){
+    try {
+      const slug=root && !hash ? match[1] : decodeURIComponent(match[1])
+      if(/^[\p{L}\p{N}_-]+$/u.test(slug))
+        return '/read?page='+encodeURIComponent('/pub/texture/'+slug+(match[2]||''))
+    } catch { /* An invalid escape cannot name a publication. */ }
+  }
+  return path+location.search
+}
+
 export function scopedHTML(input) {
   function once(text, from, to) {
     const parts=text.split(from)
@@ -67,7 +85,7 @@ export function scopedHTML(input) {
   }
   let html=once(input,'<meta charset="utf-8">','<meta charset="utf-8"><base href="/exact3/">')
   html=once(html,'routeAddress=()=>location.pathname+location.search',
-    "routeAddress=()=>location.pathname.slice('/exact3'.length).replace(/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read)[/]$/,'/$1')+location.search")
+    `routeAddress=()=>(${previewAddress})(location)`)
   html=once(html,"(null,'',published?url:url+location.hash)", "(null,'','/exact3'+url+(published?'':location.hash))")
   // Exact intercepts same-origin History replacements as in-app links.
   // A host-only fragment scrub on a one-use link page must reach the browser.

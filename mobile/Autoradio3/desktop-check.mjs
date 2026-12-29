@@ -82,6 +82,13 @@ export async function revisionCheck(page,base){
   }
   await page.route(match,resolve)
   try{
+    for(const address of [bare.slice(1)+'/v2','?page='+encodeURIComponent(bare+'/v2'),'#'+bare+'/v2']){
+      await page.goto(base+address)
+      await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
+      await page.reload()
+      await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
+      await page.goto(base+'paper')
+    }
     await page.goto(base+'read?page='+encodeURIComponent(bare+'/v3'))
     await id('reader-failed').waitFor()
     await page.goto(base+'read?page='+encodeURIComponent(bare+'/v4'))

@@ -130,3 +130,16 @@ test('the prompt preserves touch Return, composition, held keys and disabled del
  expect(press()).toBe(true)
  expect(clicks).toBe(1)
 })
+
+test('bookmarks preserve revision identity without claiming other entry points',()=>{
+ const html=scopedHTML(minimal)
+ const address=html.split('const routeAddress=')[1].split(';history[')[0]
+ const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/exact3/'+path))
+ for(const target of ['pub/texture/東京-1/v4','pub/texture/v2','pub/texture/v2/v2']){
+   const expected='/read?page='+encodeURIComponent('/'+target)
+   for(const path of [target,target+'/','?page='+encodeURIComponent('/'+target),'#/'+target])expect(read(path)).toBe(expected)
+ }
+ for(const path of ['recover','signin/email','support','terms','privacy','paper','shows'])expect(read(path+'/#/pub/texture/a')).toBe('/'+path)
+ for(const path of ['pub/texture/a/v0','pub/texture/a%2Fv1','pub/texture/%ZZ','pub/texture/a//v2','pub/texture/a/v1/extra'])expect(read(path)).not.toStartWith('/read?')
+ expect(read('read?page=%2Fpub%2Ftexture%2Fa')).toBe('/read?page=%2Fpub%2Ftexture%2Fa')
+})

@@ -1766,3 +1766,9 @@ Radio launch recovery (orange, revert). A failed local queue projection
 had no Try again. Inject a one-shot projection error over a good feed,
 retry the local transformation without another download and check that
 the same headline appears. The loader’s final turn must settle upright.
+
+Public bookmarks (orange, revert). The preview proxy serves canonical
+story URLs but the Exact router declares only /read. Check a pinned
+story on direct, query and fragment entry, including reload, encoded
+Unicode, a slug named v2 and a newer head. An account or policy link
+must keep its own route. No production redirect changes.
