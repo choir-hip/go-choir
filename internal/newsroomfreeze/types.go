@@ -8,15 +8,15 @@
 package newsroomfreeze
 
 const (
-	IntakeSchema          = "choir.k27-n0-intake.v1"
-	ManifestSchema        = "choir.k27-n0-manifest.v1"
-	DeskCutSchema         = "choir.k27-n0-desk-cut.v1"
-	DecisionAuditSchema   = "choir.k27-n0-decision-audit.v1"
-	BlindPacketSchema     = "choir.k27-n0-blind-packet.v1"
-	UnblindKeySchema      = "choir.k27-n0-unblind-key.v1"
-	BlindCommitmentSchema = "choir.k27-n0-blind-commitment.v1"
-	LabelCustodySchema    = "choir.k27-n0-label-custody.v1"
-	LabelAuditSchema      = "choir.k27-n0-label-audit.v1"
+	IntakeSchema           = "choir.k27-n0-intake.v1"
+	ManifestSchema         = "choir.k27-n0-manifest.v1"
+	DeskCutSchema          = "choir.k27-n0-desk-cut.v1"
+	DecisionAuditSchema    = "choir.k27-n0-decision-audit.v1"
+	BlindPacketSchema      = "choir.k27-n0-blind-packet.v1"
+	UnblindKeySchema       = "choir.k27-n0-unblind-key.v1"
+	BlindCommitmentSchema  = "choir.k27-n0-blind-commitment.v1"
+	LabelCustodySchema     = "choir.k27-n0-label-custody.v1"
+	LabelAuditSchema       = "choir.k27-n0-label-audit.v1"
 	UsageLedgerSchema      = "choir.k27-n0-usage-ledger.v1"
 	UsageReportSchema      = "choir.k27-n0-usage-report.v1"
 	UsageDiagnosticSchema  = "choir.k27-n0-usage-diagnostic.v1"
@@ -750,23 +750,25 @@ type AcceptanceInputs struct {
 // blind labeling isolation with clean-only denominator, and independent
 // external custody anchors with verified chronology.
 type AcceptanceReport struct {
-	Schema              string                       `json:"schema"`
-	AcceptanceEligible  bool                         `json:"acceptance_eligible"`
-	NonAcceptanceReason string                       `json:"non_acceptance_reason,omitempty"`
-	Scope               FreezeScope                  `json:"scope"`
-	ArmID               string                       `json:"arm_id"`
-	ManifestSHA256      string                       `json:"manifest_sha256"`
-	CostScheduleSHA256  string                       `json:"cost_schedule_sha256"`
-	DecisionAuditSHA256 string                       `json:"decision_audit_sha256,omitempty"`
-	LabelAuditSHA256    string                       `json:"label_audit_sha256,omitempty"`
-	CommitmentSHA256    string                       `json:"commitment_sha256,omitempty"`
-	LabelReceiptSHA256  string                       `json:"label_receipt_sha256,omitempty"`
-	CommitmentAnchor    *AcceptanceAnchorAttestation `json:"commitment_anchor,omitempty"`
-	LabelReceiptAnchor  *AcceptanceAnchorAttestation `json:"label_receipt_anchor,omitempty"`
-	DecisionAudit       *DecisionAudit               `json:"decision_audit,omitempty"`
-	LabelAudit          *LabelAuditReport            `json:"label_audit,omitempty"`
-	UsageReport         *UsageReport                 `json:"usage_report,omitempty"`
-	AcceptanceSHA256    string                       `json:"acceptance_sha256,omitempty"`
+	DecisionTranscriptSHA256 string                       `json:"decision_transcript_sha256,omitempty"`
+	UsageLedgerSHA256        string                       `json:"usage_ledger_sha256,omitempty"`
+	Schema                   string                       `json:"schema"`
+	AcceptanceEligible       bool                         `json:"acceptance_eligible"`
+	NonAcceptanceReason      string                       `json:"non_acceptance_reason,omitempty"`
+	Scope                    FreezeScope                  `json:"scope"`
+	ArmID                    string                       `json:"arm_id"`
+	ManifestSHA256           string                       `json:"manifest_sha256"`
+	CostScheduleSHA256       string                       `json:"cost_schedule_sha256"`
+	DecisionAuditSHA256      string                       `json:"decision_audit_sha256,omitempty"`
+	LabelAuditSHA256         string                       `json:"label_audit_sha256,omitempty"`
+	CommitmentSHA256         string                       `json:"commitment_sha256,omitempty"`
+	LabelReceiptSHA256       string                       `json:"label_receipt_sha256,omitempty"`
+	CommitmentAnchor         *AcceptanceAnchorAttestation `json:"commitment_anchor,omitempty"`
+	LabelReceiptAnchor       *AcceptanceAnchorAttestation `json:"label_receipt_anchor,omitempty"`
+	DecisionAudit            *DecisionAudit               `json:"decision_audit,omitempty"`
+	LabelAudit               *LabelAuditReport            `json:"label_audit,omitempty"`
+	UsageReport              *UsageReport                 `json:"usage_report,omitempty"`
+	AcceptanceSHA256         string                       `json:"acceptance_sha256,omitempty"`
 }
 
 // ProductionSourceGap documents one concrete missing production source found
