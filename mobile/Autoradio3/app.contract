@@ -2952,7 +2952,8 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   derive keyNow = match history.at(-1) { case some(value) => value, case none => "" }
   derive bound = owner != "" && owner == visit.owner && computer != "" && computer == visit.computer && !checking
   derive ticket = `${owner}|${computer}|${area}|${visit.generation}|${keyNow}`
-  resource listing = openWorkspace(owner, visit.computer, area, keyNow, ticket) when bound && !isNew as shape LibraryPage else empty()
+  derive reviewing = problem == "conflict" && documentId != ""
+  resource listing = openWorkspace(owner, visit.computer, (reviewing ? "Textures" : area), (reviewing ? "doc:" + documentId : keyNow), (reviewing ? reviewTicket : ticket)) when bound && (!isNew || reviewing) as shape LibraryPage else empty()
   derive approvalState = match approvals.filter(v => v.owner == owner && keyNow == "draft:" + v.id && v.version == listing.approval).at(-1) { case some(value) => value.status, case none => "" }
   derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()))
   derive folder = keyNow.startsWith("sent") ? "sent" : keyNow.startsWith("quarantine") ? "quarantine" : keyNow == "drafts" ? "drafts" : "inbox"
@@ -3000,8 +3001,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   derive sheet = bound && (editingHere || isNew || liveDoc)
   derive dirty = editingHere && (documentId == "" ? words.trim() != "" : words != originalText)
   derive reviewTicket = `${ticket}|${documentId}|${parentId}`
-  resource latestEdit = openWorkspace(owner, computer, "Textures", "doc:" + documentId, reviewTicket) when sheet && problem == "conflict" && documentId != "" as shape LibraryPage else empty()
-  derive reviewReady = !pending(latestEdit) && !failed(latestEdit) && !latestEdit.error && latestEdit.ticket == reviewTicket && latestEdit.doc == documentId && latestEdit.base != "" && latestEdit.base != parentId
+  derive reviewReady = !pending(listing) && !failed(listing) && !listing.error && listing.ticket == reviewTicket && listing.doc == documentId && listing.base != "" && listing.base != parentId
   action changeText(value: string):
     if sheet:
       if !editingHere:
@@ -3026,23 +3026,23 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   action settle:
     if sending && !pending(written):
       sending = false
-      let outcome = failed(written) ? "unknown" : (written?.state ?? "unknown")
+      let resultCode = failed(written) ? "unknown" : (written?.state ?? "unknown")
       if !failed(written) && (written?.id ?? "") != "":
         documentId = written?.id ?? ""
-      if outcome == "saved":
+      if resultCode == "saved":
         originalText = submitted
         parentId = written?.revision ?? ""
         published(visit.address, written?.id ?? "")
       else:
-        problem = outcome
+        problem = resultCode
         leave = ""
         protect(visit.address, true)
   task answered when sending && !pending(written):
     after(1, settle)
   action retryEdit:
     if problem == "conflict" && reviewReady:
-      parentId = latestEdit.base
-      originalText = latestEdit.body
+      parentId = listing.base
+      originalText = listing.body
       problem = ""
     elif problem != "conflict" && problem != "unknown":
       problem = ""
@@ -3119,7 +3119,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
             column width="100%" gap=4:
               text (problem == "unknown" ? "Save unconfirmed. Check the document before trying again." : problem == "conflict" ? "The document changed. Review the latest version." : problem == "unsupported" ? "This change would replace structured content." : problem == "large" ? "This draft exceeds the size limit." : problem == "invalid" ? "The server declined this edit." : problem == "gone" ? "This document is no longer available." : "Could not save. Check your connection and account.") testId="texture-state" color=muted font-size=14
               if problem == "conflict" && reviewReady:
-                text latestEdit.body class=readClass testId="conflict-body" color=ink white-space="pre-wrap" overflow-wrap="anywhere"
+                text listing.body class=readClass testId="conflict-body" color=ink white-space="pre-wrap" overflow-wrap="anywhere"
                 button "Keep my draft over this version" press=retryEdit testId="use-parent" color=accent min-height=44 appearance="none"
               row gap=16:
                 if problem != "unknown" && problem != "conflict":
