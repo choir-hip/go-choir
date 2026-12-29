@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -267,7 +268,8 @@ func (e *Engine) runEdition(ctx context.Context, bs *batchState, req EditionRequ
 	e.wakes = append(e.wakes, frontWake)
 
 	ed := EditionRecord{
-		ID: req.ID, Clock: clock, Head: cur.HeadSequence, HeadDigest: cur.HeadDigest, Epoch: e.projEpoch,
+		BeatReports: beatReports(candidates),
+		ID:          req.ID, Clock: clock, Head: cur.HeadSequence, HeadDigest: cur.HeadDigest, Epoch: e.projEpoch,
 		Witness: witness, ScoreOverlaySHA256: overlaySHA,
 		LeadPublicationID: leadID, Stories: storyIDs, Omissions: omissions,
 		Predictions:     append([]string(nil), editionPredictions...),
@@ -317,9 +319,11 @@ func (e *Engine) openOmittedIncidents(clock time.Time) []*incidentState {
 }
 
 type editionCandidate struct {
-	pub *PublicationRecord
-	rev RevisionRecord
-	inc *incidentState
+	category     string
+	nominationID string
+	pub          *PublicationRecord
+	rev          RevisionRecord
+	inc          *incidentState
 }
 
 func (e *Engine) acceptedSelections() map[string]ReconciliationRecord {
@@ -355,6 +359,10 @@ func (e *Engine) candidatesWithPending(clock time.Time, pending []string) ([]edi
 		if !ok || n.NominationID != id || n.RecordedAt.IsZero() || n.RecordedAt.After(clock) {
 			return nil, fmt.Errorf("invalid pending nomination %s", id)
 		}
+		path, err := e.reportPath(n.OriginDeskID)
+		if err != nil || !slices.Equal(path, n.ReportPath) || n.FromDeskID != path[len(path)-2] {
+			return nil, fmt.Errorf("invalid report path %s", id)
+		}
 		if n.Kind == "incident_open" && n.PublicationID == "" {
 			continue
 		}
@@ -363,7 +371,7 @@ func (e *Engine) candidatesWithPending(clock time.Time, pending []string) ([]edi
 		if !ok {
 			prev = accepted[n.PublicationID]
 		}
-		if n.Kind != "publication_revision" || pub == nil || pub.BeatID != n.FromDeskID || pub.IncidentID != n.IncidentID ||
+		if n.Kind != "publication_revision" || pub == nil || pub.BeatID != n.OriginDeskID || pub.IncidentID != n.IncidentID ||
 			n.RevisionNumber <= prev.RevisionNumber || n.RevisionNumber > len(pub.Revisions) ||
 			n.NominationID != publicationNominationID(pub.BeatSlug, pub.PublicationID, n.RevisionNumber) ||
 			n.Significance < 0 || n.Significance > 1 || math.IsNaN(n.Significance) {
@@ -400,7 +408,11 @@ func (e *Engine) candidatesWithPending(clock time.Time, pending []string) ([]edi
 			return nil, fmt.Errorf("invalid beat selection for %s", id)
 		}
 		rev.Prominence = rec.Significance
-		out = append(out, editionCandidate{pub: pub, rev: rev, inc: inc})
+		path, err := e.reportPath(pub.BeatID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, editionCandidate{category: path[len(path)-2], nominationID: rec.NominationID, pub: pub, rev: rev, inc: inc})
 	}
 	// Deterministic order: prominence desc, recency desc, publication id asc.
 	sort.SliceStable(out, func(i, j int) bool {
@@ -425,11 +437,11 @@ func (e *Engine) buildScoreOverlay(candidates []editionCandidate) ([]byte, strin
 	scores := map[string]any{}
 	for _, c := range candidates {
 		probs := map[string]float64{}
-		if c.pub.BeatSlug == "sports" {
+		if worldmachine.NewsroomBeatSlug(c.category) == "sports" {
 			probs[hashes["sports"]] = 0.90
 			probs[hashes["culture"]] = 0.20
 			probs[hashes["us"]] = 0.15
-		} else if c.pub.BeatSlug == "geography" {
+		} else if worldmachine.NewsroomBeatSlug(c.category) == "geography" {
 			probs[hashes["world"]] = 0.85
 			probs[hashes["climate"]] = 0.70
 			probs[hashes["us"]] = 0.45
