@@ -48,7 +48,36 @@ export async function frontCheck(browser,base,intercept){
       assert.equal(s.part,'body')
       assert.ok((await id('reader-page').innerText()).includes(s.body))
     }
-    await show(A)
+    // Paper can appear a full network round trip before the radio queue.
+    // Sample the first painted rows, then keep the clip request blocked.
+    let release
+    const gate=new Promise(resolve=>{release=resolve})
+    await page.route('**/api/platform/podcast-clips**',async r=>{
+      await gate
+      await r.fulfill({json:{clips:[]}})
+    })
+    await page.addInitScript(()=>{
+      if(!location.pathname.endsWith('/paper'))return
+      function sample(){
+        const rows=[...document.querySelectorAll('[data-testid^="paper-story-"]')]
+        if(rows.length<4||!rows[0].offsetHeight)return requestAnimationFrame(sample)
+        window.firstPaper={tops:rows.map(e=>e.getBoundingClientRect().top),
+          painted:rows.every(e=>e.querySelector('[data-testid=field-contour]'))}
+      }
+      requestAnimationFrame(sample)
+    })
+    try{
+      await show(A)
+      await page.waitForFunction(()=>window.firstPaper)
+      assert.equal(await id('paper-read-0').isEnabled(),true)
+      assert.equal(await id('paper-play-1').count(),0)
+    }finally{release()}
+    await id('paper-queue-0').waitFor()
+    await id('paper-play-1').waitFor()
+    const geometry=await page.evaluate(()=>({...window.firstPaper,
+      ready:[...document.querySelectorAll('[data-testid^="paper-story-"]')].map(e=>e.getBoundingClientRect().top)}))
+    assert.deepEqual(geometry.ready,geometry.tops,'audio readiness moved the Paper rows')
+    assert.ok(geometry.painted,'first Paper rows need painted contours')
     current=B
     await id('paper-read-0').click()
     await opened(lead)

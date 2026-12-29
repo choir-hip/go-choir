@@ -2569,3 +2569,14 @@ Also compare the held pose to the Exact 2 reference, require zero frame
 requests and sample blade movement during close. Run both engines in
 the preview release script. The shared contract also feeds native
 admission. Native devices and native frame timing remain unverified.
+
+### Stabilize the first Paper view and paint the whole launch window
+
+The phone captures showed every story moving when the queue arrived.
+Paper renders before clips resolve and only then inserts the action line.
+The lead also waited for a second measurement before receiving its field.
+The launch artwork covered only an inset rectangle over a flat accent.
+Require readable links while clips are delayed, no change in row positions
+when they resolve, paint on the first lead and full-window contours and
+brush strokes behind the moving mark. Proof pending. Revert the client
+and roll back the Exact 3 preview to undo.

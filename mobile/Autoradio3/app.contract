@@ -956,7 +956,7 @@ component App:
       rowWidth = width
   resource sourceLayers = sourcePaint(sourceTarget, sourceQuote, sourceWidth, sourceHeight, theme.id, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && citation != "" && sourceWidth > 0 && sourceHeight > 0 as shape FieldLayer[] else empty()
   resource leadLayers = fieldLayers("front-page", leadWidth, leadHeight, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && leadWidth > 0 && leadHeight > 0 as shape FieldLayer[] else empty()
-  resource paperRowLayers = fieldLayers("paper-row", rowWidth, 188, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && rowWidth > 0 as shape FieldLayer[] else empty()
+  resource paperRowLayers = fieldLayers("paper-row", rowWidth > 0 ? rowWidth : max(1, min(1140, viewport.width - 36)), 188, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && visitingPaper as shape FieldLayer[] else empty()
 
   resource queueLayers = fieldLayers("radio-queue-card", queueW, queueH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && queueW > 0 && queueH > 0 as shape FieldLayer[] else empty()
   derive noticeMessage = "Sign in to ask Autoradio."
@@ -976,7 +976,7 @@ component App:
   task retireArrival when launchPainted && !radioLoading:
     after(680, retireLaunch)
   derive launchVisible = radioLoading || (launchPainted && !reduced && !trayOpen && !asking && frontWindow == "home")
-  resource launchLayers = fieldLayers("simplex-launch", launchW, launchH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when launchVisible && launchW > 0 && launchH > 0 as shape FieldLayer[] else empty()
+  resource launchLayers = fieldLayers("simplex-launch", launchW > 0 ? launchW : viewport.width, launchH > 0 ? launchH : viewport.height, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when launchVisible as shape FieldLayer[] else empty()
   state noticeW = 0
   state noticeH = 0
   action noticeSize(width: number, height: number):
@@ -2756,11 +2756,10 @@ component App:
             if launchVisible:
               column position="absolute" inset=0 z-index=1 overflow="hidden" pointer-events="none" role="status" aria-hidden=(!radioLoading) aria-label="Loading Autoradio" testId="radio-loading":
                 box position="absolute" inset=0 opacity=(radioLoading ? 1 : 0) transition=(reduced ? "none" : "opacity 280ms ease"):
-                  box position="absolute" inset=0 background-color=theme.accent2 opacity=(theme.id == "rothko" ? 1 : 0.7)
-                  box position="absolute" left="8%" right="8%" top="8%" bottom=(desktop ? "8%" : `min(30%, ${max(76, barFieldH) + 40}px)`) z-index=0:
+                  box position="absolute" inset=0 z-index=0:
                     PaintedField(tag="launch-field", layers=launchLayers, measure=launchSize, body=theme.paper2)
                 column position="absolute" inset=0 align-items="center" justify-content="center" opacity=(radioLoading ? 1 : 0) translate=(radioLoading || desktop ? "0px 0px" : `${48 - viewport.width / 2}px ${viewport.height / 2 - 52}px`) scale=(radioLoading ? 1 : 0.13) transition=(reduced ? "none" : "translate 640ms ease-in-out, scale 640ms ease-out, opacity 480ms ease-in"):
-                  SimplexMark(active=false, tray=false, closedAt=-1000, calm=reduced, ink=theme.accent, hero=true, size=max(1, min(launchW, launchH) * 0.82))
+                  SimplexMark(active=false, tray=false, closedAt=-1000, calm=reduced, ink=theme.accent, hero=true, size=max(1, min(launchW * 0.84, desktop ? launchH * 0.84 : launchH * 0.92 - min(launchH * 0.3, max(76, barFieldH) + 40)) * 0.82))
             scroll display=(radioLoading ? "none" : "block") navigationKey=`${homeId}` id="radio-scroll" overflow-x="hidden" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
               column width="100%" overflow-x="clip" align-items="center" padding-top=(desktop ? 48 : 6) padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
@@ -3207,7 +3206,7 @@ component App:
                             column testId=`paper-story-${n}` width="100%" position="relative" padding="14px 14px" gap=4 box-sizing="border-box":
                               if colorField:
                                 if n == 0:
-                                  PaintedField(tag="paper-field-0", layers=leadLayers, measure=leadSize, body="transparent")
+                                  PaintedField(tag="paper-field-0", layers=(leadLayers.length > 0 ? leadLayers : paperRowLayers), measure=leadSize, body="transparent")
                                 else:
                                   PaintedField(tag=`paper-field-${n}`, layers=paperRowLayers, measure=rowSize, body="transparent")
                               button id=`front-${story.route}` disabled=(story.articleRevision <= 0) press=readFront(story.route, `${story.route}/v${story.articleRevision}`) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
@@ -3225,6 +3224,8 @@ component App:
                                   if choiceAt(choices, n).play != "":
                                     button "Play" aria-label=`${choiceAt(choices, n).play} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, true) testId=`paper-play-${n}` min-height=44 min-width=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent2
                                   button (choiceAt(choices, n).disabled ? choiceAt(choices, n).next : "Play next") aria-label=`${choiceAt(choices, n).next} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, false) testId=`paper-queue-${n}` disabled=choiceAt(choices, n).disabled min-height=44 min-width=44 appearance="none" font-family="system-ui" font-size=14 color=(choiceAt(choices, n).disabled ? theme.muted : theme.accent) opacity=1
+                              elif radioLoading || (seeded && hasTrack && choiceAt(choices, n).route != story.route):
+                                box min-height=44 aria-hidden=true
 
                       if !listingBusy && !listingError && nextPage != "" && nextPage != paperCursor:
                         button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"

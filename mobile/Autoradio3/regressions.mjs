@@ -669,6 +669,13 @@ try {
     await page.waitForTimeout(350);
     const launch=page.getByTestId('radio-loading')
     await launch.waitFor({timeout:3500})
+    check(await launch.evaluate(el=>{
+      const field=el.querySelector('[data-testid=launch-field]')
+      const outer=el.getBoundingClientRect(), inner=field?.getBoundingClientRect()
+      return inner && ['left','top','right','bottom'].every(k=>Math.abs(outer[k]-inner[k])<1)
+        && field.querySelectorAll('[data-testid=field-strokes] svg').length===3
+        && field.querySelector('[data-testid=coat-body]')!=null
+    }),'the painted launch field fills the entire window with all three brush layers')
     const projection=()=>launch.locator('polygon').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('points')).join('|'))
     const firstPose=await projection()
     await page.waitForFunction(before=>[...document.querySelectorAll('[data-testid="radio-loading"] polygon')].map(n=>n.getAttribute('points')).join('|')!==before,firstPose)
