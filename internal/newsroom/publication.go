@@ -404,7 +404,7 @@ func (e *Engine) publishRevision(
 	inc.lastRevisionEv = revEventID
 
 	nom := NominationRecord{
-		NominationID:    walkID("nom", desk.slug, pub.PublicationID, "v", fmt.Sprintf("%d", revNum)),
+		NominationID:    publicationNominationID(desk.slug, pub.PublicationID, revNum),
 		FromDeskID:      desk.id,
 		Kind:            "publication_revision",
 		IncidentID:      inc.id,
@@ -735,4 +735,8 @@ func (e *Engine) emitProjection(ctx context.Context, at time.Time, objs []object
 // ProjectionEvents returns a copy of the production projection event log.
 func (e *Engine) ProjectionEvents() []editorial.Event {
 	return append([]editorial.Event(nil), e.projEvents...)
+}
+
+func publicationNominationID(beatSlug, publicationID string, revision int) string {
+	return walkID("nom", beatSlug, publicationID, "v", fmt.Sprint(revision))
 }

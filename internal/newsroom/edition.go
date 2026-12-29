@@ -82,7 +82,10 @@ func (e *Engine) runEdition(ctx context.Context, bs *batchState, req EditionRequ
 		})
 	}
 
-	candidates := e.editionCandidates(clock)
+	candidates, err := e.editionCandidates(clock)
+	if err != nil {
+		return err
+	}
 	predCreatedAt := clock.Add(-time.Millisecond)
 	horizon := clock.Add(30 * 24 * time.Hour)
 
@@ -316,7 +319,20 @@ type editionCandidate struct {
 	inc *incidentState
 }
 
-func (e *Engine) editionCandidates(clock time.Time) []editionCandidate {
+func (e *Engine) editionCandidates(clock time.Time) ([]editionCandidate, error) {
+	// A publication may have a sibling on the same incident. Keep both
+	// decisions by publication, not just the last nomination per incident.
+	f := e.front
+	if f.selectedByPublication == nil {
+		f.selectedByPublication = make(map[string]ReconciliationRecord)
+	}
+	for _, rec := range f.reconciliations[f.indexedReconciliations:] {
+		switch rec.Action {
+		case "nominate_publication", "update_revision", "sibling_publication":
+			f.selectedByPublication[rec.PublicationID] = rec
+		}
+	}
+	f.indexedReconciliations = len(f.reconciliations)
 	var out []editionCandidate
 	for _, id := range e.publicationOrder {
 		pub := e.publications[id]
@@ -328,6 +344,22 @@ func (e *Engine) editionCandidates(clock time.Time) []editionCandidate {
 			continue
 		}
 		inc := e.incidents[pub.IncidentID]
+		// The projection currently renders the newest revision only. Until
+		// it can render an older pin, refuse the edition before forecasting
+		// rather than promote a correction its beat has not selected.
+		rec, ok := f.selectedByPublication[id]
+		if !ok || rec.At.After(clock) || inc == nil || rec.IncidentID != pub.IncidentID || rec.RevisionID != rev.RevisionID {
+			return nil, fmt.Errorf("missing beat selection for %s revision %s", id, rev.RevisionID)
+		}
+		nomID := publicationNominationID(pub.BeatSlug, id, rev.RevisionNumber)
+		nom, ok := e.front.nominationByID[nomID]
+		if !ok || nom.NominationID != nomID || nom.Kind != "publication_revision" ||
+			nom.FromDeskID != pub.BeatID || nom.IncidentID != pub.IncidentID ||
+			nom.PublicationID != id || nom.RevisionID != rev.RevisionID ||
+			nom.RevisionNumber != rev.RevisionNumber || nom.RecordedAt.After(clock) {
+			return nil, fmt.Errorf("invalid beat selection for %s revision %s", id, rev.RevisionID)
+		}
+		rev.Prominence = nom.Significance
 		out = append(out, editionCandidate{pub: pub, rev: rev, inc: inc})
 	}
 	// Deterministic order: prominence desc, recency desc, publication id asc.
@@ -340,7 +372,7 @@ func (e *Engine) editionCandidates(clock time.Time) []editionCandidate {
 		}
 		return out[i].pub.PublicationID < out[j].pub.PublicationID
 	})
-	return out
+	return out, nil
 }
 
 func (e *Engine) buildScoreOverlay(candidates []editionCandidate) ([]byte, string) {
