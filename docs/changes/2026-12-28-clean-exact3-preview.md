@@ -2121,3 +2121,6 @@ the player's last reported second in tab memory through a remount, clears
 video entries on disconnect, and opens YouTube from a video detail action.
 The intercepted player reports 81 seconds after a link at 47. Revert with
 the queue change above.
+
+Restoring Shows after Radio updates the home URL to Shows. The playback
+test caught a reload returning to Radio after the window switch.

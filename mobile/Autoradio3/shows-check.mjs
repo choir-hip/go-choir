@@ -161,6 +161,7 @@ export async function showsCheck(page,base){
   await id('episode-back').click()
   await id('show-episode-1').click()
   await id('episode-unavailable').waitFor()
+  assert.equal(new URL(page.url()).pathname,new URL(base+"shows").pathname)
   await page.reload()
   await id('followed-0').click()
   assert.equal(await id('follow-show').innerText(),'Unfollow')
