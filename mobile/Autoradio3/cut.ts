@@ -1,3 +1,4 @@
+import {episodeMedia} from './shows.ts'
 import { parsePodcastClip, usableFingerprint, type PodcastClip } from '../AutoradioLab/clip-fingerprint.ts';
 import { createClipLocator, type ClipLocation } from '../AutoradioLab/clip-locator.ts';
 
@@ -27,6 +28,8 @@ export function createCutSource(locate: Locate, brief: Brief = briefings.render)
   async function read(record: string, key: string, words = '', voice = 'heart'): Promise<Cut> {
     dispose();
     const refused = (reason: string) => ({ key, url: '', seconds: 0, reason });
+    const enclosure=episodeMedia(record)
+    if(enclosure) return {key,url:enclosure,seconds:0,reason:""}
     if (!record && words.trim()) {
       const owner = active = new AbortController();
       try {
