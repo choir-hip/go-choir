@@ -10,6 +10,7 @@ package platform
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -145,7 +146,14 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 
 	windowStart := slotClock.Add(-p.editionInterval)
 	if prevDigest == "" || prevSample.IsZero() {
-		if prevRes, rerr := p.svc.ReadPaperObservations(windowStart, slotClock, PaperObservationKindEditionCutoff, 0); rerr == nil && len(prevRes.Records) > 0 {
+		prevRes, rerr := p.svc.ReadPaperObservations(windowStart, slotClock, PaperObservationKindEditionCutoff, 0)
+		if rerr != nil {
+			return fmt.Errorf("read previous Paper edition: %w", rerr)
+		}
+		if len(prevRes.Anomalies) != 0 {
+			return fmt.Errorf("previous Paper edition ledger has %d anomalies", len(prevRes.Anomalies))
+		}
+		if len(prevRes.Records) > 0 {
 			for i := len(prevRes.Records) - 1; i >= 0; i-- {
 				last := prevRes.Records[i]
 				if last.Edition == nil || last.Edition.Status != PaperEditionObserved {
