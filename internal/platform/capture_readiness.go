@@ -29,7 +29,6 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
-	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 const (
@@ -52,6 +51,13 @@ const (
 	CaptureAvailabilityMissingObservation = "missing_observation"
 	CaptureAvailabilityExcludedPrivate    = "excluded_private"
 
+	// Current og_objects lifecycle state of a capture alongside its immutable
+	// historical readiness evidence.
+	CaptureObjectStateLive       = "live"
+	CaptureObjectStateTombstoned = "tombstoned"
+	CaptureObjectStateSuperseded = "superseded"
+	CaptureObjectStateAbsent     = "absent"
+
 	// Provenance sources for ingestion and readiness transitions.
 	CaptureIngestSourceWrite         = "capture_write"
 	CaptureIngestSourcePut           = "object_put"
@@ -68,6 +74,7 @@ const (
 
 	captureReadinessDefaultLimit = 100
 	captureReadinessMaxLimit     = 500
+	captureReadinessWriteTimeout = 2 * time.Second
 )
 
 const captureReadinessDDL = `
@@ -99,11 +106,36 @@ func (s *Store) ensureCaptureReadinessTable(ctx context.Context) error {
 	if s.retrievalState.captureReadinessReady.Load() {
 		return nil
 	}
+	s.retrievalState.captureReadinessMu.Lock()
+	defer s.retrievalState.captureReadinessMu.Unlock()
+	if s.retrievalState.captureReadinessReady.Load() {
+		return nil
+	}
 	if _, err := s.corpus().ExecContext(ctx, captureReadinessDDL); err != nil {
 		return fmt.Errorf("create capture readiness table: %w", err)
 	}
 	s.retrievalState.captureReadinessReady.Store(true)
 	return nil
+}
+
+// captureReadinessTableExists performs a read-only catalog lookup (no DDL) so
+// existing read paths like readyCaptures never run DDL or fail when telemetry
+// tables are absent or the DB is read-only.
+func (s *Store) captureReadinessTableExists(ctx context.Context) bool {
+	if s == nil {
+		return false
+	}
+	if s.retrievalState.captureReadinessReady.Load() {
+		return true
+	}
+	var exists bool
+	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('capture_readiness') IS NOT NULL`).Scan(&exists); err != nil {
+		return false
+	}
+	if exists {
+		s.retrievalState.captureReadinessReady.Store(true)
+	}
+	return exists
 }
 
 // CaptureReadinessWriteErrors returns the count of capture_readiness write
@@ -115,19 +147,39 @@ func (s *Store) CaptureReadinessWriteErrors() int64 {
 	return s.vec.readinessWriteErrors.Load()
 }
 
-// recordCaptureIngested persists host-observed ingestion time for genuinely
-// newly-inserted choir.web_capture objects. Live owner-private captures are
-// immediately marked owner_excluded (with zero raw private material). Never
-// overwrites an existing ingested_at or ready_at and never fails the caller.
-func (s *Store) recordCaptureIngested(ctx context.Context, source string, objs ...objectgraph.Object) {
-	if s == nil || len(objs) == 0 {
+func (s *Store) ensureCaptureReadinessTableBestEffort(ctx context.Context) {
+	if s == nil {
 		return
 	}
 	if err := s.ensureCaptureReadinessTable(ctx); err != nil {
 		s.vec.readinessWriteErrors.Add(1)
 		log.Printf("corpusd capture_readiness ensure: %v", err)
+	}
+}
+
+func (s *Store) execCaptureReadinessSavepoint(ctx context.Context, tx *sql.Tx, label string, fn func(exec sqlExecer) error) {
+	if s == nil || tx == nil {
 		return
 	}
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT sp_capture_readiness`); err != nil {
+		s.vec.readinessWriteErrors.Add(1)
+		log.Printf("corpusd capture_readiness %s savepoint: %v", label, err)
+		return
+	}
+	if err := fn(tx); err != nil {
+		_, _ = tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT sp_capture_readiness`)
+		_, _ = tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_capture_readiness`)
+		s.vec.readinessWriteErrors.Add(1)
+		log.Printf("corpusd capture_readiness %s rollback: %v", label, err)
+		return
+	}
+	if _, err := tx.ExecContext(ctx, `RELEASE SAVEPOINT sp_capture_readiness`); err != nil {
+		s.vec.readinessWriteErrors.Add(1)
+		log.Printf("corpusd capture_readiness %s release: %v", label, err)
+	}
+}
+
+func (s *Store) insertCaptureIngestedRows(ctx context.Context, exec sqlExecer, source string, objs ...objectgraph.Object) error {
 	now := s.clockNow()
 	if source == "" {
 		source = CaptureIngestSourcePut
@@ -145,7 +197,7 @@ func (s *Store) recordCaptureIngested(ctx context.Context, source string, objs .
 			readyReason = CaptureReadyReasonOwnerExcluded
 			readySource = CaptureReadySourceIngest
 		}
-		if _, err := s.corpus().ExecContext(ctx, `INSERT INTO capture_readiness
+		if _, err := exec.ExecContext(ctx, `INSERT INTO capture_readiness
 			(capture_id, owner_id, computer_id, ingested_at, ingested_source, ready_at, ready_reason, ready_source, ready_model, ready_error_class, redelivery_count, last_seen_at, owner_private)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, ?, ?)
 			ON CONFLICT (capture_id) DO UPDATE SET
@@ -157,25 +209,26 @@ func (s *Store) recordCaptureIngested(ctx context.Context, source string, objs .
 				owner_private = capture_readiness.owner_private OR EXCLUDED.owner_private,
 				last_seen_at = GREATEST(capture_readiness.last_seen_at, EXCLUDED.last_seen_at)`,
 			obj.CanonicalID, obj.OwnerID, obj.ComputerID, now, source, readyAt, readyReason, readySource, now, private); err != nil {
-			s.vec.readinessWriteErrors.Add(1)
-			log.Printf("corpusd capture_readiness ingest capture=%s err=%v", obj.CanonicalID, err)
+			return fmt.Errorf("ingest capture=%s: %w", obj.CanonicalID, err)
 		}
 	}
+	return nil
 }
 
-// recordCaptureObjectUpdated updates existing capture_readiness rows when an
-// already-stored web capture is mutated (for example, stamped owner_private).
-// It never inserts a row for an untracked historic capture and never fabricates
-// readiness on tombstone or supersession.
-func (s *Store) recordCaptureObjectUpdated(ctx context.Context, objs ...objectgraph.Object) {
+// recordCaptureIngestedTxSavepoint persists host-observed ingestion time inside
+// the object write transaction using a SAVEPOINT so normal writes commit
+// og_objects + capture_readiness atomically while any readiness failure rolls
+// back only the savepoint and never breaks capture writes.
+func (s *Store) recordCaptureIngestedTxSavepoint(ctx context.Context, tx *sql.Tx, source string, objs ...objectgraph.Object) {
 	if s == nil || len(objs) == 0 {
 		return
 	}
-	if err := s.ensureCaptureReadinessTable(ctx); err != nil {
-		s.vec.readinessWriteErrors.Add(1)
-		log.Printf("corpusd capture_readiness ensure: %v", err)
-		return
-	}
+	s.execCaptureReadinessSavepoint(ctx, tx, "ingest", func(exec sqlExecer) error {
+		return s.insertCaptureIngestedRows(ctx, exec, source, objs...)
+	})
+}
+
+func (s *Store) updateCaptureObjectReadinessRows(ctx context.Context, exec sqlExecer, objs ...objectgraph.Object) error {
 	now := s.clockNow()
 	for _, obj := range objs {
 		if obj.ObjectKind != objectgraph.WebCaptureObjectKind || strings.TrimSpace(obj.CanonicalID) == "" {
@@ -185,7 +238,7 @@ func (s *Store) recordCaptureObjectUpdated(ctx context.Context, objs ...objectgr
 		live := !obj.Tombstone && strings.TrimSpace(obj.SupersededBy) == ""
 		var err error
 		if live && private {
-			_, err = s.corpus().ExecContext(ctx, `UPDATE capture_readiness SET
+			_, err = exec.ExecContext(ctx, `UPDATE capture_readiness SET
 				owner_private = TRUE,
 				ready_at = CASE WHEN ready_at IS NULL THEN GREATEST(?, COALESCE(ingested_at, ?)) ELSE ready_at END,
 				ready_reason = CASE WHEN ready_at IS NULL THEN ? ELSE ready_reason END,
@@ -194,40 +247,57 @@ func (s *Store) recordCaptureObjectUpdated(ctx context.Context, objs ...objectgr
 				WHERE capture_id = ?`,
 				now, now, CaptureReadyReasonOwnerExcluded, CaptureReadySourceObjectUpdate, now, obj.CanonicalID)
 		} else if private {
-			_, err = s.corpus().ExecContext(ctx, `UPDATE capture_readiness SET
+			_, err = exec.ExecContext(ctx, `UPDATE capture_readiness SET
 				owner_private = TRUE,
 				last_seen_at = GREATEST(last_seen_at, ?)
 				WHERE capture_id = ?`,
 				now, obj.CanonicalID)
 		} else {
-			_, err = s.corpus().ExecContext(ctx, `UPDATE capture_readiness SET
+			_, err = exec.ExecContext(ctx, `UPDATE capture_readiness SET
 				last_seen_at = GREATEST(last_seen_at, ?)
 				WHERE capture_id = ?`,
 				now, obj.CanonicalID)
 		}
 		if err != nil {
-			s.vec.readinessWriteErrors.Add(1)
-			log.Printf("corpusd capture_readiness update capture=%s err=%v", obj.CanonicalID, err)
+			return fmt.Errorf("update capture=%s: %w", obj.CanonicalID, err)
 		}
 	}
+	return nil
+}
+
+// recordCaptureObjectUpdatedTxSavepoint updates existing capture_readiness rows
+// inside the object write transaction via SAVEPOINT. It never inserts a row for
+// an untracked historic capture and never fabricates readiness on tombstone or
+// supersession.
+func (s *Store) recordCaptureObjectUpdatedTxSavepoint(ctx context.Context, tx *sql.Tx, objs ...objectgraph.Object) {
+	if s == nil || len(objs) == 0 {
+		return
+	}
+	s.execCaptureReadinessSavepoint(ctx, tx, "update", func(exec sqlExecer) error {
+		return s.updateCaptureObjectReadinessRows(ctx, exec, objs...)
+	})
 }
 
 // observeCaptureRedelivery increments redelivery_count and refreshes
 // last_seen_at for an already-tracked capture without modifying ingested_at or
-// ready_at. Untracked historic captures are left untouched (never fabricated).
+// ready_at. Uses a bounded detached context so caller cancellation after
+// duplicate detection does not lose redelivery telemetry. Untracked historic
+// captures are left untouched (never fabricated).
 func (s *Store) observeCaptureRedelivery(ctx context.Context, captureID string) {
 	if s == nil || strings.TrimSpace(captureID) == "" {
 		return
 	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), captureReadinessWriteTimeout)
+	defer cancel()
 	if !s.retrievalState.captureReadinessReady.Load() {
-		if err := s.ensureCaptureReadinessTable(ctx); err != nil {
+		if err := s.ensureCaptureReadinessTable(writeCtx); err != nil {
 			s.vec.readinessWriteErrors.Add(1)
 			log.Printf("corpusd capture_readiness ensure: %v", err)
 			return
 		}
 	}
 	now := s.clockNow()
-	if _, err := s.corpus().ExecContext(ctx, `UPDATE capture_readiness
+	if _, err := s.corpus().ExecContext(writeCtx, `UPDATE capture_readiness
 		SET redelivery_count = redelivery_count + 1, last_seen_at = GREATEST(last_seen_at, ?)
 		WHERE capture_id = ?`, now, captureID); err != nil {
 		s.vec.readinessWriteErrors.Add(1)
@@ -239,7 +309,9 @@ func (s *Store) deleteCaptureReadiness(ctx context.Context, captureID string) {
 	if s == nil || !s.retrievalState.captureReadinessReady.Load() || strings.TrimSpace(captureID) == "" {
 		return
 	}
-	if _, err := s.corpus().ExecContext(ctx, `DELETE FROM capture_readiness WHERE capture_id = ?`, captureID); err != nil {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), captureReadinessWriteTimeout)
+	defer cancel()
+	if _, err := s.corpus().ExecContext(writeCtx, `DELETE FROM capture_readiness WHERE capture_id = ?`, captureID); err != nil {
 		s.vec.readinessWriteErrors.Add(1)
 		log.Printf("corpusd capture_readiness delete capture=%s err=%v", captureID, err)
 	}
@@ -269,34 +341,39 @@ type captureVectorReadyEvent struct {
 	Model      string
 }
 
-// recordCaptureVectorReadyTx records host-observed first vector readiness inside
-// the vec_captures write transaction. Callers pass ONLY captures whose
-// vec_captures row was newly inserted (xmax = 0), so overwriting a pre-existing
-// historic vector row never fabricates a first-readiness timestamp.
-func (s *Store) recordCaptureVectorReadyTx(ctx context.Context, tx *sql.Tx, events []captureVectorReadyEvent) error {
+// recordCaptureVectorReadyTxSavepoint persists host-observed first vector
+// readiness inside the vec_captures transaction using a SAVEPOINT. Callers pass
+// ONLY captures whose vec_captures row was newly inserted (xmax = 0), so
+// overwriting a pre-existing historic vector row never fabricates a
+// first-readiness timestamp. On normal paths vec_captures and capture_readiness
+// commit atomically; on readiness table failure only the savepoint rolls back,
+// preserving vec_captures storage and incrementing CaptureReadinessWriteErrors.
+func (s *Store) recordCaptureVectorReadyTxSavepoint(ctx context.Context, tx *sql.Tx, events []captureVectorReadyEvent) {
 	if s == nil || len(events) == 0 {
-		return nil
+		return
 	}
 	now := s.clockNow()
-	for _, ev := range events {
-		if strings.TrimSpace(ev.CaptureID) == "" {
-			continue
+	s.execCaptureReadinessSavepoint(ctx, tx, "vector_ready", func(exec sqlExecer) error {
+		for _, ev := range events {
+			if strings.TrimSpace(ev.CaptureID) == "" {
+				continue
+			}
+			if _, err := exec.ExecContext(ctx, `INSERT INTO capture_readiness
+				(capture_id, owner_id, computer_id, ingested_at, ingested_source, ready_at, ready_reason, ready_source, ready_model, ready_error_class, redelivery_count, last_seen_at, owner_private)
+				VALUES (?, ?, ?, NULL, '', ?, ?, ?, ?, ?, 0, ?, FALSE)
+				ON CONFLICT (capture_id) DO UPDATE SET
+					ready_at = CASE WHEN capture_readiness.ready_at IS NULL THEN GREATEST(EXCLUDED.ready_at, COALESCE(capture_readiness.ingested_at, EXCLUDED.ready_at)) ELSE capture_readiness.ready_at END,
+					ready_reason = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_reason ELSE capture_readiness.ready_reason END,
+					ready_source = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_source ELSE capture_readiness.ready_source END,
+					ready_model = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_model ELSE capture_readiness.ready_model END,
+					ready_error_class = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_error_class ELSE capture_readiness.ready_error_class END,
+					last_seen_at = GREATEST(capture_readiness.last_seen_at, EXCLUDED.last_seen_at)`,
+				ev.CaptureID, ev.OwnerID, ev.ComputerID, now, ev.Reason, ev.Source, ev.Model, ev.ErrorClass, now); err != nil {
+				return fmt.Errorf("capture=%s: %w", ev.CaptureID, err)
+			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO capture_readiness
-			(capture_id, owner_id, computer_id, ingested_at, ingested_source, ready_at, ready_reason, ready_source, ready_model, ready_error_class, redelivery_count, last_seen_at, owner_private)
-			VALUES (?, ?, ?, NULL, '', ?, ?, ?, ?, ?, 0, ?, FALSE)
-			ON CONFLICT (capture_id) DO UPDATE SET
-				ready_at = CASE WHEN capture_readiness.ready_at IS NULL THEN GREATEST(EXCLUDED.ready_at, COALESCE(capture_readiness.ingested_at, EXCLUDED.ready_at)) ELSE capture_readiness.ready_at END,
-				ready_reason = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_reason ELSE capture_readiness.ready_reason END,
-				ready_source = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_source ELSE capture_readiness.ready_source END,
-				ready_model = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_model ELSE capture_readiness.ready_model END,
-				ready_error_class = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_error_class ELSE capture_readiness.ready_error_class END,
-				last_seen_at = GREATEST(capture_readiness.last_seen_at, EXCLUDED.last_seen_at)`,
-			ev.CaptureID, ev.OwnerID, ev.ComputerID, now, ev.Reason, ev.Source, ev.Model, ev.ErrorClass, now); err != nil {
-			return fmt.Errorf("capture readiness vector commit %s: %w", ev.CaptureID, err)
-		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // CaptureReadinessRecord is the host-authoritative arrival and first-eligibility
@@ -318,43 +395,60 @@ type CaptureReadinessRecord struct {
 	RedeliveryCount    int        `json:"redelivery_count"`
 	LastSeenAt         *time.Time `json:"last_seen_at,omitempty"`
 	OwnerPrivate       bool       `json:"owner_private,omitempty"`
+	ObjectState        string     `json:"object_state"`
 	AvailabilityStatus string     `json:"availability_status"`
 }
 
 // CaptureReadinessQuery selects capture readiness rows for internal inspection
-// or K27 N0 export. Public-only by default (IncludePrivate=false).
+// or K27 N0 export. Public-only by default (IncludePrivate=false). Time filters
+// target explicit immutable host clocks (IngestedSince/IngestedUntil on
+// capture_readiness.ingested_at and/or ReadySince/ReadyUntil on
+// capture_readiness.ready_at) and NEVER fall back to mutable og_objects.updated_at.
 type CaptureReadinessQuery struct {
 	OwnerID        string
 	ComputerID     string
 	CaptureIDs     []string
-	Since          time.Time
-	Until          time.Time
+	IngestedSince  time.Time
+	IngestedUntil  time.Time
+	ReadySince     time.Time
+	ReadyUntil     time.Time
 	IncludePrivate bool
 	Limit          int
 	After          string
 }
 
 // CaptureReadinessPage is one deterministic page of CaptureReadinessRecords.
+// ObservedCount, WaitingCount, MissingObservationCount, and ExcludedPrivateCount
+// partition Records into strictly disjoint buckets whose sum equals len(Records).
+// MissingIngestedCount separately counts rows in ObservedCount whose ready_at
+// was observed while ingested_at was missing (pre-deploy historic captures
+// embedded after deploy).
 type CaptureReadinessPage struct {
 	Records                 []CaptureReadinessRecord `json:"records"`
 	ObservedCount           int                      `json:"observed_count"`
 	WaitingCount            int                      `json:"waiting_count"`
 	MissingObservationCount int                      `json:"missing_observation_count"`
+	MissingIngestedCount    int                      `json:"missing_ingested_count"`
 	ExcludedPrivateCount    int                      `json:"excluded_private_count"`
 	WriteErrors             int64                    `json:"write_errors"`
 	NextCursor              string                   `json:"next_cursor,omitempty"`
 }
 
-// ListCaptureReadiness reads live web captures joined with capture_readiness
-// (and vec_captures presence when the vector table exists), honestly reporting
-// missing historic observations without fabricating timestamps.
+// ListCaptureReadiness reads web captures joined with capture_readiness (and
+// vec_captures presence when the vector table exists), honestly reporting
+// missing historic observations without fabricating timestamps and NEVER
+// running DDL on the read path.
+//
+// Any capture already recorded in capture_readiness remains visible in window
+// exports even if later tombstoned or superseded (with explicit object_state),
+// so historical window evidence cannot be mutated by later object writes.
+// Privacy filtering uses Go's canonical captureMetadataIsOwnerPrivate predicate
+// (matching JSON-escaped labels as well as raw substrings) and never exposes
+// raw metadata.
 func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQuery) (CaptureReadinessPage, error) {
 	page := CaptureReadinessPage{Records: []CaptureReadinessRecord{}, WriteErrors: s.CaptureReadinessWriteErrors()}
 	if s == nil {
 		return page, fmt.Errorf("capture readiness: nil store")
-	}
-	if err := s.ensureCaptureReadinessTable(ctx); err != nil {
-		return page, err
 	}
 	limit := req.Limit
 	if limit <= 0 {
@@ -363,156 +457,253 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 	if limit > captureReadinessMaxLimit {
 		limit = captureReadinessMaxLimit
 	}
-	var hasVecTable bool
-	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('vec_captures') IS NOT NULL`).Scan(&hasVecTable); err != nil {
-		return page, fmt.Errorf("capture readiness: check vec_captures: %w", err)
-	}
-
-	var args []any
-	vecJoin := ""
-	vecCols := "FALSE AS has_vec"
-	if hasVecTable {
-		vecJoin = ` LEFT JOIN vec_captures vc ON vc.capture_id = o.canonical_id AND vc.model = ?`
-		vecCols = `vc.capture_id IS NOT NULL AS has_vec`
-		args = append(args, embedder.ModelHash)
-	}
-	var conds []string
-	conds = append(conds, `o.object_kind = ?`, `NOT o.tombstone`, `COALESCE(o.superseded_by, '') = ''`)
-	args = append(args, string(objectgraph.WebCaptureObjectKind))
-
-	if owner := strings.TrimSpace(req.OwnerID); owner != "" {
-		conds = append(conds, `o.owner_id = ?`)
-		args = append(args, owner)
-	}
-	if comp := strings.TrimSpace(req.ComputerID); comp != "" {
-		conds = append(conds, `o.computer_id = ?`)
-		args = append(args, comp)
-	}
-	if !req.IncludePrivate {
-		// Fail closed: require BOTH readiness flag and live og_objects metadata
-		// to be non-private so a capture privatized later never leaks.
-		conds = append(conds, `COALESCE(cr.owner_private, FALSE) = FALSE`, `position('`+types.LabelOwnerPrivatePrefix+`' in o.metadata) = 0`)
-	}
+	var cleanIDs []string
 	if len(req.CaptureIDs) > 0 {
-		clean := make([]string, 0, len(req.CaptureIDs))
 		seen := map[string]bool{}
 		for _, id := range req.CaptureIDs {
 			id = strings.TrimSpace(id)
 			if id != "" && !seen[id] {
 				seen[id] = true
-				clean = append(clean, id)
+				cleanIDs = append(cleanIDs, id)
 			}
 		}
-		if len(clean) == 0 {
+		if len(cleanIDs) == 0 {
 			return page, nil
 		}
-		if len(clean) > captureReadinessMaxLimit {
+		if len(cleanIDs) > captureReadinessMaxLimit {
 			return page, fmt.Errorf("capture readiness: at most %d capture_ids", captureReadinessMaxLimit)
 		}
-		ph := make([]string, len(clean))
-		for i, id := range clean {
-			ph[i] = "?"
-			args = append(args, id)
+	}
+	hasReadinessTable := s.captureReadinessTableExists(ctx)
+	if !hasReadinessTable && (!req.IngestedSince.IsZero() || !req.IngestedUntil.IsZero() || !req.ReadySince.IsZero() || !req.ReadyUntil.IsZero()) {
+		return page, nil
+	}
+	var hasVecTable bool
+	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('vec_captures') IS NOT NULL`).Scan(&hasVecTable); err != nil {
+		return page, fmt.Errorf("capture readiness: check vec_captures: %w", err)
+	}
+
+	afterCursor := strings.TrimSpace(req.After)
+	batchSize := limit + 1
+	for {
+		var (
+			q    string
+			args []any
+		)
+		if hasReadinessTable {
+			idExpr := `COALESCE(o.canonical_id COLLATE "C", cr.capture_id COLLATE "C")`
+			ownerExpr := `COALESCE(o.owner_id, cr.owner_id)`
+			compExpr := `COALESCE(o.computer_id, cr.computer_id, '')`
+			args = append(args, string(objectgraph.WebCaptureObjectKind))
+			vecJoin := ""
+			vecCols := "FALSE AS has_vec"
+			if hasVecTable {
+				vecJoin = ` LEFT JOIN vec_captures vc ON vc.capture_id COLLATE "C" = ` + idExpr + ` AND vc.model = ?`
+				vecCols = `vc.capture_id IS NOT NULL AS has_vec`
+				args = append(args, embedder.ModelHash)
+			}
+			conds := []string{`(cr.capture_id IS NOT NULL OR (NOT o.tombstone AND COALESCE(o.superseded_by, '') = ''))`}
+			if owner := strings.TrimSpace(req.OwnerID); owner != "" {
+				conds = append(conds, ownerExpr+` = ?`)
+				args = append(args, owner)
+			}
+			if comp := strings.TrimSpace(req.ComputerID); comp != "" {
+				conds = append(conds, compExpr+` = ?`)
+				args = append(args, comp)
+			}
+			if !req.IncludePrivate {
+				conds = append(conds, `COALESCE(cr.owner_private, FALSE) = FALSE`)
+			}
+			if len(cleanIDs) > 0 {
+				ph := make([]string, len(cleanIDs))
+				for i, id := range cleanIDs {
+					ph[i] = "?"
+					args = append(args, id)
+				}
+				conds = append(conds, idExpr+` IN (`+strings.Join(ph, ",")+`)`)
+			}
+			if !req.IngestedSince.IsZero() {
+				conds = append(conds, `cr.ingested_at >= ?`)
+				args = append(args, req.IngestedSince.UTC())
+			}
+			if !req.IngestedUntil.IsZero() {
+				conds = append(conds, `cr.ingested_at < ?`)
+				args = append(args, req.IngestedUntil.UTC())
+			}
+			if !req.ReadySince.IsZero() {
+				conds = append(conds, `cr.ready_at >= ?`)
+				args = append(args, req.ReadySince.UTC())
+			}
+			if !req.ReadyUntil.IsZero() {
+				conds = append(conds, `cr.ready_at < ?`)
+				args = append(args, req.ReadyUntil.UTC())
+			}
+			if afterCursor != "" {
+				conds = append(conds, idExpr+` > ? COLLATE "C"`)
+				args = append(args, afterCursor)
+			}
+			args = append(args, batchSize)
+			q = `SELECT ` + idExpr + ` AS capture_id,
+					` + ownerExpr + ` AS owner_id,
+					` + compExpr + ` AS computer_id,
+					COALESCE(cr.owner_private, FALSE) AS cr_private,
+					COALESCE(o.metadata, '') AS raw_metadata,
+					CASE
+						WHEN o.canonical_id IS NULL THEN '` + CaptureObjectStateAbsent + `'
+						WHEN o.tombstone THEN '` + CaptureObjectStateTombstoned + `'
+						WHEN COALESCE(o.superseded_by, '') <> '' THEN '` + CaptureObjectStateSuperseded + `'
+						ELSE '` + CaptureObjectStateLive + `'
+					END AS object_state,
+					cr.ingested_at, COALESCE(cr.ingested_source, ''),
+					cr.ready_at, COALESCE(cr.ready_reason, ''), COALESCE(cr.ready_source, ''),
+					COALESCE(cr.ready_model, ''), COALESCE(cr.ready_error_class, ''),
+					COALESCE(cr.redelivery_count, 0), cr.last_seen_at, ` + vecCols + `
+				FROM (
+					SELECT canonical_id, owner_id, computer_id, metadata, tombstone, superseded_by
+					FROM og_objects
+					WHERE object_kind = ?
+				) o
+				FULL OUTER JOIN capture_readiness cr ON cr.capture_id COLLATE "C" = o.canonical_id COLLATE "C"` + vecJoin + `
+				WHERE ` + strings.Join(conds, " AND ") + `
+				ORDER BY ` + idExpr + ` ASC
+				LIMIT ?`
+		} else {
+			vecJoin := ""
+			vecCols := "FALSE AS has_vec"
+			if hasVecTable {
+				vecJoin = ` LEFT JOIN vec_captures vc ON vc.capture_id COLLATE "C" = o.canonical_id COLLATE "C" AND vc.model = ?`
+				vecCols = `vc.capture_id IS NOT NULL AS has_vec`
+				args = append(args, embedder.ModelHash)
+			}
+			conds := []string{`o.object_kind = ?`, `NOT o.tombstone`, `COALESCE(o.superseded_by, '') = ''`}
+			args = append(args, string(objectgraph.WebCaptureObjectKind))
+			if owner := strings.TrimSpace(req.OwnerID); owner != "" {
+				conds = append(conds, `o.owner_id = ?`)
+				args = append(args, owner)
+			}
+			if comp := strings.TrimSpace(req.ComputerID); comp != "" {
+				conds = append(conds, `o.computer_id = ?`)
+				args = append(args, comp)
+			}
+			if len(cleanIDs) > 0 {
+				ph := make([]string, len(cleanIDs))
+				for i, id := range cleanIDs {
+					ph[i] = "?"
+					args = append(args, id)
+				}
+				conds = append(conds, `o.canonical_id COLLATE "C" IN (`+strings.Join(ph, ",")+`)`)
+			}
+			if afterCursor != "" {
+				conds = append(conds, `o.canonical_id COLLATE "C" > ? COLLATE "C"`)
+				args = append(args, afterCursor)
+			}
+			args = append(args, batchSize)
+			q = `SELECT o.canonical_id, o.owner_id, o.computer_id,
+					FALSE AS cr_private,
+					COALESCE(o.metadata, '') AS raw_metadata,
+					'` + CaptureObjectStateLive + `' AS object_state,
+					NULL::timestamptz, '',
+					NULL::timestamptz, '', '',
+					'', '',
+					0, NULL::timestamptz, ` + vecCols + `
+				FROM og_objects o` + vecJoin + `
+				WHERE ` + strings.Join(conds, " AND ") + `
+				ORDER BY o.canonical_id COLLATE "C" ASC
+				LIMIT ?`
 		}
-		conds = append(conds, `o.canonical_id IN (`+strings.Join(ph, ",")+`)`)
-	}
-	if !req.Since.IsZero() {
-		conds = append(conds, `COALESCE(cr.ready_at, cr.ingested_at, o.updated_at) >= ?`)
-		args = append(args, req.Since.UTC())
-	}
-	if !req.Until.IsZero() {
-		conds = append(conds, `COALESCE(cr.ready_at, cr.ingested_at, o.updated_at) < ?`)
-		args = append(args, req.Until.UTC())
-	}
-	if after := strings.TrimSpace(req.After); after != "" {
-		conds = append(conds, `o.canonical_id > ?`)
-		args = append(args, after)
-	}
-	args = append(args, limit+1)
 
-	q := `SELECT o.canonical_id, o.owner_id, o.computer_id,
-			(COALESCE(cr.owner_private, FALSE) OR position('` + types.LabelOwnerPrivatePrefix + `' in o.metadata) > 0) AS is_private,
-			cr.ingested_at, COALESCE(cr.ingested_source, ''),
-			cr.ready_at, COALESCE(cr.ready_reason, ''), COALESCE(cr.ready_source, ''),
-			COALESCE(cr.ready_model, ''), COALESCE(cr.ready_error_class, ''),
-			COALESCE(cr.redelivery_count, 0), cr.last_seen_at, ` + vecCols + `
-		FROM og_objects o
-		LEFT JOIN capture_readiness cr ON cr.capture_id = o.canonical_id` + vecJoin + `
-		WHERE ` + strings.Join(conds, " AND ") + `
-		ORDER BY o.canonical_id ASC
-		LIMIT ?`
-
-	rows, err := s.corpus().QueryContext(ctx, q, args...)
-	if err != nil {
-		return page, fmt.Errorf("capture readiness: query: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		if len(page.Records) == limit {
-			page.NextCursor = page.Records[len(page.Records)-1].CaptureID
+		rows, err := s.corpus().QueryContext(ctx, q, args...)
+		if err != nil {
+			return page, fmt.Errorf("capture readiness: query: %w", err)
+		}
+		scanned := 0
+		lastID := ""
+		done := false
+		for rows.Next() {
+			scanned++
+			var (
+				r          CaptureReadinessRecord
+				crPrivate  bool
+				rawMeta    string
+				ingestedAt sql.NullTime
+				readyAt    sql.NullTime
+				lastSeenAt sql.NullTime
+				hasVec     bool
+			)
+			if err := rows.Scan(
+				&r.CaptureID, &r.OwnerID, &r.ComputerID,
+				&crPrivate, &rawMeta, &r.ObjectState,
+				&ingestedAt, &r.IngestedSource,
+				&readyAt, &r.ReadyReason, &r.ReadySource,
+				&r.ReadyModel, &r.ReadyErrorClass,
+				&r.RedeliveryCount, &lastSeenAt, &hasVec,
+			); err != nil {
+				rows.Close()
+				return page, fmt.Errorf("capture readiness: scan: %w", err)
+			}
+			lastID = r.CaptureID
+			// Canonical Go privacy check: catches JSON-escaped labels and keeps
+			// SQL + Go privacy semantics strictly identical (rawMeta is never returned).
+			r.OwnerPrivate = crPrivate || captureMetadataIsOwnerPrivate([]byte(rawMeta))
+			if !req.IncludePrivate && r.OwnerPrivate {
+				continue
+			}
+			if len(page.Records) == limit {
+				page.NextCursor = page.Records[len(page.Records)-1].CaptureID
+				done = true
+				break
+			}
+			if ingestedAt.Valid {
+				t := ingestedAt.Time.UTC()
+				r.IngestedAt = &t
+				r.IngestedStatus = ObservationStatusObserved
+			} else {
+				r.IngestedStatus = ObservationStatusMissing
+			}
+			if lastSeenAt.Valid {
+				t := lastSeenAt.Time.UTC()
+				r.LastSeenAt = &t
+			}
+			switch {
+			case readyAt.Valid:
+				t := readyAt.Time.UTC()
+				r.ReadyAt = &t
+				r.ReadyStatus = ObservationStatusObserved
+			case hasVec || r.OwnerPrivate || r.ObjectState != CaptureObjectStateLive:
+				// Already vectorized, private, or no longer live without a host
+				// readiness observation: report explicitly missing (never waiting).
+				r.ReadyStatus = ObservationStatusMissing
+			default:
+				r.ReadyStatus = ObservationStatusWaiting
+			}
+			switch {
+			case r.OwnerPrivate:
+				r.AvailabilityStatus = CaptureAvailabilityExcludedPrivate
+				page.ExcludedPrivateCount++
+			case r.ReadyStatus == ObservationStatusMissing:
+				r.AvailabilityStatus = CaptureAvailabilityMissingObservation
+				page.MissingObservationCount++
+			case r.ReadyStatus == ObservationStatusWaiting:
+				r.AvailabilityStatus = CaptureAvailabilityWaiting
+				page.WaitingCount++
+			default:
+				r.AvailabilityStatus = CaptureAvailabilityReady
+				page.ObservedCount++
+				if r.IngestedStatus == ObservationStatusMissing {
+					page.MissingIngestedCount++
+				}
+			}
+			page.Records = append(page.Records, r)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return page, fmt.Errorf("capture readiness: rows: %w", err)
+		}
+		rows.Close()
+		if done || scanned < batchSize || lastID == "" {
 			break
 		}
-		var (
-			r           CaptureReadinessRecord
-			ingestedAt  sql.NullTime
-			readyAt     sql.NullTime
-			lastSeenAt  sql.NullTime
-			hasVec      bool
-		)
-		if err := rows.Scan(
-			&r.CaptureID, &r.OwnerID, &r.ComputerID, &r.OwnerPrivate,
-			&ingestedAt, &r.IngestedSource,
-			&readyAt, &r.ReadyReason, &r.ReadySource,
-			&r.ReadyModel, &r.ReadyErrorClass,
-			&r.RedeliveryCount, &lastSeenAt, &hasVec,
-		); err != nil {
-			return page, fmt.Errorf("capture readiness: scan: %w", err)
-		}
-		if ingestedAt.Valid {
-			t := ingestedAt.Time.UTC()
-			r.IngestedAt = &t
-			r.IngestedStatus = ObservationStatusObserved
-		} else {
-			r.IngestedStatus = ObservationStatusMissing
-		}
-		if lastSeenAt.Valid {
-			t := lastSeenAt.Time.UTC()
-			r.LastSeenAt = &t
-		}
-		switch {
-		case readyAt.Valid:
-			t := readyAt.Time.UTC()
-			r.ReadyAt = &t
-			r.ReadyStatus = ObservationStatusObserved
-		case hasVec || r.OwnerPrivate:
-			// Already vectorized or private without a host readiness observation:
-			// historic capture predating this seam. Report explicitly missing.
-			r.ReadyStatus = ObservationStatusMissing
-		default:
-			r.ReadyStatus = ObservationStatusWaiting
-		}
-		switch {
-		case r.OwnerPrivate:
-			r.AvailabilityStatus = CaptureAvailabilityExcludedPrivate
-			page.ExcludedPrivateCount++
-		case r.ReadyStatus == ObservationStatusMissing:
-			r.AvailabilityStatus = CaptureAvailabilityMissingObservation
-			page.MissingObservationCount++
-		case r.ReadyStatus == ObservationStatusWaiting:
-			r.AvailabilityStatus = CaptureAvailabilityWaiting
-			page.WaitingCount++
-		default:
-			r.AvailabilityStatus = CaptureAvailabilityReady
-			page.ObservedCount++
-			if r.IngestedStatus == ObservationStatusMissing {
-				page.MissingObservationCount++
-			}
-		}
-		page.Records = append(page.Records, r)
-	}
-	if err := rows.Err(); err != nil {
-		return page, fmt.Errorf("capture readiness: rows: %w", err)
+		afterCursor = lastID
 	}
 	return page, nil
 }
@@ -565,21 +756,41 @@ func (h *Handler) HandleCaptureReadiness(w http.ResponseWriter, r *http.Request)
 		}
 		req.Limit = n
 	}
-	if raw := strings.TrimSpace(q.Get("since")); raw != "" {
-		t, err := parseRFC3339Param(raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid since: " + err.Error()})
-			return
-		}
-		req.Since = t
+	if strings.TrimSpace(q.Get("since")) != "" || strings.TrimSpace(q.Get("until")) != "" {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "ambiguous time window: use ingested_since/ingested_until or ready_since/ready_until"})
+		return
 	}
-	if raw := strings.TrimSpace(q.Get("until")); raw != "" {
+	if raw := strings.TrimSpace(q.Get("ingested_since")); raw != "" {
 		t, err := parseRFC3339Param(raw)
 		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid until: " + err.Error()})
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid ingested_since: " + err.Error()})
 			return
 		}
-		req.Until = t
+		req.IngestedSince = t
+	}
+	if raw := strings.TrimSpace(q.Get("ingested_until")); raw != "" {
+		t, err := parseRFC3339Param(raw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid ingested_until: " + err.Error()})
+			return
+		}
+		req.IngestedUntil = t
+	}
+	if raw := strings.TrimSpace(q.Get("ready_since")); raw != "" {
+		t, err := parseRFC3339Param(raw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid ready_since: " + err.Error()})
+			return
+		}
+		req.ReadySince = t
+	}
+	if raw := strings.TrimSpace(q.Get("ready_until")); raw != "" {
+		t, err := parseRFC3339Param(raw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid ready_until: " + err.Error()})
+			return
+		}
+		req.ReadyUntil = t
 	}
 	page, err := h.service.store.ListCaptureReadiness(r.Context(), req)
 	if err != nil {

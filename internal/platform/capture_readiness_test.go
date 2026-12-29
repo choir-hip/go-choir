@@ -417,13 +417,22 @@ func TestCaptureReadinessVectorImportRecordsSourceAndHTTPRouteAuthAndPurge(t *te
 		t.Fatalf("guest status = %d, want 403", guestRec.Code)
 	}
 
-	badReq := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?since=not-a-time", nil)
+	badReq := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?since=2026-12-29T00:00:00Z", nil)
 	badReq.RemoteAddr = "127.0.0.1:40000"
 	badReq.Header.Set("X-Internal-Caller", "true")
 	badRec := httptest.NewRecorder()
 	h.HandleCaptureReadiness(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
-		t.Fatalf("bad since status = %d, want 400", badRec.Code)
+		t.Fatalf("ambiguous bare since status = %d, want 400", badRec.Code)
+	}
+
+	badReadyReq := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?ready_since=not-a-time", nil)
+	badReadyReq.RemoteAddr = "127.0.0.1:40000"
+	badReadyReq.Header.Set("X-Internal-Caller", "true")
+	badReadyRec := httptest.NewRecorder()
+	h.HandleCaptureReadiness(badReadyRec, badReadyReq)
+	if badReadyRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad ready_since status = %d, want 400", badReadyRec.Code)
 	}
 
 	okReq := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?owner_id="+readyOwner+"&computer_id="+readyComputer, nil)
@@ -481,5 +490,256 @@ func float32ToHalfBits(f float32) uint16 {
 		return sign | 0x7c00
 	default:
 		return sign | uint16(exp<<10) | uint16(frac>>13)
+	}
+}
+
+func TestCaptureReadinessSeparateImmutableClocksAndDisjointCounters(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	// Capture B: ingested at t0-30m, ready at t0+5m.
+	*clock = t0.Add(-30 * time.Minute)
+	capB := f.capture(t, readyOwner, readyComputer, "clock-b", "Clock B", "clock b body text", t0.Add(-2*time.Hour), false)
+	*clock = t0.Add(5 * time.Minute)
+	f.pass(t)
+
+	// Capture A: ingested at t0+2m, ready at t0+20m.
+	*clock = t0.Add(2 * time.Minute)
+	capA := f.capture(t, readyOwner, readyComputer, "clock-a", "Clock A", "clock a body text", t0.Add(-2*time.Hour), false)
+	*clock = t0.Add(20 * time.Minute)
+	f.pass(t)
+
+	// Capture C: historic capture (no readiness row) whose mutable og_objects.updated_at is at t0+5m.
+	capC := f.capture(t, readyOwner, readyComputer, "clock-c", "Clock C", "clock c body text", t0.Add(-48*time.Hour), false)
+	if _, err := f.store.corpus().ExecContext(ctx, `DELETE FROM capture_readiness WHERE capture_id = ?`, capC.CanonicalID); err != nil {
+		t.Fatalf("clear readiness for C: %v", err)
+	}
+	if _, err := f.store.corpus().ExecContext(ctx, `UPDATE og_objects SET updated_at = ? WHERE canonical_id = ?`, t0.Add(5*time.Minute), capC.CanonicalID); err != nil {
+		t.Fatalf("bump C updated_at: %v", err)
+	}
+
+	// Ingested window [t0, t0+10m): MUST return ONLY capA (not capB ingested at t0-30m, not historic capC with updated_at=t0+5m).
+	ingPage, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer,
+		IngestedSince: t0, IngestedUntil: t0.Add(10 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness ingested window: %v", err)
+	}
+	if len(ingPage.Records) != 1 || ingPage.Records[0].CaptureID != capA.CanonicalID {
+		t.Fatalf("ingested window returned %+v, want only capA (%s)", ingPage.Records, capA.CanonicalID)
+	}
+
+	// Ready window [t0, t0+10m): MUST return ONLY capB (not capA ready at t0+20m, not historic capC).
+	rdyPage, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer,
+		ReadySince: t0, ReadyUntil: t0.Add(10 * time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness ready window: %v", err)
+	}
+	if len(rdyPage.Records) != 1 || rdyPage.Records[0].CaptureID != capB.CanonicalID {
+		t.Fatalf("ready window returned %+v, want only capB (%s)", rdyPage.Records, capB.CanonicalID)
+	}
+
+	// Disjoint counters: embed historic capC (ingested_at=NULL, ready_at=t0+25m) and verify bucket sum == len(Records).
+	*clock = t0.Add(25 * time.Minute)
+	f.pass(t)
+	allPage, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, IncludePrivate: true,
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness all: %v", err)
+	}
+	sum := allPage.ObservedCount + allPage.WaitingCount + allPage.MissingObservationCount + allPage.ExcludedPrivateCount
+	if sum != len(allPage.Records) {
+		t.Fatalf("overlapping page counters: observed=%d waiting=%d missing=%d excluded=%d sum=%d != len=%d",
+			allPage.ObservedCount, allPage.WaitingCount, allPage.MissingObservationCount, allPage.ExcludedPrivateCount, sum, len(allPage.Records))
+	}
+	if allPage.MissingIngestedCount != 1 {
+		t.Fatalf("MissingIngestedCount = %d, want 1 (historic capC embedded without ingestion time)", allPage.MissingIngestedCount)
+	}
+}
+
+func TestCaptureReadinessIsolatesExistingReadAndWritePaths(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+
+	cap1 := f.capture(t, readyOwner, readyComputer, "iso-1", "Iso 1", "isolation read body", t0, false)
+	f.pass(t)
+
+	// 1. Read path isolation: drop capture_readiness and clear ready flag -> readyCaptures MUST succeed WITHOUT running DDL!
+	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE capture_readiness`); err != nil {
+		t.Fatalf("drop capture_readiness: %v", err)
+	}
+	f.store.retrievalState.captureReadinessReady.Store(false)
+	readyResp := f.ready(t, readyReq(10))
+	if len(readyResp.Ready.Captures) != 1 || readyResp.Ready.Captures[0].CaptureID != cap1.CanonicalID {
+		t.Fatalf("readyCaptures broke when capture_readiness absent: %+v", readyResp.Ready)
+	}
+	if readyResp.Ready.Captures[0].IngestedAt != "" || readyResp.Ready.Captures[0].ReadyAt != "" {
+		t.Fatalf("expected empty timestamps when capture_readiness absent, got %+v", readyResp.Ready.Captures[0])
+	}
+	var tableRecreated bool
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT to_regclass('capture_readiness') IS NOT NULL`).Scan(&tableRecreated); err != nil {
+		t.Fatalf("check table: %v", err)
+	}
+	if tableRecreated {
+		t.Fatalf("readyCaptures ran DDL on the read path and recreated capture_readiness")
+	}
+
+	// 2. Write path isolation: force captureReadinessReady=true while table is still dropped so readiness write fails ->
+	// writeCaptureVectorsWithSource MUST still commit vec_captures and increment CaptureReadinessWriteErrors!
+	cap2 := f.capture(t, readyOwner, readyComputer, "iso-2", "Iso 2", "isolation write body", t0, false)
+	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE IF EXISTS capture_readiness`); err != nil {
+		t.Fatalf("drop capture_readiness: %v", err)
+	}
+	f.store.retrievalState.captureReadinessReady.Store(true)
+	beforeErrs := f.store.CaptureReadinessWriteErrors()
+	if err := f.store.writeCaptureVectorsWithSource(ctx, []captureVectorRow{{
+		ID: cap2.CanonicalID, Owner: readyOwner, Computer: readyComputer, TextSHA: embedder.TextSHA("isolation write body"),
+		Day: t0, Vec: embedder.FakeVector("isolation write body"),
+	}}, CaptureReadySourceWorkerBackfill); err != nil {
+		t.Fatalf("readiness failure rolled back vec_captures write: %v", err)
+	}
+	var vecCount int
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_captures WHERE capture_id = ?`, cap2.CanonicalID).Scan(&vecCount); err != nil || vecCount != 1 {
+		t.Fatalf("vec_captures row missing after readiness write error: count=%d err=%v", vecCount, err)
+	}
+	if afterErrs := f.store.CaptureReadinessWriteErrors(); afterErrs <= beforeErrs {
+		t.Fatalf("CaptureReadinessWriteErrors did not increment: before=%d after=%d", beforeErrs, afterErrs)
+	}
+}
+
+func TestCaptureReadinessAtomicIngestPreservesLaterTombstoneSupersedeAndJSONEscapedPrivacy(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 15, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	// 1. Later tombstone & supersession MUST NOT erase immutable window readiness evidence.
+	tombCap := f.capture(t, readyOwner, readyComputer, "later-tomb", "Later tomb", "body that will be tombstoned", t0, false)
+	supCap := f.capture(t, readyOwner, readyComputer, "later-sup", "Later sup", "body that will be superseded", t0, false)
+	t1 := t0.Add(5 * time.Minute)
+	*clock = t1
+	f.pass(t)
+
+	t2 := t0.Add(15 * time.Minute)
+	*clock = t2
+	tombCap.Tombstone = true
+	tombCap.UpdatedAt = t2
+	if err := f.og.PutObject(ctx, tombCap); err != nil {
+		t.Fatalf("tombstone capture: %v", err)
+	}
+	supCap.SupersededBy = "capture:newer-replacement"
+	supCap.UpdatedAt = t2
+	if err := f.og.PutObject(ctx, supCap); err != nil {
+		t.Fatalf("supersede capture: %v", err)
+	}
+
+	winPage, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID:    readyOwner,
+		ComputerID: readyComputer,
+		ReadySince: t1,
+		ReadyUntil: t1.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness window after tombstone/supersede: %v", err)
+	}
+	byID := map[string]CaptureReadinessRecord{}
+	for _, r := range winPage.Records {
+		byID[r.CaptureID] = r
+	}
+	tr, ok := byID[tombCap.CanonicalID]
+	if !ok || tr.ReadyAt == nil || !tr.ReadyAt.Equal(t1) || tr.IngestedAt == nil || !tr.IngestedAt.Equal(t0) || tr.ObjectState != CaptureObjectStateTombstoned {
+		t.Fatalf("tombstoned capture evidence missing or mutated: found=%v rec=%+v", ok, tr)
+	}
+	sr, ok := byID[supCap.CanonicalID]
+	if !ok || sr.ReadyAt == nil || !sr.ReadyAt.Equal(t1) || sr.IngestedAt == nil || !sr.IngestedAt.Equal(t0) || sr.ObjectState != CaptureObjectStateSuperseded {
+		t.Fatalf("superseded capture evidence missing or mutated: found=%v rec=%+v", ok, sr)
+	}
+
+	// 2. JSON-escaped owner_private label on a historic capture (no capture_readiness row)
+	// MUST be excluded from public queries (exact Go predicate parity, even with limit=1 pagination).
+	pubBefore := f.capture(t, readyOwner, readyComputer, "aaa-pub", "Pub A", "public alpha", t0, false)
+	pubAfter := f.capture(t, readyOwner, readyComputer, "zzz-pub", "Pub Z", "public omega", t0, false)
+	escapedID := "cap:mmm-escaped-private"
+	escapedMeta := `{"title":"Escaped Secret","url":"https://example.com/esc","labels":["owner_private\u003acapture"]}`
+	if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO og_objects
+		(canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
+		VALUES (?, ?, ?, ?, 'v1', 'h1', NULL, '', 0, ?, ?, ?, FALSE, '')`,
+		escapedID, string(objectgraph.WebCaptureObjectKind), readyOwner, readyComputer, escapedMeta, t0, t0); err != nil {
+		t.Fatalf("insert historic escaped-private capture: %v", err)
+	}
+	// Paginate limit=1 across all public rows: escapedID must NEVER appear and all public rows must be returned.
+	var pubIDs []string
+	cursor := ""
+	for i := 0; i < 10; i++ {
+		p, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+			OwnerID: readyOwner, ComputerID: readyComputer, Limit: 1, After: cursor,
+		})
+		if err != nil {
+			t.Fatalf("public page %d: %v", i, err)
+		}
+		for _, r := range p.Records {
+			if r.CaptureID == escapedID {
+				t.Fatalf("JSON-escaped owner_private historic capture leaked into public readiness list: %+v", r)
+			}
+			pubIDs = append(pubIDs, r.CaptureID)
+		}
+		if p.NextCursor == "" {
+			break
+		}
+		cursor = p.NextCursor
+	}
+	foundBefore, foundAfter := false, false
+	for _, id := range pubIDs {
+		if id == pubBefore.CanonicalID {
+			foundBefore = true
+		}
+		if id == pubAfter.CanonicalID {
+			foundAfter = true
+		}
+	}
+	if !foundBefore || !foundAfter {
+		t.Fatalf("pagination after skipping escaped-private row dropped public rows: got %v", pubIDs)
+	}
+	privCheck, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{escapedID}, IncludePrivate: true,
+	})
+	if err != nil || len(privCheck.Records) != 1 || !privCheck.Records[0].OwnerPrivate || privCheck.Records[0].AvailabilityStatus != CaptureAvailabilityExcludedPrivate {
+		t.Fatalf("IncludePrivate did not classify JSON-escaped historic private capture: %+v err=%v", privCheck, err)
+	}
+
+	// 3. Ingest savepoint isolation: if capture_readiness is dropped while ready=true,
+	// PutObject MUST still commit og_objects cleanly while counting CaptureReadinessWriteErrors.
+	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE capture_readiness`); err != nil {
+		t.Fatalf("drop capture_readiness: %v", err)
+	}
+	f.store.retrievalState.captureReadinessReady.Store(true)
+	beforeErrs := f.store.CaptureReadinessWriteErrors()
+	isoObj := objectgraph.Object{
+		CanonicalID: "cap:iso-ingest-savepoint",
+		ObjectKind:  objectgraph.WebCaptureObjectKind,
+		OwnerID:     readyOwner,
+		ComputerID:  readyComputer,
+		VersionID:   "v1",
+		ContentHash: "h-iso",
+		Metadata:    json.RawMessage(`{"title":"Iso","url":"https://example.com/iso"}`),
+		CreatedAt:   t2,
+		UpdatedAt:   t2,
+	}
+	if err := f.og.PutObject(ctx, isoObj); err != nil {
+		t.Fatalf("PutObject failed when capture_readiness dropped: %v", err)
+	}
+	if _, err := f.og.GetObject(ctx, isoObj.CanonicalID); err != nil {
+		t.Fatalf("og_objects row missing after readiness savepoint rollback: %v", err)
+	}
+	if afterErrs := f.store.CaptureReadinessWriteErrors(); afterErrs <= beforeErrs {
+		t.Fatalf("CaptureReadinessWriteErrors did not increment on ingest savepoint rollback: before=%d after=%d", beforeErrs, afterErrs)
 	}
 }

@@ -249,7 +249,7 @@ var accountKeptKinds = map[string]bool{
 // purgeProjectionTables are the tables of the corpus database keyed by
 // owner_id that hold what a computer's research read. They are created
 // lazily, so a missing one counts zero.
-var purgeProjectionTables = []string{"proj_capture_index", "proj_capture_terms", "proj_capture_resolution", "capture_readiness", "vec_captures", "embedding_usage_records", "search_leads"}
+var purgeProjectionTables = []string{"proj_capture_index", "proj_capture_terms", "proj_capture_resolution", "capture_readiness", "vec_captures", "search_leads"}
 
 // PurgeAccountData removes what the platform holds for the account, except
 // the published pieces, which stay with the author detached.
@@ -361,6 +361,23 @@ func (s *Service) PurgeAccountData(ctx context.Context, userID string, computerI
 		}
 		n, _ := res.RowsAffected()
 		c.ProjectionRows[table] = n
+	}
+	// Scrub owner_id/computer_id from embedding_usage_records (which carries
+	// zero raw private content) so account deletion leaves zero owner-keyed
+	// rows without erasing host-side embedding cost/invocation accounting.
+	if err := s.store.FlushEmbeddingUsage(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("embedding_usage_records flush: %w", err))
+	} else {
+		var reg *string
+		if err := s.store.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public.embedding_usage_records").Scan(&reg); err == nil && reg != nil {
+			res, err := s.store.corpus().ExecContext(ctx, `UPDATE embedding_usage_records SET owner_id = '', computer_id = '' WHERE owner_id = ?`, userID)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("embedding_usage_records: %w", err))
+			} else {
+				n, _ := res.RowsAffected()
+				c.ProjectionRows["embedding_usage_records"] = n
+			}
+		}
 	}
 
 	// 4. The person's synced documents. A published piece carries its own text

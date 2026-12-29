@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -51,12 +52,19 @@ const (
 	EmbedStatusCancelled   = "cancelled"
 
 	TokenCountReported = "reported"
+	TokenCountPartial  = "partial"
 	TokenCountMissing  = "missing"
 
 	embeddingUsageDefaultLimit = 100
 	embeddingUsageMaxLimit     = 1000
-	embeddingUsageWriteTimeout = 5 * time.Second
+	embeddingUsageQueueSize    = 1024
+	embeddingUsageWriteTimeout = 2 * time.Second
+	embeddingUsageCloseTimeout = 2 * time.Second
 )
+
+// embeddingUsageNDJSONPageSize is the per-page batch size for unbounded NDJSON
+// exports. A variable so tests can exercise multi-page streaming with few rows.
+var embeddingUsageNDJSONPageSize = embeddingUsageMaxLimit
 
 const embeddingUsageDDL = `
 CREATE TABLE IF NOT EXISTS embedding_usage_records (
@@ -98,6 +106,11 @@ func (s *Store) ensureEmbeddingUsageTable(ctx context.Context) error {
 	if s.retrievalState.embeddingUsageReady.Load() {
 		return nil
 	}
+	s.retrievalState.embeddingUsageMu.Lock()
+	defer s.retrievalState.embeddingUsageMu.Unlock()
+	if s.retrievalState.embeddingUsageReady.Load() {
+		return nil
+	}
 	if _, err := s.corpus().ExecContext(ctx, embeddingUsageDDL); err != nil {
 		return fmt.Errorf("create embedding usage table: %w", err)
 	}
@@ -112,6 +125,125 @@ func (s *Store) EmbeddingUsageWriteErrors() int64 {
 		return 0
 	}
 	return s.vec.usageWriteErrors.Load()
+}
+
+// EmbeddingUsageDropped returns how many embedding usage records were dropped
+// because the bounded async queue was full or the store was closing.
+func (s *Store) EmbeddingUsageDropped() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.vec.usageDropped.Load()
+}
+
+type embeddingUsageQueueItem struct {
+	rec  *EmbeddingUsageRecord
+	done chan struct{}
+}
+
+type embeddingUsageWriter struct {
+	store    *Store
+	ch       chan embeddingUsageQueueItem
+	baseCtx  context.Context
+	cancel   context.CancelFunc
+	stopCh   chan struct{}
+	stopOnce sync.Once
+	doneCh   chan struct{}
+}
+
+func (s *Store) ensureEmbeddingUsageWriter() *embeddingUsageWriter {
+	s.vec.usageWriterOnce.Do(func() {
+		baseCtx, cancel := context.WithCancel(context.Background())
+		w := &embeddingUsageWriter{
+			store:   s,
+			ch:      make(chan embeddingUsageQueueItem, embeddingUsageQueueSize),
+			baseCtx: baseCtx,
+			cancel:  cancel,
+			stopCh:  make(chan struct{}),
+			doneCh:  make(chan struct{}),
+		}
+		s.vec.usageWriter = w
+		go w.run()
+	})
+	return s.vec.usageWriter
+}
+
+func (w *embeddingUsageWriter) run() {
+	defer close(w.doneCh)
+	handle := func(item embeddingUsageQueueItem) {
+		if item.rec != nil {
+			if w.baseCtx.Err() != nil {
+				w.store.vec.usageDropped.Add(1)
+			} else {
+				w.store.persistEmbeddingUsageRecord(w.baseCtx, *item.rec)
+			}
+		}
+		if item.done != nil {
+			close(item.done)
+		}
+	}
+	for {
+		select {
+		case item := <-w.ch:
+			handle(item)
+		case <-w.stopCh:
+			for {
+				select {
+				case item := <-w.ch:
+					handle(item)
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
+func (s *Store) closeEmbeddingUsageWriter() {
+	if s == nil || s.vec.usageWriter == nil {
+		return
+	}
+	w := s.vec.usageWriter
+	w.stopOnce.Do(func() { close(w.stopCh) })
+	timer := time.NewTimer(embeddingUsageCloseTimeout)
+	defer timer.Stop()
+	select {
+	case <-w.doneCh:
+		w.cancel()
+	case <-timer.C:
+		w.cancel()
+		<-w.doneCh
+	}
+}
+
+// FlushEmbeddingUsage waits until all embedding usage records queued prior to
+// this call have been processed by the async writer, bounded by ctx.
+func (s *Store) FlushEmbeddingUsage(ctx context.Context) error {
+	if s == nil || s.vec.usageWriter == nil {
+		return nil
+	}
+	w := s.vec.usageWriter
+	done := make(chan struct{})
+	select {
+	case <-w.stopCh:
+		select {
+		case <-w.doneCh:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	case <-ctx.Done():
+		return ctx.Err()
+	case w.ch <- embeddingUsageQueueItem{done: done}:
+	}
+	select {
+	case <-done:
+		return nil
+	case <-w.doneCh:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // EmbeddingUsageRecord is one durable embedder invocation (succeeded, refused,
@@ -143,6 +275,11 @@ type EmbeddingUsageRecord struct {
 	ComputerID       string    `json:"computer_id,omitempty"`
 }
 
+type embedItemScope struct {
+	OwnerID    string
+	ComputerID string
+}
+
 type embedCallOpts struct {
 	BatchID    string
 	Shape      string
@@ -151,6 +288,20 @@ type embedCallOpts struct {
 	Attempt    int
 	OwnerID    string
 	ComputerID string
+	ItemScopes []embedItemScope
+}
+
+func homogeneousScope(scopes []embedItemScope, fallbackOwner, fallbackComp string) (string, string) {
+	if len(scopes) == 0 {
+		return strings.TrimSpace(fallbackOwner), strings.TrimSpace(fallbackComp)
+	}
+	owner, comp := strings.TrimSpace(scopes[0].OwnerID), strings.TrimSpace(scopes[0].ComputerID)
+	for _, sc := range scopes[1:] {
+		if strings.TrimSpace(sc.OwnerID) != owner || strings.TrimSpace(sc.ComputerID) != comp {
+			return "", ""
+		}
+	}
+	return owner, comp
 }
 
 func newEmbedLedgerID(prefix string, at time.Time) string {
@@ -254,7 +405,7 @@ func (s *Store) embedWithUsage(ctx context.Context, emb embedder.Embedder, opts 
 		rec.Status = EmbedStatusFailed
 		rec.ErrorClass = "unconfigured"
 		rec.LatencyMS = time.Since(monoStart).Milliseconds()
-		s.writeEmbeddingUsageRecord(ctx, rec)
+		s.enqueueEmbeddingUsageRecord(rec)
 		return nil, fmt.Errorf("%w: no embedder configured", errEmbedderDown)
 	}
 	var (
@@ -270,24 +421,66 @@ func (s *Store) embedWithUsage(ctx context.Context, emb embedder.Embedder, opts 
 	rec.LatencyMS = time.Since(monoStart).Milliseconds()
 	rec.ServedModel = strings.TrimSpace(usage.ServedModel)
 	rec.Status, rec.ErrorClass, rec.HTTPStatus = classifyEmbedUsageError(ctx, err)
-	if err == nil && usage.Reported && usage.PromptTokens >= 0 && usage.TotalTokens >= 0 {
-		pt, tt := usage.PromptTokens, usage.TotalTokens
-		rec.PromptTokens = &pt
-		rec.TotalTokens = &tt
-		rec.TokenCountStatus = TokenCountReported
+	// Record server-reported usage truthfully whenever the server returned it
+	// (including HTTP 200 responses that failed client vector validation), and
+	// never synthesize an omitted prompt_tokens or total_tokens field.
+	if usage.Reported {
+		if usage.PromptTokensReported && usage.PromptTokens >= 0 {
+			pt := usage.PromptTokens
+			rec.PromptTokens = &pt
+		}
+		if usage.TotalTokensReported && usage.TotalTokens >= 0 {
+			tt := usage.TotalTokens
+			rec.TotalTokens = &tt
+		}
+		switch {
+		case rec.PromptTokens != nil && rec.TotalTokens != nil:
+			rec.TokenCountStatus = TokenCountReported
+		case rec.PromptTokens != nil || rec.TotalTokens != nil:
+			rec.TokenCountStatus = TokenCountPartial
+		default:
+			rec.TokenCountStatus = TokenCountMissing
+		}
 	}
-	s.writeEmbeddingUsageRecord(ctx, rec)
+	s.enqueueEmbeddingUsageRecord(rec)
 	return vecs, err
 }
 
-func (s *Store) writeEmbeddingUsageRecord(ctx context.Context, rec EmbeddingUsageRecord) {
+// enqueueEmbeddingUsageRecord hands rec to the bounded async writer without
+// blocking the caller (live queries never stall on Postgres). If the queue is
+// full or closing, the drop is counted via EmbeddingUsageDropped().
+func (s *Store) enqueueEmbeddingUsageRecord(rec EmbeddingUsageRecord) {
 	if s == nil {
 		return
 	}
-	// Detach from caller cancellation so timed_out/cancelled embed calls are
-	// still durably recorded in Postgres within a short bounded deadline.
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), embeddingUsageWriteTimeout)
+	w := s.ensureEmbeddingUsageWriter()
+	cp := rec
+	select {
+	case <-w.stopCh:
+		s.vec.usageDropped.Add(1)
+	case w.ch <- embeddingUsageQueueItem{rec: &cp}:
+	default:
+		s.vec.usageDropped.Add(1)
+		log.Printf("corpusd embedding_usage queue full; dropped record=%s shape=%s", rec.RecordID, rec.Shape)
+	}
+}
+
+func (s *Store) persistEmbeddingUsageRecord(parentCtx context.Context, rec EmbeddingUsageRecord) {
+	if s == nil {
+		return
+	}
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	writeCtx, cancel := context.WithTimeout(parentCtx, embeddingUsageWriteTimeout)
 	defer cancel()
+	if hook := s.vec.usageWriteHook; hook != nil {
+		if err := hook(writeCtx, rec); err != nil {
+			s.vec.usageWriteErrors.Add(1)
+			log.Printf("corpusd embedding_usage write record=%s err=%v", rec.RecordID, err)
+			return
+		}
+	}
 	if err := s.ensureEmbeddingUsageTable(writeCtx); err != nil {
 		s.vec.usageWriteErrors.Add(1)
 		log.Printf("corpusd embedding_usage ensure: %v", err)
@@ -332,8 +525,10 @@ type EmbeddingUsageQuery struct {
 // EmbeddingUsagePage holds one keyset-ordered page of EmbeddingUsageRecords.
 type EmbeddingUsagePage struct {
 	Records             []EmbeddingUsageRecord `json:"records"`
+	PartialTokenRecords int                    `json:"partial_token_records"`
 	MissingTokenRecords int                    `json:"missing_token_records"`
 	WriteErrors         int64                  `json:"write_errors"`
+	DroppedRecords      int64                  `json:"dropped_records"`
 	NextCursor          string                 `json:"next_cursor,omitempty"`
 }
 
@@ -370,12 +565,33 @@ func decodeUsageCursor(raw string) (time.Time, string, error) {
 // ListEmbeddingUsage reads embedding_usage_records ordered oldest-first by
 // (occurred_at, record_id) for deterministic window export and pagination.
 func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery) (EmbeddingUsagePage, error) {
-	page := EmbeddingUsagePage{Records: []EmbeddingUsageRecord{}, WriteErrors: s.EmbeddingUsageWriteErrors()}
+	page := EmbeddingUsagePage{
+		Records:        []EmbeddingUsageRecord{},
+		WriteErrors:    s.EmbeddingUsageWriteErrors(),
+		DroppedRecords: s.EmbeddingUsageDropped(),
+	}
 	if s == nil {
 		return page, fmt.Errorf("embedding usage: nil store")
 	}
-	if err := s.ensureEmbeddingUsageTable(ctx); err != nil {
-		return page, err
+	if err := s.FlushEmbeddingUsage(ctx); err != nil {
+		return page, fmt.Errorf("embedding usage: flush: %w", err)
+	}
+	page.WriteErrors = s.EmbeddingUsageWriteErrors()
+	page.DroppedRecords = s.EmbeddingUsageDropped()
+	if hook := s.vec.usageListHook; hook != nil {
+		if err := hook(); err != nil {
+			return page, err
+		}
+	}
+	if !s.retrievalState.embeddingUsageReady.Load() {
+		var exists bool
+		if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('embedding_usage_records') IS NOT NULL`).Scan(&exists); err != nil {
+			return page, fmt.Errorf("embedding usage: check table: %w", err)
+		}
+		if !exists {
+			return page, nil
+		}
+		s.retrievalState.embeddingUsageReady.Store(true)
 	}
 	limit := req.Limit
 	if limit <= 0 {
@@ -468,7 +684,10 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 			v := tt.Int64
 			r.TotalTokens = &v
 		}
-		if r.TokenCountStatus != TokenCountReported {
+		switch r.TokenCountStatus {
+		case TokenCountPartial:
+			page.PartialTokenRecords++
+		case TokenCountMissing:
 			page.MissingTokenRecords++
 		}
 		page.Records = append(page.Records, r)
@@ -542,32 +761,70 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if format == "ndjson" {
+		pageReq := req
+		bounded := req.Limit > 0
+		if !bounded {
+			pageReq.Limit = embeddingUsageNDJSONPageSize
+			if pageReq.Limit <= 0 {
+				pageReq.Limit = embeddingUsageMaxLimit
+			}
+		}
+		// Fetch page 1 BEFORE writing HTTP 200 so initial DB errors fail
+		// closed with HTTP 500 instead of an empty 200 stream.
+		first, err := h.service.store.ListEmbeddingUsage(r.Context(), pageReq)
+		if err != nil {
+			log.Printf("corpusd embedding usage ndjson: %v", err)
+			writeJSON(w, http.StatusInternalServerError, apiError{Error: "embedding usage query failed"})
+			return
+		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
+		if bounded {
+			if first.NextCursor != "" {
+				w.Header().Set("X-Next-Cursor", first.NextCursor)
+				w.Header().Set("X-Stream-Status", "partial")
+			} else {
+				w.Header().Set("X-Stream-Status", "complete")
+			}
+			w.WriteHeader(http.StatusOK)
+			enc := json.NewEncoder(w)
+			for _, rec := range first.Records {
+				if err := enc.Encode(rec); err != nil {
+					return
+				}
+			}
+			return
+		}
+		// Unbounded stream: declare trailers before 200 OK so consumers can
+		// require X-Stream-Status=complete and fail closed on mid-stream errors.
+		w.Header().Add("Trailer", "X-Stream-Status")
+		w.Header().Add("Trailer", "X-Stream-Error")
 		w.WriteHeader(http.StatusOK)
 		flusher, _ := w.(http.Flusher)
 		enc := json.NewEncoder(w)
-		pageReq := req
-		if pageReq.Limit <= 0 {
-			pageReq.Limit = embeddingUsageMaxLimit
-		}
+		page := first
 		for {
-			page, err := h.service.store.ListEmbeddingUsage(r.Context(), pageReq)
-			if err != nil {
-				log.Printf("corpusd embedding usage ndjson: %v", err)
-				return
-			}
 			for _, rec := range page.Records {
 				if err := enc.Encode(rec); err != nil {
+					w.Header().Set("X-Stream-Status", "error")
+					w.Header().Set("X-Stream-Error", "encode_failed")
 					return
 				}
 			}
 			if flusher != nil {
 				flusher.Flush()
 			}
-			if page.NextCursor == "" || req.Limit > 0 {
+			if page.NextCursor == "" {
+				w.Header().Set("X-Stream-Status", "complete")
 				return
 			}
 			pageReq.After = page.NextCursor
+			page, err = h.service.store.ListEmbeddingUsage(r.Context(), pageReq)
+			if err != nil {
+				log.Printf("corpusd embedding usage ndjson mid-stream: %v", err)
+				w.Header().Set("X-Stream-Status", "error")
+				w.Header().Set("X-Stream-Error", "query_failed")
+				return
+			}
 		}
 	}
 	page, err := h.service.store.ListEmbeddingUsage(r.Context(), req)

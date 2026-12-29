@@ -211,10 +211,16 @@ type vectorState struct {
 	// storyModeChecked remembers that the one-time backfill of existing
 	// publish_mode rows has run in this process.
 	storyModeChecked atomic.Bool
-	// Non-blocking telemetry write-error counters for capture_readiness and
-	// embedding_usage_records (K27 N0 GAP-N0-1 and GAP-N0-4).
+	// Non-blocking telemetry write-error counters and async embedding-usage
+	// writer for capture_readiness and embedding_usage_records (K27 N0 GAP-N0-1/4).
 	readinessWriteErrors atomic.Int64
 	usageWriteErrors     atomic.Int64
+	usageDropped         atomic.Int64
+	usageWriterOnce      sync.Once
+	usageWriter          *embeddingUsageWriter
+	// Test seams (nil in production).
+	usageWriteHook func(context.Context, EmbeddingUsageRecord) error
+	usageListHook  func() error
 }
 
 // vectorPathCount counts rows embedded or refused through the fast named
