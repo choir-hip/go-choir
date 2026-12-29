@@ -1,0 +1,23 @@
+a7f94e22b27da36977da951fb795192db543ea193e408032a1e158445249edca  mobile/Autoradio3/app.contract
+f0d87bba65d7cea80c9afcd8099d32ae75c934820c71095c7ea266cdcdaf27de  mobile/Autoradio3/regressions.mjs
+Browser, origin, [route, Paper count, scrollTop, focus]
+Base 5c233e00f static Web
+147.0.7727.15 section ["/exact3/paper?cursor=p2&section=tech_ai",1,1945,"bar-mark"]
+26.4 section ["/exact3/paper?cursor=p2&section=tech_ai",1,1946,"bar-mark"]
+Candidate static Web
+147.0.7727.15 section ["/exact3/paper",1,0,"paper-radio"]
+147.0.7727.15 reader ["/exact3/paper",1,0,"paper-radio"]
+26.4 section ["/exact3/paper",1,0,"paper-radio"]
+26.4 reader ["/exact3/paper",1,0,"paper-radio"]
+ok: Back restores the deep section position and focus
+ok: reader returns to the selected section page after reload
+ok: Simplex opens front from section /exact3/paper
+ok: one front pane at top keeps Radio audio
+ok: Simplex opens front from reader /exact3/paper
+ok: one front pane at top keeps Radio audio
+189
+offline fixtures: PASS (live stale-response test excluded)
+ 37 pass
+ 0 fail
+ 213 expect() calls
+Ran 37 tests across 6 files. [1062.00ms]

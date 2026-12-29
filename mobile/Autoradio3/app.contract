@@ -685,11 +685,15 @@ component App:
       returnToRadio()
 
   action launchPaper:
-    if paperOpen:
+    // Explicit paper:front is distinct from Back to the retained section.
+    paperOrigin = ""
+    returnFocus = true
+    if visitingPaper:
       closeMenu()
-    elif readerOpen && visitingPaper:
-      closeMenu()
-      closeReader()
+      if readerOpen:
+        nav = replace(back(nav), path("paper"))
+      else:
+        nav = replace(nav, path("paper"))
     else:
       openPaper()
 

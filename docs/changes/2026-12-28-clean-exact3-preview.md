@@ -740,3 +740,19 @@ and 430. Run the adjacent probe as .mjs with FRONTEND, THEME_BROWSER
 and optionally STATIC_WEB. It supplies synthetic stories and checks
 the label width and title alignment. Physical phones remain open.
 Revert and restore the previous exact3 package to undo.
+
+### Open the Paper front from Simplex (orange)
+
+The grid and dock now honor paper:front from an open section or its
+reader. Replace the retained Paper entry after removing any reader,
+clear the previous story focus and focus Radio at the top. Previously
+these actions left the section in place. Reader Back keeps its usual
+section and scroll restoration. This selects a route without forcing
+a feed refresh.
+
+See simplex-front-20261229.log and the adjacent .mjs.txt probe for
+packaged Chromium and WebKit checks. Run as .mjs with FRONTEND,
+THEME_BROWSER and optionally STATIC_WEB. The probe supplies a fixture
+feed. The Chromium suite checks audio identity and ordinary Back.
+Physical phone behavior remains open. Revert and restore the previous
+exact3 package to undo.

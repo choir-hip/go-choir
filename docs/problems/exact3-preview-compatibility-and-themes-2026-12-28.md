@@ -418,3 +418,11 @@ At ad764c768 the index is right aligned, labels use plain 12px text
 and titles use the article stack. Compare with AutoradioLab/radio.contract.
 Measure narrow rows with three action buttons. Preserve full names,
 excerpt source and duration, keyboard behavior and 44-point targets.
+
+### Simplex Paper destination depends on the previous visit
+
+Exact 2 names paper:front in the launcher and dock. Exact 3 closes
+the tray on an open section, or goes Back to it from its reader.
+Test the section URL and a reader over a cursor page. Ordinary Back
+must retain the section, whereas explicit Paper should reach the
+front without duplicate panes, lost audio or stale reader focus.

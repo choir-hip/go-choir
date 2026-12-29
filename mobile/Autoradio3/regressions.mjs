@@ -522,6 +522,27 @@ try {
     check(!await page.getByTestId('paper-read-0').count(),'retry can distinguish empty section from failure')
     await page.getByTestId('section-front').click()
     await page.getByTestId('paper-read-14').waitFor({timeout:5000})
+    for(const reader of [false,true]){
+      await page.getByTestId('section-tech_ai').click()
+      await page.getByTestId('paper-older').click()
+      await page.waitForFunction(()=>new URL(location.href).searchParams.get('cursor')==='p2+/=')
+      await page.getByTestId('paper-read-14').scrollIntoViewIfNeeded()
+      if(reader){
+        await page.getByTestId('paper-read-14').click()
+        await page.getByTestId('reader-title').waitFor()
+      }
+      const audio=await page.locator('audio').elementHandle()
+      await page.getByTestId('bar-mark').click()
+      if(reader) await page.getByRole('button',{name:'Autopaper',exact:true}).click()
+      else await page.getByTestId('menu-paper').click()
+      await page.getByTestId('appearance-menu').waitFor({state:'hidden',timeout:2500})
+      const url=new URL(page.url())
+      check(url.pathname===prefix+'/paper' && !url.search,'Simplex opens front from '+(reader?'reader':'section')+' '+url.pathname+url.search)
+      await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-radio',null,{timeout:2500})
+      check(await paper.count()===1 && await paper.evaluate(el=>el.scrollTop===0) &&
+        await audio.evaluate(a=>a===document.querySelector('audio')),'one front pane at top keeps Radio audio')
+    }
+    await page.getByTestId('paper-read-14').waitFor({timeout:5000})
     await page.getByTestId('paper-radio').click()
     check(new URL(page.url()).pathname===prefix+'/','reloaded front returns to radio')
     await context.close();

@@ -1,0 +1,33 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.resolve(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8).replace(/^(paper|read)$/,"shell.html")||'index.html')}))
+const errors=[]
+p.on('pageerror',e=>errors.push(e.message))
+p.setDefaultTimeout(4500)
+const id=name=>p.getByTestId(name)
+const stories=Array.from({length:18},(_,i)=>({title:'Story '+i,dek:'Queue fixture',latest_revision:1,route:{bare:'/pub/texture/test-'+i,permalink:'/pub/texture/test-'+i+'/v1'}}))
+await p.route('**/api/**',r=>r.fulfill({json:r.request().url().includes('clips')?{clips:[]}:{stories,sections:[{id:'tech_ai',label:'Technology'}]}}))
+for(const reader of [false,true]){
+ await p.goto('https://choir.news/exact3/paper?section=tech_ai&cursor=p2')
+ await id('paper-read-14').scrollIntoViewIfNeeded()
+ if(reader){
+  await id('paper-read-14').click()
+  await id('reader-back').waitFor()
+ }
+ await id('bar-mark').click()
+ await id('menu-close').waitFor()
+ if(reader)await p.getByRole('button',{name:'Autopaper',exact:true}).click()
+ else await id('menu-paper').click()
+ await id('appearance-menu').waitFor({state:'hidden'})
+ await p.waitForTimeout(400)
+ const result=[new URL(p.url()).pathname+new URL(p.url()).search,await id('paper-page').count(),await id('paper-page').first().evaluate(e=>e.scrollTop),await p.evaluate(()=>document.activeElement?.dataset.testid)]
+ console.log(browser.version(),reader?'reader':'section',JSON.stringify(result))
+ if(JSON.stringify(result)!==JSON.stringify(['/exact3/paper',1,0,'paper-radio']))throw Error('wrong destination')
+}
+if(errors.length)throw Error(errors.join(' / '))
+}finally{await browser.close()}
