@@ -187,6 +187,10 @@ func projectCapture(obj objectgraph.Object) (captureProjection, bool) {
 // rows can exist), which saves the deletes. It never fails the caller: an
 // error is counted, logged, and left to the reconciler, woken now.
 func (s *Store) indexCaptures(ctx context.Context, fresh bool, objs ...objectgraph.Object) {
+	s.indexCapturesWithOrigin(ctx, fresh, CaptureIngestSourcePut, objs...)
+}
+
+func (s *Store) indexCapturesWithOrigin(ctx context.Context, fresh bool, origin string, objs ...objectgraph.Object) {
 	if s == nil {
 		return
 	}
@@ -198,6 +202,14 @@ func (s *Store) indexCaptures(ctx context.Context, fresh bool, objs ...objectgra
 	}
 	if len(captures) == 0 {
 		return
+	}
+	// Record host-observed arrival (for genuinely newly inserted captures) or
+	// privacy-exclusion updates (for already-tracked captures) before waking
+	// the embed worker so ready_at is always ordered at or after ingested_at.
+	if fresh {
+		s.recordCaptureIngested(ctx, origin, captures...)
+	} else {
+		s.recordCaptureObjectUpdated(ctx, captures...)
 	}
 	// Every capture write path ends here (a put, a create, a batch: the
 	// capture route, a source poll and a research read all arrive through
@@ -339,6 +351,7 @@ func (s *Store) unindexCapture(ctx context.Context, id string) {
 		return
 	}
 	s.removeCaptureText(ctx, id) // before the projection row, which holds the scope
+	s.deleteCaptureReadiness(ctx, id)
 	_, err1 := s.corpus().ExecContext(ctx, `DELETE FROM proj_capture_terms WHERE capture_id = ?`, id)
 	_, err2 := s.corpus().ExecContext(ctx, `DELETE FROM proj_capture_index WHERE capture_id = ?`, id)
 	if err1 != nil || err2 != nil {

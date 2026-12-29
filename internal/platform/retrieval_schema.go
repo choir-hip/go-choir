@@ -209,6 +209,7 @@ func objectLookupKey(kind string, metadata []byte) (string, bool) {
 // sqlExecer is a *sql.DB or a *sql.Tx.
 type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // sqlQueryer is a *sql.DB or a *sql.Tx.
@@ -291,6 +292,10 @@ type retrievalSchemaState struct {
 	captureIndexReady atomic.Bool
 	// captureResolutionReady: proj_capture_resolution exists (capture_resolution.go).
 	captureResolutionReady atomic.Bool
+	// captureReadinessReady: capture_readiness exists (capture_readiness.go).
+	captureReadinessReady atomic.Bool
+	// embeddingUsageReady: embedding_usage_records exists (embedding_usage.go).
+	embeddingUsageReady atomic.Bool
 	// edgesIndexBuilding: a build of idx_og_edges_to_kind_created is running.
 	edgesIndexBuilding atomic.Bool
 	// captureIndexComplete: every capture in og_objects is projected (the

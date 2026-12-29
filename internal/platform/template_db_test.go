@@ -293,6 +293,8 @@ func markPlatformTemplateRetrievalLive(ctx context.Context, s *Store) {
 	}
 	s.retrievalState.captureIndexReady.Store(true)
 	s.retrievalState.captureResolutionReady.Store(true)
+	s.retrievalState.captureReadinessReady.Store(true)
+	s.retrievalState.embeddingUsageReady.Store(true)
 	s.retrievalState.captureIndexComplete.Store(true)
 	done := s.retrievalTimer(retrievalCaptureIndexSync)
 	done("checked", 0, nil)

@@ -741,7 +741,7 @@ func (s *Store) captureGapBatch(ctx context.Context, model string, afterEff *tim
 //
 // When the embedder cannot answer its health check the error wraps errEmbedderDown.
 func (s *Service) embedInputs(ctx context.Context, shape string, inputs []string) (out [][]float32, refusals map[int]string, failed map[int]error, err error) {
-	return s.embedInputsBetween(ctx, shape, inputs, nil)
+	return s.embedInputsBetweenWith(ctx, embedCallOpts{Shape: shape, Unit: EmbedderUnitBulk}, inputs, nil)
 }
 
 // embedInputsBetween is embedInputs with between called between every batch of
@@ -750,16 +750,26 @@ func (s *Service) embedInputs(ctx context.Context, shape string, inputs []string
 // backlog story. A between error stops the call the same way an embedder error
 // does.
 func (s *Service) embedInputsBetween(ctx context.Context, shape string, inputs []string, between func() error) (out [][]float32, refusals map[int]string, failed map[int]error, err error) {
+	return s.embedInputsBetweenWith(ctx, embedCallOpts{Shape: shape, Unit: EmbedderUnitBulk}, inputs, between)
+}
+
+func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCallOpts, inputs []string, between func() error) (out [][]float32, refusals map[int]string, failed map[int]error, err error) {
 	emb := s.store.embedder()
 	if emb == nil {
 		return nil, nil, nil, fmt.Errorf("%w: no embedder configured", errEmbedderDown)
 	}
+	if baseOpts.Unit == "" {
+		baseOpts.Unit = EmbedderUnitBulk
+	}
 	out = make([][]float32, len(inputs))
 	for start := 0; start < len(inputs); start += vectorBatch {
 		end := min(start+vectorBatch, len(inputs))
+		batchOpts := baseOpts
+		batchOpts.BatchID = newEmbedLedgerID("eb", s.store.clockNow())
+		batchOpts.Attempt = 1
 		done := s.store.retrievalTimer(retrievalVectorEmbed)
-		vecs, err := emb.Embed(ctx, inputs[start:end])
-		done(shape, end-start, err)
+		vecs, err := s.store.embedWithUsage(ctx, emb, batchOpts, inputs[start:end])
+		done(baseOpts.Shape, end-start, err)
 		if err == nil {
 			copy(out[start:end], vecs)
 			if between != nil {
@@ -776,7 +786,9 @@ func (s *Service) embedInputsBetween(ctx context.Context, shape string, inputs [
 			return nil, nil, nil, fmt.Errorf("%w: %v", errEmbedderDown, herr)
 		}
 		for i := start; i < end; i++ {
-			one, err := emb.Embed(ctx, inputs[i:i+1])
+			retryOpts := batchOpts
+			retryOpts.Attempt = 2
+			one, err := s.store.embedWithUsage(ctx, emb, retryOpts, inputs[i:i+1])
 			if err == nil {
 				out[i] = one[0]
 				continue
@@ -789,7 +801,7 @@ func (s *Service) embedInputsBetween(ctx context.Context, shape string, inputs [
 			}
 			switch classifyEmbedOutcome(err) {
 			case effectRefused:
-				log.Printf("corpusd vectors embed refused shape=%s err=%v", shape, err)
+				log.Printf("corpusd vectors embed refused shape=%s err=%v", baseOpts.Shape, err)
 				if refusals == nil {
 					refusals = map[int]string{}
 				}
@@ -1428,6 +1440,10 @@ func (s *Store) writeStoryVersionVectors(ctx context.Context, storyID, versionID
 // writes them. skipped counts the ones that may not or could not; when
 // skippedOut is non-nil, their capture ids are recorded in it.
 func (s *Service) embedCaptureBatch(ctx context.Context, rows []captureGapRow, skippedOut map[string]bool) (written, skipped, refused int, err error) {
+	return s.embedCaptureBatchWithSource(ctx, rows, skippedOut, CaptureReadySourceWorkerBackfill)
+}
+
+func (s *Service) embedCaptureBatchWithSource(ctx context.Context, rows []captureGapRow, skippedOut map[string]bool, readySource string) (written, skipped, refused int, err error) {
 	markSkipped := func(id string) {
 		skipped++
 		if skippedOut != nil {
@@ -1492,16 +1508,22 @@ func (s *Service) embedCaptureBatch(ctx context.Context, rows []captureGapRow, s
 		items = append(items, item{obj: obj, lead: lead, title: title, input: embedder.DocumentInput(title, lead), textID: embedder.TextSHA(lead)})
 	}
 	if len(items) == 0 {
-		if err := s.store.writeCaptureVectors(ctx, norow); err != nil {
+		if err := s.store.writeCaptureVectorsWithSource(ctx, norow, readySource); err != nil {
 			return 0, skipped, 0, err
 		}
 		return 0, skipped, len(norow), nil
 	}
 	inputs := make([]string, len(items))
+	scopeOwner, scopeComp := items[0].obj.OwnerID, items[0].obj.ComputerID
 	for i, it := range items {
 		inputs[i] = it.input
+		if it.obj.OwnerID != scopeOwner || it.obj.ComputerID != scopeComp {
+			scopeOwner, scopeComp = "", ""
+		}
 	}
-	vecs, refusals, failed, err := s.embedInputs(ctx, "capture", inputs)
+	vecs, refusals, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{
+		Shape: "capture", Caller: readySource, Unit: EmbedderUnitBulk, OwnerID: scopeOwner, ComputerID: scopeComp,
+	}, inputs, nil)
 	if err != nil {
 		return 0, skipped, 0, err
 	}
@@ -1523,7 +1545,7 @@ func (s *Service) embedCaptureBatch(ctx context.Context, rows []captureGapRow, s
 			refused++
 		}
 	}
-	if err := s.store.writeCaptureVectors(ctx, out); err != nil {
+	if err := s.store.writeCaptureVectorsWithSource(ctx, out, readySource); err != nil {
 		return 0, skipped, 0, err
 	}
 	return embedded, skipped, refused, nil
@@ -1537,8 +1559,20 @@ type captureVectorRow struct {
 }
 
 func (s *Store) writeCaptureVectors(ctx context.Context, rows []captureVectorRow) (err error) {
+	return s.writeCaptureVectorsWithSource(ctx, rows, CaptureReadySourceWorkerBackfill)
+}
+
+func (s *Store) writeCaptureVectorsWithSource(ctx context.Context, rows []captureVectorRow, readySource string) (err error) {
 	if len(rows) == 0 {
 		return nil
+	}
+	if readySource == "" {
+		readySource = CaptureReadySourceWorkerBackfill
+	}
+	if err := s.ensureCaptureReadinessTable(ctx); err != nil {
+		// Readiness table creation failure must never block writing vectors.
+		s.vec.readinessWriteErrors.Add(1)
+		log.Printf("corpusd capture_readiness ensure before vector write: %v", err)
 	}
 	done := s.retrievalTimer(retrievalVectorWrite)
 	defer func() { done("capture", len(rows), err) }()
@@ -1551,13 +1585,38 @@ func (s *Store) writeCaptureVectors(ctx context.Context, rows []captureVectorRow
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var readyEvents []captureVectorReadyEvent
 	for _, r := range rows {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO vec_captures (capture_id, owner_id, computer_id, text_sha, day, model, embedding, refused, embedded_on)
+		var inserted bool
+		if err := tx.QueryRowContext(ctx, `INSERT INTO vec_captures (capture_id, owner_id, computer_id, text_sha, day, model, embedding, refused, embedded_on)
 			VALUES (?, ?, ?, ?, ?::date, ?, NULLIF(?, '')::halfvec(256), ?, (now() AT TIME ZONE 'UTC')::date)
 			ON CONFLICT (capture_id) DO UPDATE SET owner_id = EXCLUDED.owner_id, computer_id = EXCLUDED.computer_id, text_sha = EXCLUDED.text_sha,
-				day = EXCLUDED.day, model = EXCLUDED.model, embedding = EXCLUDED.embedding, refused = EXCLUDED.refused, embedded_on = EXCLUDED.embedded_on`,
-			r.ID, r.Owner, r.Computer, r.TextSHA, r.Day.UTC().Format("2006-01-02"), embedder.ModelHash, vecParam(r.Vec), r.Refused); err != nil {
+				day = EXCLUDED.day, model = EXCLUDED.model, embedding = EXCLUDED.embedding, refused = EXCLUDED.refused, embedded_on = EXCLUDED.embedded_on
+			RETURNING (xmax = 0)`,
+			r.ID, r.Owner, r.Computer, r.TextSHA, r.Day.UTC().Format("2006-01-02"), embedder.ModelHash, vecParam(r.Vec), r.Refused).Scan(&inserted); err != nil {
 			return err
+		}
+		if inserted {
+			reason := CaptureReadyReasonVectorStored
+			errClass := ""
+			if r.Vec == nil {
+				reason = CaptureReadyReasonVectorRefused
+				errClass = sanitizeCaptureRefusalClass(r.Refused)
+			}
+			readyEvents = append(readyEvents, captureVectorReadyEvent{
+				CaptureID:  r.ID,
+				OwnerID:    r.Owner,
+				ComputerID: r.Computer,
+				Reason:     reason,
+				ErrorClass: errClass,
+				Source:     readySource,
+				Model:      embedder.ModelHash,
+			})
+		}
+	}
+	if len(readyEvents) > 0 && s.retrievalState.captureReadinessReady.Load() {
+		if rerr := s.recordCaptureVectorReadyTx(ctx, tx, readyEvents); rerr != nil {
+			return rerr
 		}
 	}
 	return tx.Commit()
@@ -1910,7 +1969,7 @@ func (s *Service) runCaptureIDs(ctx context.Context, skippedOut map[string]bool)
 		if err := ctx.Err(); err != nil {
 			return embedded, skipped, refused, err
 		}
-		n, sk, nref, err := s.embedCaptureBatch(ctx, rows[start:min(start+vectorBatch, len(rows))], skippedOut)
+		n, sk, nref, err := s.embedCaptureBatchWithSource(ctx, rows[start:min(start+vectorBatch, len(rows))], skippedOut, CaptureReadySourceWorkerFast)
 		embedded += n
 		skipped += sk
 		refused += nref

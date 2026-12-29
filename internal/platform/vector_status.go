@@ -32,11 +32,14 @@ const (
 	VectorPodcastExportPath = "/internal/platform/vectors/podcast-export"
 )
 
-// RegisterVectorRoutes registers the vector status and podcast export routes.
-// They are host-internal only (corpusd's loopback port, internal credential).
+// RegisterVectorRoutes registers the vector status, podcast export, and K27 N0
+// capture-readiness / embedding-usage telemetry routes. They are host-internal
+// only (corpusd's loopback port, internal credential; not relayed to sites).
 func RegisterVectorRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc(VectorStatusPath, h.HandleVectorStatus)
 	s.HandleFunc(VectorPodcastExportPath, h.HandleVectorPodcastExport)
+	s.HandleFunc(CaptureReadinessPath, h.HandleCaptureReadiness)
+	s.HandleFunc(EmbeddingUsagePath, h.HandleEmbeddingUsage)
 }
 
 type VectorTableStatus struct {

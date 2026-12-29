@@ -249,7 +249,7 @@ var accountKeptKinds = map[string]bool{
 // purgeProjectionTables are the tables of the corpus database keyed by
 // owner_id that hold what a computer's research read. They are created
 // lazily, so a missing one counts zero.
-var purgeProjectionTables = []string{"proj_capture_index", "proj_capture_terms", "proj_capture_resolution", "vec_captures", "search_leads"}
+var purgeProjectionTables = []string{"proj_capture_index", "proj_capture_terms", "proj_capture_resolution", "capture_readiness", "vec_captures", "embedding_usage_records", "search_leads"}
 
 // PurgeAccountData removes what the platform holds for the account, except
 // the published pieces, which stay with the author detached.
