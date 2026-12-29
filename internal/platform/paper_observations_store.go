@@ -22,10 +22,11 @@ const paperObsMaxQuerySpan = 31 * 24 * time.Hour
 // PaperObservationCoverage summarizes observed, quiet, missing, and partial
 // slots across the requested [from, to) fixed UTC clock grid.
 type PaperObservationCoverage struct {
-	ExpectedEditionSlots int      `json:"expected_edition_slots"`
-	ObservedEditionSlots int      `json:"observed_edition_slots"`
-	QuietEditionSlots    int      `json:"quiet_edition_slots"`
-	MissingEditionSlots  []string `json:"missing_edition_slots"`
+	ExpectedEditionSlots    int      `json:"expected_edition_slots"`
+	ObservedEditionSlots    int      `json:"observed_edition_slots"`
+	UnavailableEditionSlots int      `json:"unavailable_edition_slots"`
+	QuietEditionSlots       int      `json:"quiet_edition_slots"`
+	MissingEditionSlots     []string `json:"missing_edition_slots"`
 
 	ExpectedBacklogSlots int      `json:"expected_backlog_slots"`
 	ObservedBacklogSlots int      `json:"observed_backlog_slots"`
@@ -40,10 +41,12 @@ type PaperObservationCoverage struct {
 type PaperEditionCutoffView struct {
 	EditionID          string `json:"edition_id"`
 	Clock              string `json:"clock"`
-	CanonicalDigest    string `json:"canonical_digest"`
+	Status             string `json:"status"`
+	UnavailableReason  string `json:"unavailable_reason,omitempty"`
+	CanonicalDigest    string `json:"canonical_digest,omitempty"`
 	QuietInterval      bool   `json:"quiet_interval"`
 	StoryCount         int    `json:"story_count"`
-	ScoreOverlayStatus string `json:"score_overlay_status"`
+	ScoreOverlayStatus string `json:"score_overlay_status,omitempty"`
 	ContentSHA256      string `json:"content_sha256"`
 }
 
@@ -67,6 +70,7 @@ type PaperObservationQueryResult struct {
 	To                     string                   `json:"to"`
 	EditionIntervalSeconds int64                    `json:"edition_interval_seconds"`
 	BacklogIntervalSeconds int64                    `json:"backlog_interval_seconds"`
+	Truncated              bool                     `json:"truncated,omitempty"`
 	Records                []PaperObservationRecord `json:"records"`
 	Coverage               PaperObservationCoverage `json:"coverage"`
 	EditionCutoffs         []PaperEditionCutoffView `json:"edition_cutoffs"`
@@ -98,14 +102,26 @@ func (s *Service) RecordPaperObservation(rec PaperObservationRecord) error {
 	if err != nil {
 		return fmt.Errorf("paper observations: slot_clock: %w", err)
 	}
+	if slotTime.After(s.paperObsNow()) {
+		return fmt.Errorf("%w: slot_clock %s", ErrPaperObservationFutureClock, rec.SlotClock)
+	}
+	if rec.Kind == PaperObservationKindEditionCutoff && rec.Edition == nil {
+		return fmt.Errorf("paper observations: edition_cutoff requires edition payload")
+	}
+	if rec.Kind == PaperObservationKindBacklogSample && rec.Backlog == nil {
+		return fmt.Errorf("paper observations: backlog_sample requires backlog payload")
+	}
 	if strings.TrimSpace(rec.ObservationID) == "" {
 		rec.ObservationID = paperObservationID(rec.Kind, slotTime)
 	}
+	wantSHA, err := computePaperObservationSHA256(rec)
+	if err != nil {
+		return err
+	}
 	if strings.TrimSpace(rec.ContentSHA256) == "" {
-		rec, err = s.finalizePaperObservation(rec)
-		if err != nil {
-			return err
-		}
+		rec.ContentSHA256 = wantSHA
+	} else if rec.ContentSHA256 != wantSHA {
+		return fmt.Errorf("paper observations: content_sha256 mismatch (got %s, want %s)", rec.ContentSHA256, wantSHA)
 	}
 	line, err := json.Marshal(rec)
 	if err != nil {
@@ -116,28 +132,71 @@ func (s *Service) RecordPaperObservation(rec PaperObservationRecord) error {
 
 	s.paperObs.fileMu.Lock()
 	defer s.paperObs.fileMu.Unlock()
-	if err := os.MkdirAll(dir, 0o750); err != nil {
+	_, dirStatErr := os.Stat(dir)
+	dirCreated := os.IsNotExist(dirStatErr)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("paper observations: create dir: %w", err)
 	}
-	f, err := os.OpenFile(dayFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o640)
+	_, fileStatErr := os.Stat(dayFile)
+	fileCreated := os.IsNotExist(fileStatErr)
+	f, err := os.OpenFile(dayFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return fmt.Errorf("paper observations: open ledger: %w", err)
 	}
-	defer f.Close()
 	if _, err := f.Write(line); err != nil {
+		_ = f.Close()
 		return fmt.Errorf("paper observations: write ledger: %w", err)
 	}
 	if err := f.Sync(); err != nil {
+		_ = f.Close()
 		return fmt.Errorf("paper observations: sync ledger: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("paper observations: close ledger: %w", err)
+	}
+	if fileCreated {
+		if err := syncPaperObsDir(dir); err != nil {
+			return fmt.Errorf("paper observations: sync ledger dir: %w", err)
+		}
+	}
+	if dirCreated {
+		if err := syncPaperObsDir(filepath.Dir(dir)); err != nil {
+			return fmt.Errorf("paper observations: sync parent dir: %w", err)
+		}
 	}
 	return nil
 }
 
-// ReadPaperObservations reads durable observations in [from, to) UTC,
-// deduplicates append-only entries immutably by observation_id (flagging any
-// conflicting duplicate as an anomaly), and computes explicit missing-slot
-// coverage against the fixed UTC clock grid.
+func syncPaperObsDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
+// ReadPaperObservations reads durable observations in [from, to) UTC using the
+// default fixed UTC clock intervals (1h edition, 5m backlog).
 func (s *Service) ReadPaperObservations(from, to time.Time, kind string, limit int) (PaperObservationQueryResult, error) {
+	return s.ReadPaperObservationsWithIntervals(from, to, kind, limit, DefaultPaperEditionInterval, DefaultPaperBacklogInterval)
+}
+
+// ReadPaperObservationsWithIntervals reads durable observations in [from, to)
+// UTC under fileMu.RLock (preventing torn reads during concurrent appends),
+// verifies every stored content_sha256, deduplicates append-only entries
+// immutably by observation_id, and computes explicit missing-slot coverage.
+func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind string, limit int, editionInterval, backlogInterval time.Duration) (PaperObservationQueryResult, error) {
+	if editionInterval <= 0 {
+		editionInterval = DefaultPaperEditionInterval
+	}
+	if backlogInterval <= 0 {
+		backlogInterval = DefaultPaperBacklogInterval
+	}
 	from = from.UTC()
 	to = to.UTC()
 	if !to.After(from) {
@@ -161,6 +220,7 @@ func (s *Service) ReadPaperObservations(from, to time.Time, kind string, limit i
 	seen := map[string]PaperObservationRecord{}
 	var anomalies []string
 
+	s.paperObs.fileMu.RLock()
 	startDay := from.Truncate(24 * time.Hour)
 	endDay := to.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour)
 	for day := startDay; !day.After(endDay); day = day.AddDate(0, 0, 1) {
@@ -170,6 +230,7 @@ func (s *Service) ReadPaperObservations(from, to time.Time, kind string, limit i
 			if os.IsNotExist(err) {
 				continue
 			}
+			s.paperObs.fileMu.RUnlock()
 			return PaperObservationQueryResult{}, fmt.Errorf("paper observations: open %s: %w", plainPath, err)
 		}
 		sc := bufio.NewScanner(rc)
@@ -186,12 +247,33 @@ func (s *Service) ReadPaperObservations(from, to time.Time, kind string, limit i
 				anomalies = append(anomalies, fmt.Sprintf("%s:%d: corrupt JSON: %v", day.Format("2006-01-02"), lineNo, err))
 				continue
 			}
+			if rec.Schema != PaperObservationSchema {
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: unsupported schema %q", day.Format("2006-01-02"), lineNo, rec.Schema))
+				continue
+			}
+			if rec.Kind != PaperObservationKindEditionCutoff && rec.Kind != PaperObservationKindBacklogSample {
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: invalid kind %q", day.Format("2006-01-02"), lineNo, rec.Kind))
+				continue
+			}
+			if rec.Kind == PaperObservationKindEditionCutoff && rec.Edition == nil {
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: edition_cutoff missing edition payload", day.Format("2006-01-02"), lineNo))
+				continue
+			}
+			if rec.Kind == PaperObservationKindBacklogSample && rec.Backlog == nil {
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: backlog_sample missing backlog payload", day.Format("2006-01-02"), lineNo))
+				continue
+			}
 			slotAt, err := parsePaperTimestamp(rec.SlotClock)
 			if err != nil {
 				anomalies = append(anomalies, fmt.Sprintf("%s:%d: invalid slot_clock %q", day.Format("2006-01-02"), lineNo, rec.SlotClock))
 				continue
 			}
 			if slotAt.Before(from) || !slotAt.Before(to) {
+				continue
+			}
+			wantSHA, err := computePaperObservationSHA256(rec)
+			if err != nil || strings.TrimSpace(rec.ContentSHA256) == "" || rec.ContentSHA256 != wantSHA {
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: content_sha256 mismatch (stored=%q computed=%q)", day.Format("2006-01-02"), lineNo, rec.ContentSHA256, wantSHA))
 				continue
 			}
 			id := strings.TrimSpace(rec.ObservationID)
@@ -209,10 +291,12 @@ func (s *Service) ReadPaperObservations(from, to time.Time, kind string, limit i
 		}
 		if err := sc.Err(); err != nil {
 			_ = rc.Close()
+			s.paperObs.fileMu.RUnlock()
 			return PaperObservationQueryResult{}, fmt.Errorf("paper observations: scan %s: %w", plainPath, err)
 		}
 		_ = rc.Close()
 	}
+	s.paperObs.fileMu.RUnlock()
 
 	allRecords := make([]PaperObservationRecord, 0, len(seen))
 	editionSeen := map[string]PaperObservationRecord{}
@@ -237,8 +321,8 @@ func (s *Service) ReadPaperObservations(from, to time.Time, kind string, limit i
 
 	// Compute exact expected UTC clock grids over [from, to) so downtime gaps
 	// are always surfaced explicitly.
-	expectedEdition := fixedUTCGrid(from, to, DefaultPaperEditionInterval)
-	expectedBacklog := fixedUTCGrid(from, to, DefaultPaperBacklogInterval)
+	expectedEdition := fixedUTCGrid(from, to, editionInterval)
+	expectedBacklog := fixedUTCGrid(from, to, backlogInterval)
 
 	cov := PaperObservationCoverage{
 		ExpectedEditionSlots: len(expectedEdition),
@@ -246,91 +330,87 @@ func (s *Service) ReadPaperObservations(from, to time.Time, kind string, limit i
 		ExpectedBacklogSlots: len(expectedBacklog),
 		MissingBacklogSlots:  []string{},
 	}
-	editionCutoffs := make([]PaperEditionCutoffView, 0, len(editionSeen))
 	for _, slot := range expectedEdition {
-		if rec, ok := editionSeen[slot]; ok {
-			cov.ObservedEditionSlots++
-			if rec.Edition != nil && rec.Edition.QuietInterval {
-				cov.QuietEditionSlots++
+		if rec, ok := editionSeen[slot]; ok && rec.Edition != nil {
+			if rec.Edition.Status == PaperEditionUnavailable {
+				cov.UnavailableEditionSlots++
+				cov.MissingEditionSlots = append(cov.MissingEditionSlots, slot)
+			} else {
+				cov.ObservedEditionSlots++
+				if rec.Edition.QuietInterval {
+					cov.QuietEditionSlots++
+				}
 			}
 		} else {
 			cov.MissingEditionSlots = append(cov.MissingEditionSlots, slot)
 		}
 	}
-	backlogSamples := make([]PaperBacklogSampleView, 0, len(backlogSeen))
 	for _, slot := range expectedBacklog {
-		if rec, ok := backlogSeen[slot]; ok {
+		if rec, ok := backlogSeen[slot]; ok && rec.Backlog != nil {
 			cov.ObservedBacklogSlots++
-			if rec.Backlog != nil {
-				switch rec.Backlog.Status {
-				case PaperBacklogObserved:
-					cov.BacklogObservedCount++
-				case PaperBacklogPartial:
-					cov.BacklogPartialCount++
-				default:
-					cov.BacklogMissingCount++
-				}
+			switch rec.Backlog.Status {
+			case PaperBacklogObserved:
+				cov.BacklogObservedCount++
+			case PaperBacklogPartial:
+				cov.BacklogPartialCount++
+			default:
+				cov.BacklogMissingCount++
 			}
 		} else {
 			cov.MissingBacklogSlots = append(cov.MissingBacklogSlots, slot)
 		}
 	}
 
-	// Build projected N0-ready views in chronological order (including any
-	// off-grid records if a test recorded non-standard slot clocks).
-	edKeys := make([]string, 0, len(editionSeen))
-	for k := range editionSeen {
-		edKeys = append(edKeys, k)
-	}
-	sort.Strings(edKeys)
-	for _, k := range edKeys {
-		rec := editionSeen[k]
-		view := PaperEditionCutoffView{
-			EditionID:     rec.EditionID,
-			Clock:         rec.SlotClock,
-			ContentSHA256: rec.ContentSHA256,
-		}
-		if rec.Edition != nil {
-			view.CanonicalDigest = rec.Edition.CanonicalDigest
-			view.QuietInterval = rec.Edition.QuietInterval
-			view.StoryCount = rec.Edition.CanonicalStoryCount
-			view.ScoreOverlayStatus = rec.Edition.ScoreOverlayStatus
-		}
-		editionCutoffs = append(editionCutoffs, view)
-	}
-
-	blKeys := make([]string, 0, len(backlogSeen))
-	for k := range backlogSeen {
-		blKeys = append(blKeys, k)
-	}
-	sort.Strings(blKeys)
-	for _, k := range blKeys {
-		rec := backlogSeen[k]
-		view := PaperBacklogSampleView{
-			At:            rec.SlotClock,
-			Status:        PaperBacklogMissing,
-			ContentSHA256: rec.ContentSHA256,
-		}
-		if rec.Backlog != nil {
-			view.Status = rec.Backlog.Status
-			view.MissingReason = rec.Backlog.MissingReason
-			view.QueueDepth = rec.Backlog.QueueDepth
-			view.QueueWaitMS = rec.Backlog.QueueWaitMS
-			view.QueueWaitExact = rec.Backlog.QueueWaitExact
-		}
-		backlogSamples = append(backlogSamples, view)
-	}
-
+	truncated := false
 	if limit > 0 && len(allRecords) > limit {
 		allRecords = allRecords[:limit]
+		truncated = true
+	}
+
+	// Build projected N0-ready views bounded consistently with allRecords.
+	editionCutoffs := make([]PaperEditionCutoffView, 0)
+	backlogSamples := make([]PaperBacklogSampleView, 0)
+	for _, rec := range allRecords {
+		switch rec.Kind {
+		case PaperObservationKindEditionCutoff:
+			view := PaperEditionCutoffView{
+				EditionID:     rec.EditionID,
+				Clock:         rec.SlotClock,
+				ContentSHA256: rec.ContentSHA256,
+			}
+			if rec.Edition != nil {
+				view.Status = rec.Edition.Status
+				view.UnavailableReason = rec.Edition.UnavailableReason
+				view.CanonicalDigest = rec.Edition.CanonicalDigest
+				view.QuietInterval = rec.Edition.QuietInterval
+				view.StoryCount = rec.Edition.CanonicalStoryCount
+				view.ScoreOverlayStatus = rec.Edition.ScoreOverlayStatus
+			}
+			editionCutoffs = append(editionCutoffs, view)
+		case PaperObservationKindBacklogSample:
+			view := PaperBacklogSampleView{
+				At:            rec.SlotClock,
+				Status:        PaperBacklogMissing,
+				ContentSHA256: rec.ContentSHA256,
+			}
+			if rec.Backlog != nil {
+				view.Status = rec.Backlog.Status
+				view.MissingReason = rec.Backlog.MissingReason
+				view.QueueDepth = rec.Backlog.QueueDepth
+				view.QueueWaitMS = rec.Backlog.QueueWaitMS
+				view.QueueWaitExact = rec.Backlog.QueueWaitExact
+			}
+			backlogSamples = append(backlogSamples, view)
+		}
 	}
 
 	return PaperObservationQueryResult{
 		Schema:                 PaperObservationWindowSchema,
 		From:                   from.Format(time.RFC3339),
 		To:                     to.Format(time.RFC3339),
-		EditionIntervalSeconds: int64(DefaultPaperEditionInterval / time.Second),
-		BacklogIntervalSeconds: int64(DefaultPaperBacklogInterval / time.Second),
+		EditionIntervalSeconds: int64(editionInterval / time.Second),
+		BacklogIntervalSeconds: int64(backlogInterval / time.Second),
+		Truncated:              truncated,
 		Records:                allRecords,
 		Coverage:               cov,
 		EditionCutoffs:         editionCutoffs,
