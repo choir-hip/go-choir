@@ -69,6 +69,10 @@ export async function workspaceCheck(page,base){
      responses['/api/email/drafts']={drafts:[record]}
      return r.fulfill({status:201,json:record})
    }
+   if(p==='/api/email/drafts/lost/approval-email'){
+     approvals++
+     return r.abort()
+   }
    if(p==='/api/email/drafts/draft1/approval-email'){
      approvals++
      return r.fulfill({status:202,json:{status:'sent'}})
@@ -152,6 +156,19 @@ export async function workspaceCheck(page,base){
   await id('approval-requested').waitFor()
   assert.equal(saves,1)
   assert.equal(approvals,1)
+  const lost={...responses['/api/email/drafts/draft1'],id:'lost',version_hash:'other',subject:'Lost request'}
+  responses['/api/email/drafts/lost']=lost
+  responses['/api/email/drafts'].drafts.push(lost)
+  await id('mail-drafts').click()
+  await id('item-Mail-1').click()
+  await id('approval-mail').click()
+  await id('approval-unknown').waitFor()
+  await id('compose-mail').click()
+  await id('cancel-mail').click()
+  await id('cancel-mail').click()
+  await id('approval-unknown').waitFor()
+  assert.equal(await id('approval-mail').count(),0)
+  assert.equal(approvals,2)
   owner='offline'
   await open('files')
   await id('private-retry-Files').waitFor()

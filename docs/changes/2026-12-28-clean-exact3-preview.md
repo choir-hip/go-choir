@@ -1133,3 +1133,9 @@ old route and no authority changes. Reject empty and mismatched snapshots
 before offering to read. Test wrong and missing identities, replay, lost
 response and recovery. Handler and intercepted browser evidence only.
 Roll back the client and scoped endpoint together. No automatic fallback.
+
+Review found that quarantined senders could prefill a reply and that
+starting another draft could erase the unknown outcome of an approval
+email. Check both before release. Keep the request record separate from
+the editor, scoped to owner and immutable draft version for this tab.
+Do not infer recipient delivery from an approval email.

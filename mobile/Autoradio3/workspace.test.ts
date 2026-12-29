@@ -164,3 +164,14 @@ test('extract a Texture only on request, validate path, scope, and revision on e
   expect(posts).toBe(1)
  }
 })
+test('quarantined, outbound without recipients and missing sender cannot seed Reply',async()=>{
+ for(const message of [{trust_status:'quarantined',from_address:'sender@example.invalid'},{direction:'outbound',from_address:'me@example.invalid'},{}]){
+  const load=workspace(async(url)=>{
+   const path=new URL(String(url)).pathname
+   if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'a'}})
+   if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'c',current:true}]})
+   return Response.json({message:{id:'m',...message},text_body:'Body'})
+  },'https://choir.news')
+  expect((await load('a','c','Mail','message:m')).reply).toBe('')
+ }
+})

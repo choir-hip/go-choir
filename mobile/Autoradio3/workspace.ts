@@ -178,7 +178,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         const detail=parseDetail(await json('/api/email/messages/'+segment(id)))
         if(detail.summary.id!==id)return refusal()
         result.title=detail.summary.subject||'No subject'
-        result.reply=detail.summary.direction==='outbound'?addressOnly(detail.to[0]??''):detail.replyTo||detail.summary.fromAddress
+        result.reply=detail.summary.trust==='quarantined'?'':detail.summary.direction==='outbound'?addressOnly(detail.to[0]??''):detail.replyTo||detail.summary.fromAddress
         result.subject=replySubject(detail.summary.subject)
         const readable=blocks(detail.text,detail.html)
         result.body=readable.blocks.map(block=>block.text).join('\n\n')+(readable.cut?'\n\nMessage shortened.':'')
