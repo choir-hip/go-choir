@@ -9,8 +9,8 @@ cp -R "$here"/{app.json,app.contract,themes} "$stage/"
 mkdir "$stage/assets"
 cp -R "$here/../AutoradioLab/assets/brush" "$stage/assets/"
 bun "$here/theme-data.mjs" "$stage/app.contract"
-for source in "$here"/{app,cut,briefing,shows,session,ask,workspace,write}.ts \
-              "$here"/../AutoradioLab/{texture-body,reader-markdown,files-model,mail-model,words,passkey-ceremony,xml,podcast-model,podcast-feed,rothko-field,rothko-brush,rothko-dab,slow-host,theme-color,reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts; do
+for source in "$here"/{app,cut,briefing,shows,session,ask,workspace,write,upload}.ts \
+              "$here"/../AutoradioLab/{texture-body,reader-markdown,imported-model,files-model,mail-model,words,passkey-ceremony,xml,podcast-model,podcast-feed,rothko-field,rothko-brush,rothko-dab,slow-host,theme-color,reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts; do
   # Native TypeScript rejects explicit .ts suffixes (TS5097). Limit the
   # rewrite to relative module specifiers, including type re-exports.
   sed -E "s#(from ['\"])(\\.\\./AutoradioLab/|\\./)([a-z-]+)\\.ts(['\"])#\\1./\\3\\4#g" \
@@ -18,3 +18,4 @@ for source in "$here"/{app,cut,briefing,shows,session,ask,workspace,write}.ts \
 done
 cp "$here/tray-${2:-host}.ts" "$stage/tray-host.ts"
 cp "$here/account-${2:-host}.ts" "$stage/account-host.ts"
+cp "$here/upload-${2:-host}.ts" "$stage/upload-host.ts"

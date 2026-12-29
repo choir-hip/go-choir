@@ -38,3 +38,21 @@ test('no file request after cancellation, directory escape, wrong computer or un
   expect(calls).toEqual([])
  }
 })
+test('a missing import folder is created only at its root, scope drift before move leaves a visible check state',async()=>{
+ let present=false,staged=false
+ const methods:string[]=[]
+ const send=upload(async(url,init)=>{
+  const path=new URL(String(url)).pathname
+  if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'a'}})
+  if(path==='/api/compute/status')return Response.json({computers:[{computer_id:staged?'different':'c',current:true}]})
+  methods.push(init!.method!)
+  if(init!.method==='GET')return Response.json([],{status:present?200:404})
+  if(init!.method==='POST'){present=true;return Response.json({status:'created'},{status:201})}
+  if(init!.method==='PUT'){staged=true;return Response.json({status:'updated'})}
+  throw Error()
+ },'https://choir.news')
+ const file=new File(['Note'],'Note.md')
+ expect((await send('a','c','Imported documents','/Imported documents/Missing',file)).state).toBe('failed')
+ expect((await send('a','c','Imported documents','/Imported documents',file)).state).toBe('check')
+ expect(methods).toEqual(['GET','GET','POST','GET','PUT'])
+})

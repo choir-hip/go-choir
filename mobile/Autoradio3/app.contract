@@ -206,6 +206,7 @@ type AskResult = { state: string, answer: string, computer: string, thread: stri
 type LibraryVisit = { generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
+type UploadResult = { state: string }
 type WriteResult = { state: string, revision: string, id: string }
 type LibraryPage = { thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
@@ -755,6 +756,23 @@ component App:
       privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
   task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
     after(1, bindComputer)
+  mutation uploaded as shape UploadResult
+  state destination = ""
+  state uploadArea = ""
+  state uploadOwner = ""
+  state uploadComputer = ""
+  action uploadFile(area: string, key: string, ticket: string):
+    if currentOwner != "" && confirmedComputer != "" && !checkingScope && !pending(uploaded):
+      destination = ticket
+      uploadArea = area
+      uploadOwner = currentOwner
+      uploadComputer = confirmedComputer
+      send uploaded = addFile(currentOwner, confirmedComputer, area, key)
+  action reloadFolder:
+    privateWindows = privateWindows.map(v => v.area == uploadArea && v.owner == uploadOwner && v.computer == uploadComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail) : v)
+    uploaded = none
+  task uploadDone when !pending(uploaded) && (uploaded?.state ?? "") == "done":
+    after(1, reloadFolder)
   state editArea = ""
   state editOwner = ""
   state editComputer = ""
@@ -1960,7 +1978,7 @@ component App:
               elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
                 text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
                 button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
-              LibraryPane(resume=resumeChat, available=mayResume, edit=startEdit, editing=(editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              LibraryPane(uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), resume=resumeChat, available=mayResume, edit=startEdit, editing=(editorBound ? editArea : (editArea == "" ? "" : "another computer")), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         for copy in kept key=copy.address:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=copy.address, title=`${copy.title} · v${copy.revision}`, desktop=desktop, active=(frontWindow == copy.address), shown=(desktop || frontWindow == copy.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
@@ -2462,7 +2480,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   state showingSource = false
   action toggleSource:
     showingSource = !showingSource
@@ -2517,6 +2535,10 @@ component LibraryPane(resume: action(string, string), available: bool, edit: act
         elif listing.error:
           text "Could not open this item. Check your connection and computer, then refresh." color=ink
         else:
+          if web && (area == "Files" || area == "Imported documents") && (keyNow == "" || keyNow.startsWith("folder:")):
+            button (busyUpload ? "Uploading…" : "Upload file") testId=`upload-${area}` press=uploadFile(area, keyNow, ticket) disabled=busyUpload min-height=44 color=accent appearance="none"
+            if destination == ticket && !busyUpload && ((outcome != "" && outcome != "cancelled" && outcome != "done")):
+              text (outcome == "check" ? "Check the folder before retrying. A temporary .part file may remain." : outcome == "invalid" ? "Choose a supported file with a valid name." : outcome == "large" ? "This file exceeds the size limit." : "Could not upload. Check the folder and account.") color=muted
           if listing.thread != "":
             button (available ? "Continue conversation" : "Finish your current question first") testId="continue-thread" press=resume(listing.thread, computer) disabled=(!available) min-height=44 color=accent appearance="none"
           if listing.doc != "" || (area == "Textures" && keyNow == ""):

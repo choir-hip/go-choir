@@ -108,7 +108,7 @@ export async function workspaceCheck(page,base){
   assert.equal(await id('body-Mail').count(),0)
   owner='first'
   await id('private-retry-Files').click()
-  await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
+  await id('item-Files-0').or(id('item-Files-1')).filter({hasText:'One.md'}).waitFor()
   await open('textures')
   await id('edit-Textures').click()
   await id('texture-source').fill('Local edit')
