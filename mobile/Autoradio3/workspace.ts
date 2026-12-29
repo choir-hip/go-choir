@@ -25,9 +25,9 @@ async function readText(response:Response,limit:number){
   }catch(error){await reader.cancel().catch(()=>{});throw error}
   finally{reader.releaseLock()}
 }
-export function workspace(request:typeof fetch){
+export function workspace(request:typeof fetch,browserOrigin:string){
   return async function load(owner:string,expected:string,area:string,key:string):Promise<Page>{
-    if(!owner)return refusal()
+    if(browserOrigin!==origin||!owner)return refusal()
     let computer=''
     async function get(path:string){
       const headers:Record<string,string>={accept:'application/json'}
@@ -52,6 +52,7 @@ export function workspace(request:typeof fetch){
     }
     await verify()
     const result:Page={computer,title:area,body:'',rows:[],more:''}
+    if(area==='scope')return result
     async function texture(id:string){
       const data=await json('/api/texture/documents/'+segment(id))
       const doc=data?.document??data

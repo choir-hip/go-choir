@@ -950,3 +950,11 @@ folder is empty, while missing child files and other failures stay errors.
 Thread dates are unused, so pass a constant to the shared formatter.
 The reader is still text only. PDF, EPUB, media, extraction and import
 creation remain unaccepted.
+
+Private windows could retain an old computer's title after an account-only
+check, and the workspace client lacked its own origin check. Bind the first
+directory to a verified computer too. On account check, foreground return,
+window activation or refresh, invalidate the displayed ticket while checking
+the computer. Never follow the old path into another computer. Test switching
+computers and owners, an off-origin client, streaming oversize and a mismatched
+revision. These are intercepted checks, not live account acceptance.
