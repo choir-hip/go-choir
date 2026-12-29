@@ -627,9 +627,38 @@ try {
     await page.route('**/api/platform/publications/resolve*', r => r.fulfill({ json: { route: { bare: '/other', permalink: '/other/v1' }, publication: { title: 'Wrong story', kind: 'story', slug: 'other' }, version: { revision: 1 }, artifact: { render_model: [], body_doc: { schema: 'v1' } }, citations: [] } }));
     await page.goto(base + prefix + '/');
     await (await frontDone).finished();
+    await page.evaluate(()=>{
+      window.emptyFrames=0
+      function frame(){
+        if(document.querySelector('[data-testid=radio-onair-title]'))return
+        if(document.querySelector('[data-testid=radio-no-overlap]')?.getClientRects().length)window.emptyFrames++
+        requestAnimationFrame(frame)
+      }
+      frame()
+    })
     await page.waitForTimeout(350);
+    const launch=page.getByTestId('radio-loading')
+    await launch.waitFor({timeout:3500})
+    const projection=()=>launch.locator('polygon').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('points')).join('|'))
+    const firstPose=await projection()
+    await page.waitForFunction(before=>[...document.querySelectorAll('[data-testid="radio-loading"] polygon')].map(n=>n.getAttribute('points')).join('|')!==before,firstPose)
+    check(firstPose.split('|').length===3 && await launch.getByTestId('field-contour').count()===1,'launch projects the moving three-blade Simplex on a painted field')
+    for(const hidden of ['radio-axis','radio-no-overlap','radio-status'])check(!await page.getByTestId(hidden).isVisible(),hidden+' stays hidden before first selection')
+    await page.emulateMedia({reducedMotion:'reduce'})
+    await page.waitForTimeout(150)
+    const restPose=await projection()
+    await page.waitForTimeout(180)
+    check(restPose===await projection() && restPose!=='','reduced motion holds the launch pose still')
+    await page.emulateMedia({reducedMotion:'no-preference'})
     check(await page.getByTestId('radio-onair-title').count() === 0, 'pending catalogue cannot lock in a summary');
+    await page.waitForFunction(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches)
+    await page.waitForTimeout(100)
     releaseClips();
+    await page.getByTestId('radio-onair-title').waitFor()
+    check(await launch.evaluate(el=>getComputedStyle(el).pointerEvents==='none' && el.getAttribute('aria-hidden')==='true'),'departing mark releases the ready programme immediately')
+    await launch.waitFor({state:'detached',timeout:5000})
+    await page.getByTestId('radio-onair-title').waitFor()
+    check(await page.evaluate(()=>window.emptyFrames===0),'first selection never paints the empty message')
     await page.waitForSelector('[data-testid="radio-onair-title"]');
     check(ranges === 0, 'loading the front requests no episode bytes');
     let previousURL = '';

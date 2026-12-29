@@ -385,6 +385,12 @@ fn tbl(ph: number, sp: number, ln: number, sc: number, bt: number) -> number[]:
 fn tRest() -> number[]:
   tpose(0, 0, 0, 0, 0, 1, 1, 0, 0, tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0))
 
+// iOS launch camera. Start close, coast through a third-turn and settle into a breathing pose.
+fn tLaunchCamera(u: number) -> number:
+  1 + u * u * u * (0.72 + u * u * (0.54 + 0.29 * u * u))
+fn tLaunch(s: number) -> number[]:
+  tpose(2.0943951 * (tsmooth(s / 1.9) - 1) + 0.025 * sin(s * 1.4), 0.32 * sin(s * 2) * (1 - tsmooth(s / 2.4)), 0.26 * cos(s * 1.6), 0.18 * sin(s), 0.85 - 0.83 * tsmooth(s / 2.4), tLaunchCamera(1 - tclamp(s / 1.8)) + 0.025 * sin(2 * s), tsmooth(s / 0.38), 0, 0, tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0), tbl(0, 0, 1, 1, 0))
+
 // ---- the one-shot motions: a press and the tray, each blade a beat behind the one before ----
 fn tDown(ee: number) -> number:
   ee < 0.1 ? tquint(ee / 0.1) : tSpring((ee - 0.1) / 0.42)
@@ -798,6 +804,23 @@ component App:
   resource toolsLayers = fieldLayers("computer", min(viewport.width - 48, 648), 252, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && min(viewport.width - 48, 648) > 0 as shape FieldLayer[] else empty()
   resource queueLayers = fieldLayers("radio-queue-card", queueW, queueH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && queueW > 0 && queueH > 0 as shape FieldLayer[] else empty()
   derive noticeMessage = "This is the public paper. Sign in to ask Autoradio."
+  state launchW = 0
+  state launchH = 0
+  action launchSize(width: number, height: number):
+    launchW = width
+    launchH = height
+  // Retain only the artwork during the handoff. Radio can receive a press immediately.
+  state launchPainted = false
+  action rememberLaunch:
+    launchPainted = true
+  action retireLaunch:
+    launchPainted = false
+  task observeLaunch when radioLoading && !reduced && launchW > 0 && !launchPainted:
+    after(1, rememberLaunch)
+  task retireArrival when launchPainted && !radioLoading:
+    after(680, retireLaunch)
+  derive launchVisible = radioLoading || (launchPainted && !reduced && !trayOpen && !asking && frontWindow == "home")
+  resource launchLayers = fieldLayers("simplex-launch", launchW, launchH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when launchVisible && launchW > 0 && launchH > 0 as shape FieldLayer[] else empty()
   state noticeW = 0
   state noticeH = 0
   action noticeSize(width: number, height: number):
@@ -1427,6 +1450,7 @@ component App:
   derive upcoming = tracks.slice(index + 1)
   derive shownRows = radioAll ? upcoming : upcoming.slice(0, 7)
   derive hasTrack = current.id != ""
+  derive radioLoading = !seeded && !failed(front) && !failed(prepared) && (!sourceReady || pending(prepared) || prepared.length > 0)
   derive audioKey = `${current.id}|${playSeq}`
   resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive cutReady = hasTrack && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
@@ -2126,7 +2150,15 @@ component App:
       main display=(policyOpen ? "none" : "block") inert=(trayOpen || policyOpen) z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         if homeId >= 0:
           DeskWindow(slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
-            scroll navigationKey=`${homeId}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
+            if launchVisible:
+              column position="absolute" inset=0 z-index=1 overflow="hidden" pointer-events="none" role="status" aria-hidden=(!radioLoading) aria-label="Loading Autoradio" testId="radio-loading":
+                box position="absolute" inset=0 opacity=(radioLoading ? 1 : 0) transition=(reduced ? "none" : "opacity 280ms ease"):
+                  box position="absolute" inset=0 background-color=theme.accent2 opacity=(theme.id == "rothko" ? 1 : 0.7)
+                  box position="absolute" left="8%" right="8%" top="8%" bottom=(desktop ? "8%" : `min(30%, ${max(76, barFieldH) + 40}px)`) z-index=0:
+                    PaintedField(tag="launch-field", layers=launchLayers, measure=launchSize, body=theme.paper2)
+                column position="absolute" inset=0 align-items="center" justify-content="center" opacity=(radioLoading ? 1 : 0) translate=(radioLoading || desktop ? "0px 0px" : `${48 - viewport.width / 2}px ${viewport.height / 2 - 52}px`) scale=(radioLoading ? 1 : 0.13) transition=(reduced ? "none" : "translate 640ms ease-in-out, scale 640ms ease-out, opacity 480ms ease-in"):
+                  SimplexMark(active=false, tray=false, closedAt=-1000, calm=reduced, ink=theme.accent, hero=true, size=max(1, min(launchW, launchH) * 0.82))
+            scroll display=(radioLoading ? "none" : "block") navigationKey=`${homeId}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
               column width="100%" align-items="center" padding-top=6 padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   column gap=8 width="100%":
@@ -2224,12 +2256,10 @@ component App:
                             button (current.dek == "" ? "Play headline" : "Play summary") appearance="none" press=readSummary testId="radio-read-summary"
                     else:
                       column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
-                        if failed(front):
+                        if failed(front) || failed(prepared):
                           text "Public listening is unavailable right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-empty"
-                        elif sourceReady:
+                        elif !radioLoading:
                           text "There are no front-page stories right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-no-overlap"
-                        else:
-                          text "Loading the public paper…" font-family="system-ui" font-size=20 color=theme.muted testId="radio-loading"
 
                   column width="100%" gap=0 position="relative" z-index=0 box-sizing="border-box" padding=(colorField ? "0px 8px 4px" : "0px"):
                     if colorField:
@@ -2721,7 +2751,7 @@ component App:
                     button "Takes" press=launchPrivate("Takes") testId="menu-takes" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
       column display=(policyOpen ? "none" : "flex") inert=(policyOpen || (settingsOpen && trayOpen)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
         box position="absolute" left=0 right=0 bottom=0 height="max(16px, env(safe-area-inset-bottom))" background-color=theme.paper z-index=-1
-        if noticeOpen && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
+        if !radioLoading && noticeOpen && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
           row testId="signedout-banner" position="relative" width="100%" flex-shrink=0 pointer-events="auto" z-index=2 align-items="center" gap=10 padding="10px 18px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius):
             if colorField:
               PaintedField(tag="notice-field", layers=noticeLayers, measure=noticeSize, body=theme.paper2)
@@ -2919,7 +2949,7 @@ component App:
           row min-height=60 align-items=(asking ? "flex-end" : "center") gap=6:
             button press=toggleMenu aria-expanded=trayOpen testId="bar-mark" id="simplex-button" aria-label=(trayOpen ? "Close Simplex menu" : "Open Simplex menu") appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
-                SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
+                SimplexMark(hero=false, size=36, active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
             if page.platform == "web" && !trayOpen:
               textarea value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft testId="ask-draft" font-family="system-ui" placeholder="Ask Autoradio…" aria-label="Ask Autoradio" flex=1 min-width=0 min-height=48 max-height=(asking ? max(48, min(144, (viewport.height - viewport.keyboardHeight) * 0.24)) : 48) line-height=1.35 padding="12px 10px" box-sizing="border-box" border-width=0 font-size=17 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
               if asking && !browsing && currentOwner != "" && !pending(account):
@@ -2942,14 +2972,14 @@ component App:
 
 // Reader retry needs to refresh the declared resource; the route uses it from here.
 
-component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, ink: string):
+component SimplexMark(hero: bool, size: number, active: bool, tray: bool, closedAt: number, calm: bool, ink: string):
   state tick = 0
   state since = 0
   state styleIndex = 0
   state motion = "idle"
   state previous = "idle"
   state origin = tRest()
-  derive desired = tray ? "trayOpen" : (tick - closedAt < 380 ? "trayClose" : (active ? "playing" : "idle"))
+  derive desired = hero ? "launch" : tray ? "trayOpen" : (tick - closedAt < 380 ? "trayClose" : (active ? "playing" : "idle"))
   action frameStep:
     tick = performanceNow()
   action enterMotion:
@@ -2965,7 +2995,7 @@ component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, in
     after(1, enterMotion)
   derive ms = max(0, tick - since)
   derive k = tclamp(ms / 300)
-  derive pose = calm ? tStill(k < 0.5 ? previous : motion, 0.35 + 0.65 * tabs(1 - 2 * k)) : tPose(motion, ms, origin, 0, tPh(motion, ms / 1000, styleIndex, 0.68, 0))
+  derive pose = hero ? (calm ? tRest() : tLaunch(ms / 1000)) : calm ? tStill(k < 0.5 ? previous : motion, 0.35 + 0.65 * tabs(1 - 2 * k)) : tPose(motion, ms, origin, 0, tPh(motion, ms / 1000, styleIndex, 0.68, 0))
   derive g0 = tat(pose, 0)
   derive tumble = tat(pose, 1)
   derive az = tat(pose, 2)
@@ -3040,8 +3070,8 @@ component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, in
   // paint order because the nearest blade changes during rotation.
   derive alphas = polys.map(blade => blade.op)
   view:
-    box width=36 height=36 aria-hidden=true --blade-a=`${tat(alphas, 0)}` --blade-b=`${tat(alphas, 1)}` --blade-c=`${tat(alphas, 2)}`:
-      svg viewBox="0 0 512 512" width=36 height=36 overflow="visible" aria-hidden=true testId="mark-glyph":
+    box width=size height=size aria-hidden=true --blade-a=`${tat(alphas, 0)}` --blade-b=`${tat(alphas, 1)}` --blade-c=`${tat(alphas, 2)}`:
+      svg viewBox="0 0 512 512" width=size height=size overflow="visible" aria-hidden=true testId="mark-glyph":
         for blade in polys key=blade.id:
           polygon points=blade.pts fill=ink
 

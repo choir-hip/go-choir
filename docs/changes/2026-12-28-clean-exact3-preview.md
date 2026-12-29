@@ -1743,3 +1743,10 @@ Reading and writing (orange, revert). The shared file and revision viewer
 still offered a Markdown source mode. Remove that control and its state.
 Check the actual notebook, existing and new live editor, file links and
 immutable revision. Retain original-file download.
+
+Simplex arrival (orange, revert). The owner's screenshot catches Ready,
+empty-front copy and queue tabs between feed completion and the first
+prepared track. Treat preparation and first selection as part of startup.
+Delay the catalogue independently of the front, check motion and a static
+reduced-motion pose, then release the catalogue. Keep real empty and
+unavailable responses distinct and usable. Never delay playback for art.
