@@ -533,3 +533,15 @@ background pins in context_revision_ids separately from corroborating
 transclusions. Check graph admission, the immutable pair, independent
 publisher traversal and self-citation statistics directly. Refuse a
 missing reporting parent before opening a replay.
+
+### Offline replay, December 29, cross-vertical annotations
+
+The earlier correction joined research requests by report identity, but
+the split detector still kept only the first tag set globally. The detector
+resolves one terminal beat per source. A single combined tag list can
+therefore still suppress one vertical. Preserve each original arrival once
+per addressed beat, with only annotations visible by that window's end.
+The report and its outlet remain one piece of evidence. Test that a tag
+arriving next window cannot backdate density or refresh an old report.
+Also test that the exact delivery raising a new question survives the
+round trip and that a reused result retains the subscriber's justification.
