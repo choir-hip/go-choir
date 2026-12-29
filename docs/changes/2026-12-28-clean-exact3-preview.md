@@ -1525,3 +1525,10 @@ and browse history inside the conversation. Check for draft loss, extra
 posts, stale scope, keyboard occlusion and empty player chrome. Local
 fixtures cannot prove iPhone keyboard behavior. Orange UI change, revert
 to restore the window. Session, message writes and approval stay unchanged.
+
+The first Chromium conversation check passed. The tray test required a
+now-playing marker without a track. Check the restored prompt and require
+the marker exactly when playback controls exist. History separates the
+listener and desk turns. Source paint uses the unabridged public quote,
+canonical host or pub address. Mail uses the response date. Window controls
+cancel queued focus when chosen. Public citation fixtures passed locally.

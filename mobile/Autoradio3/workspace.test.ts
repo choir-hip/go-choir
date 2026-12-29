@@ -207,6 +207,7 @@ test('expanded Chat shows history up to the current prompt and refuses unknown b
  const rows=[prompt,{...prompt,role:'desk',turn_id:'u.r',text:'Answer'}, {...prompt,text:'Second',turn_id:'v'}]
  const {run}=fixture({'/api/chat/threads/one':{thread_id:'one',target,rows}})
  const prior=await run('a','c','Chat','prior:v:one')
+ expect(prior.preview.map(p=>[p.kind,p.text])).toEqual([['user','First'],['desk','Answer']])
  expect(prior.body).toContain('First')
  expect(prior.body).toContain('Answer')
  expect(prior.body).not.toContain('Second')

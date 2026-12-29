@@ -46,7 +46,7 @@ export function scopedHTML(input) {
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
 /* Keep phone input text at its authored size, without restricting page zoom. */
 [data-testid="theme-root"] :is(input,textarea){font-size:max(17px,1rem)!important;font-family:system-ui,sans-serif!important}
-[data-testid="ask-draft"]:focus:not(:focus-visible){outline:none}
+[data-testid="paper-sections"] [aria-pressed="true"]{font-weight:650;text-decoration:underline;text-underline-offset:6px}
 [data-testid="theme-root"] :focus-visible{outline:2px solid var(--focus-ink);outline-offset:2px}
 [data-testid="theme-root"] [data-testid="ask-draft"]:focus{outline:none;box-shadow:inset 0 -2px var(--focus-ink)}
 [data-testid^="reader-block-"]>button{font-family:system-ui,sans-serif!important}

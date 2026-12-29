@@ -218,6 +218,8 @@ try {
  const reversal=await id('bar-mark').evaluate(async (mark,rise)=>{
    const frame=()=>new Promise(requestAnimationFrame)
    const notice=!!document.querySelector('[data-testid=signedout-banner]')
+   const indicator=()=>!!document.querySelector('[data-testid=page-indicator]')
+   if(indicator()!==!!document.querySelector('[data-testid=bar-play]'))return false
    mark.click()
    await frame();await frame()
    const sheet=document.querySelector('[data-testid=appearance-menu]')
@@ -229,7 +231,7 @@ try {
    const start=alpha()
    mark.click();await frame()
    const exit=motion()
-   if(!exit||getComputedStyle(sheet).transitionDuration!==(rise?'0.2s':'0.12s')||getComputedStyle(sheet).transitionTimingFunction!=='ease-in'||!sheet.inert||start<=0||start>=1||!document.querySelector('[data-testid=page-indicator]')||notice!==!!document.querySelector('[data-testid=signedout-banner]'))return false
+   if(!exit||getComputedStyle(sheet).transitionDuration!==(rise?'0.2s':'0.12s')||getComputedStyle(sheet).transitionTimingFunction!=='ease-in'||!sheet.inert||start<=0||start>=1||!document.querySelector('[data-testid=ask-draft]')||indicator()!==!!document.querySelector('[data-testid=bar-play]')||notice!==!!document.querySelector('[data-testid=signedout-banner]'))return false
    const from=Number(exit.effect.getKeyframes()[0].opacity)
    exit.pause();exit.currentTime=exit.effect.getTiming().duration/2
    const mid=alpha()

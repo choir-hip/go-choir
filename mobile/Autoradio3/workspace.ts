@@ -229,13 +229,20 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         const boundary=prior?thread.rows.findIndex((row:any)=>row?.turn_id===prior[1]&&row.role==='user'):thread.rows.length
         if(prior&&(desk!=='autoradio'||boundary<0))return refusal()
         const lines:string[]=thread.truncated?['Some older turns are unavailable.']:[]
+        const part=(kind:string,text:string)=>result.preview.push({kind,text,level:0,href:''})
+        if(thread.truncated)part('note',lines[0])
         for(const [index,row] of thread.rows.entries()){
           if(row?.thread_id!==id||row.target?.kind!=='desk'||row.target.slug!==desk||!['user','desk'].includes(row.role)||typeof row.text!=='string')return refusal()
           if(index>=boundary)continue
           const label=row.role==='user'?'You':desk
           const state=['failed','interrupted'].includes(row.status)?(' · '+row.status):''
           lines.push(label+state+'\n'+row.text)
-          if(Array.isArray(row.attachments))for(const att of row.attachments)if(att?.title)lines.push('Attachment · '+att.title)
+          part(row.role,row.text)
+          if(state)part('note',label+state)
+          if(Array.isArray(row.attachments))for(const att of row.attachments)if(typeof att?.title==='string'){
+            lines.push('Attachment · '+att.title)
+            part('note','Attachment · '+att.title)
+          }
         }
         result.title=desk
         result.body=lines.join('\n\n')

@@ -2266,7 +2266,7 @@ component App:
                         button "Refresh" press=reloadListings min-height=44
                       else:
                         for story, n in listings key=story.route:
-                          column width="100%" position="relative" z-index=0 padding="14px 14px" margin-bottom=22 gap=4 box-sizing="border-box":
+                          column width="100%" position="relative" z-index=0 padding="14px 14px" margin-bottom=30 gap=4 box-sizing="border-box":
                             if colorField:
                               PaintedField(tag=`paper-field-${n}`, layers=(n == 0 ? leadLayers : paperRowLayers), measure=cardSize, body="transparent")
                             button id=`front-${story.route}` press=readFront(story.route) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
@@ -2477,7 +2477,7 @@ component App:
               else:
                 button "‹ Apps" testId="launcher-back" press=showLauncher color=theme.accent appearance="none" min-height=44
               text (appearanceOpen ? "Appearance" : accountOpen ? "Account" : voicesOpen ? "Voice" : "Settings") role="heading" aria-level=1 font-size=19 font-weight=600 flex=1 text-align="center" color=theme.fg
-              button "Done" press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
+              button "Done" font-weight=600 press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
             if accountOpen:
               scroll width="100%" flex=1 min-height=0:
                 column width="100%" gap=12 padding=18 box-sizing="border-box":
@@ -2554,7 +2554,7 @@ component App:
                         text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg
             else:
               scroll width="100%" flex=1 min-height=0:
-                column width="100%" gap=18 padding=16 box-sizing="border-box":
+                column width="100%" gap=30 padding=16 box-sizing="border-box":
                   column position="relative" z-index=0 width="100%" padding="6px 16px" box-sizing="border-box":
                     if colorField:
                       PaintedField(tag="settings-personal", layers=prefsLayers, measure=cardSize, body="transparent")
@@ -2593,6 +2593,8 @@ component App:
             row width="100%" align-items="center" gap=10:
               if browsing:
                 button "‹ Back" press=backThreads testId="history-back" min-height=44 appearance="none" color=theme.accent
+              elif (account?.state ?? "") == "out" && !pending(account):
+                button "Sign in to ask Autoradio" press=signInToAsk testId="ask-sign-in" min-height=44 color=theme.accent appearance="none"
               elif currentOwner != "":
                 button "History" press=showThreads testId="ask-history" min-height=44 appearance="none" color=theme.accent
               box flex=1
@@ -2604,7 +2606,7 @@ component App:
             elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
               button "Check account again" testId="ask-reconnect" press=accountRequest("check") color=theme.accent min-height=44
             elif currentOwner == "":
-              button "Sign in to ask Autoradio" press=signInToAsk testId="ask-sign-in" min-height=44 color=theme.accent appearance="none"
+              box height=0
             elif browsing:
               if checkingScope || pending(conversations):
                 text "Opening history…" color=theme.muted
@@ -2614,7 +2616,7 @@ component App:
                 scroll width="100%" height=(min(560, (viewport.height - viewport.keyboardHeight) * 0.55)) min-height=0 flex-shrink=1:
                   column width="100%" gap=12:
                     if conversations.body != "":
-                      text conversations.body testId="body-Chat" class=theme.read white-space="pre-wrap" overflow-wrap="anywhere" font-size=18 line-height=1.5 color=theme.fg
+                      Transcript(tag="body-Chat", turns=conversations.preview, desk=conversations.title, ink=theme.fg, muted=theme.muted, readClass=theme.read)
                     elif conversations.rows.length == 0:
                       text "No conversations yet." color=theme.muted
                     for item, n in conversations.rows key=n:
@@ -2637,7 +2639,7 @@ component App:
                       elif failed(earlierTurns) || earlierTurns.ticket != priorTicket || earlierTurns.error || earlierTurns.thread != priorThread || earlierTurns.computer != priorComputer:
                         text "Earlier messages are unavailable." color=theme.muted
                       elif earlierTurns.body != "":
-                        text earlierTurns.body testId="ask-prior" white-space="pre-wrap" overflow-wrap="anywhere" color=theme.fg class=theme.read
+                        Transcript(tag="ask-prior", turns=earlierTurns.preview, desk=earlierTurns.title, ink=theme.fg, muted=theme.muted, readClass=theme.read)
                     if question != "":
                       text question testId="ask-question" color=theme.muted
                       if pending(response):
@@ -3265,3 +3267,14 @@ component PackageChoice(owner: string, computer: string, item: string, op: strin
       button "Cancel" press=review min-height=44 appearance="none" color=accent
     else:
       button label testId=`package-${op}` press=review min-height=44 appearance="none" color=accent
+
+component Transcript(tag: string, turns: LibraryBlock[], desk: string, ink: string, muted: string, readClass: string):
+  view:
+    column testId=tag width="100%" min-width=0 gap=14:
+      for turn, n in turns key=n:
+        if turn.kind == "desk":
+          column width="100%" gap=4:
+            text (desk == "autoradio" ? "Autoradio" : desk) font-size=13 font-weight=600 color=muted
+            text turn.text class=readClass white-space="pre-wrap" overflow-wrap="anywhere" font-size=18 line-height=1.5 color=ink
+        else:
+          text turn.text white-space="pre-wrap" overflow-wrap="anywhere" text-align=(turn.kind == "user" ? "right" : "left") width="100%" font-size=(turn.kind == "user" ? 16 : 13) color=muted
