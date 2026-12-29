@@ -477,3 +477,14 @@ Test a read-only PostgreSQL cursor against the prior fixture. Reject
 changed live URLs even where the projection matches. Fail if fetches
 lose or repeat tied or undated entries, admit a later arrival, or miss
 that arrival on a fresh read. Keep the experiment outside production.
+
+[Cursor replay](../evidence/prior-cursor-20261229.go.txt) passed at
+2a817f59d with the same platform overlay recipe, using
+`prior-cursor-20261229.go.txt` and `TestPriorCursor`. Six fetches of up
+to three rows examined 17 distinct joined IDs and retained the two
+expected reports. A new snapshot took seven fetches including the final
+empty fetch and retained those reports plus the concurrent arrival first.
+Rechecking the live canonical URL rejected a stale match. This bounds
+each fetch only. A long cursor still occupies a connection and snapshot,
+and changing permissions require revalidation before use. There is no
+new production reader or matching rule.
