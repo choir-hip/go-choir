@@ -57,6 +57,8 @@ func validateAcceptanceReportShape(rep AcceptanceReport, manifest Manifest) erro
 		return fmt.Errorf("acceptance report does not match frozen manifest")
 	}
 	if !isValidHexSHA(rep.AcceptanceSHA256, 64) ||
+		!isValidHexSHA(rep.DecisionTranscriptSHA256, 64) ||
+		!isValidHexSHA(rep.UsageLedgerSHA256, 64) ||
 		!isValidHexSHA(rep.DecisionAuditSHA256, 64) ||
 		!isValidHexSHA(rep.LabelAuditSHA256, 64) ||
 		!isValidHexSHA(rep.CommitmentSHA256, 64) ||
@@ -248,7 +250,19 @@ func EvaluateAcceptance(in AcceptanceInputs, authority CustodyAnchorVerifier) (A
 		LogIndex:      verifiedRcpt.LogIndex,
 	}
 
+	// Bind the complete typed inputs, including fields absent from aggregate summaries.
+	decisionsJSON, err := json.Marshal(in.Decisions)
+	if err != nil {
+		return AcceptanceReport{}, err
+	}
+	ledgerJSON, err := json.Marshal(in.UsageLedger)
+	if err != nil {
+		return AcceptanceReport{}, err
+	}
 	rep := AcceptanceReport{
+		DecisionTranscriptSHA256: sha256Hex(decisionsJSON),
+		UsageLedgerSHA256:        sha256Hex(ledgerJSON),
+
 		Schema:              AcceptanceReportSchema,
 		AcceptanceEligible:  true,
 		Scope:               in.Manifest.Scope,
