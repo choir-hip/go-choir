@@ -109,15 +109,27 @@ func KnownProductionSourceGaps() []ProductionSourceGap {
 		},
 		{
 			ID:    "GAP-N0-8-UNPRICED-ACTIVE-CATALOG-MODELS",
-			Title: "Active modelcatalog models without approved internal/llmcost pricing rows",
+			Title: "Active modelcatalog models without approved exact-provider internal/llmcost pricing rows",
 			CodeRefs: []string{
 				"internal/modelcatalog/catalog.go:120-260",
 				"internal/llmcost/pricing.go:73-204",
 			},
-			MissingFact:   "The following active catalog models have no approved rate in internal/llmcost and are listed in CostSchedule.UnresolvedActiveModels (no invented rates): " + unresolvedList + ".",
-			ImpactOnN0:    "Any holdout_7d pinning or usage ledger calling an unresolved catalog model intentionally fails closed until internal/llmcost adds an approved rate row.",
-			RequiredSeam:  "Add verified provider pricing rows (with primary-source evidence in docs/evidence) to internal/llmcost/pricing.go before evaluating any arm that routes to these models.",
+			MissingFact:   "The following active catalog models have no approved exact-provider rate in internal/llmcost (no cross-provider fallback, no invented rates) and are listed in CostSchedule.UnresolvedActiveModels: " + unresolvedList + ".",
+			ImpactOnN0:    "Any holdout_7d pinning (ModelVersions or JudgeVersions) or usage ledger calling an unresolved catalog model intentionally fails closed until internal/llmcost adds an approved exact-provider rate row.",
+			RequiredSeam:  "Add verified exact-provider pricing rows (with primary-source evidence in docs/evidence) to internal/llmcost/pricing.go before evaluating any arm that routes to these models.",
 			CoverageField: "gateway_served_calls",
+		},
+		{
+			ID:    "GAP-N0-9-EXTERNAL-CUSTODY-ANCHOR-AUTHORITY",
+			Title: "No independent external append-only custody anchor authority is wired for blind precommitments and label seals",
+			CodeRefs: []string{
+				"internal/newsroomfreeze/acceptance.go:1-250",
+				"cmd/choir-k27-freeze/main.go:530-610",
+			},
+			MissingFact:   "Offline JSON commitment and label-receipt digests can be rewritten together on one host unless anchored in an independent append-only authority (signed transparency log, RFC 3161 TSA, or isolated evaluator custody store).",
+			ImpactOnN0:    "EvaluateAcceptance withholds acceptance_eligible=true whenever external CustodyAnchorVerifier authority is unavailable; offline CLI evaluate-acceptance always withholds eligibility rather than inventing local trust.",
+			RequiredSeam:  "Wire an independent append-only custody anchor service with verifiable signatures and monotonic log sequence for both BlindCustodyCommitment (before labeling) and BlindLabelCustodyReceipt (before unblinding).",
+			CoverageField: "capture_availability",
 		},
 	}
 }

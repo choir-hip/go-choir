@@ -1,6 +1,7 @@
 package newsroomfreeze
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -69,20 +70,27 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 			return DecisionAudit{}, fmt.Errorf("usage ledger manifest_sha256 %q does not match manifest %q", usage.ManifestSHA256, manifest.ManifestSHA256)
 		}
 		armID := strings.TrimSpace(usage.ArmID)
-		if armID == "" {
-			return DecisionAudit{}, fmt.Errorf("usage ledger arm_id is required")
+		if armID == "" || armID != usage.ArmID {
+			return DecisionAudit{}, fmt.Errorf("usage ledger arm_id must be non-empty without whitespace padding")
 		}
 		usageByID = make(map[string]UsageRecord, len(usage.Records))
 		usageTimeByID = make(map[string]time.Time, len(usage.Records))
 		for _, rec := range usage.Records {
-			if strings.TrimSpace(rec.RecordID) == "" {
-				return DecisionAudit{}, fmt.Errorf("usage ledger contains record with empty record_id")
+			recID := strings.TrimSpace(rec.RecordID)
+			if recID == "" || recID != rec.RecordID {
+				return DecisionAudit{}, fmt.Errorf("usage ledger record_id %q must be non-empty without whitespace padding", rec.RecordID)
 			}
-			if _, dup := usageByID[rec.RecordID]; dup {
-				return DecisionAudit{}, fmt.Errorf("duplicate usage record_id %q", rec.RecordID)
+			if _, dup := usageByID[recID]; dup {
+				return DecisionAudit{}, fmt.Errorf("duplicate usage record_id %q", recID)
 			}
-			if strings.TrimSpace(rec.ArmID) != armID {
-				return DecisionAudit{}, fmt.Errorf("usage record %q arm_id %q != ledger arm_id %q", rec.RecordID, rec.ArmID, armID)
+			if rec.ArmID != armID {
+				return DecisionAudit{}, fmt.Errorf("usage record %q arm_id %q != ledger arm_id %q", recID, rec.ArmID, armID)
+			}
+			if strings.TrimSpace(rec.DecisionID) != rec.DecisionID {
+				return DecisionAudit{}, fmt.Errorf("usage record %q decision_id %q has whitespace padding", recID, rec.DecisionID)
+			}
+			if strings.TrimSpace(rec.EditionID) != rec.EditionID {
+				return DecisionAudit{}, fmt.Errorf("usage record %q edition_id %q has whitespace padding", recID, rec.EditionID)
 			}
 			if !validStages[rec.Stage] {
 				return DecisionAudit{}, fmt.Errorf("usage record %q: unknown stage %q", rec.RecordID, rec.Stage)
@@ -395,7 +403,8 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 			}
 			// Downstream non-decision stages (research_work, writing, scoring, etc.)
 			// may optionally reference a decision_id for lineage without being placed
-			// in beat/front UsageIDs; verify the referenced decision and edition exist.
+			// in beat/front UsageIDs; verify the referenced decision exists and the
+			// record does not precede that decision's edition window.
 			if did != "" {
 				dec, ok := decisions[did]
 				if !ok {
@@ -404,6 +413,11 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 				if eid := strings.TrimSpace(rec.EditionID); eid != "" {
 					if editionIndexByID[eid] < dec.Edition {
 						return DecisionAudit{}, fmt.Errorf("downstream usage record %q edition %q precedes referenced decision %q edition %d", rec.RecordID, eid, did, dec.Edition)
+					}
+				} else if dec.Edition > 0 {
+					recAt := usageTimeByID[rec.RecordID]
+					if !recAt.After(editionTimes[dec.Edition-1]) {
+						return DecisionAudit{}, fmt.Errorf("downstream usage record %q occurred at %s on or before referenced decision %q prior edition clock %s", rec.RecordID, canonicalTime(recAt), did, canonicalTime(editionTimes[dec.Edition-1]))
 					}
 				}
 			}
@@ -418,7 +432,7 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 	}
 	sort.Strings(open)
 
-	return DecisionAudit{
+	audit := DecisionAudit{
 		Schema:             DecisionAuditSchema,
 		Scope:              manifest.Scope,
 		ManifestSHA256:     manifest.ManifestSHA256,
@@ -428,5 +442,11 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 		Settled:            settled,
 		Open:               open,
 		LinkedUsageRecords: len(linkedUsageOwner),
-	}, nil
+	}
+	rawAudit, err := json.Marshal(audit)
+	if err != nil {
+		return DecisionAudit{}, fmt.Errorf("marshal decision audit: %w", err)
+	}
+	audit.AuditSHA256 = sha256Hex(rawAudit)
+	return audit, nil
 }

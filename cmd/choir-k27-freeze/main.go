@@ -17,13 +17,17 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/newsroomfreeze"
 )
 
+// renameFile is a package variable so tests can deterministically exercise
+// multi-output partial failure rollback.
+var renameFile = os.Rename
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: choir-k27-freeze <freeze|certify-holdout|cut|audit-decisions|blind-pack|seal-labels|audit-labels|account-usage|gaps> [flags]")
+		fmt.Fprintln(stderr, "usage: choir-k27-freeze <freeze|certify-holdout|cut|audit-decisions|blind-pack|seal-labels|audit-labels|account-usage|evaluate-acceptance|gaps> [flags]")
 		return 2
 	}
 	sub := args[0]
@@ -45,6 +49,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runAuditLabels(rest, stdout, stderr)
 	case "account-usage":
 		return runAccountUsage(rest, stdout, stderr)
+	case "evaluate-acceptance":
+		return runEvaluateAcceptance(rest, stdout, stderr)
 	case "gaps":
 		return writeJSONOutput("", newsroomfreeze.KnownProductionSourceGaps(), 0o644, stdout, stderr)
 	default:
@@ -158,7 +164,7 @@ func writeFileAtomic(outPath string, raw []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, outPath); err != nil {
+	if err := renameFile(tmpPath, outPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
@@ -455,8 +461,20 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	// Stage packet and commitment temp files first, then atomically create the
-	// exclusive 0600 key file (refusing existing paths and symlinks) BEFORE
-	// committing commitment and packet so neither is left behind on key error.
+	// exclusive 0600 key file (refusing existing paths and symlinks) and commit
+	// commitment and packet with full rollback of all newly created outputs on
+	// ANY partial failure so zero orphans remain and retry is never blocked.
+	if st, err := os.Lstat(*packetOut); err == nil && st.IsDir() {
+		fmt.Fprintf(stderr, "blind-pack: REFUSED: packet output %q is a directory\n", *packetOut)
+		return 1
+	}
+	if st, err := os.Lstat(*commitmentOut); err == nil && st.IsDir() {
+		fmt.Fprintf(stderr, "blind-pack: REFUSED: commitment output %q is a directory\n", *commitmentOut)
+		return 1
+	}
+	_, commStatErr := os.Lstat(*commitmentOut)
+	commExisted := commStatErr == nil
+
 	packetTmp, err := stageAtomicFile(*packetOut, packetRaw, 0o644)
 	if err != nil {
 		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *packetOut, err)
@@ -474,15 +492,19 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "blind-pack: REFUSED: %v\n", err)
 		return 1
 	}
-	if err := os.Rename(commitmentTmp, *commitmentOut); err != nil {
+	if err := renameFile(commitmentTmp, *commitmentOut); err != nil {
 		_ = os.Remove(packetTmp)
 		_ = os.Remove(commitmentTmp)
 		_ = os.Remove(*keyOut)
 		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *commitmentOut, err)
 		return 1
 	}
-	if err := os.Rename(packetTmp, *packetOut); err != nil {
+	if err := renameFile(packetTmp, *packetOut); err != nil {
 		_ = os.Remove(packetTmp)
+		_ = os.Remove(*keyOut)
+		if !commExisted {
+			_ = os.Remove(*commitmentOut)
+		}
 		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *packetOut, err)
 		return 1
 	}
@@ -725,4 +747,112 @@ func runAccountUsage(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return writeJSONOutput(*outPath, report, 0o644, stdout, stderr)
+}
+
+func runEvaluateAcceptance(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("evaluate-acceptance", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	manifestPath := fs.String("manifest", "", "frozen manifest JSON file")
+	intakePath := fs.String("intake", "", "exact canonical intake JSON file")
+	devScenario := fs.String("dev-scenario", "", "development fixture scenario JSON (always refused for acceptance)")
+	decisionsPath := fs.String("decisions", "", "model decisions JSON file")
+	usagePath := fs.String("usage", "", "usage ledger JSON file")
+	packetPath := fs.String("packet", "", "blind packet JSON file")
+	keyPath := fs.String("key", "", "sealed unblind key JSON file")
+	commitmentPath := fs.String("commitment", "", "external blind custody commitment JSON file")
+	receiptPath := fs.String("receipt", "", "external pre-unblinding label custody receipt JSON file")
+	labelsPath := fs.String("labels", "", "blind label submission JSON file")
+	commitmentAnchorPath := fs.String("commitment-anchor", "", "optional external custody anchor JSON for blind commitment")
+	receiptAnchorPath := fs.String("receipt-anchor", "", "optional external custody anchor JSON for label receipt")
+	outPath := fs.String("out", "", "withheld acceptance report output path (default stdout)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *manifestPath == "" || *decisionsPath == "" || *usagePath == "" || *packetPath == "" || *keyPath == "" || *commitmentPath == "" || *receiptPath == "" || *labelsPath == "" {
+		fmt.Fprintln(stderr, "evaluate-acceptance: --manifest, --decisions, --usage, --packet, --key, --commitment, --receipt, and --labels are required")
+		return 2
+	}
+	m, err := readManifest(*manifestPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "evaluate-acceptance: %v\n", err)
+		return 1
+	}
+	canon, err := loadCanonicalIntakeForVerification(*intakePath, *devScenario)
+	if err != nil {
+		fmt.Fprintf(stderr, "evaluate-acceptance: %v\n", err)
+		return 1
+	}
+	decRaw, err := os.ReadFile(*decisionsPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "evaluate-acceptance: %v\n", err)
+		return 1
+	}
+	decisions, err := newsroomfreeze.ParseDecisionsJSON(decRaw)
+	if err != nil {
+		fmt.Fprintf(stderr, "evaluate-acceptance: REFUSED: %v\n", err)
+		return 1
+	}
+	uRaw, err := os.ReadFile(*usagePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "evaluate-acceptance: %v\n", err)
+		return 1
+	}
+	ledger, err := newsroomfreeze.ParseUsageLedgerJSON(uRaw)
+	if err != nil {
+		fmt.Fprintf(stderr, "evaluate-acceptance: REFUSED: %v\n", err)
+		return 1
+	}
+	bi, err := loadBlindInputs(*packetPath, *keyPath, *commitmentPath, *receiptPath, *labelsPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "evaluate-acceptance: REFUSED: %v\n", err)
+		return 1
+	}
+	var commAnchor, rcptAnchor *newsroomfreeze.ExternalCustodyAnchor
+	if *commitmentAnchorPath != "" {
+		raw, err := os.ReadFile(*commitmentAnchorPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "evaluate-acceptance: %v\n", err)
+			return 1
+		}
+		a, err := newsroomfreeze.ParseExternalCustodyAnchorJSON(raw)
+		if err != nil {
+			fmt.Fprintf(stderr, "evaluate-acceptance: REFUSED: %v\n", err)
+			return 1
+		}
+		commAnchor = &a
+	}
+	if *receiptAnchorPath != "" {
+		raw, err := os.ReadFile(*receiptAnchorPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "evaluate-acceptance: %v\n", err)
+			return 1
+		}
+		a, err := newsroomfreeze.ParseExternalCustodyAnchorJSON(raw)
+		if err != nil {
+			fmt.Fprintf(stderr, "evaluate-acceptance: REFUSED: %v\n", err)
+			return 1
+		}
+		rcptAnchor = &a
+	}
+	// Offline CLI has NO independent external custody anchor authority wired
+	// (GAP-N0-9-EXTERNAL-CUSTODY-ANCHOR-AUTHORITY), so it passes nil and NEVER
+	// invents local trust: EvaluateAcceptance runs every offline check and
+	// withholds acceptance eligibility (acceptance_eligible=false, exit 1).
+	report, evalErr := newsroomfreeze.EvaluateAcceptance(newsroomfreeze.AcceptanceInputs{
+		Manifest:           m,
+		CanonicalIntake:    canon,
+		Decisions:          decisions,
+		UsageLedger:        ledger,
+		BlindInputs:        &bi,
+		CommitmentAnchor:   commAnchor,
+		LabelReceiptAnchor: rcptAnchor,
+	}, nil)
+	if report.Schema != "" {
+		_ = writeJSONOutput(*outPath, report, 0o644, stdout, stderr)
+	}
+	if evalErr != nil {
+		fmt.Fprintf(stderr, "evaluate-acceptance: WITHHELD/REFUSED: %v\n", evalErr)
+		return 1
+	}
+	return 0
 }
