@@ -56,10 +56,12 @@ supply this series reliably:
   is introduced.
 - **Canonical front ranking:** `internal/frontrank.RankScored` (pure, clock-free
   ranker) over `frontImportanceCache` (`scores.json`). No UI or ranking change.
-- **Guest obligations:** `GET /api/runtime/obligations` read read-only from the
-  host only when `vmctl` reports `state == "active"` and a non-empty
+- **Guest obligations:** `GET /api/runtime/obligations` read from the host
+  only when `vmctl` reports `state == "active"` and a non-empty
   `computer_url`. Stopped or hibernated computers are never woken and no model
-  calls are made.
+  calls are made (note: `vmctl` lookup is non-waking rather than strictly
+  side-effect-free because `HandleLookup` still runs its standard active-VM
+  readiness and gateway-credential reconciliation).
 - **Host per-UTC-day JSONL audit precedent:** `internal/platform/artifact_gc_log.go`
   writes append-only UTC-day `.jsonl` logs under `CORPUSD_ARTIFACTS_ROOT`
   (already in `corpusd`'s `ReadWritePaths` and excluded from `artifact-gc`
@@ -81,13 +83,19 @@ supply this series reliably:
   `internal/agentcore/capture_router.go` is not exposed on
   `/api/runtime/obligations`. Exposing it requires a separate reviewed guest
   change (`nix/guest-security-surfaces.txt`).
-- **Retrospective tombstones and un-timestamped merges/yanks:** `og_objects`
-  does not store `tombstoned_at`, and older `merged` rows without `merged_at`
-  cannot prove pre-cutoff presence; fixed-clock live capture avoids this, while
-  point-in-time historical reads fail closed on uncertain state.
+- **Unversioned live `choir.publication` metadata (`state`, `tombstone`,
+  `route_path`, `publish_mode`, `owner_id`) and overwritten `scores.json`:**
+  `og_objects` does not store `tombstoned_at`, and `choir.publication` mutates
+  `state`, `route_path`, `publish_mode`, and `owner_id` in place while
+  `scores.json` overwrites every 10 minutes. Live fixed-clock captures read
+  title/route from immutable `choir.publication_version` and `choir.artifact_manifest`
+  within the live window (`<= 60s`), fail closed on non-`published` rows and
+  incomplete scan caps (`edition.status = "unavailable"`), refuse future clocks,
+  and return explicit `unavailable` (HTTP 409) for unrecorded historical
+  snapshot queries instead of reconstructing unversioned history.
 - **Deployed live seven-day series:** Local tests prove contract, determinism,
-  no future leakage, quiet-interval/missing preservation, and host routes, not
-  seven live days on staging (`choir.news`).
+  stored-digest verification, no future leakage, quiet-interval/missing/unavailable
+  preservation, and host routes, not seven live days on staging (`choir.news`).
 
 ## Belief and rollback
 

@@ -180,8 +180,10 @@ func main() {
 		}
 		if tiers, terr := computertiers.Load(); terr != nil {
 			log.Printf("corpusd: paper observations: computer tiers unavailable: %v", terr)
-		} else if ids := tiers.PlatformComputerIDs(); len(ids) > 0 {
+		} else if ids := tiers.PlatformComputerIDs(); len(ids) == 1 {
 			svc.SetPaperObligationsReader(ids[0], platform.NewHostPaperObligationsReader(vmClient, ids[0]))
+		} else if len(ids) > 1 {
+			log.Printf("corpusd: paper observations: %d platform computers listed; refusing ambiguous selection", len(ids))
 		}
 	}
 	// Fixed-clock Paper publication availability, material-update timing, and

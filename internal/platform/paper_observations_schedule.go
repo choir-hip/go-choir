@@ -153,7 +153,7 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 
 	windowStart := slotClock.Add(-p.editionInterval)
 	if prevDigest == "" {
-		if prevRes, rerr := p.svc.ReadPaperObservations(windowStart, slotClock, PaperObservationKindEditionCutoff, 1); rerr == nil && len(prevRes.Records) > 0 && prevRes.Records[0].Edition != nil {
+		if prevRes, rerr := p.svc.ReadPaperObservations(windowStart, slotClock, PaperObservationKindEditionCutoff, 1); rerr == nil && len(prevRes.Records) > 0 && prevRes.Records[0].Edition != nil && prevRes.Records[0].Edition.Status == PaperEditionObserved {
 			prevDigest = prevRes.Records[0].Edition.CanonicalDigest
 		}
 	}
@@ -164,11 +164,13 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 	if err := p.svc.RecordPaperObservation(edRec); err != nil {
 		return err
 	}
-	if edRec.Edition != nil {
-		p.mu.Lock()
+	p.mu.Lock()
+	if edRec.Edition != nil && edRec.Edition.Status == PaperEditionObserved {
 		p.lastEditionDigest = edRec.Edition.CanonicalDigest
-		p.mu.Unlock()
+	} else {
+		p.lastEditionDigest = ""
 	}
+	p.mu.Unlock()
 	return nil
 }
 

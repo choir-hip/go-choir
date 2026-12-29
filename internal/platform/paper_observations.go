@@ -9,11 +9,12 @@ package platform
 //     This package adds no parallel canonical store.
 //   - Front ranking uses internal/frontrank.RankScored unchanged over the
 //     as-of score overlay snapshot, with zero UI or ranking modifications.
-//   - Guest backlog and queue-age observations read the existing read-only
+//   - Guest backlog and queue-age observations read the existing
 //     GET /api/runtime/obligations endpoint on the Paper computer via vmctl's
 //     non-waking LookupComputerByIDContext ONLY when state == "active" and
 //     computer_url != "". Stopped/hibernated computers are never woken and
-//     zero model calls are made.
+//     zero model calls are made (note: vmctl lookup still performs its
+//     standard active-VM readiness/credential reconciliation).
 //   - Missing observations, quiet intervals, and original revision identities
 //     are preserved explicitly; values are never fabricated as 0.
 
@@ -52,6 +53,9 @@ const (
 	PaperBacklogPartial  = "partial"
 	PaperBacklogMissing  = "missing"
 
+	PaperEditionObserved    = "observed"
+	PaperEditionUnavailable = "unavailable"
+
 	PaperScoreOverlayPresent        = "present"
 	PaperScoreOverlayMissing        = "missing"
 	PaperScoreOverlayUnconfigured   = "unconfigured"
@@ -64,9 +68,14 @@ const (
 	PaperAvailabilityMinorUpdate    = "minor_update"
 
 	paperObsDefaultScanCap   = 2500
+	paperObsLiveWindow       = 60 * time.Second
 	paperObsGuestHTTPTimeout = 5 * time.Second
 	paperObsMaxGuestBody     = 2 << 20
 )
+
+// ErrPaperObservationFutureClock is returned when a caller requests an
+// observation at a slot_clock strictly after the service's current UTC clock.
+var ErrPaperObservationFutureClock = errors.New("paper observations: slot_clock must not be in the future")
 
 // PaperObservationScope pins which Paper computer and Autopaper owner
 // allowlist produced an observation.
@@ -94,20 +103,22 @@ type PaperObservationRecord struct {
 
 // PaperEditionObservation is the reproducible as-of snapshot of canonical
 // Autopaper publication availability, front placement, original revision
-// identities, and material-update timings at SlotClock.
+// identities, and material-update timings at SlotClock. When Status is
+// "unavailable", no incomplete or reconstructed unversioned edition is returned.
 type PaperEditionObservation struct {
+	Status                    string                   `json:"status"`
+	UnavailableReason         string                   `json:"unavailable_reason,omitempty"`
 	CanonicalLimit            int                      `json:"canonical_limit"`
 	CanonicalStoryCount       int                      `json:"canonical_story_count"`
-	CanonicalDigest           string                   `json:"canonical_digest"`
-	RankRule                  string                   `json:"rank_rule"`
-	ScoreOverlayStatus        string                   `json:"score_overlay_status"`
+	CanonicalDigest           string                   `json:"canonical_digest,omitempty"`
+	RankRule                  string                   `json:"rank_rule,omitempty"`
+	ScoreOverlayStatus        string                   `json:"score_overlay_status,omitempty"`
 	ScoreOverlayAt            string                   `json:"score_overlay_at,omitempty"`
 	QuietInterval             bool                     `json:"quiet_interval"`
 	EditionUnchanged          *bool                    `json:"edition_unchanged,omitempty"`
 	NewPublicationsInInterval int                      `json:"new_publications_in_interval"`
 	MaterialUpdatesInInterval int                      `json:"material_updates_in_interval"`
 	MinorUpdatesInInterval    int                      `json:"minor_updates_in_interval"`
-	ScanTruncated             bool                     `json:"scan_truncated,omitempty"`
 	Stories                   []PaperStoryObservation  `json:"stories"`
 	AvailabilityEvents        []PaperAvailabilityEvent `json:"availability_events"`
 }
@@ -136,6 +147,7 @@ type PaperStoryObservation struct {
 	FirstPublicationVersionID string   `json:"first_publication_version_id"`
 	FirstRevision             int      `json:"first_revision"`
 	LatestPublishedAt         string   `json:"latest_published_at"`
+	FrontUpdatedAt            string   `json:"front_updated_at"`
 	LastMaterialUpdatedAt     string   `json:"last_material_updated_at"`
 	LastMaterialVersionID     string   `json:"last_material_version_id"`
 	LastMaterialRevision      int      `json:"last_material_revision"`
@@ -211,19 +223,22 @@ type PaperBacklogObservation struct {
 
 // PaperGuestObligations is the decoded host view of GET /api/runtime/obligations.
 type PaperGuestObligations struct {
-	ComputerID      string
-	ComputerState   string
-	MissingReason   string
-	GeneratedAt     time.Time
-	RestartKind     string
-	Wakes           PaperGuestWakeObligations
-	Runs            map[string]int
-	OldestRun       map[string]time.Time
-	OpenWorkItems   int
-	OldestWorkItem  time.Time
-	Actors          *PaperGuestActorObligations
-	ProviderWaitCnt int
-	Errors          []string
+	ComputerID       string
+	ComputerState    string
+	MissingReason    string
+	GeneratedAt      time.Time
+	RestartKind      string
+	WakesMissing     bool
+	Wakes            PaperGuestWakeObligations
+	RunsMissing      bool
+	Runs             map[string]int
+	OldestRun        map[string]time.Time
+	WorkItemsMissing bool
+	OpenWorkItems    int
+	OldestWorkItem   time.Time
+	Actors           *PaperGuestActorObligations
+	ProviderWaitCnt  int
+	Errors           []string
 }
 
 type PaperGuestWakeObligations struct {
@@ -266,7 +281,7 @@ type paperObservationState struct {
 	mu          sync.Mutex
 	computerID  string
 	obligations PaperObligationsReader
-	fileMu      sync.Mutex
+	fileMu      sync.RWMutex
 }
 
 // SetPaperObligationsReader installs the read-only Paper obligations reader
@@ -355,80 +370,165 @@ func derivePaperBacklogObservation(observedAt time.Time, defaultComputerID strin
 		refTime = got.GeneratedAt.UTC()
 		obs.GuestGeneratedAt = refTime.Format(time.RFC3339Nano)
 	}
+
+	var (
+		wakesErr          bool
+		exhaustedWakesErr bool
+		runsErr           bool
+		workItemsErr      bool
+		actorsErr         bool
+		selfdevErr        bool
+		unknownGuestErr   bool
+	)
 	if len(got.Errors) > 0 {
 		obs.GuestErrors = append([]string(nil), got.Errors...)
+		for _, e := range got.Errors {
+			trimmed := strings.TrimSpace(e)
+			switch {
+			case strings.HasPrefix(trimmed, "wakes:"):
+				wakesErr = true
+			case strings.HasPrefix(trimmed, "exhausted wakes:"):
+				exhaustedWakesErr = true
+			case strings.HasPrefix(trimmed, "runs:"):
+				runsErr = true
+			case strings.HasPrefix(trimmed, "work items:"):
+				workItemsErr = true
+			case strings.HasPrefix(trimmed, "actors:"):
+				actorsErr = true
+			case strings.HasPrefix(trimmed, "selfdev:"):
+				selfdevErr = true
+			default:
+				unknownGuestErr = true
+			}
+		}
 	}
-
-	wakesUnproj := got.Wakes.Unprojected
-	wakesRetry := got.Wakes.Retrying
-	wakesExh := got.Wakes.Exhausted
-	obs.WakesUnprojected = &wakesUnproj
-	obs.WakesRetrying = &wakesRetry
-	obs.WakesExhausted = &wakesExh
-
-	runsPending := got.Runs["pending"]
-	runsRunning := got.Runs["running"]
-	runsPassivated := got.Runs["passivated"]
-	obs.RunsPending = &runsPending
-	obs.RunsRunning = &runsRunning
-	obs.RunsPassivated = &runsPassivated
-
-	openWork := got.OpenWorkItems
-	obs.OpenWorkItems = &openWork
-	provWaits := got.ProviderWaitCnt
-	obs.ProviderWaitCount = &provWaits
 
 	var partialReasons []string
 	var maxWaitMS int64
 	hasWait := false
 	waitExact := true
 
-	if wakesUnproj == 0 {
-		z := int64(0)
-		obs.WakesOldestAgeMS = &z
-		hasWait = true
-	} else if !got.Wakes.OldestUnprojected.IsZero() {
-		w := clampNonNegMS(refTime.Sub(got.Wakes.OldestUnprojected.UTC()))
-		obs.WakesOldestAgeMS = &w
-		if !hasWait || w > maxWaitMS {
-			maxWaitMS = w
+	// Wakes subsection: never fabricate 0 when missing or errored.
+	wakesKnown := !got.WakesMissing && !wakesErr
+	wakesUnproj := 0
+	wakesWaitKnown := false
+	if wakesKnown {
+		wakesUnproj = got.Wakes.Unprojected
+		wakesRetry := got.Wakes.Retrying
+		obs.WakesUnprojected = &wakesUnproj
+		obs.WakesRetrying = &wakesRetry
+		if wakesUnproj == 0 {
+			z := int64(0)
+			obs.WakesOldestAgeMS = &z
+			wakesWaitKnown = true
 			hasWait = true
+		} else if !got.Wakes.OldestUnprojected.IsZero() {
+			w := clampNonNegMS(refTime.Sub(got.Wakes.OldestUnprojected.UTC()))
+			obs.WakesOldestAgeMS = &w
+			wakesWaitKnown = true
+			if !hasWait || w > maxWaitMS {
+				maxWaitMS = w
+				hasWait = true
+			}
+		} else {
+			waitExact = false
+			partialReasons = append(partialReasons, "wakes_oldest_timestamp_missing")
 		}
 	} else {
 		waitExact = false
-		partialReasons = append(partialReasons, "wakes_oldest_timestamp_missing")
+		if wakesErr {
+			partialReasons = append(partialReasons, "wakes_query_failed")
+		} else {
+			partialReasons = append(partialReasons, "wakes_section_missing")
+		}
+	}
+	if !got.WakesMissing && !exhaustedWakesErr {
+		wakesExh := got.Wakes.Exhausted
+		obs.WakesExhausted = &wakesExh
+	} else if exhaustedWakesErr {
+		partialReasons = append(partialReasons, "exhausted_wakes_query_failed")
 	}
 
-	if runsPending == 0 {
-		z := int64(0)
-		obs.RunsOldestPendingAgeMS = &z
-		hasWait = true
-	} else if oldest, ok := got.OldestRun["pending"]; ok && !oldest.IsZero() {
-		w := clampNonNegMS(refTime.Sub(oldest.UTC()))
-		obs.RunsOldestPendingAgeMS = &w
-		if !hasWait || w > maxWaitMS {
-			maxWaitMS = w
+	// Runs subsection: never fabricate 0 when missing or errored.
+	runsKnown := !got.RunsMissing && !runsErr && got.Runs != nil
+	runsPending := 0
+	runsWaitKnown := false
+	if runsKnown {
+		runsPending = got.Runs["pending"]
+		runsRunning := got.Runs["running"]
+		runsPassivated := got.Runs["passivated"]
+		obs.RunsPending = &runsPending
+		obs.RunsRunning = &runsRunning
+		obs.RunsPassivated = &runsPassivated
+		if runsPending == 0 {
+			z := int64(0)
+			obs.RunsOldestPendingAgeMS = &z
+			runsWaitKnown = true
 			hasWait = true
+		} else if oldest, ok := got.OldestRun["pending"]; ok && !oldest.IsZero() {
+			w := clampNonNegMS(refTime.Sub(oldest.UTC()))
+			obs.RunsOldestPendingAgeMS = &w
+			runsWaitKnown = true
+			if !hasWait || w > maxWaitMS {
+				maxWaitMS = w
+				hasWait = true
+			}
+		} else {
+			waitExact = false
+			partialReasons = append(partialReasons, "runs_oldest_pending_missing")
 		}
 	} else {
 		waitExact = false
-		partialReasons = append(partialReasons, "runs_oldest_pending_missing")
+		if runsErr {
+			partialReasons = append(partialReasons, "runs_query_failed")
+		} else {
+			partialReasons = append(partialReasons, "runs_section_missing")
+		}
 	}
 
-	if openWork == 0 {
-		z := int64(0)
-		obs.OpenWorkOldestAgeMS = &z
-	} else if !got.OldestWorkItem.IsZero() {
-		w := clampNonNegMS(refTime.Sub(got.OldestWorkItem.UTC()))
-		obs.OpenWorkOldestAgeMS = &w
+	// Open work items subsection: never fabricate 0 when missing or errored.
+	if !got.WorkItemsMissing && !workItemsErr {
+		openWork := got.OpenWorkItems
+		obs.OpenWorkItems = &openWork
+		if openWork == 0 {
+			z := int64(0)
+			obs.OpenWorkOldestAgeMS = &z
+		} else if !got.OldestWorkItem.IsZero() {
+			w := clampNonNegMS(refTime.Sub(got.OldestWorkItem.UTC()))
+			obs.OpenWorkOldestAgeMS = &w
+		} else {
+			waitExact = false
+			partialReasons = append(partialReasons, "open_work_oldest_timestamp_missing")
+		}
+	} else if workItemsErr {
+		waitExact = false
+		partialReasons = append(partialReasons, "work_items_query_failed")
+	} else {
+		waitExact = false
+		partialReasons = append(partialReasons, "work_items_section_missing")
 	}
 
+	if !got.WakesMissing || !got.RunsMissing || !got.WorkItemsMissing || got.Actors != nil {
+		if !unknownGuestErr {
+			provWaits := got.ProviderWaitCnt
+			obs.ProviderWaitCount = &provWaits
+		}
+	}
+
+	// Actors subsection: never fabricate 0 when missing, errored, masked, or
+	// truncated (even when a.Due == 0, because 1,000 older deferred rows can
+	// hide due rows beyond the guest's LIMIT 1000 scan).
+	actorsKnown := got.Actors != nil && !actorsErr
+	actorsDepthKnown := actorsKnown
 	actorDue := 0
-	actorWaitMasked := false
-	if got.Actors == nil {
+	actorWaitKnown := false
+	if !actorsKnown {
 		waitExact = false
-		actorWaitMasked = true
-		partialReasons = append(partialReasons, "actors_section_missing")
+		if actorsErr {
+			partialReasons = append(partialReasons, "actors_query_failed")
+		} else {
+			partialReasons = append(partialReasons, "actors_section_missing")
+		}
 	} else {
 		a := got.Actors
 		actorDue = a.Due
@@ -441,26 +541,47 @@ func derivePaperBacklogObservation(observedAt time.Time, defaultComputerID strin
 
 		if inFlightCount > 0 {
 			var maxInFlight int64
+			hasInFlightAge := false
 			for _, inf := range a.InFlight {
-				var age int64
 				if !inf.StartedAt.IsZero() {
-					age = clampNonNegMS(refTime.Sub(inf.StartedAt.UTC()))
+					age := clampNonNegMS(refTime.Sub(inf.StartedAt.UTC()))
+					if !hasInFlightAge || age > maxInFlight {
+						maxInFlight = age
+						hasInFlightAge = true
+					}
 				} else if inf.AgeSeconds > 0 {
-					age = int64(inf.AgeSeconds) * 1000
-				}
-				if age > maxInFlight {
-					maxInFlight = age
+					age := int64(inf.AgeSeconds) * 1000
+					if !hasInFlightAge || age > maxInFlight {
+						maxInFlight = age
+						hasInFlightAge = true
+					}
 				}
 			}
-			obs.ActorMaxInFlightAgeMS = &maxInFlight
+			if hasInFlightAge {
+				obs.ActorMaxInFlightAgeMS = &maxInFlight
+			} else {
+				waitExact = false
+				partialReasons = append(partialReasons, "actor_in_flight_age_missing")
+			}
+		}
+
+		if a.Truncated {
+			actorsDepthKnown = false
+			obs.ActorSamplesTruncated = true
+			waitExact = false
+			partialReasons = append(partialReasons, "actors_unprocessed_truncated")
 		}
 
 		if a.Due == 0 {
-			z := int64(0)
-			obs.ActorOldestDueWaitMS = &z
-			hasWait = true
+			if !a.Truncated {
+				z := int64(0)
+				obs.ActorOldestDueWaitMS = &z
+				actorWaitKnown = true
+				hasWait = true
+			}
 		} else {
 			foundDue := false
+			sawDueSampleMissingTime := false
 			var oldestDueMS int64
 			for _, sm := range a.Samples {
 				if !sm.NotBefore.IsZero() && sm.NotBefore.UTC().After(refTime) {
@@ -471,6 +592,7 @@ func derivePaperBacklogObservation(observedAt time.Time, defaultComputerID strin
 					dueAt = sm.NotBefore.UTC()
 				}
 				if dueAt.IsZero() {
+					sawDueSampleMissingTime = true
 					continue
 				}
 				w := clampNonNegMS(refTime.Sub(dueAt))
@@ -486,39 +608,55 @@ func derivePaperBacklogObservation(observedAt time.Time, defaultComputerID strin
 				waitExact = false
 			}
 			if !foundDue {
-				actorWaitMasked = true
-				obs.ActorSamplesTruncated = true
+				obs.ActorSamplesTruncated = obs.ActorSamplesTruncated || len(a.Samples) < totalUnprocessed
 				waitExact = false
-				partialReasons = append(partialReasons, "actor_due_wait_masked_by_deferred_samples")
+				switch {
+				case len(a.Samples) == 0:
+					partialReasons = append(partialReasons, "actor_due_samples_empty")
+				case sawDueSampleMissingTime:
+					partialReasons = append(partialReasons, "actor_due_sample_timestamp_missing")
+				default:
+					partialReasons = append(partialReasons, "actor_due_wait_masked_by_deferred_samples")
+				}
 			} else {
 				obs.ActorOldestDueWaitMS = &oldestDueMS
-				if !hasWait || oldestDueMS > maxWaitMS {
-					maxWaitMS = oldestDueMS
-					hasWait = true
+				if !a.Truncated {
+					actorWaitKnown = true
+					if !hasWait || oldestDueMS > maxWaitMS {
+						maxWaitMS = oldestDueMS
+						hasWait = true
+					}
 				}
-				if !samplesComplete {
+				if !samplesComplete && !a.Truncated {
 					partialReasons = append(partialReasons, "actor_samples_truncated")
 				}
 			}
 		}
 	}
 
-	if got.Actors != nil {
-		depth := actorDue + wakesUnproj + runsPending
-		obs.QueueDepth = &depth
+	if selfdevErr {
+		partialReasons = append(partialReasons, "selfdev_query_failed")
 	}
-	if len(got.Errors) > 0 {
+	if unknownGuestErr {
 		waitExact = false
 		partialReasons = append(partialReasons, "guest_obligations_errors")
 	}
-	if !actorWaitMasked && hasWait {
+
+	allDepthKnown := actorsDepthKnown && wakesKnown && runsKnown && !unknownGuestErr
+	if allDepthKnown {
+		depth := actorDue + wakesUnproj + runsPending
+		obs.QueueDepth = &depth
+	}
+	allWaitKnown := allDepthKnown && actorWaitKnown && wakesWaitKnown && runsWaitKnown && hasWait
+	if allWaitKnown {
 		w := maxWaitMS
 		obs.QueueWaitMS = &w
 	}
-	obs.QueueWaitExact = waitExact && !actorWaitMasked
+	obs.QueueWaitExact = allWaitKnown && waitExact
 
+	anyComponentObserved := obs.ActorDue != nil || obs.WakesUnprojected != nil || obs.RunsPending != nil || obs.OpenWorkItems != nil
 	switch {
-	case obs.QueueDepth == nil && obs.QueueWaitMS == nil:
+	case !anyComponentObserved:
 		obs.Status = PaperBacklogMissing
 		obs.MissingReason = strings.Join(partialReasons, "; ")
 	case len(partialReasons) > 0:
@@ -530,10 +668,12 @@ func derivePaperBacklogObservation(observedAt time.Time, defaultComputerID strin
 	return obs
 }
 
-// NewHostPaperObligationsReader constructs a read-only host obligations reader
-// backed by vmctl's non-waking LookupComputerByIDContext and the Paper guest's
-// GET /api/runtime/obligations endpoint. It never calls vmctl.Resolve and never
-// wakes a stopped or hibernated computer.
+// NewHostPaperObligationsReader constructs a non-waking host obligations reader
+// backed by vmctl's LookupComputerByIDContext and the Paper guest's
+// GET /api/runtime/obligations endpoint. It never calls vmctl.Resolve, never
+// starts or wakes a stopped/hibernated computer, and triggers zero model calls
+// (note: vmctl lookup still performs its standard active-VM readiness and
+// gateway-credential reconciliation).
 func NewHostPaperObligationsReader(vmClient *vmctl.Client, computerID string) PaperObligationsReader {
 	computerID = strings.TrimSpace(computerID)
 	httpClient := &http.Client{Timeout: paperObsGuestHTTPTimeout}
@@ -603,7 +743,7 @@ func NewHostPaperObligationsReader(vmClient *vmctl.Client, computerID string) Pa
 			Restart     struct {
 				Kind string `json:"kind"`
 			} `json:"restart"`
-			Wakes struct {
+			Wakes *struct {
 				Unprojected       int    `json:"unprojected"`
 				Retrying          int    `json:"retrying"`
 				Exhausted         int    `json:"exhausted"`
@@ -611,7 +751,7 @@ func NewHostPaperObligationsReader(vmClient *vmctl.Client, computerID string) Pa
 			} `json:"wakes"`
 			Runs      map[string]int    `json:"runs"`
 			OldestRun map[string]string `json:"oldest_run_at"`
-			WorkItems struct {
+			WorkItems *struct {
 				Count  int    `json:"count"`
 				Oldest string `json:"oldest_at"`
 			} `json:"open_work_items"`
@@ -642,31 +782,38 @@ func NewHostPaperObligationsReader(vmClient *vmctl.Client, computerID string) Pa
 			return PaperGuestObligations{ComputerID: computerID, ComputerState: state}, fmt.Errorf("decode guest obligations: %w", err)
 		}
 		out := PaperGuestObligations{
-			ComputerID:      firstNonEmpty(strings.TrimSpace(wire.ComputerID), computerID),
-			ComputerState:   state,
-			GeneratedAt:     wire.GeneratedAt.UTC(),
-			RestartKind:     wire.Restart.Kind,
-			Runs:            wire.Runs,
-			OldestRun:       map[string]time.Time{},
-			OpenWorkItems:   wire.WorkItems.Count,
-			ProviderWaitCnt: len(wire.ProviderWaits),
-			Errors:          wire.Errors,
-			Wakes: PaperGuestWakeObligations{
+			ComputerID:       firstNonEmpty(strings.TrimSpace(wire.ComputerID), computerID),
+			ComputerState:    state,
+			GeneratedAt:      wire.GeneratedAt.UTC(),
+			RestartKind:      wire.Restart.Kind,
+			WakesMissing:     wire.Wakes == nil,
+			RunsMissing:      wire.Runs == nil,
+			Runs:             wire.Runs,
+			OldestRun:        map[string]time.Time{},
+			WorkItemsMissing: wire.WorkItems == nil,
+			ProviderWaitCnt:  len(wire.ProviderWaits),
+			Errors:           wire.Errors,
+		}
+		if wire.Wakes != nil {
+			out.Wakes = PaperGuestWakeObligations{
 				Unprojected: wire.Wakes.Unprojected,
 				Retrying:    wire.Wakes.Retrying,
 				Exhausted:   wire.Wakes.Exhausted,
-			},
-		}
-		if t, err := parsePaperTimestamp(wire.Wakes.OldestUnprojected); err == nil {
-			out.Wakes.OldestUnprojected = t
+			}
+			if t, err := parsePaperTimestamp(wire.Wakes.OldestUnprojected); err == nil {
+				out.Wakes.OldestUnprojected = t
+			}
 		}
 		for st, raw := range wire.OldestRun {
 			if t, err := parsePaperTimestamp(raw); err == nil {
 				out.OldestRun[st] = t
 			}
 		}
-		if t, err := parsePaperTimestamp(wire.WorkItems.Oldest); err == nil {
-			out.OldestWorkItem = t
+		if wire.WorkItems != nil {
+			out.OpenWorkItems = wire.WorkItems.Count
+			if t, err := parsePaperTimestamp(wire.WorkItems.Oldest); err == nil {
+				out.OldestWorkItem = t
+			}
 		}
 		if wire.Actors != nil {
 			act := &PaperGuestActorObligations{
@@ -705,12 +852,16 @@ func NewHostPaperObligationsReader(vmClient *vmctl.Client, computerID string) Pa
 
 // ObservePaperBacklogSample builds a fixed-clock backlog_sample record at
 // slotClock without touching publications or triggering any model calls.
+// Future slotClocks are refused.
 func (s *Service) ObservePaperBacklogSample(ctx context.Context, slotClock time.Time) (PaperObservationRecord, error) {
 	if s == nil {
 		return PaperObservationRecord{}, fmt.Errorf("platform service unavailable")
 	}
 	slotClock = slotClock.UTC()
 	recordedAt := s.paperObsNow()
+	if slotClock.After(recordedAt) {
+		return PaperObservationRecord{}, fmt.Errorf("%w: slot_clock %s > now %s", ErrPaperObservationFutureClock, slotClock.Format(time.RFC3339), recordedAt.Format(time.RFC3339Nano))
+	}
 	backlog := s.readPaperBacklog(ctx, slotClock)
 	return s.finalizePaperObservation(PaperObservationRecord{
 		Schema:        PaperObservationSchema,
@@ -725,20 +876,28 @@ func (s *Service) ObservePaperBacklogSample(ctx context.Context, slotClock time.
 }
 
 // ObservePaperEditionCutoff builds a reproducible fixed-clock edition_cutoff
-// observation strictly as of slotClock (no future leakage). When
-// includeLiveBacklog is false (historical/point-in-time reads), backlog is
-// recorded explicitly as missing ("historical_clock_no_live_backlog") rather
-// than fabricated.
+// observation strictly as of slotClock (no future leakage). Future clocks are
+// refused; historical clocks older than paperObsLiveWindow explicitly return
+// edition.status="unavailable" instead of reconstructing unversioned live
+// choir.publication history.
 func (s *Service) ObservePaperEditionCutoff(ctx context.Context, slotClock, windowStart time.Time, prevCanonicalDigest string, includeLiveBacklog bool) (PaperObservationRecord, error) {
+	if s == nil {
+		return PaperObservationRecord{}, fmt.Errorf("platform service unavailable")
+	}
+	slotClock = slotClock.UTC()
+	recordedAt := s.paperObsNow()
+	if slotClock.After(recordedAt) {
+		return PaperObservationRecord{}, fmt.Errorf("%w: slot_clock %s > now %s", ErrPaperObservationFutureClock, slotClock.Format(time.RFC3339), recordedAt.Format(time.RFC3339Nano))
+	}
 	var backlog *PaperBacklogObservation
 	if includeLiveBacklog {
-		backlog = s.readPaperBacklog(ctx, slotClock.UTC())
+		backlog = s.readPaperBacklog(ctx, slotClock)
 	} else {
 		backlog = &PaperBacklogObservation{
 			Status:        PaperBacklogMissing,
 			MissingReason: "historical_clock_no_live_backlog",
 			ComputerID:    s.paperObsScope().ComputerID,
-			ObservedAt:    slotClock.UTC().Format(time.RFC3339Nano),
+			ObservedAt:    slotClock.Format(time.RFC3339Nano),
 		}
 	}
 	return s.observePaperEditionCutoffWithBacklog(ctx, slotClock, windowStart, prevCanonicalDigest, backlog)
@@ -757,10 +916,22 @@ func (s *Service) observePaperEditionCutoffWithBacklog(ctx context.Context, slot
 		windowStart = windowStart.UTC()
 	}
 	recordedAt := s.paperObsNow()
+	if slotClock.After(recordedAt) {
+		return PaperObservationRecord{}, fmt.Errorf("%w: slot_clock %s > now %s", ErrPaperObservationFutureClock, slotClock.Format(time.RFC3339), recordedAt.Format(time.RFC3339Nano))
+	}
 
-	edition, err := s.buildPaperEditionAsOf(ctx, og, slotClock, windowStart, prevCanonicalDigest, frontRenderCanonicalLimit)
-	if err != nil {
-		return PaperObservationRecord{}, err
+	var edition *PaperEditionObservation
+	var err error
+	if recordedAt.Sub(slotClock) > paperObsLiveWindow {
+		// Prefer explicit unavailable over reconstructing unversioned live
+		// choir.publication metadata (state, tombstone, route, owner, mode) and
+		// overwritten scores.json history.
+		edition = unavailablePaperEdition(frontRenderCanonicalLimit, "historical_unversioned_history_unavailable")
+	} else {
+		edition, err = s.buildPaperEditionAsOf(ctx, og, slotClock, windowStart, prevCanonicalDigest, frontRenderCanonicalLimit)
+		if err != nil {
+			return PaperObservationRecord{}, err
+		}
 	}
 
 	rec := PaperObservationRecord{
@@ -781,11 +952,21 @@ func (s *Service) observePaperEditionCutoffWithBacklog(ctx context.Context, slot
 	return s.finalizePaperObservation(rec)
 }
 
+func unavailablePaperEdition(limit int, reason string) *PaperEditionObservation {
+	return &PaperEditionObservation{
+		Status:             PaperEditionUnavailable,
+		UnavailableReason:  reason,
+		CanonicalLimit:     limit,
+		Stories:            []PaperStoryObservation{},
+		AvailabilityEvents: []PaperAvailabilityEvent{},
+	}
+}
+
 type paperStoryCandidate struct {
 	obs                PaperStoryObservation
+	frontUpdatedAt     time.Time
 	lastMaterialAt     time.Time
 	latestManifestProm *float64
-	availabilityEvents []PaperAvailabilityEvent
 }
 
 type versionWithTime struct {
@@ -795,28 +976,99 @@ type versionWithTime struct {
 	publishedAt time.Time
 }
 
+func (s *Service) paperPublicationBatchAt(ctx context.Context, slotClock time.Time, after *frontCursor, n int) (out []frontPublicationRow, err error) {
+	done := s.store.retrievalTimer(retrievalFrontPublication)
+	shape := ""
+	defer func() { done(shape, len(out), err) }()
+
+	anchor := slotClock.UTC()
+	if after != nil {
+		anchor = time.Unix(after.UpdatedAt, 0).UTC()
+	}
+	var owners []string
+	s.frontMu.RLock()
+	for owner := range s.autopaperOwners {
+		owners = append(owners, owner)
+	}
+	s.frontMu.RUnlock()
+	sort.Strings(owners)
+
+	shape, err = readNewestWindows(ctx, anchor, n, func(w newestWindow, want int) (int, error) {
+		query := `SELECT canonical_id, metadata, updated_at FROM og_objects
+		WHERE object_kind = 'choir.publication' AND tombstone = FALSE`
+		var args []any
+		if len(owners) > 0 {
+			placeholders := make([]string, len(owners))
+			for i, o := range owners {
+				placeholders[i] = "?"
+				args = append(args, o)
+			}
+			query += ` AND owner_id IN (` + strings.Join(placeholders, ",") + `)`
+		}
+		if after != nil {
+			at := time.Unix(after.UpdatedAt, int64(after.Nanos)).UTC()
+			query += ` AND (updated_at < ? OR (updated_at = ? AND canonical_id < ?))`
+			args = append(args, at, at, after.CanonicalID)
+		}
+		cond, condArgs := w.windowSQL("updated_at")
+		query += cond + ` ORDER BY updated_at DESC, canonical_id DESC LIMIT ?`
+		args = append(append(args, condArgs...), want)
+
+		rows, err := s.store.corpus().QueryContext(ctx, query, args...)
+		if err != nil {
+			return 0, fmt.Errorf("paper observations: list publications: %w", err)
+		}
+		defer rows.Close()
+		got := 0
+		for rows.Next() {
+			var row frontPublicationRow
+			var metadata string
+			if err := rows.Scan(&row.CanonicalID, &metadata, &row.UpdatedAt); err != nil {
+				return got, fmt.Errorf("paper observations: scan publication: %w", err)
+			}
+			row.Metadata = json.RawMessage(metadata)
+			row.UpdatedAt = row.UpdatedAt.UTC()
+			out = append(out, row)
+			got++
+		}
+		if err := rows.Err(); err != nil {
+			return got, fmt.Errorf("paper observations: iterate publications: %w", err)
+		}
+		return got, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStore, slotClock, windowStart time.Time, prevCanonicalDigest string, limit int) (*PaperEditionObservation, error) {
 	if limit <= 0 || limit > frontMaxLimit {
 		limit = frontRenderCanonicalLimit
+	}
+	scanCap := s.paperObsScanCap
+	if scanCap <= 0 {
+		scanCap = paperObsDefaultScanCap
 	}
 	scoreSnap := s.frontImportance.snapshotAt(slotClock)
 
 	var candidates []paperStoryCandidate
 	var after *frontCursor
 	scanned := 0
-	scanTruncated := false
+	complete := false
 	const batchSize = 100
 
-	for scanned < paperObsDefaultScanCap {
+	for scanned < scanCap {
 		want := batchSize
-		if left := paperObsDefaultScanCap - scanned; want > left {
+		if left := scanCap - scanned; want > left {
 			want = left
 		}
-		batch, err := s.frontPublicationBatch(ctx, after, want)
+		batch, err := s.paperPublicationBatchAt(ctx, slotClock, after, want)
 		if err != nil {
 			return nil, err
 		}
 		if len(batch) == 0 {
+			complete = true
 			break
 		}
 		for _, pub := range batch {
@@ -831,24 +1083,39 @@ func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStor
 			}
 		}
 		// Because og_objects.updated_at is monotonically non-decreasing across
-		// versions (minor updates hold it, material updates raise it), once we
-		// hold at least `limit` valid candidates whose limit-th newest
-		// last_material_updated_at is strictly newer than the last scanned
-		// row's updated_at, no older row can enter the top `limit` at slotClock.
+		// versions (minor updates hold it when front_updated_at is set, material
+		// updates and legacy updates raise it), once we hold at least `limit`
+		// valid candidates whose limit-th newest frontUpdatedAt is strictly
+		// newer than the last scanned row's updated_at, no older row can enter
+		// the top `limit` at slotClock.
 		if len(candidates) >= limit && after != nil {
 			sortPaperCandidates(candidates)
-			cutoffTime := candidates[limit-1].lastMaterialAt
+			cutoffTime := candidates[limit-1].frontUpdatedAt
 			cursorTime := time.Unix(after.UpdatedAt, int64(after.Nanos)).UTC()
 			if cursorTime.Before(cutoffTime) {
+				complete = true
 				break
 			}
 		}
 		if len(batch) < want {
+			complete = true
 			break
 		}
 	}
-	if scanned >= paperObsDefaultScanCap {
-		scanTruncated = true
+	if !complete {
+		// Fail closed: never emit a truncated or incomplete observed edition.
+		return unavailablePaperEdition(limit, "edition_scan_incomplete"), nil
+	}
+
+	// Collect ALL Autopaper availability events in (windowStart, slotClock]
+	// across the entire corpus (including off-top-60 minor updates and >60
+	// publications) BEFORE truncating candidates to the top-60 front page.
+	events, eventsComplete, err := s.collectPaperAvailabilityEvents(ctx, og, slotClock, windowStart, scanCap)
+	if err != nil {
+		return nil, err
+	}
+	if !eventsComplete {
+		return unavailablePaperEdition(limit, "edition_events_scan_incomplete"), nil
 	}
 
 	sortPaperCandidates(candidates)
@@ -856,7 +1123,9 @@ func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStor
 		candidates = candidates[:limit]
 	}
 
-	// Rank with the exact canonical front ranker (frontrank.RankScored).
+	// Rank with the exact canonical front ranker (frontrank.RankScored), using
+	// FrontUpdatedAt (which matches ListFrontStories' front_updated_at / legacy
+	// published_at fallback parity).
 	rankRows := make([]frontrank.Row, len(candidates))
 	byPubID := make(map[string]paperStoryCandidate, len(candidates))
 	for i, c := range candidates {
@@ -864,7 +1133,7 @@ func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStor
 		r := frontrank.Row{
 			PublicationID:  c.obs.PublicationID,
 			Title:          c.obs.Title,
-			UpdatedAt:      c.obs.LastMaterialUpdatedAt,
+			UpdatedAt:      c.obs.FrontUpdatedAt,
 			VersionCount:   float64(c.obs.VersionCount),
 			LatestRevision: c.obs.LatestRevision,
 			Promo:          c.obs.Promo,
@@ -889,8 +1158,6 @@ func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStor
 	scored := frontrank.RankScored(rankRows)
 
 	stories := make([]PaperStoryObservation, 0, len(scored))
-	events := make([]PaperAvailabilityEvent, 0)
-	newCount, matCount, minorCount := 0, 0, 0
 	for i, sc := range scored {
 		c := byPubID[sc.Row.PublicationID]
 		st := c.obs
@@ -901,27 +1168,18 @@ func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStor
 			st.FrontScore = &v
 		}
 		stories = append(stories, st)
-		for _, ev := range c.availabilityEvents {
-			events = append(events, ev)
-			switch ev.Kind {
-			case PaperAvailabilityFirstPublish:
-				newCount++
-			case PaperAvailabilityMaterialUpdate:
-				matCount++
-			case PaperAvailabilityMinorUpdate:
-				minorCount++
-			}
+	}
+	newCount, matCount, minorCount := 0, 0, 0
+	for _, ev := range events {
+		switch ev.Kind {
+		case PaperAvailabilityFirstPublish:
+			newCount++
+		case PaperAvailabilityMaterialUpdate:
+			matCount++
+		case PaperAvailabilityMinorUpdate:
+			minorCount++
 		}
 	}
-	sort.Slice(events, func(i, j int) bool {
-		if events[i].PublishedAt != events[j].PublishedAt {
-			return events[i].PublishedAt < events[j].PublishedAt
-		}
-		if events[i].PublicationID != events[j].PublicationID {
-			return events[i].PublicationID < events[j].PublicationID
-		}
-		return events[i].Revision < events[j].Revision
-	})
 
 	canonDigest := paperCanonicalDigest(stories)
 	var unchanged *bool
@@ -931,6 +1189,7 @@ func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStor
 	}
 
 	return &PaperEditionObservation{
+		Status:                    PaperEditionObserved,
 		CanonicalLimit:            limit,
 		CanonicalStoryCount:       len(stories),
 		CanonicalDigest:           canonDigest,
@@ -942,7 +1201,6 @@ func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStor
 		NewPublicationsInInterval: newCount,
 		MaterialUpdatesInInterval: matCount,
 		MinorUpdatesInInterval:    minorCount,
-		ScanTruncated:             scanTruncated,
 		Stories:                   stories,
 		AvailabilityEvents:        events,
 	}, nil
@@ -950,11 +1208,206 @@ func (s *Service) buildPaperEditionAsOf(ctx context.Context, og *ObjectGraphStor
 
 func sortPaperCandidates(candidates []paperStoryCandidate) {
 	sort.SliceStable(candidates, func(i, j int) bool {
-		if !candidates[i].lastMaterialAt.Equal(candidates[j].lastMaterialAt) {
-			return candidates[i].lastMaterialAt.After(candidates[j].lastMaterialAt)
+		if !candidates[i].frontUpdatedAt.Equal(candidates[j].frontUpdatedAt) {
+			return candidates[i].frontUpdatedAt.After(candidates[j].frontUpdatedAt)
 		}
 		return candidates[i].obs.PublicationCanonicalID > candidates[j].obs.PublicationCanonicalID
 	})
+}
+
+// collectPaperAvailabilityEvents queries immutable choir.publication_version
+// rows published in (windowStart, slotClock] directly so off-top-60 minor
+// updates and >60 publications in an interval are never dropped by top-60 front
+// truncation. Fails closed (complete=false) if the scan hits scanCap.
+func (s *Service) collectPaperAvailabilityEvents(ctx context.Context, og *ObjectGraphStore, slotClock, windowStart time.Time, scanCap int) ([]PaperAvailabilityEvent, bool, error) {
+	if windowStart.IsZero() || !slotClock.After(windowStart) {
+		return []PaperAvailabilityEvent{}, true, nil
+	}
+	var owners []string
+	s.frontMu.RLock()
+	for owner := range s.autopaperOwners {
+		owners = append(owners, owner)
+	}
+	s.frontMu.RUnlock()
+	sort.Strings(owners)
+
+	query := `SELECT canonical_id, owner_id, metadata, created_at FROM og_objects
+		WHERE object_kind = 'choir.publication_version' AND tombstone = FALSE`
+	var args []any
+	if len(owners) > 0 {
+		placeholders := make([]string, len(owners))
+		for i, o := range owners {
+			placeholders[i] = "?"
+			args = append(args, o)
+		}
+		query += ` AND owner_id IN (` + strings.Join(placeholders, ",") + `)`
+	}
+	// Pad SQL bounds by 1s to tolerate sub-second DATETIME truncation, then
+	// enforce strict (windowStart, slotClock] on metadata.published_at below.
+	query += ` AND updated_at > ? AND updated_at <= ? ORDER BY updated_at ASC, canonical_id ASC LIMIT ?`
+	args = append(args, windowStart.UTC().Add(-time.Second), slotClock.UTC().Add(time.Second), scanCap+1)
+
+	rows, err := s.store.corpus().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, false, fmt.Errorf("paper observations: query interval versions: %w", err)
+	}
+	defer rows.Close()
+
+	type rawVersionRow struct {
+		canonicalID string
+		ownerID     string
+		metadata    json.RawMessage
+		createdAt   time.Time
+	}
+	var rawRows []rawVersionRow
+	for rows.Next() {
+		var r rawVersionRow
+		var metaStr string
+		if err := rows.Scan(&r.canonicalID, &r.ownerID, &metaStr, &r.createdAt); err != nil {
+			return nil, false, fmt.Errorf("paper observations: scan interval version: %w", err)
+		}
+		r.metadata = json.RawMessage(metaStr)
+		r.createdAt = r.createdAt.UTC()
+		rawRows = append(rawRows, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("paper observations: iterate interval versions: %w", err)
+	}
+	if len(rawRows) > scanCap {
+		return nil, false, nil
+	}
+
+	type pubStateCache struct {
+		ok      bool
+		pubID   string
+		avail   []versionWithTime
+		checked bool
+	}
+	pubCache := map[string]*pubStateCache{}
+	seenVer := map[string]bool{}
+	events := make([]PaperAvailabilityEvent, 0)
+
+	for _, rv := range rawRows {
+		var vMeta versionMetadata
+		if err := json.Unmarshal(rv.metadata, &vMeta); err != nil {
+			continue
+		}
+		pubAt, perr := parsePaperTimestamp(vMeta.PublishedAt)
+		if perr != nil {
+			pubAt = rv.createdAt
+		}
+		if !pubAt.After(windowStart) || pubAt.After(slotClock) {
+			continue
+		}
+		if strings.TrimSpace(vMeta.PublicationVersionID) == "" || seenVer[vMeta.PublicationVersionID] {
+			continue
+		}
+		ident, err := publicationIdentityFor(rv.ownerID, vMeta.SourceDocID)
+		if err != nil {
+			continue
+		}
+		cached, exists := pubCache[ident.CanonicalID]
+		if !exists {
+			cached = &pubStateCache{}
+			pubCache[ident.CanonicalID] = cached
+			pubObj, gerr := og.GetObject(ctx, ident.CanonicalID)
+			if gerr != nil || pubObj.Tombstone {
+				continue
+			}
+			var pMeta frontPublicationMeta
+			if uerr := json.Unmarshal(pubObj.Metadata, &pMeta); uerr != nil || pMeta.State != "published" || !s.isAutopaperStory(pMeta) {
+				continue
+			}
+			versions, verr := publishedVersions(ctx, og, ident.CanonicalID)
+			if verr != nil || len(versions) == 0 {
+				continue
+			}
+			avail := make([]versionWithTime, 0, len(versions))
+			for _, v := range versions {
+				vo, oerr := og.GetObject(ctx, v.CanonicalID)
+				if oerr != nil {
+					continue
+				}
+				vm, derr := decodeVersionMetadata(vo)
+				if derr != nil {
+					continue
+				}
+				vpAt, terr := parsePaperTimestamp(vm.PublishedAt)
+				if terr != nil {
+					vpAt = vo.CreatedAt.UTC()
+				}
+				if vpAt.After(slotClock) {
+					continue
+				}
+				avail = append(avail, versionWithTime{canonicalID: v.CanonicalID, revision: v.Revision, meta: vm, publishedAt: vpAt})
+			}
+			if len(avail) == 0 {
+				continue
+			}
+			cached.ok = true
+			cached.pubID = firstNonEmpty(pMeta.PublicationID, vMeta.PublicationID)
+			cached.avail = avail
+		}
+		if !cached.ok {
+			continue
+		}
+		// Check public access policy on this version's manifest.
+		manifest, merr := s.frontManifest(ctx, og, rv.canonicalID)
+		if merr != nil || !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) {
+			continue
+		}
+		// Locate this version inside cached.avail to compute exact kind and deltas.
+		var prevMaterialAt time.Time
+		first := cached.avail[0]
+		for i, av := range cached.avail {
+			isMinor := i > 0 && av.meta.MinorUpdate
+			if av.meta.PublicationVersionID == vMeta.PublicationVersionID {
+				kind := PaperAvailabilityMaterialUpdate
+				if i == 0 {
+					kind = PaperAvailabilityFirstPublish
+				} else if isMinor {
+					kind = PaperAvailabilityMinorUpdate
+				}
+				ev := PaperAvailabilityEvent{
+					PublicationID:        cached.pubID,
+					PublicationVersionID: av.meta.PublicationVersionID,
+					Revision:             av.revision,
+					SourceDocID:          av.meta.SourceDocID,
+					SourceRevisionID:     av.meta.SourceRevisionID,
+					ManifestHash:         av.meta.ManifestHash,
+					SupersedesVersionID:  av.meta.SupersedesVersionID,
+					PublishedAt:          av.publishedAt.Format(time.RFC3339Nano),
+					Kind:                 kind,
+					MinorUpdate:          isMinor,
+				}
+				if i > 0 {
+					dPrev := clampNonNegMS(av.publishedAt.Sub(cached.avail[i-1].publishedAt))
+					dMat := clampNonNegMS(av.publishedAt.Sub(prevMaterialAt))
+					dFirst := clampNonNegMS(av.publishedAt.Sub(first.publishedAt))
+					ev.SincePreviousVersionMS = &dPrev
+					ev.SincePreviousMaterialMS = &dMat
+					ev.SinceFirstPublishMS = &dFirst
+				}
+				events = append(events, ev)
+				seenVer[av.meta.PublicationVersionID] = true
+				break
+			}
+			if i == 0 || !isMinor {
+				prevMaterialAt = av.publishedAt
+			}
+		}
+	}
+
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].PublishedAt != events[j].PublishedAt {
+			return events[i].PublishedAt < events[j].PublishedAt
+		}
+		if events[i].PublicationID != events[j].PublicationID {
+			return events[i].PublicationID < events[j].PublicationID
+		}
+		return events[i].Revision < events[j].Revision
+	})
+	return events, true, nil
 }
 
 func (s *Service) observePublicationAsOf(ctx context.Context, og *ObjectGraphStore, pub frontPublicationRow, slotClock, windowStart time.Time, scoreSnap frontImportanceSnapshot) (paperStoryCandidate, bool, error) {
@@ -968,20 +1421,9 @@ func (s *Service) observePublicationAsOf(ctx context.Context, og *ObjectGraphSto
 	if !s.isAutopaperStory(meta) {
 		return paperStoryCandidate{}, false, nil
 	}
-	switch meta.State {
-	case "published":
-		// active at live state; version clock check below enforces slotClock.
-	case "merged":
-		// Fail closed unless prior_state was published and merged_at is a valid
-		// timestamp strictly after slotClock.
-		if meta.PriorState != "published" || strings.TrimSpace(meta.MergedAt) == "" {
-			return paperStoryCandidate{}, false, nil
-		}
-		mergedAt, err := parsePaperTimestamp(meta.MergedAt)
-		if err != nil || !mergedAt.After(slotClock) {
-			return paperStoryCandidate{}, false, nil
-		}
-	default:
+	if meta.State != "published" {
+		// Fail closed: do not reconstruct unversioned publication state
+		// (merges, yanks, tombstones) from mutable choir.publication metadata.
 		return paperStoryCandidate{}, false, nil
 	}
 
@@ -1038,58 +1480,35 @@ func (s *Service) observePublicationAsOf(ctx context.Context, og *ObjectGraphSto
 	lastMaterial := first
 	materialCount := 0
 	minorCount := 0
-	var events []PaperAvailabilityEvent
-	var prevMaterialAt time.Time
 	for i, v := range avail {
 		isMinor := i > 0 && v.meta.MinorUpdate
-		var kind string
-		if i == 0 {
-			kind = PaperAvailabilityFirstPublish
-			materialCount++
-			lastMaterial = v
-		} else if isMinor {
-			kind = PaperAvailabilityMinorUpdate
-			minorCount++
-		} else {
-			kind = PaperAvailabilityMaterialUpdate
-			materialCount++
-			lastMaterial = v
-		}
-		if !windowStart.IsZero() && v.publishedAt.After(windowStart) {
-			ev := PaperAvailabilityEvent{
-				PublicationID:        firstNonEmpty(meta.PublicationID, v.meta.PublicationID),
-				PublicationVersionID: v.meta.PublicationVersionID,
-				Revision:             v.revision,
-				SourceDocID:          v.meta.SourceDocID,
-				SourceRevisionID:     v.meta.SourceRevisionID,
-				ManifestHash:         v.meta.ManifestHash,
-				SupersedesVersionID:  v.meta.SupersedesVersionID,
-				PublishedAt:          v.publishedAt.Format(time.RFC3339Nano),
-				Kind:                 kind,
-				MinorUpdate:          isMinor,
-			}
-			if i > 0 {
-				dPrev := clampNonNegMS(v.publishedAt.Sub(avail[i-1].publishedAt))
-				dMat := clampNonNegMS(v.publishedAt.Sub(prevMaterialAt))
-				dFirst := clampNonNegMS(v.publishedAt.Sub(first.publishedAt))
-				ev.SincePreviousVersionMS = &dPrev
-				ev.SincePreviousMaterialMS = &dMat
-				ev.SinceFirstPublishMS = &dFirst
-			}
-			events = append(events, ev)
-		}
 		if i == 0 || !isMinor {
-			prevMaterialAt = v.publishedAt
+			materialCount++
+			lastMaterial = v
+		} else {
+			minorCount++
 		}
 	}
 
-	// Title comes from the version's immutable manifest so later headline edits
-	// never leak backwards into earlier cutoffs.
+	// FrontUpdatedAt preserves exact parity with publication_front.go:frontRow:
+	// modern publications with front_updated_at hold lastMaterial across minor
+	// updates; legacy publications without front_updated_at fall back to the
+	// latest version's published_at (then pub.UpdatedAt if unparsable).
+	frontUpdatedAt := lastMaterial.publishedAt
+	if strings.TrimSpace(meta.FrontUpdatedAt) == "" {
+		frontUpdatedAt = latest.publishedAt
+		if frontUpdatedAt.IsZero() {
+			frontUpdatedAt = pub.UpdatedAt.UTC()
+		}
+	}
+
+	// Title and route come from the version's immutable manifest/metadata so
+	// later mutations do not leak into the observed version.
 	title := strings.TrimSpace(manifest.Title)
 	if title == "" {
 		title = strings.TrimSpace(meta.Title)
 	}
-	bare := normalizePublicationRoutePath(meta.RoutePath)
+	bare := normalizePublicationRoutePath(firstNonEmpty(latest.meta.RoutePath, meta.RoutePath))
 	sourceCount, words := frontDepth(manifest.BodyDoc, manifest.Anchors)
 	pubID := firstNonEmpty(meta.PublicationID, latest.meta.PublicationID)
 
@@ -1113,6 +1532,7 @@ func (s *Service) observePublicationAsOf(ctx context.Context, og *ObjectGraphSto
 		FirstPublicationVersionID: first.meta.PublicationVersionID,
 		FirstRevision:             first.revision,
 		LatestPublishedAt:         latest.publishedAt.Format(time.RFC3339Nano),
+		FrontUpdatedAt:            frontUpdatedAt.Format(time.RFC3339Nano),
 		LastMaterialUpdatedAt:     lastMaterial.publishedAt.Format(time.RFC3339Nano),
 		LastMaterialVersionID:     lastMaterial.meta.PublicationVersionID,
 		LastMaterialRevision:      lastMaterial.revision,
@@ -1156,13 +1576,13 @@ func (s *Service) observePublicationAsOf(ctx context.Context, og *ObjectGraphSto
 	}
 
 	return paperStoryCandidate{
-		obs:                obs,
-		lastMaterialAt:     lastMaterial.publishedAt,
-		availabilityEvents: events,
+		obs:            obs,
+		frontUpdatedAt: frontUpdatedAt,
+		lastMaterialAt: lastMaterial.publishedAt,
 	}, true, nil
 }
 
-func (s *Service) finalizePaperObservation(rec PaperObservationRecord) (PaperObservationRecord, error) {
+func computePaperObservationSHA256(rec PaperObservationRecord) (string, error) {
 	// Hash canonical content independent of wall-clock recorded_at / slot_drift_ms
 	// so two observations at the same fixed slot_clock over identical state yield
 	// the exact same content_sha256.
@@ -1172,10 +1592,18 @@ func (s *Service) finalizePaperObservation(rec PaperObservationRecord) (PaperObs
 	canonical.ContentSHA256 = ""
 	raw, err := json.Marshal(canonical)
 	if err != nil {
-		return PaperObservationRecord{}, fmt.Errorf("paper observations: marshal canonical record: %w", err)
+		return "", fmt.Errorf("paper observations: marshal canonical record: %w", err)
 	}
 	sum := sha256.Sum256(raw)
-	rec.ContentSHA256 = hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func (s *Service) finalizePaperObservation(rec PaperObservationRecord) (PaperObservationRecord, error) {
+	digest, err := computePaperObservationSHA256(rec)
+	if err != nil {
+		return PaperObservationRecord{}, err
+	}
+	rec.ContentSHA256 = digest
 	return rec, nil
 }
 
