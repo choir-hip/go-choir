@@ -1,3 +1,4 @@
+import {validDesk} from './ask.ts'
 import {documentPanels,tablePanel,type Panel} from './desk.ts'
 import {canon} from '../AutoradioLab/texture-body.ts'
 
@@ -241,14 +242,22 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         if(Number.isSafeInteger(next)&&next>0&&(!before||next<before))result.more='before:'+next
       }
     }else if(area==='Chat'){
-      const prior=/^prior:([a-zA-Z0-9_.-]+):(.+)$/.exec(key)
-      if(key.startsWith('thread:')||prior){
+      const scoped=/^before:([a-z][a-z0-9_.-]*):([a-zA-Z0-9_.-]+):(.+)$/.exec(key)
+      const prior=scoped?.slice(1)??/^prior:([a-zA-Z0-9_.-]+):(.+)$/.exec(key)
+      if(key==='targets'){
+        const data=await json('/api/chat/targets')
+        if(!Array.isArray(data?.desks))return refusal()
+        for(const entry of data.desks){
+          if(!validDesk(entry?.slug)||typeof entry.label!=='string'||!Array.isArray(entry.accepts))return refusal()
+          if(entry.accepts.includes('manual'))result.rows.push({key:'desk:'+entry.slug,title:entry.label.trim()||entry.slug,detail:''})
+        }
+      }else if(key.startsWith('thread:')||prior){
         const id=prior?prior[2]:key.slice(7)
         const thread=await json('/api/chat/threads/'+segment(id))
         if(thread?.thread_id!==id||thread.target?.kind!=='desk'||!thread.target.slug||!Array.isArray(thread.rows)||!thread.rows.length)return refusal()
         const desk=thread.target.slug
         const boundary=prior?thread.rows.findIndex((row:any)=>row?.turn_id===prior[1]&&row.role==='user'):thread.rows.length
-        if(prior&&(desk!=='autoradio'||boundary<0))return refusal()
+        if(!validDesk(desk)||prior&&(desk!==(scoped?.[1]??'autoradio')||boundary<0))return refusal()
         const lines:string[]=thread.truncated?['Some older turns are unavailable.']:[]
         const part=(kind:string,text:string)=>result.preview.push({kind,text,level:0,href:''})
         if(thread.truncated)part('note',lines[0])
@@ -267,7 +276,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         }
         result.title=desk
         result.body=lines.join('\n\n')
-        if(desk==='autoradio')result.thread=id
+        result.thread=id
       }else{
         const data=await json('/api/chat/threads?limit=20'+(key.startsWith('cursor:')?'&after='+encodeURIComponent(key.slice(7)):''))
         if(!Array.isArray(data?.threads))return refusal()

@@ -1,13 +1,14 @@
-type Turn={text?:string,continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
+type Turn={slug?:string,text?:string,continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
 type Outcome={state:string,answer:string,computer:string,thread:string,id:string,owner:string}
 const origin='https://choir.news'
-const target={kind:'desk',slug:'autoradio'}
-const desk=(value:unknown)=>typeof value==='object'&&value!==null&&'kind' in value&&value.kind==='desk'&&'slug' in value&&value.slug==='autoradio'
+export const validDesk=(s:unknown):s is string=>typeof s==='string'&&/^[a-z][a-z0-9_.-]{0,63}$/.test(s)
+const desk=(value:unknown,slug:string)=>typeof value==='object'&&value!==null&&'kind' in value&&value.kind==='desk'&&'slug' in value&&value.slug===slug
 const validID=(s:string)=>/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(s)
 const bytes=(s:string)=>new TextEncoder().encode(s).length
 function readSettlement(data:unknown,t:Turn){
-  if(!data||typeof data!=='object'||!('thread_id' in data)||data.thread_id!==t.thread||!('target' in data)||!desk(data.target)||!('rows' in data)||!Array.isArray(data.rows))return null
-  const rows=data.rows.filter(row=>row?.thread_id===t.thread&&desk(row.target))
+  if(!data||typeof data!=='object'||!('thread_id' in data)||data.thread_id!==t.thread||!('target' in data)||!desk(data.target,t.slug??'autoradio')||!('rows' in data)||!Array.isArray(data.rows))return null
+  const rows=data.rows.filter(row=>row?.thread_id===t.thread&&desk(row.target,t.slug??'autoradio'))
+  if(rows.length!==data.rows.length)return null
   if(!rows.some(row=>row.role==='user'&&row.turn_id===t.id&&row.text===t.words))return null
   const reply=rows.find(row=>row.role==='desk'&&row.turn_id===t.id+'.r'&&row.parent_turn_id===t.id)
   if(reply?.status==='failed'||reply?.status==='interrupted')return {state:'failed',answer:''}
@@ -17,11 +18,11 @@ function readSettlement(data:unknown,t:Turn){
 export function readAnswer(data:unknown,t:Turn){
   return readSettlement(data,t)?.answer??''
 }
-function historyFor(data:any,id:string){
-  if(data?.thread_id!==id||!desk(data.target)||!Array.isArray(data.rows)||!data.rows.length)throw Error('Thread changed')
+function historyFor(data:any,id:string,slug:string){
+  if(data?.thread_id!==id||!desk(data.target,slug)||!Array.isArray(data.rows)||!data.rows.length)throw Error('Thread changed')
   const lines:{role:string,text:string}[]=[]
   for(const row of data.rows){
-    if(row?.thread_id!==id||!desk(row.target)||!['user','desk'].includes(row.role)||typeof row.text!=='string')throw Error('Turn changed')
+    if(row?.thread_id!==id||!desk(row.target,slug)||!['user','desk'].includes(row.role)||typeof row.text!=='string')throw Error('Turn changed')
     if(!row.text.trim()||row.role==='desk'&&row.status!=='completed')continue
     let text='',size=0
     for(const c of row.text.trim()){
@@ -36,9 +37,10 @@ function historyFor(data:any,id:string){
 export function askClient(request:typeof fetch){
   return async (t:Turn,send:boolean):Promise<Outcome>=>{
     t={...t,words:t.words.trim()}
+    const target={kind:'desk',slug:t.slug??'autoradio'}
     let computer=t.computer
     const result=(state:string,answer='')=>({state,answer,computer,thread:t.thread,id:t.id,owner:t.owner})
-    if(!t.owner||!t.words.trim()||bytes(t.words)>2000||bytes(t.title)>300||bytes(t.address)>512||!validID(t.thread)||!validID(t.id))return result('invalid')
+    if(!validDesk(target.slug)||!t.owner||!t.words.trim()||bytes(t.words)>2000||bytes(t.title)>300||bytes(t.address)>512||!validID(t.thread)||!validID(t.id))return result('invalid')
     async function read(path:string,workspace=false){
       const headers:Record<string,string>={accept:'application/json'}
       if(workspace)headers['X-Choir-Computer']=computer
@@ -58,7 +60,7 @@ export function askClient(request:typeof fetch){
       const selected=(list.find((c:{current?:boolean})=>c.current===true)??list[0])?.computer_id
       if(!selected||(!computer&&!send)||computer&&selected!==computer)return result(attempted?'uncertain-owner':'changed')
       computer=selected
-      const history=send&&t.continuing?historyFor(await read('/api/chat/threads/'+t.thread,true),t.thread):undefined
+      const history=send&&t.continuing?historyFor(await read('/api/chat/threads/'+t.thread,true),t.thread,target.slug):undefined
       if(!await sameOwner())return result(attempted?'uncertain-owner':'changed')
       if(send){
         attempted=true

@@ -2026,3 +2026,11 @@ Exercise paused and playing adjustments, reset and reload.
 Touch browsers could cancel a horizontal speed drag for page scroll.
 Give vertical scrolling to the browser, as on the seek track. Check
 the computed gesture policy and an actual drag before nudging.
+
+Ask hardcoded Autoradio even when the computer exposed more desks.
+Choose a manual chat target for a new question from the computer’s
+own roster. Preserve the draft, drop attached article context on a
+desk change and bind follow-ups, prior turns and delivery checks to
+the same desk. New questions default to Autoradio. Orange. No changes
+to authority, turn storage or desk registration. Revert to undo.
+Use intercepted targets and threads. No live prompts sent.

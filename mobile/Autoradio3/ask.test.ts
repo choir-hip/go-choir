@@ -99,3 +99,18 @@ test('public context keeps a matching passage and the 48 KiB server limit on run
  expect(long.shortened).toBe(true)
  expect(long.text).toBe('🐝'.repeat(12288))
 })
+
+test('a chosen desk is required on every row and on the wire, including after a lost reply',async()=>{
+ const other={kind:'desk',slug:'management'}
+ const ask={...turn,slug:other.slug,address:'',title:''}
+ const answer={...thread,target:other,rows:thread.rows.map(row=>({...row,target:other}))}
+ expect(readAnswer(answer,ask)).toBe('Answer')
+ expect(readAnswer(thread,ask)).toBe('')
+ expect(readAnswer({...answer,rows:[...answer.rows,prompt]},ask)).toBe('')
+ const {run,posts}=fixture()
+ expect((await run(ask,true)).state).toBe('unknown')
+ expect(posts).toMatchObject([{target:other}])
+ await run({...ask,continuing:true},true)
+ await run({...ask,slug:'../wrong'},true)
+ expect(posts.length).toBe(1)
+})
