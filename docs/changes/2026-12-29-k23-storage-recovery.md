@@ -118,3 +118,22 @@ One publication belongs to one incident, and siblings point to earlier stories o
 the same beat. Both uncached newsroom and replay suites passed on Go 1.26.10.
 Red checkpoint change. No new authority, learning rule or live activation.
 Discard the candidate to undo. Legacy divergent records require investigation.
+
+### Pinned synthetic snapshot measurement
+
+At a689b7ff1a the offline test reader opens a pinned directory of synthetic
+encrypted chunks on demand. This avoids materializing another plaintext
+database. Restore and measurement share record, chunk geometry and store
+marker checks. The existing production restore order and file-backed report
+contract remain unchanged. There is no production reader activation.
+
+Both synthetic reports matched their file baselines. All six integrated
+snapshot, offline measurement, measurement CLI, version fence, updater and
+store schema suites passed uncached on Go 1.26.10. See calibration claim
+20261229T1439Z-k23-pinned-source for the workloads. Random 4 KiB reads had
+968-fold read amplification. Paper throughput, disk bounds and retention leases
+remain unproved. The fixture rejects a future floor. A live reader must check
+compatibility before data inspection and reconcile marker requirements with
+the captured floor. Red restore and evidence surfaces. No new authority or
+change to learning policy. Revert a689b7ff1a to remove the extracted helpers
+and pinned test source.
