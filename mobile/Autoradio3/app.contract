@@ -2502,8 +2502,8 @@ component App:
                     input type="text" value=addressInput input=editAddress aria-label="Email code" testId="registration-code" placeholder="Eight-digit code" min-height=44 width="100%" color=theme.fg background-color=theme.paper2
                     text "By creating an account you confirm you are 16 or older and agree to the Privacy Policy and Terms. What you ask the radio is sent to outside AI companies, which during the beta may use it to train their models." testId="signup-consent" font-size=15 line-height=1.4 color=theme.fg
                     row gap=24:
-                      text "Privacy Policy" href="https://choir.news/privacy" target="_blank" rel="noopener noreferrer" testId="signup-privacy" color=theme.accent
-                      text "Terms" href="https://choir.news/terms" target="_blank" rel="noopener noreferrer" testId="signup-terms" color=theme.accent
+                      link "Privacy Policy" href="https://choir.news/privacy" target="_blank" rel="noopener noreferrer" testId="signup-privacy" color=theme.accent
+                      link "Terms" href="https://choir.news/terms" target="_blank" rel="noopener noreferrer" testId="signup-terms" color=theme.accent
                     button "Create account with passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) appearance="none" press=accountRequest("register") min-height=44 color=theme.accent
                     button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
                   elif (account?.state ?? "") == "deleting":
