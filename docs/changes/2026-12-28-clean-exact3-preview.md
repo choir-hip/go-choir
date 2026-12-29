@@ -2625,3 +2625,10 @@ The three brush images share a clip. Test the compositing boundary at
 the shared wash instead of each individual image. Keep the existing
 byte-for-byte screenshot assertion. Compare layer counts and rerun
 the deployed check. Proof pending. Orange Web CSS, revert to undo.
+
+The navigation check lost its audio element during the second trip back
+to Paper. A Chromium trace showed one front pane at offset zero on both
+returns, with a natural ended event at 5.399292 of 5.399292 seconds in
+between. The player correctly advanced. Give the section story the same
+longer narration as the multi-step queue test. Keep real playback and
+the same element and position assertions. Yellow fixture, revert to undo.

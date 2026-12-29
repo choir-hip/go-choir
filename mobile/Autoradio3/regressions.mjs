@@ -122,7 +122,7 @@ try {
     // Sections have their own results, including rows outside the radio feed.
     let failedOnce=false
     const sections=[{id:'tech_ai',label:'Technology'},{id:'science',label:'Science'}]
-    const extra={...stories[0],title:'Section exclusive',route:{bare:'/pub/texture/extra',permalink:'/pub/texture/extra/v1'}}
+    const extra={...stories[0],dek:stories[1].dek,title:'Section exclusive',route:{bare:'/pub/texture/extra',permalink:'/pub/texture/extra/v1'}}
     await page.route('**/api/platform/publications/front**', r => {
       const section=new URL(r.request().url()).searchParams.get('section')
       const cursor=new URL(r.request().url()).searchParams.get('cursor')
