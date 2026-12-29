@@ -512,7 +512,25 @@ export async function workspaceCheck(page,base){
   const player=page.locator('audio[aria-label="Song.wav"]')
   await player.waitFor()
   assert.ok(await player.evaluate(el=>el.controls && el.paused && !el.autoplay))
+  // Seed a paused programme with the same local fixture. A shadow-tree
+  // player cannot bubble its media events to the main document.
+  await player.evaluate(async el=>{
+    const probe=document.createElement('audio')
+    probe.id='radio-audio'
+    probe.src=el.src
+    document.body.append(probe)
+    await probe.play()
+    probe.pause()
+    window.testProgramme=probe
+    navigator.mediaSession.metadata=new MediaMetadata({title:'Test programme'})
+  })
+  await page.waitForFunction(()=>navigator.mediaSession.playbackState==='paused')
   const mediaUrl=await player.evaluate(async el=>{await el.play();return el.src})
+  assert.ok(await page.evaluate(()=>{
+    const detached=navigator.mediaSession.playbackState==='none'&&!navigator.mediaSession.metadata
+    window.testProgramme.remove()
+    return detached
+  }))
   assert.match(mediaUrl,/^blob:https:\/\/choir.news\//)
   await page.evaluate(()=>window.dispatchEvent(new Event("blur")))
   assert.ok(await player.evaluate(el=>el.paused))

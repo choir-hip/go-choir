@@ -100,7 +100,11 @@ function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes
         release()
       }
       if(player){
-        player.onplay=guard
+        // Media events do not cross the preview shadow root.
+        player.onplay=()=>{
+          guard()
+          if(!player.paused)document.dispatchEvent(new Event('choir-preview-playing'))
+        }
         document.addEventListener('visibilitychange',guard)
         window.addEventListener("blur",pausePlayer)
       }

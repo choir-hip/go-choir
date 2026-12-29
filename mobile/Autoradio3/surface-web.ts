@@ -4,6 +4,85 @@
 import {fieldBrush,groundPaint,groundTones} from '../AutoradioLab/rothko-field.ts'
 import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 
+// Exact keeps audible programmes running in hidden pages and supplies
+// metadata. WebKit's audio category and system transport are separate.
+// Keep the transport while paused so an interruption can be resumed.
+if (typeof document !== 'undefined') {
+  let retire: (() => void) | undefined
+  let current: HTMLAudioElement | undefined
+  const titles = new WeakMap<HTMLAudioElement, MediaMetadata>()
+  document.addEventListener('choir-preview-playing',()=>{
+    if (!current) return
+    const media = navigator.mediaSession
+    if (media?.metadata) {
+      titles.set(current,media.metadata)
+      media.metadata = null
+    }
+    retire?.()
+  })
+  // Queued notifications can describe a command since superseded. The
+  // natural end also queues pause before ended. Let ended alone advance.
+  for (const name of ['play','pause']) window.addEventListener(name,event=>{
+    const audio=event.target
+    if (!(audio instanceof HTMLAudioElement) || audio.id !== 'radio-audio') return
+    if (name === 'play' ? audio.paused : !audio.paused || audio.ended) event.stopImmediatePropagation()
+  },true)
+  document.addEventListener('play', event => {
+    const audio = event.target
+    if (!(audio instanceof HTMLMediaElement) || audio.paused || audio.muted || !audio.volume || audio === current) return
+    if (!(audio instanceof HTMLAudioElement) || audio.id !== 'radio-audio') {
+      retire?.()
+      return
+    }
+    retire?.()
+    current = audio
+    const media = navigator.mediaSession
+    // The paused element can outlive a Files or Mail preview. Exact
+    // deduplicates unchanged metadata on that same element.
+    if (media && !media.metadata && titles.has(audio)) media.metadata = titles.get(audio)!
+    const listeners = new AbortController()
+    const options = {signal:listeners.signal}
+    let claimed = false
+    const state = () => {
+      if (audio !== current) return
+      const playing = !listeners.signal.aborted && !audio.paused && !audio.ended
+      try {
+        const session = (navigator as Navigator & {audioSession?: {type:string}}).audioSession
+        if (playing && session?.type === 'auto') {
+          session.type = 'playback'
+          claimed = true
+        } else if (!playing && claimed) {
+          if (session?.type === 'playback') session.type = 'auto'
+          claimed = false
+        }
+      } catch { /* Category support is optional. */ }
+      if (media) media.playbackState = playing ? 'playing' : 'paused'
+    }
+    function action(name:'play'|'pause', fn:(()=>void)|null) {
+      try { media?.setActionHandler(name,fn) } catch { /* Unsupported transport. */ }
+    }
+    action('pause',()=>{if (audio.isConnected && audio === current) audio.pause()})
+    action('play',()=>{
+      if (audio.isConnected && audio === current && audio.paused && !audio.ended)
+        void audio.play().catch(state)
+    })
+    const release = () => {
+      if (current !== audio) return
+      listeners.abort()
+      state()
+      action('play',null)
+      action('pause',null)
+      if (media) media.playbackState = 'none'
+      current = undefined
+      retire = undefined
+    }
+    retire = release
+    for (const name of ['pause','play']) audio.addEventListener(name,state,options)
+    for (const name of ['ended','emptied','error']) audio.addEventListener(name,release,options)
+    state()
+  },true)
+}
+
 // Exact 2 groups actions on a shared Ground. Only independent surfaces
 // without a Contract PaintedField need their own host drawing.
 // A selectable row is one field, including any accessory controls.

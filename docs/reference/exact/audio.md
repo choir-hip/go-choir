@@ -224,3 +224,14 @@ documentation.
 - A block's position is the rendered position minus the rendered position at
   the moment it was scheduled.
 - Stopping the node resets that clock. Freeze the position before a stop.
+
+## Exact 3 Web programme playback
+
+At the pinned compiler, Web `media.js` uses the manifest's
+`audio_session: "playback"` to permit audible audio after visibility
+changes. It does not set the browser's optional
+[Audio Session type](https://developer.mozilla.org/en-US/docs/Web/API/AudioSession/type).
+Autoradio3 requests playback from auto only while the programme player is
+playing. Exact's MediaMetadata supplies the episode or story title.
+The host can interrupt playback. Desktop visibility events do not model
+iOS suspension or another app taking focus.

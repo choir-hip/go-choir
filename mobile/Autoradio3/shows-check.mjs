@@ -1,3 +1,4 @@
+import {checkTransport,checkBackground,installSessionProbe} from './background-check.mjs'
 // Exercise the real launcher, feed parser and shared queue with intercepted
 // publishers. Opening a show must never request an enclosure by itself.
 import assert from 'node:assert/strict'
@@ -273,12 +274,15 @@ export async function showsCheck(page,base){
   })
   await id('transcript-line').first().waitFor()
   const idleLayout=await lineLayout()
+  await installSessionProbe(page)
   assert.deepEqual(idleLayout.slice(1),['400',52,'1'])
   await id('play-episode').click()
   await page.waitForFunction(()=>{
     const a=document.querySelector('audio')
     return a&&!a.paused&&a.currentTime>0.2&&a.duration===20&&a.seekable.length&&a.seekable.end(0)>=9
   },null,{timeout:8000})
+  await checkBackground(page,"Episode one")
+  await checkTransport(page)
   const currentLine=page.locator('[data-testid="transcript-line"][aria-current="time"]')
   await currentLine.filter({hasText:'Welcome'}).waitFor({timeout:4000})
   assert.deepEqual(await lineLayout(),idleLayout)

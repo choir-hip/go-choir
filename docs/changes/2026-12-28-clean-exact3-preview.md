@@ -2559,7 +2559,9 @@ and keep the separate real-frame reopening and retirement checks.
 
 Require a quiet open tray, unchanged blade coordinates, motion on close
 and continued idle movement. Replace the always-running open-tray task
-with a timer gated by the existing settling interval. Proof pending.
+with a timer gated by the existing settling interval. Deployed WebKit
+passed on b4c83129f4. The first Chromium run stopped earlier at the
+desktop Paper comparison recorded below.
 Undo by reverting and rolling the Exact 3 preview back.
 
 The initial Chromium comparison measured 60 frame requests and 129 ms
@@ -2581,9 +2583,66 @@ Use the shared row ground until the measured lead ground is ready.
 The launch artwork covered only an inset rectangle over a flat accent.
 Require readable links while clips are delayed, no change in row positions
 when they resolve, paint on the first lead and full-window contours and
-brush strokes behind the moving mark. Proof pending. Revert the client
+brush strokes behind the moving mark. Both deployed engines passed
+the delayed front and early Reader check on b4c83129f4. The packaged
+Chromium regression verified full launch coverage. Revert the client
 and roll back the Exact 3 preview to undo.
 The same 30px shift occurred opening Reader before clips arrived.
 Keep the reservation through the Paper visit, including its Reader.
 Provisional field geometry stretches to the window until measured, so
 the painted contours can refine once, especially on a resized desktop.
+
+### Background programme audio on the Exact 3 Web preview
+
+An iPhone listener reports losing audible playback midway through a tab
+or app switch. The generated player already allows audible hidden audio.
+A full Shows episode uses a publisher URL while narration and verified
+segments use local blobs. All three use radio-audio. The Web player
+did not declare a browser Audio Session type or programme metadata.
+Test both source types with a visibility change during real playback,
+the playhead advancing, no replacement, and deliberate Pause respected.
+Desktop visibility simulation cannot prove physical iPhone suspension.
+The first replay on deployed 85fc493b06 passed in WebKit and Chromium.
+Both the episode and the local summary continued while simulated hidden,
+kept their titles through interruption and resumed on the same player.
+No physical Lock Screen proof. Revert this client change and restore
+the prior preview.
+The listener also reports absent background transport controls after
+interruption. Test explicit system Pause and Play as well as an external
+pause. Keep controls bound to the current source while paused, release
+them on retirement, and keep Exact's displayed state in sync.
+An injected stale play event restarted a paused episode. Reject
+superseded notifications and leave the natural pause/ended pair to ended.
+Retire programme controls on other media playback and unmount the player
+on recording, failure or completion. Verify narrator handoff, completion
+and simulated background resume on the same element.
+Files and Mail play media inside a shadow root. Forward an explicit
+handoff there, clear paused programme metadata and restore it on the
+same programme's next play. Exercise the real attachment player.
+
+### Keep the desktop Paper wash stable across Simplex dismissal
+
+Three reports of different pixels with no remaining tray point to a
+painting problem. On the deployed b4c83129f4 preview two fresh Chromium
+runs failed the exact comparison. A trace showed identical positions,
+dimensions and view boxes across dismissal. Two captures on either side
+agreed within each pair, but between pairs 110,799 pixels changed by up
+to 3/255 per channel in the lower Paper rows. The switcher itself was gone.
+
+The three brush images share a clip. Test the compositing boundary at
+the shared wash instead of each individual image. Keep the existing
+byte-for-byte screenshot assertion. Compare layer counts and rerun
+the deployed check. The grouped wash used 166 layers down from 244.
+On 85fc493b06 both packaged browsers and live WebKit passed. Live
+Chromium twice found no tray copies but unequal pixels. Injecting an
+unused CSS property before capture also produced equality, confounding
+the original style comparison. See the K26 UI performance evidence.
+Orange Web CSS, revert to undo.
+
+The navigation check lost its audio element during the second trip back
+to Paper. A Chromium trace showed one front pane at offset zero on both
+returns, with a natural ended event at 5.399292 of 5.399292 seconds in
+between. The player correctly advanced. Give the section story the same
+longer narration as the multi-step queue test. Keep real playback and
+the same element and position assertions. The full offline regressions
+passed on 85fc493b06. Yellow fixture, revert to undo.

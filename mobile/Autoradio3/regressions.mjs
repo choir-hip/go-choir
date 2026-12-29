@@ -1,3 +1,4 @@
+import {checkTransport,checkBackground,installSessionProbe} from './background-check.mjs'
 // Fixture/interception regressions for the clean Exact 3 Autoradio Web client.
 // Usage: BASE=http://127.0.0.1:8788 node regressions.mjs
 // The empty-overlap and stale-response fixtures are test doubles only, kept in
@@ -121,7 +122,7 @@ try {
     // Sections have their own results, including rows outside the radio feed.
     let failedOnce=false
     const sections=[{id:'tech_ai',label:'Technology'},{id:'science',label:'Science'}]
-    const extra={...stories[0],title:'Section exclusive',route:{bare:'/pub/texture/extra',permalink:'/pub/texture/extra/v1'}}
+    const extra={...stories[0],dek:stories[1].dek,title:'Section exclusive',route:{bare:'/pub/texture/extra',permalink:'/pub/texture/extra/v1'}}
     await page.route('**/api/platform/publications/front**', r => {
       const section=new URL(r.request().url()).searchParams.get('section')
       const cursor=new URL(r.request().url()).searchParams.get('cursor')
@@ -238,6 +239,7 @@ try {
     const pageWash=await page.getByTestId('page-field').elementHandle()
     const transparent=tag=>page.getByTestId(tag).evaluate(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)')
     const covered=tag=>page.getByTestId(tag).evaluate(el=>el.isConnected && getComputedStyle(el).opacity==='0')
+    await installSessionProbe(page)
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.15, null, {timeout:10000});
     await bloomAt(palette.field.stateBloom)
@@ -299,6 +301,8 @@ try {
     await page.locator('audio').evaluate(a=>{a.currentTime=a.duration-0.1});
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent === 'Report 1' && (document.querySelector('audio')?.currentTime ?? 0)>0.15, null, {timeout:10000});
     check(await page.locator('[data-testid="radio-heard-count"]').innerText()==='1', 'automatic advance plays the next summary');
+    await checkBackground(page,"Report 1")
+    await checkTransport(page)
     const playingNode=await page.locator('audio').elementHandle()
     const beforeMove=await playingNode.evaluate(a=>[a.src,a.currentTime])
     await dragQueue(page,1,0)
@@ -328,6 +332,7 @@ try {
     await page.getByTestId('radio-play').click()
     await page.waitForFunction(()=>document.querySelector('audio')?.paused)
     await bloomAt(0)
+    await checkBackground(page,'Report 1',true)
     check(true,'pause dims the on-air card')
     await page.locator('audio').evaluate(a=>{
       a.play=()=>new Promise(resolve=>{window.resumePending=resolve})
@@ -524,6 +529,7 @@ try {
     await page.getByTestId('voice-hadley').press('Enter')
     await page.waitForFunction(()=>{const a=document.querySelector('[data-testid=voice-sample]');return a&&!a.paused&&a.currentTime>0.05},null,{timeout:15000})
     check(hadleyRequests===1,'voice choice plays a real sample')
+    check(await page.evaluate(()=>!window.transport.play&&!window.transport.pause),'voice preview disarms programme transport')
     await page.getByTestId('menu-close').click()
     await page.getByTestId('voice-sample').waitFor({state:'detached'})
     check( await beforeChoice.evaluate((a,t)=>a===document.querySelector('audio') && a.paused && a.currentTime===t,beforeChoiceTime),'choosing Hadley preserves paused narration and closing Settings stops the sample')
@@ -802,6 +808,7 @@ try {
       await page.locator('audio').evaluate(a => { a.currentTime = a.duration - 0.08; });
       await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Finished', null, {timeout:5000});
     }
+    check(await page.evaluate(()=>!navigator.mediaSession.metadata && navigator.mediaSession.playbackState==='none'),'completed queue retires programme metadata')
     check(await page.locator('[data-testid="radio-heard-count"]').innerText() === '1', 'replay keeps one Heard row');
     await page.waitForSelector('[data-testid="radio-next-0"]', {timeout: 3000});
     check((await page.locator('[data-testid="radio-next-0"]').innerText()).includes('Later'), 'terminal advance discovers new supply');
