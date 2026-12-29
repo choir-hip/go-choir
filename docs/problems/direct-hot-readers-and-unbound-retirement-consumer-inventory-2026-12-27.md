@@ -88,3 +88,13 @@ design §§3, 5, 6 and 7 were reconciled with the code. No retention rule, retir
 op, live reclamation, deletion, production activation or deploy changed; local
 proof and limits are in the 2026-12-27 change entry
 `history-reader-carry-and-consumer-retirement-gate`.
+
+### December 29 — support must be scoped to the data kind
+
+At 95b3792ae, both declared historical readers and caller additions consult
+a name-only map after the kind-specific inventory is exhausted. The two
+paths lose the same constraint. A supplied supported state can then bypass
+the unproved-reader check, and a declaration can inherit an unrelated
+kind's proof. Test both against an otherwise eligible synthetic plan, plus
+a positive control for the matching kind. Production holds still prevent
+this observation alone from establishing an actual retirement.

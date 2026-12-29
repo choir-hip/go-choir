@@ -67,3 +67,13 @@ remain live holds; lifecycle transaction source-run memory, retirement
 selection, direct-store cursor cache and handler fallbacks remain explicit hot
 holds; no real kind is eligible for retirement execution; catalog `Open` still
 validates the verified step prefix once and uses one SQLite connection.
+
+### December 29 — require reader support for the same kind (red)
+
+Remove the name-only fallback from declared and caller-supplied reader
+checks. Both paths allowed an otherwise eligible synthetic plan before
+the fix. Both now retain the data when only another kind has an audit.
+The matching-kind positive control still passes. Uncached retirementplan,
+retentiondeps and storagelifecycle suites passed on Go 1.26.10. This
+changes planning only and grants no deletion authority. Roll back by
+discarding the candidate. No deployed proof.
