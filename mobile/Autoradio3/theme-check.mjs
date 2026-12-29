@@ -149,6 +149,8 @@ try {
        await page.locator('[data-testid^="desk-detail-"]').first().click()
        await id('desk-expanded').waitFor()
      }
+     await id('texture-scene').first().locator('button').first().click()
+     await id('texture-graph').first().locator('[data-testid=cue-focus]').first().waitFor()
      const live='**/api/desk/choir/public-telemetry'
      await page.route(live,r=>r.fulfill({json:{schemaVersion:'choir.telemetry.v0',tier:'public',measuredAt:'',stale:true,
        sources:[],computers:[],activity:[],health:{status:'ok',summary:'Live paper reading',newestStoryMin:2,diskUsedPct:-1,walMiB:-1,pendingRoutes:-1,lastFlushAt:''}}}))

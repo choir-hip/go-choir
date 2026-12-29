@@ -1,10 +1,10 @@
 import {normalizeChoirDeskV4Response} from '../AutoradioLab/choir-desk-v4-model.ts'
 
-type Item={label:string,value:string,detail:string}
+type Item={id:string,target:string,focus:string[],label:string,value:string,detail:string}
 type Edge={from:number,to:number,path:string,relation:string}
-export type Panel={section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
+export type Panel={block:string,section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
 function panel(section:string,kind:string,title:string,detail=''):Panel{
- return {section,kind,title,detail,items:[],edges:[],bars:[],lines:[],dots:[]}
+ return {block:'',section,kind,title,detail,items:[],edges:[],bars:[],lines:[],dots:[]}
 }
 
 // Keep the document order. A separate return lane lets cycles and skipped
@@ -12,8 +12,9 @@ function panel(section:string,kind:string,title:string,detail=''):Panel{
 function connector(from:number,to:number){
  const y=24+from*48, end=24+to*48
  if(to===from+1)return `M38 ${y+7}V${end-9}m-4 -5l4 5 4 -5`
- const x=from<to?16:4
- return `M31 ${y}H${x+8}Q${x} ${y} ${x} ${y+(from<to?8:-8)}V${end-8}Q${x} ${end} ${x+8} ${end}H29m-5 -4l5 4 -5 4`
+ if(from===to)return `M38 ${y-7}c0 -22 -32 -22 -32 0q0 7 8 7H29m-5 -4l5 4 -5 4`
+ const x=from<to?16:4,step=from<to?8:-8
+ return `M31 ${y}H${x+8}Q${x} ${y} ${x} ${y+step}V${end-step}Q${x} ${end} ${x+8} ${end}H29m-5 -4l5 4 -5 4`
 }
 
 export function deskPage(raw:unknown,now:number){
@@ -28,16 +29,21 @@ export function deskPage(raw:unknown,now:number){
    for(const block of claims)for(const row of block.rows)rows.push(panel(section,'claim',row.claim))
    for(const chart of charts){
      const p=panel(section,'chart',chart.caption)
-     p.items=chart.points.map(pt=>({label:pt.axis==='FreshMin'?'Minutes ago':pt.axis==='Sampled'?'Stories':pt.axis,value:pt.value,detail:pt.detail}))
-     p.bars=chart.bars
-     p.lines=chart.lines
-     p.dots=chart.dots
+     p.block=chart.block
+     p.items=chart.points.map(pt=>({id:pt.series,target:'',focus:[],label:pt.axis==='FreshMin'?'Minutes ago':pt.axis==='Sampled'?'Stories':pt.axis,value:pt.value,detail:pt.detail.endsWith(': '+pt.value)?pt.detail.slice(0,-pt.value.length-2):pt.detail}))
+     // Counts and elapsed time have no common quantitative axis.
+     if(!chart.points.some(pt=>pt.axis==='FreshMin')||chart.points.length===1){
+       p.bars=chart.bars
+       p.lines=chart.lines
+       p.dots=chart.dots
+     }
      rows.push(p)
    }
    for(const graph of graphs){
      const p=panel(section,'graph',graph.caption)
      const index=new Map(graph.nodes.map((node,i)=>[node.id,i]))
-     p.items=graph.nodes.map(node=>({label:node.label,value:node.status==='neutral'?'':node.status,detail:node.detail.replace(node.label+' (neutral): ','')}))
+     p.block=graph.block
+     p.items=graph.nodes.map(node=>({id:node.id,target:'',focus:[],label:node.label,value:node.status==='neutral'?node.group:node.status,detail:node.detail.replace(node.label+' (neutral): ','')}))
      for(const edge of graph.edges){
        const from=index.get(edge.from),to=index.get(edge.to)
        if(from===undefined||to===undefined)continue
@@ -47,7 +53,8 @@ export function deskPage(raw:unknown,now:number){
    }
    for(const scene of scenes){
      const p=panel(section,'scene',scene.caption)
-     p.items=scene.cues.map(c=>({label:c.label,value:'',detail:c.words}))
+     p.block=scene.block
+     p.items=scene.cues.map((c,i)=>({id:c.id,target:c.target,focus:c.focus,label:'Step '+(i+1),value:'',detail:c.words}))
      rows.push(p)
    }
  }

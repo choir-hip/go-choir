@@ -1837,3 +1837,10 @@ the original feed and GUID. Filter lines locally. A line can start or seek
 audio only when the duration agrees within the Exact 2 tolerance. Exercise
 with intercepted RSS, transcript, byte ranges and playback. Live unproved.
 Revert to undo.
+
+The first mobile Desk run exposed a return arrow kink and clipped the
+last graph rows behind the sign-in banner. Give the graph its own clear
+scroll area, follow scene targets in graphs and charts, and show separate
+readouts when minutes and counts would share a misleading scale. The
+Chromium fixtures also found archive-only matches and sought to a spoken
+line on a twenty-second test recording.

@@ -46,6 +46,9 @@ test('Texture panels keep directed edges, selectable values and scene steps',()=
  textures[0].bodyDoc.doc.content.push(chart)
  const {rows}=deskPage({...sample,textures},Date.parse(sample.measuredAt))
  const graph=rows.find(r=>r.kind==='graph')!
+ const cue=rows.find(r=>r.kind==='scene')!.items[0]
+ expect(cue.target).toBe(graph.block)
+ expect(graph.items.some(item=>cue.focus.includes(item.id))).toBe(true)
  expect(graph.items.length).toBeGreaterThan(1)
  expect(graph.edges.length).toBeGreaterThan(0)
  for(const edge of graph.edges){
