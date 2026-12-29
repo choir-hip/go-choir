@@ -314,7 +314,7 @@ export async function workspaceCheck(page,base){
   // Exercise the retained recording host without mounting a Takes app.
   // This suite runs with Chromium's fake devices. Generate audio locally
   // and intercept every request in this isolated page.
-  const recording=await page.context().newPage()
+  const recording=await page.context().browser().newPage()
   try{
     const source=execFileSync('bun',['build',new URL('record-web.ts',import.meta.url).pathname,'--target=browser'])
     await recording.route('**/*',r=>{
