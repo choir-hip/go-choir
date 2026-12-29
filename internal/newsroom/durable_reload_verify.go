@@ -39,6 +39,9 @@ const (
 	durableIntentInboxSeqRef     = "intent_inbox_seq"
 	durableNoOpInboxRef          = "noop_inbox"
 	durableNoOpInboxSeqRef       = "noop_inbox_seq"
+	durableNoOpAuditDigestRef    = "noop_audit_digest"
+	durableBatchIndexRootRef     = "batch_index_root"
+	durableBatchIndexCountRef    = "batch_index_count"
 	durableNoOpAuditKind         = "newsroom_noops_audit"
 )
 
@@ -65,6 +68,10 @@ type durableTrajectoryMeta struct {
 	hasNoOpInbox       bool
 	noOpInbox          string
 	noOpInboxSeq       int64
+	noOpAuditDigest    string
+	hasBatchIndex      bool
+	batchIndexRoot     string
+	batchIndexCount    uint64
 }
 
 func (m durableTrajectoryMeta) anchorSpec() durableAnchorSpec {
@@ -124,6 +131,7 @@ type durableReloadMetrics struct {
 	BatchIntentsListed          int
 	InterruptedBatchIntentsRead int
 	InterruptedBatchIntentBytes int
+	BatchIndexRootReads         int
 	ProjectionJournalEvents     int
 	ProjectionEventsRead        int
 	EngineAnchorBytes           int
@@ -543,11 +551,14 @@ func verifyDurableTrajectoryRecord(
 			}
 		}
 	}
-	// Intent and no-op audit inbox tracking refs live on the front trajectory only.
+	// Intent, no-op audit, and authenticated batch-index refs live on the front trajectory only.
 	inInbox := strings.TrimSpace(refs[durableIntentInboxRef])
 	inSeqStr := strings.TrimSpace(refs[durableIntentInboxSeqRef])
 	noInbox := strings.TrimSpace(refs[durableNoOpInboxRef])
 	noSeqStr := strings.TrimSpace(refs[durableNoOpInboxSeqRef])
+	noAuditDig := strings.TrimSpace(refs[durableNoOpAuditDigestRef])
+	biRoot := strings.TrimSpace(refs[durableBatchIndexRootRef])
+	biCountStr := strings.TrimSpace(refs[durableBatchIndexCountRef])
 	if role == deskmanifest.Front {
 		if (inInbox == "") != (inSeqStr == "") {
 			return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s has incomplete intent inbox refs (%q / %q)", wantTID, inInbox, inSeqStr)
@@ -577,12 +588,40 @@ func verifyDurableTrajectoryRecord(
 			if sErr != nil || seq < 0 {
 				return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s has invalid noop_inbox_seq %q", wantTID, noSeqStr)
 			}
+			if seq == 0 {
+				if noAuditDig != "" {
+					return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s has noop_audit_digest %q with zero noop_inbox_seq", wantTID, noAuditDig)
+				}
+			} else if !isValidSHA256Hex(noAuditDig) {
+				return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s missing or malformed noop_audit_digest %q for noop_inbox_seq %d", wantTID, noAuditDig, seq)
+			}
 			meta.hasNoOpInbox = true
 			meta.noOpInbox = noInbox
 			meta.noOpInboxSeq = seq
+			meta.noOpAuditDigest = noAuditDig
+		} else if noAuditDig != "" {
+			return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s carries noop_audit_digest %q without noop_inbox", wantTID, noAuditDig)
 		}
-	} else if inInbox != "" || inSeqStr != "" || noInbox != "" || noSeqStr != "" {
-		return durableTrajectoryMeta{}, fmt.Errorf("beat trajectory %s unexpectedly carries intent/noop inbox refs", wantTID)
+		if biCountStr != "" {
+			cnt, cErr := strconv.ParseUint(biCountStr, 10, 64)
+			if cErr != nil {
+				return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s has invalid batch_index_count %q", wantTID, biCountStr)
+			}
+			if cnt == 0 {
+				if biRoot != "" {
+					return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s carries batch_index_root %q with zero batch_index_count", wantTID, biRoot)
+				}
+			} else if !isValidSHA256Hex(biRoot) {
+				return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s missing or malformed batch_index_root %q for batch_index_count %d", wantTID, biRoot, cnt)
+			}
+			meta.hasBatchIndex = true
+			meta.batchIndexRoot = biRoot
+			meta.batchIndexCount = cnt
+		} else if biRoot != "" {
+			return durableTrajectoryMeta{}, fmt.Errorf("trajectory %s carries batch_index_root %q without batch_index_count", wantTID, biRoot)
+		}
+	} else if inInbox != "" || inSeqStr != "" || noInbox != "" || noSeqStr != "" || noAuditDig != "" || biRoot != "" || biCountStr != "" {
+		return durableTrajectoryMeta{}, fmt.Errorf("beat trajectory %s unexpectedly carries intent/noop/batch-index refs", wantTID)
 	}
 	return meta, nil
 }
@@ -797,6 +836,11 @@ func verifyGuestFreshForScope(ctx context.Context, guest *choirstore.Store, sc S
 	} else if headSeq > 0 {
 		return fmt.Errorf("durable newsroom: incomplete guest store missing front trajectory while noop inbox head is %d", headSeq)
 	}
+	if nodes, err := guest.ListCommitmentRecordsBySubjectRef(ctx, sc.OwnerID, sc.ComputerID, "record_kind", durableBatchIndexNodeKind, 1); err != nil {
+		return fmt.Errorf("durable newsroom: check batch index nodes: %w", err)
+	} else if len(nodes) > 0 {
+		return fmt.Errorf("durable newsroom: incomplete guest store missing front trajectory while batch index node %s exists", nodes[0].RecordID)
+	}
 	return nil
 }
 
@@ -921,6 +965,10 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 			return durableReloadMetrics{}, fmt.Errorf("durable newsroom: checkpoint noop_inbox_seq %d does not match inbox head %d", saved.NoOpInboxSeq, noOpHead)
 		}
 	}
+	batchIndexRootReads, err := verifyBatchIndexRoot(ctx, guest, sc.OwnerID, sc.ComputerID, saved.BatchIndexRoot, saved.BatchIndexCount)
+	if err != nil {
+		return durableReloadMetrics{}, err
+	}
 	projEventsRead := 0
 	if strings.TrimSpace(opts.ProjectionPath) != "" {
 		if _, statErr := os.Stat(opts.ProjectionPath); statErr == nil {
@@ -970,6 +1018,7 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 		BatchIntentsListed:          intentsListed,
 		InterruptedBatchIntentsRead: interruptedReads,
 		InterruptedBatchIntentBytes: interruptedBytes,
+		BatchIndexRootReads:         batchIndexRootReads,
 		ProjectionJournalEvents:     len(tailJournal),
 		ProjectionEventsRead:        projEventsRead,
 		EngineAnchorBytes:           engineAnchorBytes,

@@ -221,3 +221,25 @@ Red host evidence change, no new grant or authority. Local platform tests
 TestHistoryLookupRefusalResponse and TestHostHistoryLocator* passed after
 the response regression failed on the old mapping. No staging proof.
 Revert this commit to restore the prior mapping.
+
+### Bind separated audit history to the checkpoint
+
+Red. Local record checks alone let a missing accepted ID look new and
+could let rewritten no-op evidence change a receipt. Checkpoints now carry
+a persistent batch index root and count plus a digest covering the ordered
+no-op records. Lookup checks membership or absence against that root.
+Receipt construction checks the entire no-op chain on demand. The existing
+guest transaction commits the index nodes and checkpoint together. No new
+authority, retention exceptions or history deletion.
+
+Legacy checkpoints can carry forward the identities and no-ops they kept
+inline. An intermediate experimental checkpoint with a nonempty no-op
+inbox and no chain digest is refused. Do not activate this on experimental
+stores without verifying their format. Cold open checks the root, not
+every descendant. Receipt reads still scale with history, index updates
+retain copied paths, and material state and interruptions still grow.
+
+Uncached local newsroom, editorial, worldmachine and replay suites passed
+on the combined archive and audit tree. No staging or production-scale
+proof. Before activation revert the change. After writing the new format
+keep a compatible reader and preserve the original guest state.
