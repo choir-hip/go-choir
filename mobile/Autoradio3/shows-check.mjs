@@ -27,7 +27,7 @@ export async function showsCheck(page,base){
   assert.equal(await id('frame-shows').count(),1)
   await id('close-shows').click()
   await id('frame-shows').waitFor({state:'detached'})
-  await id('adjust-paper').waitFor()
+  await id('move-paper').waitFor()
   assert.equal(new URL(page.url()).pathname,new URL(base+'paper').pathname)
   await id('close-paper').click()
   await id('frame-paper').waitFor({state:'detached'})

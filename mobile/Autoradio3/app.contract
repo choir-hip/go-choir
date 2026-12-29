@@ -565,8 +565,9 @@ component App:
       draft = question
       question = ""
   action startAsk:
+    if !asking:
+      accountRequest("check")
     asking = true
-    accountRequest("check")
     if draft == "" && question == "":
       pickSource()
   action hideAsk:
@@ -579,6 +580,11 @@ component App:
   action editDraft(value: string):
     draft = value
     draftOwner = currentOwner
+  action submitPrompt:
+    if asking && ownsDraft && !pending(account):
+      postAsk()
+    else:
+      startAsk()
   action postAsk:
     if ownsDraft && !uncertainAsk && draft.trim() != "" && !pending(response) && !pending(account):
       send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : "", ownsReply ? (response?.thread ?? "") : "", "", draft.trim(), sourceAddress, sourceTitle, true)
@@ -760,7 +766,7 @@ component App:
     if frontWindow == "":
       focus("simplex-button")
     elif desktop:
-      focus(`adjust-${frontWindow}`)
+      focus(`move-${frontWindow}`)
     else:
       focus(frontWindow == "shows" ? "shows-close" : frontWindow == "home" ? "simplex-button" : (frontWindow == "paper" ? "paper-radio" : (frontWindow == "reader" ? "reader-close" : `kept-${frontWindow}`)))
     focusRequested = false
@@ -818,7 +824,7 @@ component App:
   derive identityOk = readerPage != "" && (resolved.route.bare == readerPage || (resolved.route.bare != "" && readerPage == resolved.route.permalink && readerPage == `${resolved.route.bare}/v${resolved.version.revision}` && resolved.version.revision > 0))
   derive newerThanClip = readerClipVersion > 0 && resolved.version.revision > readerClipVersion
   derive wide = viewport.width >= 960 && (match frames.filter(f => f.address == frontWindow).at(0) { case some(f) => f.w >= 960, case none => false })
-  resource slowDevice = slowMotionHost() as shape bool else empty()
+  resource slowDevice = slowMotionHost(theme.id, theme.paper, theme.paper2, theme.inks, viewport.prefersReducedTransparency) as shape bool else empty()
   derive reduced = viewport.prefersReducedMotion || slowDevice
   derive current = trackAt(tracks, index)
   state closedShows = 0
@@ -1183,7 +1189,7 @@ component App:
   action browsePaper:
     // Disable the old keyboard target in the navigation commit. The
     // mounted window receives focus after layout if not already present.
-    focus(desktop ? "adjust-paper" : "paper-radio")
+    focus(desktop ? "move-paper" : "paper-radio")
     order = recency.filter(name => name != "paper").concat(["paper"])
     closedPaper = 0
     paperActionEntry = -1
@@ -1196,10 +1202,12 @@ component App:
     else:
       nav = push(nav, path("paper"))
 
-  action playNext(id: string):
-    if upcoming.slice(1).filter(row => row.id == id).length == 1:
-      tracks = tracks.slice(0, index + 1).concat(upcoming.filter(row => row.id == id)).concat(upcoming.filter(row => row.id != id))
-      focus(`play-now-${id}`)
+  action radioDrop(item: string, before: string?):
+    let source = shownRows.map(song => song.id).indexOf(item)
+    let rest = shownRows.filter(song => song.id != item)
+    let dest = match before { case some(nextId) => rest.map(song => song.id).indexOf(nextId), case none => rest.length }
+    if source >= 0 && dest >= 0 && dest != source:
+      tracks = tracks.slice(0, index + 1).concat(rest.slice(0, dest)).concat([trackAt(shownRows, source)]).concat(rest.slice(dest)).concat(upcoming.slice(shownRows.length))
 
   action startAt(to: number, left: number):
     if sounded:
@@ -1601,7 +1609,7 @@ component App:
 
                             row width="100%" align-items="center" gap=10 flex-wrap="wrap" testId="radio-transport":
                               button press=togglePlay testId="radio-play" aria-label=playLabel appearance="none" min-height=48:
-                                row min-height=48 padding="0px 12px" align-items="center" gap=8 background-color=theme.paper border-radius=8 border-width=1 border-style="solid" border-color=theme.rule:
+                                row min-height=48 padding="0px 14px" align-items="center" gap=8:
                                   text (playing ? "Pause" : "Play") font-family="system-ui" font-size=16 font-weight=700 color=theme.accent aria-hidden=true
                               button press=nextTrack testId="radio-next" aria-label="Next" appearance="none" min-height=44:
                                 row min-height=44 padding="0px 8px" align-items="center" gap=6:
@@ -1675,30 +1683,28 @@ component App:
                                 if upcoming.length > 7:
                                   row width="100%" justify-content="flex-end":
                                     button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
-                                for item, n in shownRows key=item.id:
-                                  row width="100%" align-items="center" height=64 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
-                                    text `${n + 1}` width="1.25rem" flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
-                                    button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}. ${item.episodeTitle}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
-                                      column width="100%" gap=2 align-items="flex-start":
-                                        if item.record == "":
-                                          text (item.episodeTitle == "Story summary" ? "Summary" : item.episodeTitle) testId=`next-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=(n == 0 ? theme.accent : theme.muted) line-clamp=1
-                                        else:
-                                          text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
-                                        text item.title font-family="ui-serif" font-size="-exact-body" text-align="left" font-weight=600 line-height=1.25 color=theme.fg width="100%" line-clamp=1
-                                    row flex-shrink=0 align-items="center":
-                                      button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" width=44 height=44 padding=0:
-                                        row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
-                                          svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.accent:
-                                            path d="M6 4 L21 12 L6 20 Z"
-                                      if n > 0:
-                                        button press=playNext(item.id) testId=`radio-next-promote-${n}` aria-label=`Play ${item.title} next` appearance="none" width=44 height=44 padding=0:
+                                list id="radio-next" testId="radio-next-list" appearance="none" virtualized=true estimated-item-height=64 reorderdrop=radioDrop width="100%" height=(shownRows.length * 64) overflow-x="hidden":
+                                  for item, n in shownRows key=item.id:
+                                    row width="100%" align-items="center" height=64 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
+                                      text `${n + 1}` width="1.25rem" flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
+                                      button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}. ${item.episodeTitle}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
+                                        column width="100%" gap=2 align-items="flex-start":
+                                          if item.record == "":
+                                            text (item.episodeTitle == "Story summary" ? "Summary" : item.episodeTitle) testId=`next-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=(n == 0 ? theme.accent : theme.muted) line-clamp=1
+                                          else:
+                                            text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
+                                          text item.title font-family="ui-serif" font-size="-exact-body" text-align="left" font-weight=600 line-height=1.25 color=theme.fg width="100%" line-clamp=1
+                                      row flex-shrink=0 align-items="center":
+                                        button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" width=44 height=44 padding=0:
                                           row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
                                             svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.accent:
-                                              path d="M3 4 H21 V6 H3 Z M11 10 L6 15 L4.5 13.5 L12 6.5 L19.5 13.5 L18 15 L13 10 V21 H11 Z"
-                                      button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
-                                        row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
-                                          svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:
-                                            path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
+                                              path d="M6 4 L21 12 L6 20 Z"
+                                        button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
+                                          row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
+                                            svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:
+                                              path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
+                                        box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${n}` aria-label=`Drag ${item.title} to reorder` width=44 height=44 align-items="center" justify-content="center":
+                                          image "symbol:reorder" width=20 height=20 color=theme.muted
 
                             column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
                               column width="100%" resize=sizeHeard flex-shrink=0 inert=(!showingHeard) gap=0 min-height=(heard.length == 0 ? 64 : 0) testId="radio-heard-section":
@@ -1941,10 +1947,6 @@ component App:
                     if draft == "" && !uncertainAsk && (response?.state ?? "") != "answered":
                       button "Edit question" press=restoreAsk testId="ask-restore" min-height=44 appearance="none" color=theme.accent
                     button (uncertainAsk ? "Leave unverified and start new" : "New question") testId="ask-new" press=newAsk min-height=44 appearance="none" color=theme.accent
-              row width="100%" gap=8:
-                input value=draft input=editDraft testId="ask-draft" placeholder="Ask a question" aria-label="Ask Autoradio" flex=1 min-width=0 min-height=44 color=theme.fg background-color=theme.paper
-                button "Send" testId="ask-send" press=postAsk disabled=(draft.trim() == "" || pending(response) || uncertainAsk) min-height=44 appearance="none" color=theme.accent
-
         if trayVisible:
           column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=(viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
             column testId="menu-sheet" position="relative" width="100%" height="100%" min-height=0 background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) z-index=0 border-radius=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : theme.radius) box-shadow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "none" : theme.shadow) overflow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "visible" : "hidden"):
@@ -2107,21 +2109,21 @@ component App:
             row height=13 align-items="center" gap=6 padding="0px 4px":
               box width=3 height=10 background-color=(playing ? theme.accent : theme.rule) aria-hidden=true
               text `On: ${readerOpen ? articleTitle : (paperOpen ? "Autopaper" : "Autoradio")} · ${stack(nav).length} in the deck` testId="page-indicator" font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 flex=1 min-width=0
+              if hasTrack:
+                text current.title class=theme.read font-size=12 color=theme.fg line-clamp=1 flex=2 min-width=0 testId="bar-title"
+                text status font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 testId="bar-status"
+                text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
           row height=60 align-items="center" gap=6:
             button press=toggleMenu aria-expanded=trayOpen testId="bar-mark" id="simplex-button" aria-label=(trayOpen ? "Close Simplex menu" : "Open Simplex menu") appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                 SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
-            if !trayOpen && !asking && page.platform == "web":
-              button "Ask" testId="ask-open" press=startAsk min-width=44 min-height=44 appearance="none" color=theme.accent
+            if page.platform == "web" && !trayOpen:
+              input value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft submit=submitPrompt testId="ask-draft" placeholder="Ask Autoradio…" aria-label="Ask Autoradio" flex=1 min-width=0 height=48 padding="0px 14px" border-width=0 font-size=16 color=theme.fg background-color=theme.paper2
+              if asking && currentOwner != "" && !pending(account):
+                button "Send" testId="ask-send" press=postAsk disabled=(!ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent
+            else:
+              text (hasTrack ? current.title : "Autoradio") class=theme.read font-size=15 font-weight=600 color=theme.fg line-clamp=1 flex=1 min-width=0
             if hasTrack:
-              column flex=1 min-width=0 gap=4:
-                row align-items="center" gap=8:
-                  text "NOW PLAYING" font-family="system-ui" font-size=10 font-weight=700 letter-spacing=1.3 color=theme.accent2 flex-shrink=0
-                  text status font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 flex=1 min-width=0 testId="bar-status"
-                text current.title class=theme.read font-size=15 font-weight=600 color=theme.fg line-clamp=1 testId="bar-title"
-                box width="100%" height=2 background-color=theme.rule border-radius=1 overflow="hidden":
-                  box height=2 width=progressPct background-color=theme.accent testId="bar-progress"
-              text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
               button press=togglePlay testId="bar-play" aria-label=(playing ? "Pause the radio" : "Play the radio") appearance="none" width=52 height=48 padding=0 flex-shrink=0:
                 column width=52 height=48 align-items="center" justify-content="center" gap=2 aria-hidden=true:
                   svg viewBox="0 0 20 20" width=20 height=20 fill=(playing ? theme.accent : theme.muted):
@@ -2130,6 +2132,10 @@ component App:
                     else:
                       path d="M4 2L17 10L4 18Z"
                   text (playing ? "Pause" : "Play") font-family="system-ui" font-size=11 font-weight=600 color=(playing ? theme.accent : theme.muted)
+
+          if hasTrack:
+            box position="absolute" bottom=2 left=14 right=14 height=2 background-color=theme.rule:
+              box height=2 width=progressPct background-color=theme.accent testId="bar-progress"
 
 // Reader retry needs to refresh the declared resource; the route uses it from here.
 
@@ -2293,12 +2299,6 @@ component LauncherIcon(slug: string, name: string, tint: string, ink: string):
 
 component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: action(), screenW: number, screenH: number, address: string, title: string, desktop: bool, active: bool, shown: bool, frames: WindowRect[], save: action(WindowRect), raiseWindow: action(string), dismiss: action(string), paper: string, ink: string, accent: string, rule: string):
   slot
-  state adjusting = false
-  action toggleAdjust:
-    adjusting = !adjusting
-  action step(x: number, y: number, w: number, h: number):
-    if active && desktop:
-      save(WindowRect(address=address, x=min(areaW + 12 - frameW, max(12, leftEdge + x)), y=min(areaH + 12 - frameH, max(12, topEdge + y)), w=min(areaW + 12 - leftEdge, max(340, frameW + w)), h=min(areaH + 12 - topEdge, max(160, frameH + h))))
   derive dragging = desktop && active && drag.address == address
   derive dx = dragging ? drag.x : 0
   derive dy = dragging ? drag.y : 0
@@ -2325,21 +2325,9 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
     column testId=`frame-${address}` position="absolute" left=(desktop ? leftEdge : 0) top=(desktop ? topEdge : 0) width=(desktop ? `${frameW}px` : "100%") height=(desktop ? `${frameH}px` : "100%") z-index=(active ? 2 : 1) inert=(!shown) opacity=(shown ? 1 : 0) background-color=(desktop ? paper : "transparent") border-width=(desktop ? 1 : 0) border-style="solid" border-color=(active ? accent : rule) border-radius=(desktop ? 12 : 0) box-sizing="border-box" overflow="hidden":
       if desktop:
         row inert=(!active) height=42 flex-shrink=0 width="100%" align-items="center" border-bottom-width=1 border-bottom-style="solid" border-bottom-color=rule:
-          row testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 padding-left=16 align-items="center":
+          row id=`move-${address}` tabindex=-1 testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 padding-left=16 align-items="center":
             text title line-clamp=1 font-family="system-ui" font-weight=600 color=(active ? accent : ink) pointer-events="none"
-          if active:
-            button (adjusting ? "Done" : "Adjust") press=toggleAdjust aria-expanded=adjusting id=`adjust-${address}` testId=`adjust-${address}` min-width=64 height=42 appearance="none" color=accent
           button "×" testId=`close-${address}` aria-label=`Close ${title}` press=dismiss(address) appearance="none" color=ink width=44 height=42 font-size=22
-      if desktop && active && adjusting:
-        row width="100%" flex-wrap="wrap" flex-shrink=0 align-items="center" justify-content="center":
-          button "←" press=step(-24, 0, 0, 0) testId=`left-${address}` aria-label=`Move ${title} left` appearance="none" width=44 height=44 color=accent
-          button "→" press=step(24, 0, 0, 0) testId=`right-${address}` aria-label=`Move ${title} right` appearance="none" width=44 height=44 color=accent
-          button "↑" press=step(0, -24, 0, 0) testId=`up-${address}` aria-label=`Move ${title} up` appearance="none" width=44 height=44 color=accent
-          button "↓" press=step(0, 24, 0, 0) testId=`down-${address}` aria-label=`Move ${title} down` appearance="none" width=44 height=44 color=accent
-          button "W+" press=step(0, 0, 24, 0) testId=`wider-${address}` aria-label=`Make ${title} wider` appearance="none" width=44 height=44 color=accent
-          button "W−" press=step(0, 0, -24, 0) testId=`narrower-${address}` aria-label=`Make ${title} narrower` appearance="none" width=44 height=44 color=accent
-          button "H+" press=step(0, 0, 0, 24) testId=`taller-${address}` aria-label=`Make ${title} taller` appearance="none" width=44 height=44 color=accent
-          button "H−" press=step(0, 0, 0, -24) testId=`shorter-${address}` aria-label=`Make ${title} shorter` appearance="none" width=44 height=44 color=accent
       box position="relative" width="100%" flex=1 min-height=0 inert=(!active):
         children
       if desktop && !active:

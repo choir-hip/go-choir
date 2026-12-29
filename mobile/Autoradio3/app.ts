@@ -246,7 +246,11 @@ export function paperChoices(listings: PaperItem[], tracks: PaperItem[], index: 
 
 import { isSlowHost } from '../AutoradioLab/slow-host.ts';
 
-export function slowMotionHost(): boolean { return isSlowHost(); }
+import {paintControls} from './surface-host.ts'
+export function slowMotionHost(id:string,paper:string,paper2:string,inks:string,reduced:boolean): boolean {
+  paintControls(id,paper,paper2,inks,reduced)
+  return isSlowHost()
+}
 import { groundPaint, groundTones } from '../AutoradioLab/rothko-field.ts';
 import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 

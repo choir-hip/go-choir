@@ -1004,3 +1004,29 @@ a direct URL has no prior stack entry. Route all desktop close controls
 through the frame action. Consume the next route activation only for a
 close that changes navigation, including reset and skipped closed entries.
 Check a direct Reader with a kept revision and an in-content close.
+
+### Persistent prompt and field surfaces
+
+Owner direction supersedes the keyboard window adjustment experiment.
+Remove its actions and buttons. Keep pointer dragging, the resize grip
+and prior-window focus. Expose the prompt itself in the bar. Preserve
+typing through focus and session checks without exposing another owner's
+draft. Apply shared Rothko contours to visible controls and rectangular
+surfaces in both Rothko palettes. Keep transparent capture targets clear.
+Check phone and desktop pixels, dismissal, dragging, input, no Adjust,
+theme switching and the slow host. Roll back by reverting the client.
+
+### Follow Exact 2 for the queue and article (orange, rollback by revert)
+
+The queue had a promote button instead of the Exact 2 grip. Check arbitrary
+upward and downward drops, the current cut, hidden tail and playback.
+The article repeated its headline, page controls, technical metadata and
+selection state above the body. Check a single heading and close target,
+no text-size or keep controls, and inline expansion of linked evidence.
+Exact also replaces inline styles during projection. A painted frame must
+keep its field after the next render. Preview and live proof pending.
+
+During the guest refresh to 61b6f264307d the health and memory probes
+timed out at boot minute zero. Two new checks at minute one showed matching
+guest and staging builds, HTTP 200 ready, no OOM kills or alerts and over
+6 GiB available. No manual restart.

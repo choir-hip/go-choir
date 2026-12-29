@@ -9,7 +9,7 @@ cp -R "$here"/{app.json,app.contract,themes} "$stage/"
 mkdir "$stage/assets"
 cp -R "$here/../AutoradioLab/assets/brush" "$stage/assets/"
 bun "$here/theme-data.mjs" "$stage/app.contract"
-for source in "$here"/{app,cut,briefing,shows,session,ask,workspace}.ts \
+for source in "$here/surface-${2:-host}.ts" "$here"/{app,cut,briefing,shows,session,ask,workspace}.ts \
               "$here"/../AutoradioLab/{files-model,mail-model,words,passkey-ceremony,xml,podcast-model,podcast-feed,rothko-field,rothko-brush,rothko-dab,slow-host,theme-color,reader-source-text,clip-fingerprint,clip-locator,voice-catalog,mesm-tts}.ts; do
   # Native TypeScript rejects explicit .ts suffixes (TS5097). Limit the
   # rewrite to relative module specifiers, including type re-exports.
@@ -18,3 +18,4 @@ for source in "$here"/{app,cut,briefing,shows,session,ask,workspace}.ts \
 done
 cp "$here/tray-${2:-host}.ts" "$stage/tray-host.ts"
 cp "$here/account-${2:-host}.ts" "$stage/account-host.ts"
+if [[ ${2:-host} == web ]]; then mv "$stage/surface-web.ts" "$stage/surface-host.ts"; fi

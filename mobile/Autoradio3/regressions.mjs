@@ -14,6 +14,17 @@ const playwrightDir = fs.readdirSync(pnpm).find((name) => name.startsWith('playw
 const { chromium } = await import(path.join(pnpm, playwrightDir, 'node_modules/playwright/index.mjs'));
 const base = process.env.BASE || (process.env.STATIC_WEB ? 'https://choir.news' : 'http://127.0.0.1:8788');
 
+async function dragQueue(page,from,to){
+  const grip=page.getByTestId('radio-next-grip-'+from)
+  await grip.scrollIntoViewIfNeeded()
+  const a=await grip.boundingBox()
+  const x=a.x+a.width/2,y=a.y+a.height/2
+  await page.mouse.move(x,y)
+  await page.mouse.down()
+  await page.mouse.move(x,y+(to-from)*64,{steps:12})
+  await page.mouse.up()
+}
+
 function check(ok, message) {
   if (!ok) throw new Error(`regression failed: ${message}`);
   console.log(`ok: ${message}`);
@@ -236,9 +247,9 @@ try {
     check(await page.locator('[data-testid="radio-heard-count"]').innerText()==='1', 'automatic advance plays the next summary');
     const playingNode=await page.locator('audio').elementHandle()
     const beforeMove=await playingNode.evaluate(a=>[a.src,a.currentTime])
-    await page.getByTestId('radio-next-promote-1').click({timeout:2500})
+    await dragQueue(page,1,0)
     await page.waitForFunction(([node,src,t])=>node.isConnected && !node.paused && node.src===src && node.currentTime>t,[playingNode,...beforeMove],{timeout:2000})
-    check(await page.getByTestId('radio-next-0').innerText().then(t=>t.includes('Report 3')) && await page.getByTestId('radio-next-play-0').evaluate(el=>el===document.activeElement),'Play next keeps audio advancing and focus on the moved story')
+    check(await page.getByTestId('radio-next-0').innerText().then(t=>t.includes('Report 3')),'Dragging preserves audio')
     const beforeRemove=await playingNode.evaluate(a=>a.currentTime)
     await page.getByTestId('radio-next-remove-2').press('Enter',{timeout:2500})
     check(await page.getByTestId('radio-next-play-2').evaluate(el=>el===document.activeElement) && (await page.getByTestId('radio-next-2').innerText()).includes('Report 5'),'removing Report 4 focuses its successor')
@@ -991,8 +1002,12 @@ try {
     await all.click()
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 9'), 'ten distinct tracks leave nine upcoming');
     check((await page.locator('[data-testid="radio-next-8"]').innerText()).includes('Sample 9'), 'last match remains in front order');
-    await page.getByTestId('radio-next-promote-8').click({timeout:2500})
     const queued=()=>page.locator('[data-testid^="radio-next-"]').evaluateAll(rows=>rows.filter(row=>/^radio-next-\d+$/.test(row.dataset.testid)).map(row=>row.textContent.match(/Sample \d+|Fresh report/)?.[0]))
+    await page.setViewportSize({width:430,height:1300})
+    await dragQueue(page,1,5)
+    check((await queued()).join('|')===[1,3,4,5,6,2,7,8,9].map(n=>'Sample '+n).join('|'),'grip moves directly down to an arbitrary middle position')
+    await dragQueue(page,5,1)
+    await dragQueue(page,8,0)
     check((await queued()).join('|')===[9,1,2,3,4,5,6,7,8].map(n=>'Sample '+n).join('|'),'Play next moves only the selected story')
     check(await page.getByTestId('radio-onair-title').innerText()==='Sample 0' && await page.getByTestId('radio-heard-count').innerText()==='0' && reads===1,'Play next leaves the current selection, history and feed alone')
     const bare = '/pub/texture/new';
@@ -1037,11 +1052,11 @@ try {
     await page.getByTestId('frame-paper').waitFor()
     check(await page.getByTestId('frame-reader').count()===1,'opening first desktop Paper retains standalone Reader')
     await page.getByTestId('close-paper').press('Enter')
-    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='adjust-home')
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='move-home')
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
-    check(await page.evaluate(()=>document.activeElement?.dataset.testid==='adjust-home' && !!document.querySelector('[data-testid=close-reader]')?.closest('[inert]')),'closing Paper returns focus to the previously raised Radio, not the route behind it')
+    check(await page.evaluate(()=>document.activeElement?.dataset.testid==='move-home' && !!document.querySelector('[data-testid=close-reader]')?.closest('[inert]')),'closing Paper returns focus to the previously raised Radio, not the route behind it')
     await page.getByTestId('raise-reader').press('Enter')
-    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='adjust-reader')
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='move-reader')
     await page.getByTestId('close-reader').press('Enter')
     await page.setViewportSize({width:430,height:932})
     await page.evaluate(()=>{

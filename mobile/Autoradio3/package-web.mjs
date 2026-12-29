@@ -32,11 +32,14 @@ export function scopedHTML(input) {
   // Ordinary cards can be thousands of pixels tall and need no extra layer.
   html=once(html,'<base href="/exact3/">','<base href="/exact3/"><style>[data-testid="mark-glyph"] polygon:nth-of-type(1){fill-opacity:var(--blade-a)}[data-testid="mark-glyph"] polygon:nth-of-type(2){fill-opacity:var(--blade-b)}[data-testid="mark-glyph"] polygon:nth-of-type(3){fill-opacity:var(--blade-c)}[data-testid="veil-bar"],[data-testid="veil-launcher-layer"]{will-change:opacity}[data-testid="field-strokes"]{clip-path:var(--wash)}:is([data-testid="field-strokes"],[data-testid="page-field"])>svg{--exact-mask-size:100% 100%!important;background-color:currentColor}</style>')
   // Run the same standalone detector as Exact 2 before fieldTier is cached.
+  const masks=['pigment','light','dark'].map(name=>fs.readFileSync(new URL('../AutoradioLab/assets/brush/'+name+'.png',import.meta.url),'base64'))
   const detect=slowHost.toString()
   if(/<\/script/i.test(detect)) throw Error('Unsafe inline detector')
-  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={slow:()=>document.documentElement.hasAttribute('data-slow')}</script>`)
+  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')}</script>`)
   // Match FieldGround while the observer is still measuring the new box.
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
+[data-rothko]{background-color:transparent!important;background-image:var(--control-image)!important;background-size:100% 100%!important;background-repeat:no-repeat!important;border-color:transparent!important;border-radius:0!important;box-shadow:none!important}
+[data-rothko]:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
 [data-testid="field-contour"],[data-testid="field-contour"]~[data-testid="field-strokes"]{
  width:calc(100% + var(--field-extra))!important;
  height:calc(100% + var(--field-extra))!important;

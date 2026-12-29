@@ -23,7 +23,9 @@ export async function askCheck(page,base){
  })
  try{
    await page.goto(base)
-   await id('ask-open').click()
+   await id('bar-now').getByRole('textbox',{name:'Ask Autoradio'}).waitFor()
+   assert.equal(await id('ask-open').count(),0)
+   await id('ask-draft').click()
    await id('ask-draft').fill('https://example.invalid')
    await id('ask-send').click()
    await id('ask-draft').fill('Second draft')
@@ -39,11 +41,11 @@ export async function askCheck(page,base){
    assert.equal(body.words,'https://example.invalid')
    await id('ask-close').click()
    offline=true
-   await id('ask-open').click()
+   await id('ask-draft').click()
    await id('ask-reconnect').waitFor()
    offline=false
    await id('ask-reconnect').click()
-   await id('ask-draft').waitFor()
+   await id('ask-send').waitFor()
    assert.equal(await id('ask-draft').inputValue(),'Second draft')
    await id('ask-new').click()
    refuse=true
@@ -52,8 +54,8 @@ export async function askCheck(page,base){
    assert.equal(await id('ask-draft').inputValue(),'Second draft')
    await id('ask-close').click()
    owner='second'
-   await id('ask-open').click()
-   await id('ask-draft').waitFor()
+   await id('ask-draft').click()
+   await id('ask-send').waitFor()
    assert.equal(await id('ask-draft').inputValue(),'')
    assert.equal(await id('ask-answer').count(),0)
    assert.equal(await id('ask-question').count(),0)
