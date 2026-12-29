@@ -64,8 +64,12 @@ export function keyboardLayout(win) {
 function previewAddress(location) {
   const path=location.pathname.slice('/exact3'.length).replace(/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read)[/]$/,'/$1') || '/'
   const root=path==='/'
+  const page=root ? new URLSearchParams(location.search).get('page') : ''
   const hash=root && location.hash.startsWith('#/pub/texture/')
-  const raw=hash ? location.hash.slice(1) : root ? new URLSearchParams(location.search).get('page') : path
+  const appPath=root ? (location.hash.startsWith('#/p/') ? location.hash.slice(1) : !hash && page ? (page.startsWith('/') ? page : '/p/'+page) : '') : path
+  const app=appPath.match(/^[/]p[/](radio|paper|shows|settings|textures|mailbox|file|imported|notebook|choir-desk)[/]?$/)?.[1]
+  if(app)return app==='radio'?'/':app==='paper'||app==='shows'?'/'+app:'/?entry='+app
+  const raw=hash ? location.hash.slice(1) : root ? page : path
   const match=raw?.match(/^\/pub\/texture\/([^/]+)(\/v[1-9][0-9]{0,8})?\/?$/)
   if(match){
     try {
@@ -89,6 +93,11 @@ export function scopedHTML(input) {
   html=once(html,"(null,'',published?url:url+location.hash)", "(null,'','/exact3'+url+(published?'':location.hash))")
   // Exact intercepts same-origin History replacements as in-app links.
   // A host-only fragment scrub on a one-use link page must reach the browser.
+  // Exact treats same-document hash pushes as HTML anchors. A legacy
+  // bookmark pasted over an already open Radio page is a route change.
+  const traverse="if(navigationType!=='traverse'){if(!publishing&&navigationType)pending=null;return;}"
+  if(html.includes(traverse))html=once(html,traverse,
+    "if(navigationType!=='traverse'&&(publishing||!['push','replace'].includes(navigationType)||location.pathname!=='/exact3/'||!/^#[/](p|pub[/]texture)[/]/.test(location.hash)||routeAddress()==='/')){if(!publishing&&navigationType)pending=null;return;}")
   const navigation="navigation.addEventListener('navigate',event=>{"
   if(html.includes(navigation))html=once(html,navigation,navigation+
     "if(event.navigationType==='replace'&&location.hash&&['/exact3/recover','/exact3/signin/email'].includes(location.pathname.replace(/\\/$/,''))&&event.destination.url===location.origin+location.pathname)return;")

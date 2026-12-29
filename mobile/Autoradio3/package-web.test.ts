@@ -143,3 +143,13 @@ test('bookmarks preserve revision identity without claiming other entry points',
  for(const path of ['pub/texture/a/v0','pub/texture/a%2Fv1','pub/texture/%ZZ','pub/texture/a//v2','pub/texture/a/v1/extra'])expect(read(path)).not.toStartWith('/read?')
  expect(read('read?page=%2Fpub%2Ftexture%2Fa')).toBe('/read?page=%2Fpub%2Ftexture%2Fa')
 })
+
+test('Exact app roots accept only known destinations and leave unrelated pages alone',()=>{
+ const address=scopedHTML(minimal).split('const routeAddress=')[1].split(';history[')[0]
+ const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/exact3/'+path))
+ for(const key of ['paper','shows','radio','mailbox','file','settings','textures','notebook','imported','choir-desk']){
+   const expected=key==='radio'?'/':key==='paper'||key==='shows'?'/'+key:'/?entry='+key
+   for(const path of ['p/'+key,'p/'+key+'/','?page='+key,'?page=/p/'+key,'#/p/'+key])expect(read(path)).toBe(expected)
+ }
+ for(const path of ['p/mailbox/a','p/file/../../bad','privacy?page=mailbox','p/unknown','recover#/p/mailbox','read?page=shows'])expect(read(path)).not.toStartWith('/?entry=')
+})

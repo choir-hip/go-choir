@@ -1791,3 +1791,9 @@ local URL which no longer resolved after chapter navigation. The test
 opened no Texture copy. The host without slots renders alternative text
 as an ordinary paragraph. The 130 unit tests and packaged theme suite
 passed. Real-device book layouts and memory pressure remain unproved.
+
+Application bookmarks (orange, revert). Exact 2 app addresses under the
+preview fell through to Radio. Check the root aliases for each supported
+app on direct, query and hash entry, signed-out reload, close, sign-in
+and return. Do not let an address choose an account, computer or action.
+Do not rewrite nested addresses as if the app root preserved their meaning.

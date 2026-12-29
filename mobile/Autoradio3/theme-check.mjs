@@ -80,6 +80,32 @@ try {
      await id('bar-now').waitFor()
      console.log('ok direct public documents match every published paragraph without an account')
    }
+   if(root){
+     for(const [path,name] of [['p/file','Files'],['?page=mailbox','Mail'],['#/p/notebook','My notebook'],['p/imported/','Imported documents'],['p/textures','Textures']]){
+       await page.goto(base+path)
+       const prompt=id('private-signin-'+name)
+       await prompt.waitFor()
+       if(name==='Mail'){
+         await page.reload()
+         await prompt.waitFor()
+         await id('private-login-Mail').click()
+         await id('account-login').waitFor()
+         await id('menu-close').click()
+         await prompt.waitFor()
+       }
+       await page.locator('[id="kept-'+name+'"]').click()
+       await prompt.waitFor({state:'detached'})
+       await page.waitForURL(base)
+     }
+     await page.goto(base+'p/settings')
+     await id('settings-appearance').waitFor()
+     await id('menu-close').click()
+     await page.waitForURL(base)
+     await page.goto(base+'p/choir-desk')
+     await id('desk-close').click()
+     await page.waitForURL(base)
+     console.log('ok private app bookmarks, sign-in return, desk and settings')
+   }
    if(root) await desktopCheck(page,base)
    if(root) await revisionCheck(page,base)
    if(root) await showsCheck(page,base)
