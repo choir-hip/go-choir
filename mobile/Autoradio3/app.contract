@@ -2996,10 +2996,10 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   state discarding = false
   mutation written as shape WriteResult
   derive isNew = area == "Textures" && keyNow == "new:"
-  derive liveDoc = (area == "Textures" || area == "My notebook") && listing.ticket == ticket && !listing.error && listing.doc != "" && !pending(listing)
+  derive liveDoc = (area == "Textures" || area == "My notebook") && listing.ticket == ticket && !listing.error && listing.doc != ""
   derive sheet = bound && (editingHere || isNew || liveDoc)
   derive dirty = editingHere && (documentId == "" ? words.trim() != "" : words != originalText)
-  derive reviewReady = !pending(listing) && !failed(listing) && !listing.error && listing.ticket == ticket && listing.doc == documentId && listing.base != "" && listing.base != parentId
+  derive reviewReady = !listing.error && listing.ticket == ticket && listing.doc == documentId && listing.base != "" && listing.base != parentId
   action changeText(value: string):
     if sheet:
       if !editingHere:
