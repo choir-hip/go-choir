@@ -399,11 +399,11 @@ export async function trayPaintedOut(visit:number):Promise<number>{
   return paintedVisit(visit)
 }
 
-import {directory,episodes} from './shows.ts'
+import {directory,episodes,readTranscript} from './shows.ts'
 export async function findShows(query:string,active:boolean):Promise<{title:string,feed:string,author:string}[]>{
   return directory(query,active)
 }
-export async function showEpisodes(feed:string):Promise<Track[]>{
+export async function showEpisodes(feed:string):Promise<{rows:Track[],summary:string,author:string}>{
   return episodes(feed)
 }
 
@@ -517,4 +517,8 @@ export function pageMatches(query:string,open:LauncherPage[],recent:LauncherPage
 }
 export async function archiveMatches(query:string):Promise<LauncherResult>{
  return archive(query)
+}
+
+export async function showTranscript(feed:string,key:string,owner:string):Promise<{key:string,owner:string,seconds:number,rows:{start:number,text:string}[]}>{
+  return {key,owner,...await readTranscript(feed,key)}
 }

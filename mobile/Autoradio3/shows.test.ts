@@ -36,3 +36,27 @@ test('leaving the feed aborts the pending request',async()=>{
   await expect(pending).rejects.toThrow('aborted')
  }finally{globalThis.fetch=prior}
 })
+
+// Transcript lookup must not cross a feed, play audio, or convert a missing
+// transcript into an empty transcript. Decoder matches the Exact 2 route.
+import {readTranscript,showPage} from './shows.ts'
+test('publisher description and episode notes remain separate, transcript keys use the original guid',async()=>{
+ const feed='https://publisher.example/news'
+ const show=showPage('<rss><channel><title>News</title><description>Daily digest</description><item><title>Today</title><guid>a/b &amp; c</guid><description>Full notes</description></item></channel></rss>',feed)
+ expect(show.summary).toBe('Daily digest')
+ expect(show.rows[0].dek).toBe('Full notes')
+ let calls=0
+ const request=async (url:string,opts:RequestInit)=>{
+   calls++
+   const params=new URL(url).searchParams
+   expect(params.get('guid')).toBe('a/b & c')
+   expect(params.get('feed')).toBe(feed)
+   expect(opts.redirect).toBe('error')
+   return Response.json({episode:{duration_seconds:42},blocks:[{start:8,text:'Verse'},{start:-2,text:'bad'}]})
+ }
+ const key=show.rows[0].id
+ expect((await readTranscript(feed,key,request)).rows).toEqual([{start:8,text:'Verse'}])
+ expect((await readTranscript(feed+'2',key,request)).rows).toEqual([])
+ expect(calls).toBe(1)
+ expect((await readTranscript(feed,key,async()=>new Response(null,{status:404}))).rows).toEqual([])
+})

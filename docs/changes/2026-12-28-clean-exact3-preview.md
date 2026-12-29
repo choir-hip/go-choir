@@ -1830,3 +1830,10 @@ open and recent pages, entities, summaries, and older publications. Only
 the query goes to public search. Bring open pages forward from the dock.
 Test a buried archive snippet and switch back to Shows and Choir Desk.
 Live proof pending. Revert to undo.
+
+Shows carried only feed titles and plain episode notes. Keep publisher
+descriptions and episode snippets, and read the shared transcript using
+the original feed and GUID. Filter lines locally. A line can start or seek
+audio only when the duration agrees within the Exact 2 tolerance. Exercise
+with intercepted RSS, transcript, byte ranges and playback. Live unproved.
+Revert to undo.

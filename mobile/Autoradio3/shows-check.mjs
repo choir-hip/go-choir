@@ -6,9 +6,14 @@ export async function showsCheck(page,base){
  const feed='https://publisher.example/rss'
  const popular='**/api/platform/podcast-popular**'
  const media='https://publisher.example/test.mp3'
+ const captions='**/api/platform/podcast-transcript?*'
+ const session='**/auth/session'
+ const signed=r=>r.fulfill({json:{authenticated:true,user:{id:'listener',email:'listener@example.invalid'}}})
+ await page.route(session,signed)
+ await page.route(captions,r=>r.fulfill({json:{episode:{duration_seconds:20},blocks:[{start:0,text:'Welcome'},{start:7,text:'Garden notes'}]}}))
  let requests=0
  await page.route(popular,r=>r.fulfill({json:{feeds:[{feed_url:feed,title:'Public radio'}]}}))
- await page.route(feed,r=>r.fulfill({contentType:'application/rss+xml',body:'<rss><channel><title>Public radio</title><item><title>Episode one</title><guid>one</guid><enclosure url="'+media+'" type="audio/mpeg"/></item><item><title>Unavailable</title></item></channel></rss>'}))
+ await page.route(feed,r=>r.fulfill({contentType:'application/rss+xml',body:'<rss><channel><title>Public radio</title><description>Voices from home</description><item><title>Episode one</title><guid>one</guid><itunes:duration>20</itunes:duration><description>Notes from the studio</description><enclosure url="'+media+'" type="audio/mpeg"/></item><item><title>Unavailable</title></item></channel></rss>'}))
  await page.route(media,r=>{requests++;return r.abort()})
  try{
   await page.setViewportSize({width:1440,height:900})
@@ -39,8 +44,13 @@ export async function showsCheck(page,base){
   await id('show-0').click()
   await id('bar-mark').click()
   await id('launcher-dock').getByRole('button',{name:'Shows',exact:true}).click()
+  await id('show-description').filter({hasText:'Voices from home'}).waitFor()
   await id('follow-show').click()
   await id('show-episode-0').click()
+  await id('episode-notes').filter({hasText:'Notes from the studio'}).waitFor()
+  await id('find-transcript').fill('garden')
+  await id('transcript-line').filter({hasText:'Garden notes'}).waitFor()
+  assert.equal(await id('transcript-line').count(),1)
   await id('queue-episode').click()
   assert.equal(requests,0)
   await id('episode-back').click()
@@ -87,6 +97,8 @@ export async function showsCheck(page,base){
     const a=document.querySelector('audio')
     return a&&!a.paused&&a.currentTime>0.2&&a.duration===20&&a.seekable.length&&a.seekable.end(0)>=9
   },null,{timeout:8000})
+  await id('transcript-line').filter({hasText:'Garden notes'}).click()
+  await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>=7,null,{timeout:2500})
   const seek=await page.evaluate(async()=>{
     const a=document.querySelector('audio')
     const done=new Promise((resolve,reject)=>{
@@ -112,6 +124,7 @@ export async function showsCheck(page,base){
   console.log('ok episode audio advances, reload stays silent, Resume seeks to saved position')
   console.log('ok Shows opens inside Exact, follows, restores, queues without playing and surfaces missing media')
  }finally{
-  for(const pattern of [popular,feed,media])await page.unroute(pattern)
+  await page.unroute(session,signed)
+  for(const pattern of [popular,feed,media,captions])await page.unroute(pattern)
  }
 }

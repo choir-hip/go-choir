@@ -36,6 +36,9 @@ type FrontFeed = {
   stories: FrontStory[],
 }
 
+type EpisodeFeed = { rows: Track[], summary: string, author: string }
+type SpokenLine = { start: number, text: string }
+type EpisodeText = { key: string, owner: string, seconds: number, rows: SpokenLine[] }
 type ShowEntry = { title: string, feed: string, author: string }
 
 type ClipStory = {
@@ -1464,7 +1467,30 @@ component App:
   state following: ShowEntry[] = [] persist
   state listening: ReaderPlace[] = [] persist
   resource directory = findShows(showQuery, showsOpen && feed == "") as shape ShowEntry[] else empty()
-  resource episodes = showEpisodes(showsOpen ? feed : "") as shape Track[] else empty()
+  resource publisher = showEpisodes(showsOpen ? feed : "") as shape EpisodeFeed else empty()
+  derive episodes = publisher.rows
+  state transcriptFilter = ""
+  action filterSpeech(value: string):
+    transcriptFilter = value
+  derive speechKey = showsOpen && episodeID != "" && !pending(account) && currentOwner != "" && !pending(publisher) && episodes.filter(t => t.id == episodeID).length > 0 ? episodeID : ""
+  resource speech = showTranscript(feed, speechKey, currentOwner) when speechKey != "" as shape EpisodeText else empty()
+  derive spoken = speechKey != "" && !pending(speech) && !failed(speech) && speech.key == speechKey && speech.owner == currentOwner
+  derive spokenMatches = speech.rows.filter(line => line.text.toLowerCase().includes(transcriptFilter.trim().toLowerCase()))
+  derive episodeLength = current.id == episodeID && duration > 0 ? duration : (match episodes.filter(t => t.id == episodeID).at(0) { case some(t) => t.end, case none => 0 })
+  derive canSeekSpeech = episodeLength > 0 && speech.seconds > 0 && episodeLength >= speech.seconds - 3 && episodeLength <= speech.seconds + 3
+  state requestedLine = -1
+  state requestedItem = ""
+  state requestedLength = 0
+  action listenFrom(item: Track, seconds: number):
+    if item.id == current.id && duration > 0 && cutReady:
+      jumpTo(seconds)
+      if !playing:
+        togglePlay()
+    else:
+      requestedLine = seconds
+      requestedItem = item.id
+      requestedLength = speech.seconds
+      addEpisode(item, true)
   derive follows = following.filter(row => row.feed == feed).length > 0
   derive fullEpisode = current.record.startsWith("episode:")
   action editShowQuery(value: string):
@@ -1483,8 +1509,10 @@ component App:
   action selectShow(url: string, title: string):
     feed = url
     showTitle = title
+    transcriptFilter = ""
     episodeID = ""
   action selectEpisode(id: string):
+    transcriptFilter = ""
     episodeID = id
   action toggleFollow:
     if follows:
@@ -1492,7 +1520,7 @@ component App:
     else:
       following = following.concat([ShowEntry(feed=feed, title=showTitle, author="")])
   action retryEpisodes:
-    refresh episodes
+    refresh publisher
   action leaveShows:
     dismissWindow("shows")
   action addEpisode(item: Track, now: bool):
@@ -1991,8 +2019,13 @@ component App:
     elapsed = seconds
 
   action onDuration(seconds: number):
-    if fullEpisode && duration == 0 && seconds > 0 && savedTop(listening, current.id) > 0:
+    if fullEpisode && duration == 0 && seconds > 0 && requestedItem == current.id && requestedLine >= 0 && seconds >= requestedLength - 3 && seconds <= requestedLength + 3:
+      fastSeek("radio-audio", min(requestedLine, max(0, seconds - 1)))
+    elif fullEpisode && duration == 0 && seconds > 0 && savedTop(listening, current.id) > 0:
       fastSeek("radio-audio", min(savedTop(listening, current.id), max(0, seconds - 1)))
+    if seconds > 0:
+      requestedItem = ""
+      requestedLine = -1
     duration = seconds
 
   action onEnded:
@@ -2452,9 +2485,14 @@ component App:
                       else:
                         if episodeID == "":
                           text showTitle class=theme.read font-size=26 font-weight=700 color=theme.fg
-                        if pending(episodes):
+                          if !pending(publisher) && !failed(publisher):
+                            if publisher.author != "":
+                              text publisher.author font-size=15 color=theme.muted
+                            if publisher.summary != "":
+                              text publisher.summary testId="show-description" class=theme.read font-size=17 color=theme.fg line-height=1.45 overflow-wrap="anywhere"
+                        if pending(publisher):
                           text "Loading episodes…" color=theme.muted
-                        elif failed(episodes):
+                        elif failed(publisher):
                           text "The publisher’s feed couldn’t be read here." color=theme.fg
                           button "Retry feed" appearance="none" press=retryEpisodes min-height=44 color=theme.accent
                           link "Open original feed ↗" href=feed target="_blank" rel="noopener noreferrer" color=theme.accent
@@ -2465,6 +2503,8 @@ component App:
                             button press=selectEpisode(item.id) testId=`show-episode-${i}` min-height=48 width="100%" appearance="none":
                               column width="100%" align-items="start" gap=6 padding="12px 0":
                                 text item.title class=theme.read font-size=19 text-align="left" color=theme.fg
+                                if item.dek != "":
+                                  text item.dek class=theme.read line-clamp=2 text-align="left" font-size=16 line-height=1.4 color=theme.muted
                                 text (item.record == "" ? "Unavailable" : (savedTop(listening, item.id) > 0 ? `Resume at ${clock(savedTop(listening, item.id))}` : (item.end > 0 ? clock(item.end) : "Listen"))) font-size=14 color=theme.muted
                         else:
                           for item in episodes.filter(t => t.id == episodeID) key=item.id:
@@ -2478,7 +2518,20 @@ component App:
                                   button (upcoming.filter(t => t.id == item.id).length > 0 ? "Queued" : "Play next") press=addEpisode(item, false) testId="queue-episode" min-height=44 color=theme.accent appearance="none"
                               if current.id == item.id && status == "Failed":
                                 text "Audio unavailable. Try again or choose another episode." testId="episode-error" color=theme.danger
-                            text item.dek class=theme.read font-size=17 line-height=1.5 color=theme.fg
+                            if item.dek != "":
+                              text item.dek class=theme.read testId="episode-notes" font-size=17 line-height=1.5 white-space="pre-wrap" overflow-wrap="anywhere" color=theme.fg
+                            if spoken && speech.rows.length > 0:
+                              text "Transcript" font-size=16 font-weight=600 color=theme.fg
+                              input type="search" value=transcriptFilter input=filterSpeech placeholder="Find in transcript" aria-label="Find in transcript" testId="find-transcript" min-height=44 width="100%" box-sizing="border-box" font-size=17 color=theme.fg
+                              if !canSeekSpeech:
+                                text "Times may differ from this recording." color=theme.muted
+                              if spokenMatches.length == 0:
+                                text "Nothing in the transcript matches that." color=theme.muted
+                              for line, n in spokenMatches key=n:
+                                button testId="transcript-line" appearance="none" width="100%" min-height=44 press=listenFrom(item, line.start) disabled=(!canSeekSpeech || item.record == ""):
+                                  row width="100%" align-items="start" gap=10 padding="6px 0":
+                                    text clock(line.start) font-size=14 color=(canSeekSpeech ? theme.accent : theme.muted)
+                                    text line.text class=theme.read font-size=17 flex=1 min-width=0 line-height=1.45 text-align="left" color=theme.fg overflow-wrap="anywhere"
 
               if e.name == "paper" && e.id == paperEntryId:
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):

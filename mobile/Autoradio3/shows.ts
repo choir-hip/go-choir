@@ -1,4 +1,4 @@
-import {decodePopular,decodeSearch,searchURL,episodeKey} from '../AutoradioLab/podcast-model.ts'
+import {decodePopular,decodeSearch,searchURL,episodeKey,parseEpisodeKey,decodeTranscript} from '../AutoradioLab/podcast-model.ts'
 import {parseFeed} from '../AutoradioLab/podcast-feed.ts'
 
 function publicURL(value:string){
@@ -15,13 +15,17 @@ export function episodeMedia(record:string){
   return record.startsWith('episode:')?publicURL(record.slice(8)):''
 }
 export function episodeRows(text:string,feed:string){
+  return showPage(text,feed).rows
+}
+export function showPage(text:string,feed:string){
   const parsed=parseFeed(text,feed,0)
-  return parsed.episodes.map(e=>{
+  const rows=parsed.episodes.map(e=>{
     const url=publicURL(e.enclosureURL)
     return {id:episodeKey(feed,e.id),title:e.title,dek:e.notes,show:parsed.show.title,
       episodeTitle:e.title,route:feed,record:url?'episode:'+url:'',durationSeconds:e.duration??0,
       start:0,end:e.duration??0,articleRevision:0,clipVersion:0,quote:''}
   })
+  return {rows,summary:parsed.show.summary,author:parsed.show.author}
 }
 // Same publisher budget as AutoradioLab/podcast.ts. Check bytes before decoding.
 const maxBytes=25_000_000
@@ -68,7 +72,20 @@ export async function directory(query:string,active:boolean){
 }
 export async function episodes(feed:string){
   const text=await readFeed(publicURL(feed))
-  if(!feed)return []
+  if(!feed)return {rows:[],summary:'',author:''}
   if(!text)throw Error('Feed unavailable')
-  return episodeRows(text,feed)
+  return showPage(text,feed)
+}
+
+// Same authenticated, read-only platform transcript as Exact 2. The feed
+// never supplies the request origin. Opening notes must not start playback.
+export async function readTranscript(feed:string,key:string,get:typeof fetch=fetch){
+  const episode=parseEpisodeKey(key)
+  const empty={seconds:0,rows:[] as {start:number,text:string}[]}
+  if(!episode||episode.feed!==feed||!publicURL(feed))return empty
+  const url='https://choir.news/api/platform/podcast-transcript?'+new URLSearchParams({feed,guid:episode.id})
+  const response=await get(url,{credentials:'include',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)})
+  if(!response.ok)return empty
+  const transcript=decodeTranscript(JSON.parse(await readPublisher(response)))
+  return transcript?{seconds:transcript.durationSeconds??0,rows:transcript.blocks.map(({start,text})=>({start,text}))}:empty
 }
