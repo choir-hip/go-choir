@@ -736,6 +736,10 @@ component App:
       draft = question
       question = ""
   action startAsk:
+    if trayOpen && settingsOpen:
+      stopSample()
+      trayClosedAt = performanceNow()
+      trayOpen = false
     exitThreads()
     if !asking:
       accountRequest("check")
@@ -1437,8 +1441,12 @@ component App:
     closingRoute = false
   task routeChanged when true key=top(nav).id:
     after(1, routeWindow)
+  action dockDismiss(address: string):
+    closeMenu()
+    dismissWindow(address)
   action dismissWindow(address: string):
     if outstanding.filter(d => d.address == address).length > 0:
+      raiseWindow(address)
       drafts = drafts.map(d => d.address != address || d.problem != "" ? d : Writing(address=d.address, owner=d.owner, computer=d.computer, doc=d.doc, base=d.base, words=d.words, synced=d.synced, problem=d.problem, leave="close"))
     else:
       closeWindow(address)
@@ -2971,7 +2979,7 @@ component App:
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
       if settingsOpen && trayOpen:
-        column testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=viewport.keyboardHeight z-index=4 background-color=theme.paper align-items="center" padding="max(6px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom))" box-sizing="border-box":
+        column testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(viewport.keyboardHeight > 0 ? viewport.keyboardHeight : max(76, barFieldH) + 10) z-index=4 background-color=theme.paper align-items="center" padding="max(6px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom))" box-sizing="border-box":
           column width="100%" max-width=680 height="100%" min-height=0:
             row width="100%" align-items="center" gap=12 padding="0 12px" box-sizing="border-box":
               if appearanceOpen || accountOpen || voicesOpen:
@@ -3084,7 +3092,7 @@ component App:
                     button "Installed packages" press=launchPrivate("Library") testId="menu-library" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
                     button "Activity" press=launchPrivate("Activity") testId="menu-activity" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
                     button "Takes" press=launchPrivate("Takes") testId="menu-takes" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
-      column display=(policyOpen ? "none" : "flex") inert=(policyOpen || (settingsOpen && trayOpen)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
+      column display=(policyOpen || (settingsOpen && trayOpen && viewport.keyboardHeight > 0) ? "none" : "flex") inert=policyOpen position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
         box position="absolute" left=0 right=0 bottom=0 height="max(16px, env(safe-area-inset-bottom))" background-color=theme.paper z-index=-1
         if !radioLoading && noticeOpen && frontWindow == "home" && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
           row testId="signedout-banner" position="relative" width="100%" flex-shrink=0 pointer-events="auto" z-index=2 align-items="center" gap=10 padding="10px 18px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius):
@@ -3263,6 +3271,7 @@ component App:
                             if frontWindow == tile.address:
                               box width=3 height=16 background-color=theme.fg
                             text tile.title max-width=170 line-clamp=1 font-family="system-ui" color=theme.fg font-size=13
+                        button "×" appearance="none" press=dockDismiss(tile.address) testId=`dock-dismiss-${tile.address}` aria-label=`Close ${tile.title}` min-height=44 min-width=44 color=theme.muted font-size=21
                     row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
                       if colorField:
                         PaintedField(tag="dock-field-radio:", layers=radioTile, measure=radioTileSize, body=theme.paper2)
@@ -3283,6 +3292,8 @@ component App:
                           if frontWindow == "paper":
                             box width=3 height=16 background-color=theme.fg
                           text "Autopaper" font-family="system-ui" color=theme.fg font-size=13
+                      if visitingPaper && closedPaper == 0:
+                        button "×" appearance="none" press=dockDismiss("paper") testId="dock-dismiss-paper" aria-label="Close Autopaper" min-height=44 min-width=44 color=theme.muted font-size=21
                     row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
                       if colorField:
                         PaintedField(tag="dock-field-textures:", layers=texturesTile, measure=texturesTileSize, body=theme.paper2)
@@ -3293,6 +3304,8 @@ component App:
                           if frontWindow == "Textures":
                             box width=3 height=16 background-color=theme.fg
                           text "Textures" font-family="system-ui" color=theme.fg font-size=13
+                      if privateWindows.filter(v => v.address == "Textures").length > 0:
+                        button "×" appearance="none" press=dockDismiss("Textures") testId="dock-dismiss-Textures" aria-label="Close Textures" min-height=44 min-width=44 color=theme.muted font-size=21
 
         // The mark owns one clock for the entire app, including an empty queue.
         column position="relative" width="100%" max-width=(asking ? 720 : viewport.width) flex-shrink=0 pointer-events="auto" gap=4 padding="8px 14px" box-sizing="border-box" background-color=((colorField) ? "transparent" : theme.paper) border-top-width=((colorField) ? 0 : 1) border-top-style="solid" border-top-color=theme.rule z-index=2 testId="bar-now":
@@ -3309,7 +3322,7 @@ component App:
             button press=toggleMenu aria-expanded=trayOpen testId="bar-mark" id="simplex-button" aria-label=(trayOpen ? "Close Simplex menu" : "Open Simplex menu") appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                 SimplexMark(hero=false, size=36, active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
-            if page.platform == "web" && !trayOpen:
+            if page.platform == "web" && (!trayOpen || settingsOpen):
               textarea value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft testId="ask-draft" font-family="system-ui" placeholder="Ask Autoradio…" aria-label="Ask Autoradio" flex=1 min-width=0 min-height=48 max-height=(asking ? max(48, min(144, (viewport.height - viewport.keyboardHeight) * 0.24)) : 48) line-height=1.35 padding="12px 10px" box-sizing="border-box" border-width=0 font-size=17 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
               if asking && !browsing && currentOwner != "" && !pending(account):
                 button "Send" testId="ask-send" press=postAsk disabled=(!passageReady || !ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent

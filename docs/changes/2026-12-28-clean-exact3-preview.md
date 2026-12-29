@@ -1911,3 +1911,9 @@ adjusting the shared view. Revert to undo.
 At 390px each styled phrase started a new line and the third table
 column extended past the field. Apply the existing inline prose flow,
 fit small grids and reserve horizontal scrolling for wider ones.
+
+Neon found that Settings swallowed Simplex and the dock offered no way
+to close a retained window. Test pointer access, focus into Ask and
+closing a parked Desk from the dock. Keep the bar live above Settings,
+reclaim its space for the account keyboard, and route dock dismissal
+through the existing draft-aware window action. Revert to undo.
