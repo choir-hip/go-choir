@@ -210,11 +210,15 @@ func verifyBatchIntentRecord(
 	return intent, nil
 }
 
+func canonicalBatchID(id string) bool {
+	return id != "" && id == strings.TrimSpace(id)
+}
+
 func validateBatchIndexEntry(entry *durableBatchIndexEntry, ownerID, computerID string) error {
 	if entry == nil {
 		return fmt.Errorf("nil batch index entry")
 	}
-	if strings.TrimSpace(entry.BatchID) == "" || entry.BatchID != strings.TrimSpace(entry.BatchID) {
+	if !canonicalBatchID(entry.BatchID) {
 		return fmt.Errorf("invalid batch index entry batch_id %q", entry.BatchID)
 	}
 	if entry.Status != durableBatchIndexStatusOK && entry.Status != durableBatchIndexStatusInt {
@@ -829,14 +833,16 @@ func checkBatchCoverage(processed int, indexed uint64, ids iter.Seq[string], int
 	}
 	seen := make(map[string]struct{})
 	for id := range ids {
-		if strings.TrimSpace(id) != "" {
-			seen[id] = struct{}{}
+		if !canonicalBatchID(id) {
+			return fmt.Errorf("durable newsroom: invalid legacy batch ID %q", id)
 		}
+		seen[id] = struct{}{}
 	}
 	for id := range interrupted {
-		if strings.TrimSpace(id) != "" {
-			seen[id] = struct{}{}
+		if !canonicalBatchID(id) {
+			return fmt.Errorf("durable newsroom: invalid legacy batch ID %q", id)
 		}
+		seen[id] = struct{}{}
 	}
 	if len(seen) < processed {
 		return fmt.Errorf("durable newsroom: only %d distinct legacy batch identities for %d processed batches", len(seen), processed)

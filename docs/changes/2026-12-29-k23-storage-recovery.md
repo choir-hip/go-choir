@@ -259,3 +259,10 @@ against processed and interrupted counts without walking history. The
 overlap, blank ID and undersized index cases failed before the fix and
 the uncached newsroom suite passed afterwards. Red checkpoint correction,
 no authority change or new exceptions. Revert before activation.
+
+The legacy coverage check now rejects blank or padded IDs using the
+index's canonical spelling rule. An extra padded identity previously
+inflated coverage. The cold-read fixture now measures uncommitted tail
+index visits separately from retained interruptions. Padded identities
+and a missing tail read reproduced locally before the correction.
+Same red recovery boundary, no new authority. Revert before activation.
