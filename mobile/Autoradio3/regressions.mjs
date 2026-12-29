@@ -12,7 +12,7 @@ const repoFrontend = process.env.FRONTEND || path.resolve(import.meta.dirname, '
 const pnpm = path.join(repoFrontend, 'node_modules/.pnpm');
 const playwrightDir = fs.readdirSync(pnpm).find((name) => name.startsWith('playwright@'));
 const { chromium } = await import(path.join(pnpm, playwrightDir, 'node_modules/playwright/index.mjs'));
-const base = process.env.BASE || 'http://127.0.0.1:8788';
+const base = process.env.BASE || (process.env.STATIC_WEB ? 'https://choir.news' : 'http://127.0.0.1:8788');
 
 function check(ok, message) {
   if (!ok) throw new Error(`regression failed: ${message}`);
@@ -26,6 +26,9 @@ async function fixturePage(context) {
   if (staticRoot) await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin !== new URL(base).origin) return route.abort();
+    // Exercise the actual signed-out layout. On an untrusted origin the
+    // client refuses cookie access, so no notice is mounted.
+    if(url.pathname==='/auth/session')return route.fulfill({json:{authenticated:false}})
     if (!url.pathname.startsWith(prefix+'/')) return route.abort();
     const local=url.pathname.slice(prefix.length);
     const file = path.resolve(staticRoot, '.' + (local === '/' ? '/index.html' : ['/read','/paper'].includes(local) && prefix ? '/shell.html' : local));
