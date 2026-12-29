@@ -715,6 +715,20 @@ component App:
   action queueSize(width: number, height: number):
     queueW = width
     queueH = height
+  state sourceWidth = 0
+  state sourceHeight = 0
+  action sourceSize(width: number, height: number):
+    sourceWidth = width
+    sourceHeight = height
+  state cardWidth = 0
+  action cardSize(width: number, height: number):
+    if cardWidth != width:
+      cardWidth = width
+  resource sourceLayers = fieldLayers(citation, sourceWidth, sourceHeight, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && sourceWidth > 0 as shape FieldLayer[] else empty()
+  resource leadLayers = fieldLayers("front-page", cardWidth, 228, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
+  resource paperRowLayers = fieldLayers("paper-row", cardWidth, 168, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
+  resource prefsLayers = fieldLayers("preferences", min(viewport.width - 48, 648), 160, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && min(viewport.width - 48, 648) > 0 as shape FieldLayer[] else empty()
+  resource toolsLayers = fieldLayers("computer", min(viewport.width - 48, 648), 252, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && min(viewport.width - 48, 648) > 0 as shape FieldLayer[] else empty()
   resource queueLayers = fieldLayers("radio-queue-card", queueW, queueH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && queueW > 0 && queueH > 0 as shape FieldLayer[] else empty()
   derive noticeMessage = "This is the public paper. Sign in to hear your own programme."
   state noticeW = 0
@@ -2210,7 +2224,7 @@ component App:
                         for story, n in listings key=story.route:
                           column width="100%" position="relative" z-index=0 padding="16px 18px" margin-bottom=14 gap=4 box-sizing="border-box":
                             if colorField:
-                              ReadingGround(tag=`paper-field-${n}`, seed=story.route, body=theme.paper2, paper=theme.paper, inks=theme.inks, reduced=viewport.prefersReducedTransparency)
+                              PaintedField(tag=`paper-field-${n}`, layers=(n == 0 ? leadLayers : paperRowLayers), measure=cardSize, body="transparent")
                             button id=`front-${story.route}` press=readFront(story.route) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
                               column width="100%" align-items="start" gap=6 padding="0" box-sizing="border-box":
                                 text story.title class=theme.read font-size=(n == 0 ? 25 : 20) font-weight=700 color=theme.fg text-align="left" line-height=1.18
@@ -2262,7 +2276,7 @@ component App:
                               if run.url != "" && citation == `${resolved.route.permalink}|${block.id}|${i}`:
                                 column testId="reader-field-expanded" width="100%" position="relative" z-index=0 margin="12px 0" padding=18 gap=8 box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2):
                                   if colorField:
-                                    ReadingGround(tag="source-paint", seed=run.url, body=theme.paper2, paper=theme.paper, inks=theme.inks, reduced=viewport.prefersReducedTransparency)
+                                    PaintedField(tag="source-paint", layers=sourceLayers, measure=sourceSize, body="transparent")
                                   text run.title class=theme.read font-weight=700 font-size=20 color=theme.fg
                                   if run.excerpt != "":
                                     text run.excerpt class=theme.read font-size=17 line-height=1.45 color=theme.fg
@@ -2499,7 +2513,7 @@ component App:
                 column width="100%" gap=18 padding=16 box-sizing="border-box":
                   column position="relative" z-index=0 width="100%" padding="6px 16px" box-sizing="border-box":
                     if colorField:
-                      ReadingGround(tag="settings-personal", seed="preferences", body=theme.paper2, paper=theme.paper, inks=theme.inks, reduced=viewport.prefersReducedTransparency)
+                      PaintedField(tag="settings-personal", layers=prefsLayers, measure=cardSize, body="transparent")
                     if page.platform == "web":
                       button "Account" press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%"
                     button press=showAppearance testId="settings-appearance" appearance="none" min-height=50 width="100%":
@@ -2512,7 +2526,7 @@ component App:
                         text voiceLabel color=theme.muted font-size=14
                   column position="relative" z-index=0 width="100%" padding="6px 16px" box-sizing="border-box":
                     if colorField:
-                      ReadingGround(tag="settings-computer", seed="computer", body=theme.paper2, paper=theme.paper, inks=theme.inks, reduced=viewport.prefersReducedTransparency)
+                      PaintedField(tag="settings-computer", layers=toolsLayers, measure=cardSize, body="transparent")
                     button "Computers" press=launchPrivate("Computers") testId="menu-computers" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
                     button "Installed packages" press=launchPrivate("Library") testId="menu-library" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
                     button "Activity" press=launchPrivate("Activity") testId="menu-activity" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
@@ -2818,16 +2832,6 @@ component SimplexMark(active: bool, tray: bool, closedAt: number, calm: bool, in
       svg viewBox="0 0 512 512" width=36 height=36 overflow="visible" aria-hidden=true testId="mark-glyph":
         for blade in polys key=blade.id:
           polygon points=blade.pts fill=ink
-
-component ReadingGround(tag: string, seed: string, body: string, paper: string, inks: string, reduced: bool):
-  state fieldW = 0
-  state fieldH = 0
-  action measured(width: number, height: number):
-    fieldW = width
-    fieldH = height
-  resource coats = fieldLayers(seed, fieldW, fieldH, body, inks, reduced, paper) when fieldW > 0 && fieldH > 0 as shape FieldLayer[] else empty()
-  view:
-    PaintedField(tag=tag, layers=coats, measure=measured, body="transparent")
 
 component PaintedField(tag: string, layers: FieldLayer[], measure: action(number, number), body: string):
   view:
