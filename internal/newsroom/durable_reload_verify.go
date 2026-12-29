@@ -21,14 +21,14 @@ import (
 )
 
 const (
-	durableEngineDeskID          = "newsroom:coordinator"
-	durableEngineSubjectRef      = "newsroom:engine"
-	durableEngineAction          = "newsroom_engine_checkpoint"
-	durableEngineAnchorAction    = "newsroom_engine_anchor"
-	durableSnapshotAction        = "newsroom_trajectory_snapshot"
-	durableSnapshotAnchorAction  = "newsroom_trajectory_anchor"
-	durableEngineRole            = "engine"
-	durableAnchorInterval uint64 = 8
+	durableEngineDeskID                = "newsroom:coordinator"
+	durableEngineSubjectRef            = "newsroom:engine"
+	durableEngineAction                = "newsroom_engine_checkpoint"
+	durableEngineAnchorAction          = "newsroom_engine_anchor"
+	durableSnapshotAction              = "newsroom_trajectory_snapshot"
+	durableSnapshotAnchorAction        = "newsroom_trajectory_anchor"
+	durableEngineRole                  = "engine"
+	durableAnchorInterval       uint64 = 8
 
 	durableAnchorVersionRef      = "anchor_version"
 	durableAnchorEngineRef       = "anchor_engine_record"
@@ -129,6 +129,7 @@ type durableReloadMetrics struct {
 	IntentInboxHead             int64
 	IntentInboxCursor           int64
 	BatchIntentsListed          int
+	InterruptedIndexReads       int
 	InterruptedBatchIntentsRead int
 	InterruptedBatchIntentBytes int
 	BatchIndexRootReads         int
@@ -926,6 +927,7 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 	}
 	var intentHead int64
 	var intentsListed int
+	interruptedIndexReads := 0
 	interruptedReads := 0
 	interruptedBytes := 0
 	if saved.IntentInbox != "" {
@@ -942,6 +944,16 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 		}
 		intentsListed = len(uncommitted)
 		for _, ib := range saved.InterruptedBatches {
+			if saved.BatchIndexRoot != "" {
+				entry, found, reads, err := lookupBatchIndexEntry(ctx, guest, sc.OwnerID, sc.ComputerID, saved.BatchIndexRoot, ib.ID)
+				if err != nil {
+					return durableReloadMetrics{}, err
+				}
+				if !found || entry.Status != durableBatchIndexStatusInt || entry.InputRecordID != ib.InputRecordID || entry.BatchDigest != ib.Digest {
+					return durableReloadMetrics{}, fmt.Errorf("retained interrupted batch %q disagrees with index", ib.ID)
+				}
+				interruptedIndexReads += reads
+			}
 			rec, err := guest.GetCommitmentRecord(ctx, sc.OwnerID, sc.ComputerID, ib.InputRecordID)
 			if err != nil || rec == nil {
 				return durableReloadMetrics{}, fmt.Errorf("missing retained interrupted intent %s: %v", ib.InputRecordID, err)
@@ -1016,6 +1028,7 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 		IntentInboxHead:             intentHead,
 		IntentInboxCursor:           saved.IntentInboxSeq,
 		BatchIntentsListed:          intentsListed,
+		InterruptedIndexReads:       interruptedIndexReads,
 		InterruptedBatchIntentsRead: interruptedReads,
 		InterruptedBatchIntentBytes: interruptedBytes,
 		BatchIndexRootReads:         batchIndexRootReads,

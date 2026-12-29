@@ -421,7 +421,7 @@ func TestDurableMixedLegacyInterruptedUpgradeAndAuthenticatedBinding(t *testing.
 					priorLegacyIntBatch.ID: {
 						ID: priorLegacyIntBatch.ID, Digest: priorLegacyIntDigest,
 						InputRecordID: priorLegacyRec.RecordID,
-						At: priorLegacyIntBatch.At, InterruptedAt: priorLegacyIntBatch.At,
+						At:            priorLegacyIntBatch.At, InterruptedAt: priorLegacyIntBatch.At,
 						Reason: "interrupted by a restart",
 					},
 				}
@@ -511,6 +511,25 @@ func TestDurableMixedLegacyInterruptedUpgradeAndAuthenticatedBinding(t *testing.
 	}
 	_ = cold.Close()
 
+	t.Run("migrated intent cannot acquire a sequence", func(t *testing.T) {
+		moved := t.TempDir()
+		copyDirContents(t, dir, moved)
+		guestDir := filepath.Join(moved, "guest")
+		tamperCommitmentRecordInDB(t, guestDir, priorLegacyRec.RecordID, func(r *types.CommitmentRecord) {
+			r.Inbox = newsroomIntentInbox(sc.OwnerID, sc.ComputerID)
+			r.Addressee = r.Inbox
+			r.SenderInbox = durableLearningSender
+			r.InboxSeq = 1
+		})
+		bad, err := OpenDurable(ctx, sc, DurableOptions{GuestStorePath: guestDir, ProjectionPath: filepath.Join(moved, "editorial.db")})
+		if err == nil {
+			bad.Close()
+			t.Fatal("migrated intent gained an inbox position")
+		}
+		if !strings.Contains(err.Error(), "indexed batch") {
+			t.Fatal(err)
+		}
+	})
 	// Post-upgrade binding proof 1: deleting migrated legacy batch intent cannot allow replay.
 	delDir := t.TempDir()
 	copyDirContents(t, dir, delDir)
@@ -691,14 +710,14 @@ func TestDurableAuthenticatedBindingBoundedLookupAndReceiptParityAtScale(t *test
 
 	at = eng.lastBatchAt.Add(time.Minute)
 	type point struct {
-		ticks        int
-		ver          uint64
-		anchors      int
-		engAnchor    int
-		cumAnchor    int
-		hitReads     int
-		missReads    int
-		indexCount   uint64
+		ticks      int
+		ver        uint64
+		anchors    int
+		engAnchor  int
+		cumAnchor  int
+		hitReads   int
+		missReads  int
+		indexCount uint64
 	}
 	var pts []point
 	deskIDs := []string{worldmachine.NewsroomFrontEntityID}
@@ -776,5 +795,80 @@ func TestDurableAuthenticatedBindingBoundedLookupAndReceiptParityAtScale(t *test
 	coldReceipt := cold.BuildReceipt()
 	if coldReceipt.Digest != liveReceipt.Digest || !bytes.Equal(mustJSON(coldReceipt), liveRaw) {
 		t.Fatalf("128-tick cold receipt parity mismatch: cold=%s live=%s", coldReceipt.Digest, liveReceipt.Digest)
+	}
+}
+
+func TestRecoveryRejectsPartialBatchHistory(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	dir := t.TempDir()
+	e := openDurableTest(t, sc, dir, true, nil)
+	if err := e.ProcessBatch(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	b := sc.Batches[1]
+	if _, err := e.persistBatchIntent(ctx, b, shaHex(mustJSON(b))); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e = openDurableTest(t, sc, dir, false, nil)
+	defer e.Close()
+	if e.processedBatches != 2 || len(e.interruptedBatches) != 1 || len(e.processedIDs) != 0 {
+		t.Fatal("unexpected fixture")
+	}
+	// Restore the pre-index shape that retained only the interruption.
+	e.batchIndexRoot, e.batchIndexCount = "", 0
+	if err := e.recoverDurableState(ctx); err == nil {
+		t.Fatal("interruption masked missing committed identity")
+	}
+}
+
+func TestRecoveryRejectsRepositionedBatch(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	dir := t.TempDir()
+	e := openDurableTest(t, sc, dir, true, nil)
+	if err := e.ProcessBatch(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	b := sc.Batches[0]
+	opts := DurableOptions{GuestStorePath: filepath.Join(dir, "guest"), ProjectionPath: filepath.Join(dir, "editorial.db")}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deleteCommitmentRecordInDB(t, opts.GuestStorePath, "newsroom:batch:"+b.ID)
+	g, err := choirstore.Open(opts.GuestStorePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := newBatchIntentRecord(sc.OwnerID, sc.ComputerID, durableBatchIntent{BatchID: b.ID, Batch: b, BatchDigest: shaHex(mustJSON(b)), RecordedAt: b.At})
+	req := types.CommitInboxRecordsRequest{OwnerID: sc.OwnerID, ComputerID: sc.ComputerID, CommandID: "reposition-test", Records: []types.CommitmentRecord{rec}}
+	req.CommandDigest, err = choirstore.ComputeCommitInboxRecordsDigest(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := g.BeginGuestTx(sc.OwnerID, sc.ComputerID)
+	receipt, err := tx.CommitInboxRecords(durableCtx(ctx), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Records[0].InboxSeq != 2 {
+		t.Fatal("expected moved intent")
+	}
+	if err := tx.Commit(durableCtx(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e, err = OpenDurable(ctx, sc, opts)
+	if err == nil {
+		defer e.Close()
+		t.Fatal("repositioned intent advanced recovery cursor")
+	}
+	if !strings.Contains(err.Error(), "indexed batch") {
+		t.Fatal(err)
 	}
 }

@@ -120,6 +120,9 @@ func (e *Engine) lookupAcceptedBatchDigest(ctx context.Context, batchID string) 
 				if rec == nil {
 					return "", false, fmt.Errorf("durable newsroom: accepted batch %q missing backing intent record %s", batchID, entry.InputRecordID)
 				}
+				if !entry.matchesIntentPosition(*rec) {
+					return "", false, fmt.Errorf("durable newsroom: indexed batch %q changed intent position", batchID)
+				}
 				intent, err := verifyBatchIntentRecord(*rec, e.sc.OwnerID, e.sc.ComputerID, batchID, entry.IntentInbox, entry.IntentInboxSeq, entry.IntentInbox != "")
 				if err != nil {
 					return "", false, fmt.Errorf("durable newsroom: accepted batch %q backing intent invalid: %w", batchID, err)
@@ -629,7 +632,7 @@ func loadEngineCheckpointChainAnchored(
 	} else if !isValidSHA256Hex(full.BatchIndexRoot) {
 		return nil, nil, editorial.Cursor{}, 0, recordsRead, anchorBytes, totalBytes, fmt.Errorf("durable newsroom: engine missing valid batch_index_root for batch_index_count %d", full.BatchIndexCount)
 	}
-	if full.BatchIndexRoot == "" && full.ProcessedBatches > 0 && len(full.ProcessedBatchIDs) == 0 && len(full.InterruptedBatches) == 0 {
+	if full.BatchIndexRoot == "" && full.ProcessedBatches > len(full.ProcessedBatchIDs)+len(full.InterruptedBatches) {
 		return nil, nil, editorial.Cursor{}, 0, recordsRead, anchorBytes, totalBytes, fmt.Errorf("durable newsroom: engine has %d processed batches with neither authenticated batch_index_root nor legacy processed_batch_ids", full.ProcessedBatches)
 	}
 	return full, journal, anchorCursor, baseVer, recordsRead, anchorBytes, totalBytes, nil
