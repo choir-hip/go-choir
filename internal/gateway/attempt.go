@@ -7,8 +7,6 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -87,43 +85,6 @@ func (idx GuestRuns) MatchRun(r AttemptReceipt) (GuestAttribution, bool) {
 		return GuestAttribution{}, false
 	}
 	return g, true
-}
-
-type attemptJournal struct {
-	file *jevReceiptWriter
-	id   string
-	mu   sync.Mutex
-	seq  uint64
-}
-
-func newAttemptJournal(legacyPath string) *attemptJournal {
-	return &attemptJournal{file: newJevReceiptWriter(filepath.Join(filepath.Dir(legacyPath), "inference-attempts.jsonl")), id: uuid.NewString()}
-}
-
-// Reuse the private append primitive. Order sequence numbers with appends,
-// then sync outside the lock. Lost rows leave holes. Never retry inference
-// or change a provider outcome because diagnostics failed.
-func (j *attemptJournal) write(r AttemptReceipt) {
-	if j == nil {
-		return
-	}
-	j.mu.Lock()
-	j.seq++
-	r.WriterID, r.Sequence = j.id, j.seq
-	line, err := json.Marshal(r)
-	if err == nil {
-		f, e := j.file.append(line)
-		j.mu.Unlock()
-		err = e
-		if err == nil {
-			err = errors.Join(f.Sync(), f.Close())
-		}
-	} else {
-		j.mu.Unlock()
-	}
-	if err != nil {
-		log.Printf("gateway: incomplete attempt journal writer=%s sequence=%d", r.WriterID, r.Sequence)
-	}
 }
 
 type attemptCall struct {
