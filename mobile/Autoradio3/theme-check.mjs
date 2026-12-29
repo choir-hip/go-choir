@@ -674,6 +674,9 @@ try {
  await id('launcher-dock').waitFor()
  await id('launcher-dock').evaluate(el=>el.scrollLeft=0)
  await page.setViewportSize({width:390,height:667})
+ // Both sizes fit. Wait for Exact to replace compact padding before
+ // measuring horizontal movement, or resize itself contributes 10px.
+ await lensGeometry(true)
  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid=launcher-scroll]');return s.scrollHeight<=s.clientHeight+1})
  for(const name of ['launcher-next','launcher-previous','launcher-position','dock-next','dock-previous'])
    assert.equal(await id(name).count(),0)

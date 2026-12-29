@@ -2474,3 +2474,7 @@ Review found that opening Account over Appearance could select two panes.
 Use one pane name, key the desktop scroll surfaces, and stop voice preview
 when the launcher opens. Ask returns to the source below Settings. Check
 desktop Escape, account title, and phone focus on return to Apps.
+
+Twice Chromium compared the compact 18px inset with the regular 28px
+inset across a dock swipe. Both sizes fit without overflow. Wait for the
+390×667 sheet geometry after resize before measuring horizontal movement.
