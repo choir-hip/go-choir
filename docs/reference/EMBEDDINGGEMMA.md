@@ -425,19 +425,30 @@ pin (`fe13242`, 2026-10-15), the Hub's LFS listing and llama.cpp's tree on
   0.2 says the raw pooled vector is not unit length, so a caller must not rely on it). As of
   2026-12-29 (`internal/embedder/embedder.go`, `EmbedWithUsage`), the client also reads any
   server-reported `usage` (`prompt_tokens`, `total_tokens`) and `model` from the same single
-  response without making a second request; missing or malformed usage stays explicitly unreported.
+  response without making a second request; partial token reporting keeps omitted fields
+  unreported (never synthesized from each other), malformed `usage` payloads fail closed to
+  unreported without failing valid vectors, and HTTP 200 responses that fail client vector
+  validation still preserve server-reported usage.
 - **What corpusd stores.** The first 256 values, normalised again (Matryoshka), as `halfvec(256)`
   with the model's hash (the file's SHA-256 above). The input strings are the card's:
   documents `title: <title> | text: <passage>` (a story passage carries the story's title; a
   capture's single vector is its title and lead passage), queries `task: search result | query: <q>`.
   The server adds `<bos>` and `<eos>`. Beside `vec_captures`, corpusd (built 2026-12-29, not deployed)
   maintains `capture_readiness` (host-observed `ingested_at` and immutable first-eligibility `ready_at`
-  for `vector_stored`, `vector_refused`, or `owner_excluded`; never backfilled for historic captures;
-  zero raw private material; host-internal read at `GET /internal/platform/vectors/capture-readiness`)
-  and `embedding_usage_records` (one durable per-call ledger row for every bulk/query/image embedder
-  call including retries, refusals, and failures, with item/byte/rune counts, reported or explicitly
-  missing token counts, `latency_ms`, and sanitized `error_class`; zero raw text; host-internal read
-  at `GET /internal/platform/vectors/embedding-usage`).
+  for `vector_stored`, `vector_refused`, or `owner_excluded`, written atomically with `og_objects`
+  and `vec_captures` via PostgreSQL `SAVEPOINT` so readiness failures never roll back capture or
+  vector writes; never backfilled for historic captures; never runs DDL on read paths; preserves
+  window evidence across later tombstones/supersessions with explicit `object_state`; zero raw
+  private material with canonical Go privacy filtering; host-internal read at
+  `GET /internal/platform/vectors/capture-readiness` using explicit `ingested_since`/`ingested_until`
+  and `ready_since`/`ready_until` windows) and `embedding_usage_records` (one durable per-call ledger
+  row for every bulk/query/image embedder call including retries, refusals, unconfigured-embedder
+  failures, and errors, written non-blockingly via a bounded async writer with explicit
+  `EmbeddingUsageDropped` and `EmbeddingUsageWriteErrors` counters; partitions capture batches by
+  `(owner_id, computer_id)` for exact owner attribution and anonymizing account purge; records
+  item/byte/rune counts, `reported`/`partial`/`missing` token counts, `latency_ms`, and sanitized
+  `error_class` with zero raw text; host-internal read and fail-closed complete NDJSON export at
+  `GET /internal/platform/vectors/embedding-usage`).
 - **pgvector.** `postgresql_17.pkgs.pgvector` 0.8.7 in the pin, with `halfvec` and HNSW on
   `halfvec_cosine_ops`. It is not a trusted extension, so `CREATE EXTENSION vector` is run as
   `postgres` by `go-choir-postgresql-roles` in the `graph` database; corpusd's code only checks
