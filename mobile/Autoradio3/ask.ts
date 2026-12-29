@@ -10,9 +10,14 @@ function readSettlement(data:unknown,t:Turn){
   if(!data||typeof data!=='object'||!('thread_id' in data)||data.thread_id!==t.thread||!('target' in data)||!desk(data.target,t.slug??'autoradio')||!('rows' in data)||!Array.isArray(data.rows))return null
   const rows=data.rows.filter(row=>row?.thread_id===t.thread&&desk(row.target,t.slug??'autoradio'))
   if(rows.length!==data.rows.length)return null
-  if(!rows.some(row=>row.role==='user'&&row.turn_id===t.id&&row.text===t.words))return null
+  const prompt=rows.find(row=>row.role==='user'&&row.turn_id===t.id&&row.text===t.words)
+  if(!prompt)return null
   const reply=rows.find(row=>row.role==='desk'&&row.turn_id===t.id+'.r'&&row.parent_turn_id===t.id)
   if(reply?.status==='failed'||reply?.status==='interrupted')return {state:'failed',answer:''}
+  if(t.slug&&t.slug!=='autoradio'){
+    if(reply?.status==='accepted'&&prompt.status==='submitted')return {state:'accepted',answer:''}
+    if(!reply&&prompt.status==='queued')return {state:'queued',answer:''}
+  }
   if(reply?.status==='completed'&&typeof reply.text==='string'&&reply.text.trim())return {state:'answered',answer:String(reply.text)}
   return null
 }

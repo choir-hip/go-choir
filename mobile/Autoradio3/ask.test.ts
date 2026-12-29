@@ -136,3 +136,25 @@ test('typed macros resolve on the selected computer and never silently switch de
  await run({...turn,words:'/weekly harbour'},false)
  expect(posts.length).toBe(2)
 })
+
+test('verified queue and document receipts settle without pretending a desk answered',async()=>{
+ let slug='management',status='queued',result=''
+ const run=askClient(async url=>{
+  const path=new URL(String(url)).pathname
+  if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'person'}})
+  if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'desk',current:true}]})
+  if(path!=='/api/chat/threads/thread')throw Error(path)
+  const target={kind:'desk',slug}
+  return Response.json({thread_id:'thread',target,rows:[{...prompt,target,status},...(result?[{...reply,target,status:result}]:[])]})
+ })
+ const read=async()=> (await run({...turn,slug},false)).state
+ expect(await read()).toBe('queued')
+ slug='autoradio'
+ expect(await read()).toBe('unknown')
+ slug='texture';status='submitted'
+ expect(await read()).toBe('unknown')
+ result='accepted'
+ expect(await read()).toBe('accepted')
+ result='failed'
+ expect(await read()).toBe('failed')
+})

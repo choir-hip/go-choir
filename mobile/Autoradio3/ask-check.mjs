@@ -26,6 +26,7 @@ export async function askCheck(page,base){
    assert.equal(new URL(r.request().url()).pathname,'/api/chat/threads/'+thread_id)
    assert.equal(r.request().headers()['x-choir-computer'],'fixture')
    const prompt={thread_id,turn_id,target,role:'user',text:words}
+   if(target.slug==='management')return r.fulfill({json:{thread_id,target,rows:[{...prompt,status:'queued'}]}})
    const reply={...prompt,role:'desk',turn_id:turn_id+'.r',parent_turn_id:turn_id,text:'A verified answer',status:'completed'}
    return r.fulfill({json:{thread_id,target,rows:ready?[...earlier.filter(row=>row.thread_id===thread_id),prompt,reply]:[prompt]}})
  })
@@ -186,7 +187,8 @@ export async function askCheck(page,base){
      await id('item-Chat-0').filter({hasText:'Management'}).click()
      assert.equal(await id('ask-draft').inputValue(),'Which work is active?')
      await id('ask-send').click()
-     await id('ask-answer').waitFor()
+     await id('ask-receipt').filter({hasText:'Queued for Management'}).waitFor()
+     assert.equal(await id('ask-check').count(),0)
      assert.deepEqual(body.target,{kind:'desk',slug:'management'})
      assert.deepEqual(body.page,{address:'',title:''})
      assert.equal(await id('ask-target').count(),0)
@@ -196,6 +198,9 @@ export async function askCheck(page,base){
      await id('ask-draft').fill('harbour')
      await id('ask-skills').click()
      await id('skill-filter').fill('headlines')
+     await id('skill-weekly').click()
+     assert.equal(await id('ask-draft').inputValue(),'/weekly harbour')
+     await id('ask-skills').click()
      await id('skill-weekly').click()
      assert.equal(await id('ask-draft').inputValue(),'/weekly harbour')
      assert.equal(posts,count)

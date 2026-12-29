@@ -700,7 +700,8 @@ component App:
   state deskName = "Autoradio"
   state resumedThread = ""
   state resumedComputer = ""
-  derive priorAnswered = ownsReply && (response?.state ?? "") == "answered"
+  derive delivered = (response?.state ?? "") == "queued" || (response?.state ?? "") == "accepted"
+  derive priorAnswered = ownsReply && ((response?.state ?? "") == "answered" || delivered)
   derive priorThread = priorAnswered ? (response?.thread ?? "") : (question == "" ? resumedThread : "")
   derive priorComputer = priorAnswered ? (response?.computer ?? "") : resumedComputer
   derive priorKey = priorAnswered ? `before:${askDesk}:${response?.id ?? ""}:${priorThread}` : `thread:${priorThread}`
@@ -724,10 +725,11 @@ component App:
       threadTrail = ["skills:" + askDesk]
   action filterSkills(value: string):
     skillQuery = value
+  derive skillArguments = chosenSkill != "" && (draft == "/" + chosenSkill || draft.startsWith("/" + chosenSkill + " ")) ? draft.slice(chosenSkill.length + 2) : draft
   action selectSkill(slug: string):
     if browseBound && skillMenu && conversations.ticket == threadTicket && conversations.computer == confirmedComputer && !pending(response) && !uncertainAsk:
+      draft = "/" + slug + " " + skillArguments
       chosenSkill = slug
-      draft = "/" + slug + " " + draft
       draftOwner = currentOwner
       if question == "" && resumedThread == "":
         resumedComputer = confirmedComputer
@@ -758,6 +760,8 @@ component App:
   action chooseRecipient(key: string, name: string):
     if browseBound && threadKey == "targets" && conversations.ticket == threadTicket && conversations.computer == confirmedComputer && question == "" && resumedThread == "" && key.startsWith("desk:"):
       if askDesk != key.slice(5):
+        draft = skillArguments
+        chosenSkill = ""
         clearSource()
       askDesk = key.slice(5)
       deskName = name
@@ -793,6 +797,9 @@ component App:
     sourceContent = article ? resolved.artifact.content : ""
   action newAsk:
     if !pending(response):
+      if askDesk != "autoradio":
+        draft = skillArguments
+        chosenSkill = ""
       askDesk = "autoradio"
       deskName = "Autoradio"
       resumedThread = ""
@@ -3446,6 +3453,8 @@ component App:
                         text "Could not confirm delivery." color=theme.fg
                       elif (response?.state ?? "") == "answered":
                         text (response?.answer ?? "") testId="ask-answer" font-size=18 line-height=1.5 white-space="pre-wrap" overflow-wrap="anywhere" color=theme.fg class=theme.read
+                      elif delivered:
+                        text ((response?.state ?? "") == "queued" ? `Queued for ${deskName}` : `Accepted by ${deskName}`) testId="ask-receipt" role="status" color=theme.muted
                       elif uncertainAsk:
                         text "Delivery is uncertain. Check this turn before sending again." color=theme.fg
                       elif (response?.state ?? "") == "failed":
@@ -3464,7 +3473,7 @@ component App:
                   row width="100%" align-items="center" justify-content="space-between" flex-shrink=0:
                     button "Check delivery" testId="ask-check" press=checkAsk min-height=44 appearance="none" color=theme.accent
                     button "Start new" aria-label="Leave unverified and start new" testId="ask-new" min-width=44 press=newAsk min-height=44 appearance="none" color=theme.muted
-                elif question != "" && !pending(response) && draft == "" && (response?.state ?? "") != "answered":
+                elif question != "" && !pending(response) && draft == "" && !delivered && (response?.state ?? "") != "answered":
                   button "Edit question" press=restoreAsk testId="ask-restore" min-height=44 appearance="none" color=theme.accent
               if sourceTitle != "":
                 row width="100%" gap=6 align-items="center":
