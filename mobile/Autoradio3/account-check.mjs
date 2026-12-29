@@ -1,0 +1,58 @@
+// Intercept every account call. Exercise the actual browser assertion through
+// a disposable virtual authenticator without creating an account or a session.
+import assert from 'node:assert/strict'
+export async function accountCheck(page,base){
+ const id=name=>page.getByTestId(name)
+ const cdp=await page.context().newCDPSession(page)
+ await cdp.send('WebAuthn.enable')
+ const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}})
+ const rpId=new URL(base).hostname
+ const pattern='**/auth/**'
+ let signed=false,finishes=0
+ await page.route(pattern,async r=>{
+  const path=new URL(r.request().url()).pathname
+  if(path==='/auth/session')return r.fulfill({json:signed?{authenticated:true,user:{id:'fixture',email:'listener@example.invalid'}}:{authenticated:false}})
+  if(path==='/auth/login/begin')return r.fulfill({json:{publicKey:{challenge:Buffer.alloc(32,1).toString('base64url'),rpId,userVerification:'required'}}})
+  if(path==='/auth/login/finish'){
+   const data=r.request().postDataJSON()
+   assert.ok(data.response?.signature && data.response?.authenticatorData)
+   finishes++;signed=true
+   return r.fulfill({json:{ok:true}})
+  }
+  if(path==='/auth/logout'){signed=false;return r.fulfill({json:{ok:true}})}
+  return r.abort()
+ })
+ try{
+  await page.goto(base)
+  await page.evaluate(async()=>{await navigator.credentials.create({publicKey:{challenge:new Uint8Array(32),rp:{name:'Fixture'},user:{id:new Uint8Array([1]),name:'fixture',displayName:'Fixture'},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{residentKey:'required'}}})})
+  await id('bar-mark').click()
+  await id('menu-settings').click()
+  await id('account-open').click()
+  await id('account-address').fill('listener@example.invalid')
+  await id('account-login').click()
+  await id('account-logout').waitFor()
+  assert.equal(finishes,1)
+  await page.reload()
+  await id('bar-mark').waitFor()
+  await page.waitForFunction(()=>!document.querySelector('[data-testid=signedout-banner]'))
+  await id('bar-mark').click()
+  await id('menu-settings').click()
+  await id('account-open').click()
+  await id('account-logout').waitFor()
+  await page.keyboard.press('Escape')
+  await id('appearance-menu').waitFor({state:'detached'})
+  assert.equal(await id('signedout-banner').count(),0)
+  await id('bar-mark').click()
+  await id('menu-settings').click()
+  await id('account-open').click()
+  await id('account-logout').click()
+  await id('account-address').waitFor()
+  assert.equal(await id('account-address').inputValue(),'')
+  assert.equal(signed,false)
+  console.log('ok intercepted WebAuthn assertion, session confirmation and logout')
+ }finally{
+  await cdp.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId})
+  await cdp.detach()
+  await page.unroute(pattern)
+ }
+}

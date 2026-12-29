@@ -1,0 +1,87 @@
+// A stale or transient session must never enable an account write. A second
+// account appearing during a passkey prompt must prevent finish. No retries
+// of the finish request, even on a lost answer. Never expose a credential.
+import {test,expect} from 'bun:test'
+import {browserAccount} from './session.ts'
+const signed={authenticated:true,user:{id:'person',email:'person@example.invalid'}}
+const out={authenticated:false}
+function setup(sessions:unknown[]){
+ const calls:string[]=[]
+ const client=browserAccount('https://choir.news',async(url,init)=>{
+   const path=new URL(String(url)).pathname
+   calls.push(path)
+   expect(init?.signal).toBeInstanceOf(AbortSignal)
+   expect(init?.credentials).toBe('include')
+   expect(init?.redirect).toBe('manual')
+   if(path==='/auth/session')return Response.json(sessions.shift()??{})
+   if(path==='/auth/login/begin')return Response.json({publicKey:{challenge:'fixture'}})
+   if(path==='/auth/login/finish')throw Error('lost answer')
+   return Response.json({})
+ },async()=>({id:'assertion'}))
+ return {calls,client}
+}
+test('finish reconciles a lost reply using the authoritative cookie session',async()=>{
+ const {calls,client}=setup([out,out,signed])
+ const result=await client('login','person@example.invalid','')
+ expect(result.state).toBe('signed')
+ expect(calls.filter(s=>s.endsWith('finish'))).toHaveLength(1)
+ expect(JSON.stringify(result)).not.toContain('assertion')
+})
+test('malformed session and concurrent account change stop sign-in',async()=>{
+ for(const sessions of [[{}],[out,signed]]){
+   const {client,calls}=setup(sessions)
+   const result=await client('login','person@example.invalid','')
+   expect(result.state).not.toBe('signed')
+   expect(calls).not.toContain('/auth/login/finish')
+ }
+})
+test('logout requires same owner and confirmed signed-out readback',async()=>{
+ const stale=setup([signed])
+ expect((await stale.client('logout','','other')).state).not.toBe('out')
+ expect(stale.calls).not.toContain('/auth/logout')
+ const ok=setup([signed,out])
+ expect((await ok.client('logout','','person')).state).toBe('out')
+ expect(ok.calls).toEqual(['/auth/session','/auth/logout','/auth/session'])
+})
+test('an unrelated browser origin never gets the account ceremony',async()=>{
+ const client=browserAccount('https://other.invalid',async()=>{throw Error('unexpected request')},async()=>({}))
+ expect((await client('check','','')).state).toBe('unavailable')
+})
+
+test('login strips extension material and a deletion offer is explicit, private and single use',async()=>{
+ let cancelled=0
+ let posted:unknown
+ const client=browserAccount('https://choir.news',async(url,init)=>{
+   const path=new URL(String(url)).pathname
+   if(path==='/auth/session')return Response.json(cancelled?signed:out)
+   if(path==='/auth/login/begin')return Response.json({publicKey:{challenge:'fixture'}})
+   if(path==='/auth/login/finish'){
+     posted=JSON.parse(String(init?.body))
+     return Response.json({error:'account_deletion_pending',cancel_token:'fixture-token',purge_after:'2027-01-02T01:02:03Z'},{status:403})
+   }
+   if(path==='/auth/account/delete/cancel'){
+     expect(JSON.parse(String(init?.body))).toEqual({cancel_token:'fixture-token'})
+     cancelled++
+     return Response.json({ok:true})
+   }
+   throw Error('unexpected request')
+ },async()=>({id:'fixture',type:'public-key',rawId:'fixture',response:{signature:'signed'},clientExtensionResults:{prf:{results:{first:'private'}}}}))
+ const offer=await client('login','person@example.invalid','')
+ expect(posted).toEqual({id:'fixture',type:'public-key',rawId:'fixture',response:{signature:'signed'}})
+ expect(offer.state).toBe('deleting')
+ expect(JSON.stringify(offer)).not.toContain('fixture-token')
+ expect(cancelled).toBe(0)
+ expect((await client('cancel','','')).state).toBe('signed')
+ await client('cancel','','')
+ expect(cancelled).toBe(1)
+})
+test('unproved address and busy server have distinct guidance',async()=>{
+ for(const [status,message] of [[403,/verified/],[429,/later|wait|again/i]] as const){
+  const client=browserAccount('https://choir.news',async url=>{
+   if(String(url).endsWith('/session'))return Response.json(out)
+   if(String(url).endsWith('/begin'))return Response.json({publicKey:{}})
+   return Response.json({code:'address_unproved'},{status})
+  },async()=>({id:'fixture'}))
+  expect((await client('login','person@example.invalid','')).message).toMatch(message)
+ }
+})
