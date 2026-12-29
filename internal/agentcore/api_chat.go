@@ -247,6 +247,12 @@ func (h *APIHandler) parseChatTurn(body []byte) (*chatTurn, int, error) {
 			}
 			return nil, status, fmt.Errorf("macro: %v", err)
 		}
+		if skill.Target != "" && skill.Target != "desk:"+target.Slug {
+			return nil, http.StatusBadRequest, errors.New("macro: target does not match this desk")
+		}
+		if skill.Args == "required" && a == "" {
+			return nil, http.StatusBadRequest, errors.New("macro: arguments required")
+		}
 		macro, args = &skill, a
 	}
 	t := &chatTurn{req: req, target: target}
