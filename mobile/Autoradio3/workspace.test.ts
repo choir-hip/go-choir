@@ -243,3 +243,14 @@ test('originals refuse declared and streamed excess bytes and partial files',asy
  for(const reply of [new Response('12',{headers:{'content-length':'4'}}),new Response('1234'),new Response('1',{status:206})])
   await expect(originalBytes(reply,3)).rejects.toThrow()
 })
+
+test('mail preserves folder, preview and unread state through thread selection',async()=>{
+ const messages=[{id:'a',subject:'Re: Hello',snippet:'First'},{id:'b',subject:'Hello'}]
+ for(const folder of ['sent','quarantine']){
+  const {run}=fixture({['/api/email/messages?folder='+folder+'&limit=100']:{messages}})
+  const page=await run('a','c','Mail',folder)
+  expect(page.rows[0].snippet).toBe('First')
+  expect(typeof page.rows[0].unread).toBe('boolean')
+  expect((await run('a','c','Mail',page.rows[0].key)).rows.length).toBe(2)
+ }
+})

@@ -28,7 +28,7 @@ function markdown(source:string):Preview[]{
   }
   return output
 }
-type Item={key:string,title:string,detail:string}
+type Item={key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
 type Page={reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
@@ -286,8 +286,10 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         if(detail.attachments.length)result.body+='\n\nAttachments · '+detail.attachments.map(a=>safeFilename(a.filename)).join(', ')+'\nInbound download unavailable.'
       }else{
         const thread=key.startsWith('thread:')?JSON.parse(key.slice(7)):null
-        const page=thread?thread.cursor:key.startsWith('cursor:')?key.slice(7):''
-        const data=await json('/api/email/messages?folder=inbox&limit=100'+(page?'&cursor='+encodeURIComponent(page):''))
+        const location=thread?thread.folder||'inbox':key.split(':')[0]
+        const folder=location==='sent'||location==='quarantine'?location:'inbox'
+        const page=thread?thread.cursor:key.includes(':')?key.slice(key.indexOf(':')+1):''
+        const data=await json('/api/email/messages?folder='+folder+'&limit=100'+(page?'&cursor='+encodeURIComponent(page):''))
         if(!Array.isArray(data?.messages))return refusal()
         const inbox=parseList(data)
         const rows=inbox.rows.filter(r=>r.id)
@@ -298,10 +300,10 @@ export function workspace(request:typeof fetch,browserOrigin:string){
           result.rows=threadOf(selected,rows).map(m=>({key:'message:'+m.id,title:from(m)||m.subject,detail:m.snippet||m.at}))
         }else{
           result.rows=threadRows(rows,0).map(r=>({
-            key:r.count>1?'thread:'+JSON.stringify({id:r.id,cursor:page}):'message:'+r.id,
-            title:r.subject,detail:r.sender+(r.count>1?' · '+r.count+' messages':'')
+            key:r.count>1?'thread:'+JSON.stringify({id:r.id,cursor:page,folder}):'message:'+r.id,
+            title:r.subject,snippet:r.snippet,stamp:r.stamp,unread:r.unread,detail:r.sender+(r.count>1?' · '+r.count+' messages':'')
           }))
-          if(inbox.next)result.more='cursor:'+inbox.next
+          if(inbox.next)result.more=folder+':'+inbox.next
         }
       }
     }else if(area==='Files'||area==='Imported documents'){

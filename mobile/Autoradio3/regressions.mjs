@@ -611,7 +611,7 @@ try {
         const before = await player.getAttribute('src');
         const countBefore = ranges
         const t0 = await player.evaluate(a => {window.playingElement = a; return a.currentTime})
-        for(const id of ['bar-mark','menu-settings','theme-newsprint','mode-dark','menu-close']) await page.getByTestId(id).click()
+        for(const id of ['bar-mark','menu-settings','settings-appearance','theme-newsprint','mode-dark','menu-close']) await page.getByTestId(id).click()
         await page.waitForFunction(t => window.playingElement.currentTime > t + 0.2, t0, {timeout: 3000})
         check(ranges === countBefore && await player.evaluate((a,url)=>a===window.playingElement && !a.paused && a.src===url, before),'theme changes preserve advancing audio, node, URL and range count')
 
@@ -1194,7 +1194,7 @@ try {
     check(!await page.getByTestId('reader-reset').count(),'no text-size controls')
     for (const choice of ['signal','newsprint','rothko']) {
       const family = JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/'+choice+'.json',import.meta.url))).type.read
-      for (const id of ['bar-mark', 'menu-settings', 'theme-'+choice, 'menu-close']) await page.getByTestId(id).click()
+      for (const id of ['bar-mark', 'menu-settings', 'settings-appearance', 'theme-'+choice, 'menu-close']) await page.getByTestId(id).click()
       check(await page.getByTestId('reader-title').evaluate((el,expected)=>{
         const css=document.createElement('span').style
         css.fontFamily=expected
@@ -1223,6 +1223,9 @@ try {
 
     const cite=page.getByTestId('reader-cite-body-1')
     await cite.click()
+    const expanded=page.getByTestId('reader-field-expanded')
+    await expanded.getByTestId('field-contour').waitFor()
+    check(await expanded.evaluate(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)'),'expanded source has only painted edges')
     await page.getByText('Full public evidence',{exact:true}).waitFor({timeout:3000})
     await cite.click()
     check(!await page.getByText('Full public evidence',{exact:true}).count(),'citation expands and folds in place')

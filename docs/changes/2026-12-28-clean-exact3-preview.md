@@ -1483,3 +1483,12 @@ Revert the context path to return to address and title only.
 The intercepted send contained the selected passage. On the next question,
 refocusing after Remove reattached the entire article. Limit automatic source
 capture to entering Ask. Keep the explicit New question action separate.
+
+### Content first on small screens
+
+The phone screenshots show a wrapped section list, sharp transclusions,
+serif navigation, and a generic Mail list with three rows of actions.
+The common cause is using list scaffolding and inherited reading type for
+navigation. Check the first visible content, single-line category scrolling,
+painted contours at expansion, Mail folder identity, and Settings navigation.
+Orange presentation and read-only folder navigation. Revert to undo.

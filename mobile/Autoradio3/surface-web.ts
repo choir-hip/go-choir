@@ -1,17 +1,16 @@
 // A native HTML input cannot hold a Contract child. Use the same ground
 // geometry and brush tiles as PaintedField for its background and those of
 // dynamically mounted controls. Never insert children into an Exact node.
-import {groundPaint,groundTones,fieldPaint} from '../AutoradioLab/rothko-field.ts'
+import {groundPaint,groundTones} from '../AutoradioLab/rothko-field.ts'
 import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 
 // Exact 2 groups actions on a shared Ground. Only independent surfaces
 // without a Contract PaintedField need their own host drawing.
-const selector='input:not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea,[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"],[data-testid="reader-field-expanded"]'
+const selector='input:not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea,[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
   dispose=undefined
-  if(id!=='rothko'&&id!=='rothko-daylight')return
   const [fg,muted,accent,accent2,onAccent,success,danger]=inks.split(';')
   const theme={id,paper,paper2,fg,muted,accent,accent2,onAccent,success,danger,fieldMode:'color-field'}
   const tones=groundTones(theme)
@@ -35,12 +34,11 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const seed=tag.replace(/-\d+$/, '')
     const key=seed+'|'+w+'x'+h
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
-    const field=tag==='reader-field-expanded'?fieldPaint(seed,seed,theme):null
     const card=el.matches('input,textarea,[data-testid=radio-cannot]')
-    const g=groundPaint((field?.seed??seed)+'|'+w+'x'+h)
-    const body=field?.body??(card?paper2:paper)
-    const under=field?.undercoat??(card?(g.warm?tones.glowWarm:tones.glow):(g.warm?tones.deepWarm:tones.deep))
-    const halo=field?.halo??(tones.halo||body)
+    const g=groundPaint(seed+'|'+w+'x'+h)
+    const body=(card?paper2:paper)
+    const under=(card?(g.warm?tones.glowWarm:tones.glow):(g.warm?tones.deepWarm:tones.deep))
+    const halo=(tones.halo||body)
     const box='0 0 '+g.fullWidth+' '+g.fullHeight
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
     for(const c of g.coats){
@@ -48,7 +46,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'
     }
     if(masks&&!reduced&&g.hasTiles&&tones.brushed){
-      const colors=brushPaint(body+'|'+under+'|'+(field?fg:''),theme).coats
+      const colors=brushPaint(body+'|'+under+'|',theme).coats
       const solid=g.coats.filter(c=>c.opacity===1).at(-1)!
       svg+='<clipPath id="edge"><path d="'+solid.d+'"/></clipPath><g clip-path="url(#edge)">'
       for(const t of g.tiles){

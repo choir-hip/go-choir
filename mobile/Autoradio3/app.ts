@@ -399,7 +399,7 @@ import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
   return openCopy(fetch,browserOrigin())(owner,computer,area,key)
 }
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{slot:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{slot:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{kind:string,text:string,level:number,href:string}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string,snippet:string,stamp:string,unread:boolean}[]}>{
   try{
     const view=await workspace(fetch,browserOrigin())(owner,computer,area,key)
     let slot=''
@@ -407,7 +407,7 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
       const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,'file:'+key.slice(4))
       slot=presentPdf(file.name,pdfBytes(file))
     }
-    return {...view,slot,ticket,error:false}
+    return {...view,rows:view.rows.map(row=>({snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
   }
   catch{return {slot:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
