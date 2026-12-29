@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -64,7 +65,7 @@ func TestAttemptJev(t *testing.T) {
 		}
 	}
 	a, bad, held := rows[1], rows[3], rows[5]
-	if !a.Dispatched || a.Desk != "host" || a.ServedModel != "jev-build" || a.SelectedModel != jevModel || *a.InputTokens != 12 || *a.OutputTokens != 0 || *a.CachedInputTokens != 3 || a.CostUSD.String() != "0.000019992" {
+	if !a.Dispatched || a.Desk != "host" || a.ServedModel != "sha256:"+sha256Digest([]byte("jev-build")) || a.SelectedModel != jevModel || *a.InputTokens != 12 || *a.OutputTokens != 0 || *a.CachedInputTokens != 3 || a.CostUSD.String() != "0.000019992" {
 		t.Fatal(a)
 	}
 	if !bad.Dispatched || bad.HTTPStatus != 402 || bad.InputTokens != nil || bad.CostUSD != "" || held.Dispatched || held.ErrorClass != "held" {
@@ -103,7 +104,7 @@ func TestAttemptStreamAndAttribution(t *testing.T) {
 		t.Fatal(rows)
 	}
 	a := rows[1]
-	if a.ServedModel != "served" || a.SelectedModel != riverStreamModel || a.HTTPStatus != 200 || *a.InputTokens != 8 || *a.CachedInputTokens != 0 || a.CacheWrite1hTokens != nil {
+	if a.ServedModel != "sha256:"+sha256Digest([]byte("served")) || a.SelectedModel != riverStreamModel || a.HTTPStatus != 200 || *a.InputTokens != 8 || *a.CachedInputTokens != 0 || a.CacheWrite1hTokens != nil {
 		t.Fatal(a)
 	}
 	refs := []GuestAttribution{{ComputerID: "other", Run: "run-9", Desk: "texture", Incident: "wrong"}, {ComputerID: "computer", Run: "run-9", Desk: "texture", Incident: "i"}}
@@ -217,5 +218,109 @@ func TestAttemptConcurrent(t *testing.T) {
 	}
 	if len(rows) != 32 || len(seen) != 0 {
 		t.Fatal(rows)
+	}
+}
+
+func TestAttemptRelay(t *testing.T) {
+	rh := newRelayHarness(t)
+	rh.h.attempts = newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	send := func() int {
+		return rh.do("POST", "/provider/anthropic/v1/messages", relayMessageBody(relayTestModel), peerA, nil).Code
+	}
+	if send() != 200 {
+		t.Fatal("json")
+	}
+	rh.setUpstream(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " + `{"type":"message_start","message":{"model":"claude-sonnet-5-6","usage":{"input_tokens":5,"cache_creation_input_tokens":2}}}` + "\n\ndata: " + `{"type":"message_delta","usage":{"output_tokens":8}}` + "\n\n"))
+	})
+	if send() != 200 {
+		t.Fatal("stream")
+	}
+	rh.setUpstream(func(w http.ResponseWriter, _ *http.Request, _ []byte) { w.WriteHeader(429) })
+	if send() != 429 {
+		t.Fatal("refusal")
+	}
+	if got := rh.relay.spentToday(relayTestIdentity); got != 33 {
+		t.Fatalf("billing changed: %d", got)
+	}
+	if u := rh.relay.usageSnapshot(); len(rh.requests()) != 3 || u.Requests != 2 || u.InputTokens != 16 || u.OutputTokens != 15 || u.CachedInputTokens != 3 || u.CacheCreationTokens != 2 {
+		t.Fatal(u)
+	}
+	rows := readAttempts(t, rh.h.attempts)
+	if len(rows) != 6 {
+		t.Fatal(rows)
+	}
+	for _, i := range []int{1, 3, 5} {
+		a := rows[i]
+		if !a.Dispatched || !a.Final || a.Stage != "anthropic_relay" || a.ComputerID != relayTestIdentity || a.SelectedModel != relayTestModel {
+			t.Fatal(a)
+		}
+	}
+	a, b, c := rows[1], rows[3], rows[5]
+	if a.ServedModel != relayTestModel || *a.InputTokens != 14 || *a.CachedInputTokens != 3 || *b.InputTokens != 7 || *b.UnsplitWriteTokens != 2 || *b.OutputTokens != 8 || c.HTTPStatus != 429 || c.Status != "failed" || c.InputTokens != nil {
+		t.Fatal(rows)
+	}
+}
+
+func TestAttemptPrivateFields(t *testing.T) {
+	j := newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	c := j.start("inference", "c", "sk-PRIVATE", "PRIVATE", "sk-PRIVATE", "bedrock", "sk-PRIVATE")
+	c.dispatch("arn:aws:bedrock:PRIVATE")(401)
+	c.row.ErrorClass = "http"
+	c.row.UpstreamMS = new(int64(99999))
+	c.dispatch("sk-PRIVATE")
+	c.finish(nil, errors.New("PRIVATE"))
+	r := readAttempts(t, j)[2]
+	if r.HTTPStatus != 0 || r.ErrorClass != "transport" || *r.UpstreamMS == 99999 {
+		t.Fatal(r)
+	}
+}
+
+func TestAttemptErrorMetadata(t *testing.T) {
+	now := time.Now()
+	stub := &payStub{status: 500, body: `{"model":"PRIVATE","usage":{"input_tokens":1,"cost":3}}`}
+	tr, req := payTransport(t, stub, &now)
+	tr.attempts = newAttemptJournal(tr.receipts.path)
+	_, _ = tr.Decide(context.Background(), "c", req)
+	tr.apiKey = ""
+	_, _ = tr.Decide(context.Background(), "c", req)
+	rows := readAttempts(t, tr.attempts)
+	if rows[1].ServedModel != "" || rows[1].UsageSource != "unknown" || rows[1].CostUSD != "" || rows[3].SelectedModel != "" {
+		t.Fatal(rows)
+	}
+}
+
+func BenchmarkAttemptJournal(b *testing.B) {
+	j := newAttemptJournal(filepath.Join(b.TempDir(), "legacy"))
+	for b.Loop() {
+		c := j.start("inference", "c", "texture", "r", "", "river", riverStreamModel)
+		c.dispatch(riverStreamModel)(200)
+		c.finish(nil, nil)
+	}
+}
+
+func TestAttemptLocalClasses(t *testing.T) {
+	j := newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	for _, err := range []error{newBreakerOpenError("p", "m", false), &provider.QuotaExhaustedError{CircuitOpen: true}} {
+		j.start("inference", "c", "texture", "r", "", "river", riverStreamModel).finish(nil, err)
+	}
+	rows := readAttempts(t, j)
+	if rows[1].ErrorClass != "circuit_open" || rows[3].ErrorClass != "quota" {
+		t.Fatal(rows)
+	}
+}
+
+func TestAttemptRelayErrorEvent(t *testing.T) {
+	rh := newRelayHarness(t)
+	rh.h.attempts = newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	rh.setUpstream(func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " + `{"type":"error","error":{"message":"PRIVATE"}}` + "\n\n"))
+	})
+	w := rh.do("POST", "/provider/anthropic/v1/messages", relayMessageBody(relayTestModel), peerA, nil)
+	r := readAttempts(t, rh.h.attempts)[1]
+	if w.Code != 200 || r.HTTPStatus != 200 || r.Status != "failed" || r.ErrorClass != "response" || r.InputTokens != nil {
+		t.Fatal(r)
 	}
 }
