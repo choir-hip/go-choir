@@ -695,6 +695,9 @@ func ValidateReport(rep *Report) error {
 	if rep.Logical.Objects == nil || !rep.Logical.Objects.Complete || rep.Logical.Events == nil || !rep.Logical.Events.Complete || rep.Logical.RunMemory == nil || !rep.Logical.RunMemory.Complete {
 		return errors.New("storeoffline: logical kind coverage is incomplete")
 	}
+	if err := validateReportDeep(rep); err != nil {
+		return err
+	}
 	want, err := CanonicalReportSHA256(rep)
 	if err != nil {
 		return err

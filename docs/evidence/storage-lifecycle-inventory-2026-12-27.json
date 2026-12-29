@@ -1,7 +1,9 @@
 {
   "schema": "choir.storage-lifecycle-inventory.v1",
   "baseline": "2026-12-27",
-  "note": "K27 S0 reader/privacy/dependency inventory for editorial trajectories, predictions, evidence links, incidents, revisions and editions. Unknown means retain; no entry authorizes retirement or deletion. Kinds not registered at this baseline are recorded so a later registration must declare their lifecycle.",
+  "reconciled": "2026-12-29",
+  "reconciled_commit": "7233599a9e",
+  "note": "K27 S0 reader/privacy/dependency inventory for editorial trajectories, predictions and subscriptions, evidence links, incidents, revisions, editions and supporting claims, reconciled against origin/main code. Unknown means retain; no entry authorizes retirement or deletion. Unregistered K27 target kinds remain explicitly marked so later registration must declare their lifecycle in internal/storagelifecycle/declarations.go.",
   "entries": [
     {
       "category": "trajectory",
@@ -9,19 +11,85 @@
       "registered": true,
       "sole_writer": "system:kernel",
       "canonical_home": "guest_sqlite",
-      "schema": "unknown",
-      "privacy": "unknown",
-      "restore": "unknown",
+      "schema": "types.TrajectoryRecord",
+      "privacy": "owner_scoped",
+      "restore": "included",
       "indexed_keys": [],
-      "hot_lookback": "unknown",
+      "hot_lookback": "permanent",
       "historical_readers": [
-        "unknown"
+        "internal/agentcore/api_trajectory.go:ListTrajectoriesByOwner(limit=200)",
+        "internal/agentcore/trajectory.go:GetTrajectory",
+        "internal/agentcore/tools_worker_update.go:GetTrajectory",
+        "internal/store/trajectory.go:GetTrajectoryOG/ListTrajectoriesByOwnerOG",
+        "internal/store/engineering_evidence.go:lifecycleCanonicalID"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "k27_persistent_beat_and_front_trajectory_kinds_unregistered",
+        "objectgraph_registry_schema_field_empty",
+        "k23_s0_sealed_paper_measurement"
       ],
       "retention": "retain",
-      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+      "note": "Existing runtime execution trajectory; persistent beat/front editorial trajectories (K27 N1/N2) are not yet registered kinds."
+    },
+    {
+      "category": "prediction",
+      "kind": "choir.commitment_record",
+      "registered": true,
+      "sole_writer": "system:kernel",
+      "canonical_home": "guest_sqlite",
+      "schema": "types.CommitmentRecord",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [
+        "commitment_record.addressee"
+      ],
+      "hot_lookback": "window",
+      "historical_readers": [
+        "internal/agentcore/calibration_feedback.go:ListCommitmentRecords(limit=20000)",
+        "internal/agentcore/inert_judge.go:ListCommitmentRecords(limit=20000)",
+        "internal/agentcore/tools_desk.go:ListCommitmentClaimRecords(limit=256)",
+        "internal/agentcore/publish_auto_admission.go:ListCommitmentRecords(limit=2000)",
+        "internal/agentcore/subcall_judge.go:ListCommitmentRecords(limit=600)",
+        "internal/agentcore/wm_bundle.go:GetCommitmentRecord",
+        "internal/agentcore/capture_router.go:GetCommitmentRecord",
+        "internal/agentcore/capture_router_recovery.go:GetCommitmentRecord",
+        "internal/agentcore/research_gap_learning.go:GetCommitmentRecord",
+        "internal/calibration/autoradio.go:ListCommitmentRecordsByBodyOfComputer",
+        "internal/store/lifecycle_commit_act.go:ListCommitmentRecords(limit=10000)",
+        "internal/textureowner/texture_evidence_sources.go:ListCommitmentRecords"
+      ],
+      "unresolved_dependencies": [
+        "no_archive_reader_for_aged_commitments",
+        "k27_subscription_index_unbuilt",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Carries four-stroke precommitments, forecasts, directives and desk cast/report records; addressee is derived-key indexed, while subject_refs and body queries scan by owner."
+    },
+    {
+      "category": "prediction",
+      "kind": "choir.wm_settlement",
+      "registered": true,
+      "sole_writer": "system:kernel",
+      "canonical_home": "guest_sqlite",
+      "schema": "worldmachine.HorizonSettlement",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/worldmachine/store.go:LoadSnapshot/SnapshotCache",
+        "internal/agentcore/wm_horizon_sweep.go",
+        "internal/editorial/replay.go:editorial_objects(object_kind=choir.wm_settlement)",
+        "internal/newsroom/publication.go"
+      ],
+      "unresolved_dependencies": [
+        "no_archive_reader_for_settled_horizons",
+        "k27_s1_incremental_replay_cutover",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Append-once world-machine horizon forecast settlement; read into worldmachine SnapshotCache and offline editorial replay."
     },
     {
       "category": "prediction",
@@ -30,18 +98,44 @@
       "sole_writer": "system:corpusd",
       "canonical_home": "host_postgres_graph",
       "schema": "platform.ImageForecastRecord",
-      "privacy": "unknown",
-      "restore": "unknown",
+      "privacy": "owner_scoped",
+      "restore": "excluded",
       "indexed_keys": [],
-      "hot_lookback": "unknown",
+      "hot_lookback": "window",
       "historical_readers": [
-        "unknown"
+        "internal/platform/image_forecast.go:ImagePriors(default=200,max=1000)",
+        "internal/platform/image_forecast.go:SettleResearchForecastsForDoc(doc_scan=64)",
+        "internal/platform/image_forecast.go:HandleImagePriors(/internal/platform/images/priors)"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "no_lookup_key_index_on_doc_id_or_desk",
+        "host_graph_excluded_from_computer_restore"
       ],
       "retention": "retain",
-      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+      "note": "Four-stroke editorial image forecasts stored in Store B; excluded from per-computer restore per docs/computer-ontology.md."
+    },
+    {
+      "category": "prediction",
+      "kind": "choir.source_schedule",
+      "registered": true,
+      "sole_writer": "desk:management",
+      "canonical_home": "guest_sqlite",
+      "schema": "store.SourceSchedule",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/agentcore/source_schedule.go:ListSourceSchedules",
+        "internal/agentcore/tools_product_api.go:/api/autopaper/sources/schedules",
+        "internal/store/source_schedule.go"
+      ],
+      "unresolved_dependencies": [
+        "objectgraph_registry_schema_field_empty",
+        "standing_owner_intent_must_survive_restart"
+      ],
+      "retention": "retain",
+      "note": "Standing source polling subscriptions (OwnerEdits=true); survives crash restarts per AGENTS.md Restarts."
     },
     {
       "category": "prediction",
@@ -58,10 +152,12 @@
         "unknown"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "unregistered_k27_target_kind_offline_only_in_internal_newsroom",
+        "requires_storagelifecycle_declaration_before_registration",
+        "owner_decision_d1_private_state_home"
       ],
       "retention": "retain",
-      "note": "no registered kind exists at this baseline; unknown means retain"
+      "note": "Not registered in objectgraph.DefaultRegistry at this baseline; current predictions live in choir.commitment_record, choir.wm_event/wm_settlement and choir.image_forecast, while internal/newsroom models prediction subscriptions offline."
     },
     {
       "category": "evidence_link",
@@ -69,19 +165,38 @@
       "registered": true,
       "sole_writer": "system:kernel",
       "canonical_home": "guest_sqlite",
-      "schema": "unknown",
-      "privacy": "unknown",
-      "restore": "unknown",
-      "indexed_keys": [],
-      "hot_lookback": "unknown",
+      "schema": "types.EventRecord",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [
+        "choir_events.run_id+seq",
+        "choir_events.owner_id+stream_seq",
+        "choir_events.owner_id+trajectory_id",
+        "choir_events.event_kind+updated_at+event_phase"
+      ],
+      "hot_lookback": "permanent",
       "historical_readers": [
-        "unknown"
+        "internal/agentcore/api_run_events.go:ListEventsAfter(default=200,max=1000)",
+        "internal/agentcore/api.go:handleInternalRunEvents->ListEvents(default=200,max=1000)",
+        "internal/agentcore/run_acceptance.go:ListEventsByTrajectory(window=10000,limit=3000)",
+        "internal/textureowner/texture_workflow_verifier.go:ListEventsByTrajectory(window=10000,limit=2000)",
+        "internal/agentcore/model_provenance.go:ListRunEventsOfKind(model.served,search.served)",
+        "internal/agentcore/learning_record.go:ListRunEventsOfKind(model.served)+ListEvents(limit=1000,reads_loop.progress)",
+        "internal/agentcore/search_run_summary.go:ListRunEventsOfKind(loop.started)",
+        "internal/agentcore/live_ws.go:ListEventsByOwnerAfter(page=500)",
+        "internal/agentcore/cost_anomaly.go:ListEventsByOwner(limit=10000)",
+        "internal/apihandler/costs.go:ListEventsByOwner",
+        "internal/textureowner/texture.go:ListEventsByOwner",
+        "internal/agentcore/run_memory.go:ListEvents(limit=500)"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "archive_reader_parity_required_before_widening_event_retention",
+        "learning_record_reads_retired_kind_loop_progress_via_ListEvents",
+        "objectgraph_registry_schema_field_empty",
+        "k23_s0_sealed_paper_measurement"
       ],
       "retention": "retain",
-      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+      "note": "Stored in split tables choir_events + choir_event_bodies; per-event-kind retention classes live in internal/types/event_retention.go, while unbounded hot readers still depend on state.db."
     },
     {
       "category": "evidence_link",
@@ -90,18 +205,223 @@
       "sole_writer": "desk:management",
       "canonical_home": "guest_sqlite",
       "schema": "store.EventMembership",
-      "privacy": "unknown",
-      "restore": "unknown",
-      "indexed_keys": [],
-      "hot_lookback": "unknown",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [
+        "og_objects.canonical_id(worldEventKey:computer_id+capture_id)"
+      ],
+      "hot_lookback": "window",
       "historical_readers": [
-        "unknown"
+        "internal/agentcore/event_layer.go:RecentEventMemberships(limit=3000)",
+        "internal/researchtools/corpus_events.go:RecentEventMemberships(limit=6000)",
+        "internal/agentcore/capture_router_recovery.go:EventMembershipOf(pk_lookup)",
+        "internal/agentcore/story_match.go:EventMembershipOf(pk_lookup)"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "no_archive_reader_for_historical_capture_to_event_links",
+        "point_lookups_via_EventMembershipOf_unbounded_by_age",
+        "k23_s0_sealed_paper_measurement"
       ],
       "retention": "retain",
-      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+      "note": "Append-once capture-to-world-event link; recent index scans are bounded (3000/6000) while EventMembershipOf primary-key lookups have no age bound."
+    },
+    {
+      "category": "evidence_link",
+      "kind": "choir.source_ref",
+      "registered": true,
+      "sole_writer": "desk:texture",
+      "canonical_home": "guest_sqlite",
+      "schema": "store.TextureSourceRefGraphRecord",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [
+        "source_ref.doc_id"
+      ],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/store/texture_source_graph.go:ListTextureSourceRefsForRevisionByScope/ListTextureSourceGraphForRevisionsByScope",
+        "internal/textureowner/texture.go:ListTextureSourceRefsForRevisionByScope/ListTextureSourceGraphForRevisions",
+        "internal/textureowner/texture_observation.go:ListTextureSourceRefsForRevisionByScope",
+        "internal/store/texture_source_set_retire.go"
+      ],
+      "unresolved_dependencies": [
+        "k23_b2_historical_retire_drain_unmeasured_on_sealed_copy",
+        "objectgraph_registry_schema_field_empty",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "New revisions use the v2 source_set marker (K23-B1); historical verified rows are eligible under K23-B2 only where marker-backed, while unmigrated revisions still read choir.source_ref."
+    },
+    {
+      "category": "evidence_link",
+      "kind": "choir.source_entity",
+      "registered": true,
+      "sole_writer": "desk:texture",
+      "canonical_home": "guest_sqlite",
+      "schema": "store.TextureSourceEntityGraphRecord",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/store/texture_source_graph.go:ListTextureSourceEntitiesForRefsByScope/ListTextureSourceEntitiesByScope",
+        "internal/textureowner/texture.go:ListTextureSourceEntitiesForRefsByScope",
+        "internal/textureowner/texture_observation.go:ListTextureSourceEntitiesForRevisionByScope",
+        "internal/store/texture_source_set_retire.go"
+      ],
+      "unresolved_dependencies": [
+        "explicitly_preserved_by_k23_b2_no_retirement_authorized",
+        "objectgraph_registry_schema_field_empty",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Referenced by both legacy choir.source_ref rows and v2 source_set markers; preserved across K23-B2."
+    },
+    {
+      "category": "evidence_link",
+      "kind": "choir.wm_backing",
+      "registered": true,
+      "sole_writer": "system:kernel",
+      "canonical_home": "guest_sqlite",
+      "schema": "worldmachine.Backing",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/worldmachine/store.go:LoadSnapshot/SnapshotCache",
+        "internal/worldmachine/capture.go",
+        "internal/worldmachine/newsroom.go"
+      ],
+      "unresolved_dependencies": [
+        "full_kind_load_into_worldmachine_snapshot_cache",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Append-once world-machine evidence backing node; loaded in full into worldmachine.SnapshotCache."
+    },
+    {
+      "category": "evidence_link",
+      "kind": "choir.wm_citation",
+      "registered": true,
+      "sole_writer": "system:kernel",
+      "canonical_home": "guest_sqlite",
+      "schema": "worldmachine.Citation",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/worldmachine/store.go:LoadSnapshot/SnapshotCache",
+        "internal/worldmachine/prominence.go",
+        "internal/editorial/replay.go:editorial_objects(object_kind=choir.wm_citation)",
+        "internal/newsroom/publication.go"
+      ],
+      "unresolved_dependencies": [
+        "full_kind_load_into_worldmachine_snapshot_cache",
+        "k27_s1_incremental_replay_cutover",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Append-once world-machine citation edge object; read by worldmachine SnapshotCache and offline editorial replay."
+    },
+    {
+      "category": "evidence_link",
+      "kind": "choir.event_claim",
+      "registered": true,
+      "sole_writer": "system:corpusd",
+      "canonical_home": "host_postgres_graph",
+      "schema": "platform.GraphEventClaim",
+      "privacy": "owner_scoped",
+      "restore": "excluded",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/platform/graph_events.go:/internal/platform/graph-events/read",
+        "internal/platform/account_purge.go"
+      ],
+      "unresolved_dependencies": [
+        "g1_step2_guest_export_not_wired",
+        "host_graph_excluded_from_computer_restore",
+        "objectgraph_registry_schema_field_empty"
+      ],
+      "retention": "retain",
+      "note": "Host graph capture-to-event claim (G1 step 1b); no guest exports to it yet."
+    },
+    {
+      "category": "incident",
+      "kind": "choir.world_event",
+      "registered": true,
+      "sole_writer": "desk:management",
+      "canonical_home": "guest_sqlite",
+      "schema": "store.WorldEvent",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [
+        "og_objects.canonical_id(worldEventKey:computer_id+event_id)"
+      ],
+      "hot_lookback": "window",
+      "historical_readers": [
+        "internal/agentcore/event_layer.go:RecentWorldEvents(limit=1500)",
+        "internal/researchtools/corpus_events.go:RecentWorldEvents(limit=3000)",
+        "internal/routekinds/routekinds.go"
+      ],
+      "unresolved_dependencies": [
+        "no_archive_reader_for_older_world_events",
+        "computer_scoped_event_id_until_g1_step2",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Current live guest incident object minted by event_layer.go; read in bounded recent windows (1500/3000) by event layer and research corpus view."
+    },
+    {
+      "category": "incident",
+      "kind": "choir.wm_event",
+      "registered": true,
+      "sole_writer": "system:kernel",
+      "canonical_home": "guest_sqlite",
+      "schema": "worldmachine.Event",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/worldmachine/store.go:LoadSnapshot/SnapshotCache",
+        "internal/worldmachine/newsroom.go",
+        "internal/worldmachine/prominence.go",
+        "internal/editorial/replay.go:editorial_objects(object_kind=choir.wm_event)",
+        "internal/newsroom/publication.go"
+      ],
+      "unresolved_dependencies": [
+        "full_kind_load_into_worldmachine_snapshot_cache",
+        "k27_s1_incremental_replay_cutover",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Unified world-machine event/forecast hypergraph node; loaded into SnapshotCache and consumed by prominence and editorial replay."
+    },
+    {
+      "category": "incident",
+      "kind": "choir.event_projection",
+      "registered": true,
+      "sole_writer": "system:corpusd",
+      "canonical_home": "host_postgres_graph",
+      "schema": "platform.GraphEventExport",
+      "privacy": "owner_scoped",
+      "restore": "excluded",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/platform/graph_events.go:/internal/platform/graph-events/read",
+        "internal/platform/account_purge.go"
+      ],
+      "unresolved_dependencies": [
+        "g1_step2_guest_export_not_wired",
+        "host_graph_excluded_from_computer_restore",
+        "objectgraph_registry_schema_field_empty"
+      ],
+      "retention": "retain",
+      "note": "Host graph event identity projection (G1 step 1b); excluded from per-computer restore."
     },
     {
       "category": "incident",
@@ -118,10 +438,12 @@
         "unknown"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "unregistered_k27_target_kind_offline_only_in_internal_newsroom",
+        "requires_storagelifecycle_declaration_before_registration",
+        "reconcile_with_choir_world_event_and_choir_wm_event"
       ],
       "retention": "retain",
-      "note": "no registered kind exists at this baseline; unknown means retain"
+      "note": "Not registered in objectgraph.DefaultRegistry at this baseline; live incidents are represented by choir.world_event and choir.wm_event, while internal/newsroom models incident records offline."
     },
     {
       "category": "revision",
@@ -129,19 +451,160 @@
       "registered": true,
       "sole_writer": "desk:texture",
       "canonical_home": "guest_sqlite",
-      "schema": "unknown",
-      "privacy": "unknown",
-      "restore": "unknown",
+      "schema": "types.Revision",
+      "privacy": "owner_scoped",
+      "restore": "included",
       "indexed_keys": [],
-      "hot_lookback": "unknown",
+      "hot_lookback": "permanent",
       "historical_readers": [
-        "unknown"
+        "internal/store/texture.go:GetTextureRevisionOG/ListTextureRevisionsByDocOG(limit=100000)/ListTextureRevisionsByScopeOG(limit=100000)",
+        "internal/agentcore/engineering_owner_words.go:ListTextureRevisionsByScopeOG(unbounded)",
+        "internal/agentcore/texture_owner_directions_cast.go:ListTextureRevisionsByScopeOG(unbounded)",
+        "internal/agentcore/wm_beat_rlm.go:GetTextureRevisionOG",
+        "internal/store/texture_source_graph_derived.go:lifecycleGetObject",
+        "internal/store/texture_source_set_retire.go"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "unbounded_revision_history_reads_in_texture_and_engineering_paths",
+        "no_store_epoch_fence_for_v2_source_set_marker",
+        "objectgraph_registry_schema_field_empty",
+        "k23_s0_sealed_paper_measurement"
       ],
       "retention": "retain",
-      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+      "note": "Versioned Texture document revisions (OwnerEdits=true); full revision chains are read on demand with no archive cutover."
+    },
+    {
+      "category": "revision",
+      "kind": "choir.texture_document",
+      "registered": true,
+      "sole_writer": "desk:texture",
+      "canonical_home": "guest_sqlite",
+      "schema": "types.Document",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/store/texture.go:GetTextureDocumentOG/ListTextureDocumentsByOwnerOG/ListTextureDocumentsByScopeOG",
+        "internal/store/stories.go:ListTextureDocumentsByScopeOG(unbounded)",
+        "internal/store/engineering_assignments.go:GetLifecycleDocument",
+        "internal/agentcore/wm_beat_rlm.go:GetTextureDocumentOG"
+      ],
+      "unresolved_dependencies": [
+        "unbounded_scope_document_scans_in_store_stories",
+        "objectgraph_registry_schema_field_empty",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Document head/metadata record (OwnerEdits=true); small per document but scanned across scope by stories.go."
+    },
+    {
+      "category": "revision",
+      "kind": "choir.texture_root",
+      "registered": true,
+      "sole_writer": "desk:texture",
+      "canonical_home": "guest_sqlite",
+      "schema": "store.TextureRoot",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "current",
+      "historical_readers": [
+        "internal/store/texture_root.go:GetTextureRoot",
+        "internal/textureowner/texture_root.go:GetTextureRoot",
+        "internal/agentcore/rebase_notice.go:GetTextureRoot"
+      ],
+      "unresolved_dependencies": [
+        "singleton_marker_keep_forever"
+      ],
+      "retention": "retain",
+      "note": "Singleton CAS marker naming the computer's master Texture document and generation."
+    },
+    {
+      "category": "revision",
+      "kind": "choir.story_index",
+      "registered": true,
+      "sole_writer": "desk:texture",
+      "canonical_home": "guest_sqlite",
+      "schema": "types.StoryIndexEntry",
+      "privacy": "owner_scoped",
+      "restore": "rebuildable",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/store/story_index.go:ListStoryIndex/PublishStoryIndex",
+        "internal/agentcore/intake_view.go:ListStoryIndex",
+        "internal/textureowner/writer.go:ListStoryIndex"
+      ],
+      "unresolved_dependencies": [
+        "reconcile_depends_on_hot_texture_documents_and_revisions",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Custodian projection published by Texture for management reads; rebuildable from choir.texture_document and choir.texture_revision."
+    },
+    {
+      "category": "revision",
+      "kind": "choir.publication_version",
+      "registered": true,
+      "sole_writer": "system:corpusd",
+      "canonical_home": "host_postgres_graph",
+      "schema": "platform.versionMetadata",
+      "privacy": "mixed",
+      "restore": "excluded",
+      "indexed_keys": [
+        "og_lookup_keys:publication_version_id"
+      ],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/platform/publication_front.go:ListFront",
+        "internal/platform/publication_version_read.go",
+        "internal/platform/published_story.go",
+        "internal/platform/publication_links.go",
+        "internal/platform/publication_oped.go",
+        "internal/platform/publication_reliance.go",
+        "internal/platform/distribution.go",
+        "internal/platform/vector_worker.go",
+        "internal/editorial/replay.go:editorial_objects(object_kind=choir.publication_version)"
+      ],
+      "unresolved_dependencies": [
+        "host_graph_excluded_from_computer_restore",
+        "objectgraph_registry_schema_field_empty"
+      ],
+      "retention": "retain",
+      "note": "Immutable published story version in Store B; served on public permalinks and embedded by vector_worker without waking the Paper VM."
+    },
+    {
+      "category": "edition",
+      "kind": "choir.publication",
+      "registered": true,
+      "sole_writer": "system:corpusd",
+      "canonical_home": "host_postgres_graph",
+      "schema": "platform.publicationMetadata",
+      "privacy": "mixed",
+      "restore": "excluded",
+      "indexed_keys": [
+        "og_lookup_keys:publication_id",
+        "og_lookup_field_keys:source_doc_id",
+        "og_lookup_field_keys:merged_into"
+      ],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/platform/publication_front.go:ListFront(default=20,max=100)",
+        "internal/platform/published_story.go",
+        "internal/platform/publication_merge.go",
+        "internal/platform/publication_related_backfill.go",
+        "internal/platform/service.go",
+        "internal/platform/account_purge.go",
+        "internal/editorial/replay.go:editorial_objects(object_kind=choir.publication)"
+      ],
+      "unresolved_dependencies": [
+        "front_page_assembled_dynamically_no_reproducible_edition_object_yet",
+        "host_graph_excluded_from_computer_restore",
+        "objectgraph_registry_schema_field_empty"
+      ],
+      "retention": "retain",
+      "note": "Live front-page story object in Store B; serves /api/platform/publications/front while K27 reproducible edition objects are not yet registered."
     },
     {
       "category": "edition",
@@ -158,10 +621,12 @@
         "unknown"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "unregistered_k27_target_kind_offline_only_in_internal_newsroom_edition",
+        "requires_storagelifecycle_declaration_before_registration",
+        "requires_k27_n2_front_editor_and_s1_fixed_head_clock_parity"
       ],
       "retention": "retain",
-      "note": "no registered kind exists at this baseline; unknown means retain"
+      "note": "Not registered in objectgraph.DefaultRegistry at this baseline; internal/newsroom/edition.go models reproducible editions offline while production serves dynamic front lists from choir.publication."
     },
     {
       "category": "supporting_claim",
@@ -170,18 +635,89 @@
       "sole_writer": "desk:research",
       "canonical_home": "guest_sqlite",
       "schema": "types.EvidenceRecord",
-      "privacy": "unknown",
-      "restore": "unknown",
+      "privacy": "owner_scoped",
+      "restore": "included",
       "indexed_keys": [],
-      "hot_lookback": "unknown",
+      "hot_lookback": "window",
       "historical_readers": [
-        "unknown"
+        "internal/agentcore/tools_evidence.go:read_evidence/list_evidence(max=200)",
+        "internal/agentcore/subcall_judge.go:GetEvidence",
+        "internal/textureowner/texture.go:ListEvidenceByAgent",
+        "internal/textureowner/texture_evidence_sources.go:GetEvidence",
+        "internal/store/graph_home.go:GetEvidenceOG/ListEvidenceByAgent"
       ],
       "unresolved_dependencies": [
-        "unknown"
+        "point_lookups_via_GetEvidence_unbounded_by_age",
+        "no_archive_reader_for_aged_evidence_records",
+        "k23_s0_sealed_paper_measurement"
       ],
       "retention": "retain",
-      "note": "existing baseline facts; privacy, restore, hot lookback, readers and dependencies remain unknown and retained"
+      "note": "Research-custodian evidence records; read by agent tools, subcall judge and Texture source inspection."
+    },
+    {
+      "category": "supporting_claim",
+      "kind": "choir.citation_check",
+      "registered": true,
+      "sole_writer": "desk:texture",
+      "canonical_home": "guest_sqlite",
+      "schema": "types.CitationCheck",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "window",
+      "historical_readers": [
+        "internal/store/support.go:CitationCheck/supportPairKnown",
+        "internal/agentcore/calibration_feedback.go:ListCitationChecks(limit=20000)"
+      ],
+      "unresolved_dependencies": [
+        "support_pair_dedup_looks_up_historical_pair_keys",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Per-hash-pair quote check memo written atomically with Texture revisions; deduped by pair key and scanned up to 20,000 rows by calibration feedback."
+    },
+    {
+      "category": "supporting_claim",
+      "kind": "choir.support_verdict",
+      "registered": true,
+      "sole_writer": "desk:texture",
+      "canonical_home": "guest_sqlite",
+      "schema": "types.SupportVerdict",
+      "privacy": "owner_scoped",
+      "restore": "included",
+      "indexed_keys": [],
+      "hot_lookback": "window",
+      "historical_readers": [
+        "internal/store/support.go:SupportVerdict/supportPairKnown",
+        "internal/agentcore/calibration_feedback.go:ListSupportVerdicts(limit=20000)"
+      ],
+      "unresolved_dependencies": [
+        "support_pair_dedup_looks_up_historical_pair_keys",
+        "k23_s0_sealed_paper_measurement"
+      ],
+      "retention": "retain",
+      "note": "Per-hash-pair Jev support verdict memo written on the guest alongside failure records; scanned up to 20,000 rows by calibration feedback."
+    },
+    {
+      "category": "supporting_claim",
+      "kind": "choir.support_judgement",
+      "registered": true,
+      "sole_writer": "system:corpusd",
+      "canonical_home": "host_postgres_graph",
+      "schema": "platform.supportJudgement",
+      "privacy": "mixed",
+      "restore": "excluded",
+      "indexed_keys": [],
+      "hot_lookback": "permanent",
+      "historical_readers": [
+        "internal/platform/publication_checks.go",
+        "internal/platform/account_purge.go"
+      ],
+      "unresolved_dependencies": [
+        "host_graph_excluded_from_computer_restore"
+      ],
+      "retention": "retain",
+      "note": "Host Store B support judgement published alongside publication checks; excluded from per-computer restore."
     }
   ]
 }

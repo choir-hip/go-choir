@@ -89,3 +89,59 @@ func TestCLIWritesReportAndNeverWritesOnFailure(t *testing.T) {
 		t.Fatalf("failed content hash run wrote output: %v", err)
 	}
 }
+
+func TestCLIVerifyReportAndAttribution(t *testing.T) {
+	path := tinySealed(t)
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--db", path, "--snapshot-id", "snap-verify", "--expected-head-sequence", "7", "--expected-head", "head", "--out", reportPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("measure failed: code=%d stderr=%s", code, stderr.String())
+	}
+	// Verify valid report succeeds and emits attribution summary JSON.
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"--verify", reportPath, "--snapshot-id", "snap-verify", "--expected-computer", "c", "--expected-head-sequence", "7", "--expected-head", "head"}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("verify failed: code=%d stderr=%s", code, stderr.String())
+	}
+	var attr map[string]any
+	if err := json.Unmarshal(stdout.Bytes(), &attr); err != nil {
+		t.Fatalf("decode verify output: %v (%s)", err, stdout.String())
+	}
+	if attr["claim_id"] != "20261227T1520Z-paper-offline-sealed-measurement-attribution" {
+		t.Fatalf("unexpected claim_id: %+v", attr)
+	}
+	// Mismatched expected head sequence is refused.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--verify", reportPath, "--expected-head-sequence", "99"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected mismatch exit 1, got %d stderr=%s", code, stderr.String())
+	}
+	// Mismatched snapshot id is refused.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--verify", reportPath, "--snapshot-id", "other"}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected snapshot mismatch exit 1, got %d stderr=%s", code, stderr.String())
+	}
+	// --db and --verify together are mutually exclusive.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--db", path, "--verify", reportPath, "--snapshot-id", "snap-verify"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("expected usage error exit 2, got %d", code)
+	}
+	// Tampered report JSON is refused.
+	raw, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := filepath.Join(t.TempDir(), "tampered.json")
+	if err := os.WriteFile(tampered, []byte(strings.Replace(string(raw), `"complete"`, `"partial"`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--verify", tampered}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected tampered report exit 1, got %d", code)
+	}
+}

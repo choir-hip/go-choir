@@ -28,8 +28,9 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("choir-store-measure", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	db := fs.String("db", "", "path to an isolated sealed SQLite copy (required)")
-	snapshotID := fs.String("snapshot-id", "", "identity/root of the sealed snapshot (required)")
+	db := fs.String("db", "", "path to an isolated sealed SQLite copy (required unless --verify is set)")
+	verify := fs.String("verify", "", "verify an existing offline measurement JSON report and print claim attribution")
+	snapshotID := fs.String("snapshot-id", "", "identity/root of the sealed snapshot (required for --db; optional expectation for --verify)")
 	expectedHeadSeq := fs.Uint64("expected-head-sequence", 0, "expected projection head sequence (0 skips the check)")
 	expectedHead := fs.String("expected-head", "", "expected canonical event head (empty skips the check)")
 	expectedComputer := fs.String("expected-computer", "", "expected computer id (empty skips the check)")
@@ -45,6 +46,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "choir-store-measure: unexpected arguments")
 		return 2
+	}
+	if strings.TrimSpace(*verify) != "" {
+		if strings.TrimSpace(*db) != "" {
+			fmt.Fprintln(stderr, "choir-store-measure: --db and --verify are mutually exclusive")
+			return 2
+		}
+		return runVerify(*verify, storeoffline.Options{
+			SnapshotID:            *snapshotID,
+			ExpectedHeadSequence:  *expectedHeadSeq,
+			ExpectedHead:          *expectedHead,
+			ExpectedComputerID:    *expectedComputer,
+			ExpectedContentSHA256: *expectedSHA,
+		}, *out, stdout, stderr)
 	}
 	if strings.TrimSpace(*db) == "" || strings.TrimSpace(*snapshotID) == "" {
 		fmt.Fprintln(stderr, "choir-store-measure: --db and --snapshot-id are required")
@@ -93,6 +107,46 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if err := writeAtomic(*out, data); err != nil {
 		fmt.Fprintf(stderr, "choir-store-measure: write report: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runVerify(reportPath string, opts storeoffline.Options, out string, stdout, stderr io.Writer) int {
+	raw, err := os.ReadFile(strings.TrimSpace(reportPath))
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-store-measure: read report: %v\n", err)
+		return 1
+	}
+	rep, err := storeoffline.DecodeAndValidateReport(raw)
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-store-measure: verify report: %v\n", err)
+		return 1
+	}
+	if err := storeoffline.CheckExpectedReport(rep, opts); err != nil {
+		fmt.Fprintf(stderr, "choir-store-measure: verify expectations: %v\n", err)
+		return 1
+	}
+	attr, err := storeoffline.EvaluateClaimAttribution(rep)
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-store-measure: evaluate attribution: %v\n", err)
+		return 1
+	}
+	data, err := json.MarshalIndent(attr, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "choir-store-measure: encode attribution: %v\n", err)
+		return 1
+	}
+	data = append(data, '\n')
+	if strings.TrimSpace(out) == "" {
+		if _, err := stdout.Write(data); err != nil {
+			fmt.Fprintf(stderr, "choir-store-measure: write stdout: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	if err := writeAtomic(out, data); err != nil {
+		fmt.Fprintf(stderr, "choir-store-measure: write attribution: %v\n", err)
 		return 1
 	}
 	return 0
