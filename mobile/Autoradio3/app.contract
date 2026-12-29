@@ -4354,7 +4354,14 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                 if area == "Computers" && requestKey == ticket:
                   text (controlling ? "Requesting…" : resultState == "requested" ? "Action requested. Refresh to check progress." : resultState == "busy" ? "Your computer is busy. Refresh after it becomes idle." : resultState == "current" ? "Already up to date." : resultState == "refused" ? "Could not start. Refresh and check your account." : "Could not confirm the request. Refresh to check your computer.") testId="computer-result" color=muted role="status"
                 for row, n in matches key=row.key:
-                  if area == "My notebook" && keyNow == "score":
+                  if area == "My notebook" && row.key.startsWith("score:"):
+                    button testId=`notebook-line-${n}` focus=claim press=openItem(row.key) width="100%" min-height=50 appearance="none" text-align="left":
+                      row width="100%" align-items="center" gap=12:
+                        column flex=1 min-width=0 gap=4:
+                          text row.title class=readClass text-align="left" font-size=18 color=ink overflow-wrap="anywhere"
+                          text row.detail color=accent font-size=14
+                        text "›" color=accent font-size=22
+                  elif area == "My notebook" && row.key.startsWith("forecast:"):
                     column width="100%" gap=4 padding="8px 0":
                       text row.title class=readClass font-size=18 color=ink overflow-wrap="anywhere"
                       text row.detail color=muted font-size=14
