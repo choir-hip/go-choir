@@ -3125,7 +3125,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
               text (problem == "unknown" ? "Save unconfirmed. Check the document before trying again." : problem == "conflict" ? "The document changed. Review the latest version." : problem == "unsupported" ? "This change would replace structured content." : problem == "large" ? "This draft exceeds the size limit." : problem == "invalid" ? "The server declined this edit." : problem == "gone" ? "This document is no longer available." : "Could not save. Check your connection and account.") testId="texture-state" color=muted font-size=14
               row gap=16:
                 if reviewing && record.doc != "":
-                  button "Check latest" testId="check-writing" press=checkWriting disabled=pending(listing) color=accent min-height=44 appearance="none"
+                  button "Check latest" testId="check-writing" press=checkWriting color=accent min-height=44 appearance="none"
                 if !reviewing:
                   button "Retry" press=retryEdit color=accent min-height=44 appearance="none"
                 button (discarding ? "Discard draft" : "Discard…") press=discard testId="discard-writing" color=accent min-height=44 appearance="none"

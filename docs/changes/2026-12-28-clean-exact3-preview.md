@@ -1644,3 +1644,9 @@ changes when a parent may advance. Preserve guest authority, explicit
 replacement and parent comparison. No new grant or durable storage.
 Exercise a committed revision followed by failed readback and count POSTs.
 Revert client to roll back. No live write claimed.
+
+DeepSeek reproduced a 201 followed by a 503 leaving an orphan document.
+Retain the scoped create identity immediately after validation. A read
+failure before revision dispatch may retry with that ID and expect_empty.
+A missing create reply remains ambiguous and cannot be retried. Count both
+requests and verify the same ID on retry.

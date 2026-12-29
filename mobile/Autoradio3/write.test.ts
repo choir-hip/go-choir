@@ -131,7 +131,37 @@ test('one Save names the document from its body and verifies the first revision 
    },'https://choir.news')
    const result=await run('a','c','','','','# Fresh document\n\nWords')
    expect(posts.map(x=>JSON.parse(x))).toEqual([{title:'Fresh document',expected_owner:'a',expected_computer:'c'},...(['changed','lost'].includes(mode)?[]:[expect.objectContaining({expected_owner:"a",expected_computer:"c",expect_empty:true,content:'# Fresh document\n\nWords'})])])
-   expect(result.state).toBe(mode==='ok'?'saved':mode==='refused'?'invalid':mode==='conflict'?'conflict':'unknown')
+   expect(result.state).toBe(mode==='ok'?'saved':mode==='refused'?'invalid':mode==='conflict'?'conflict':mode==='changed'?'unavailable':'unknown')
    if(!['changed','lost'].includes(mode))expect(result.id).toBe('made')
  }
+})
+
+test('a failed verification after create retries only the first revision',async()=>{
+ let creates=0,revisions=0,offline=true
+ const run=writeDocument(async(url,init)=>{
+   const path=new URL(String(url)).pathname
+   if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'a'}})
+   if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'c',current:true}]})
+   if(path==='/api/texture/documents-scoped'){
+     creates++
+     return Response.json({owner_id:'a',doc_id:'made',title:'Notes'},{status:201})
+   }
+   if(path==='/api/texture/documents/made'){
+     if(offline)return new Response(null,{status:503})
+     return Response.json({doc_id:'made',title:'Notes',current_revision_id:revisions?'one':''})
+   }
+   if(path==='/api/texture/documents/made/revisions'){
+     expect(JSON.parse(String(init?.body)).expect_empty).toBe(true)
+     revisions++
+     return Response.json({doc_id:'made',revision_id:'one'},{status:201})
+   }
+   if(path==='/api/texture/revisions/one')return Response.json({doc_id:'made',revision_id:'one',content:'Notes'})
+   throw Error(path)
+ },'https://choir.news')
+ const partial=await run('a','c','','','','Notes')
+ expect(partial).toMatchObject({id:'made',state:'unavailable'})
+ expect(revisions).toBe(0)
+ offline=false
+ expect((await run('a','c',partial.id,'','','Notes')).state).toBe('saved')
+ expect([creates,revisions]).toEqual([1,1])
 })

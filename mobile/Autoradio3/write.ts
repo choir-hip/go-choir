@@ -52,15 +52,17 @@ export function writeDocument(request:typeof fetch,origin:string){
         const reply=await call('documents-scoped',JSON.stringify({title:title.trim(),expected_owner:owner,expected_computer:computer}))
         if(reply.status!==201)return result(refusal(reply.status))
         const made=await reply.json()
-        if(!made?.doc_id||made.owner_id!==owner)return result('unknown')
-        const row=await document(made.doc_id)
-        await check()
-        if(row.title!==title.trim())return result('unknown')
-        if(!words.trim())return result('created','',made.doc_id)
-        // From here on, every refusal carries the confirmed identity. A
-        // corrected draft can only retry against that same empty head.
+        if(typeof made?.doc_id!=='string'||made.owner_id!==owner)return result('unknown')
+        segment(made.doc_id)
+        // A scoped 201 settles creation. A failed GET from here cannot
+        // mean an ambiguous revision write until that POST actually starts.
         doc=made.doc_id
         base=''
+        attempted=false
+        const row=await document(doc)
+        await check()
+        if(row.title!==title.trim())return result('unknown')
+        if(!words.trim())return result('created')
       }
       const row=await document(doc)
       if((row.current_revision_id??'')!==base)return result('conflict')
