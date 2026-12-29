@@ -985,3 +985,16 @@ The first combined run restored identical live Paper pixels and left zero
 launcher copies. Required lane run 52455778135 passed. The five new private
 views and parent navigation are separate fixture results. Check flat owner
 responses for both list filtering and direct refusal before reading a revision.
+
+### Close returns to the prior desktop window
+
+Publishing 8d22d4423c stopped in the offline window test before swapping
+the preview. The test raised Radio above Reader and opened Paper, then
+assumed Reader was next. One run timed out. Another trace saw the Reader
+route active with no focused control. Route activation and focus restoration
+each ran a one-millisecond task and the winner determined the front window.
+The route exposed by closing a frame is not a new activation. Remember
+that specific return entry across the two tasks and consume it once. Test
+that Radio retains focus through paint, then explicitly raise Reader before
+closing it. Browser history navigation must still activate routes. Revert
+this change to undo the focus rule.

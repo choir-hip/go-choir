@@ -1037,7 +1037,11 @@ try {
     await page.getByTestId('frame-paper').waitFor()
     check(await page.getByTestId('frame-reader').count()===1,'opening first desktop Paper retains standalone Reader')
     await page.getByTestId('close-paper').press('Enter')
-    await page.waitForFunction(()=>!document.querySelector('[data-testid=close-reader]').closest('[inert]'))
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='adjust-home')
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+    check(await page.evaluate(()=>document.activeElement?.dataset.testid==='adjust-home' && !!document.querySelector('[data-testid=close-reader]')?.closest('[inert]')),'closing Paper returns focus to the previously raised Radio, not the route behind it')
+    await page.getByTestId('raise-reader').press('Enter')
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='adjust-reader')
     await page.getByTestId('close-reader').press('Enter')
     await page.setViewportSize({width:430,height:932})
     await page.evaluate(()=>{

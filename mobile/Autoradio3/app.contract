@@ -771,9 +771,11 @@ component App:
       checkBrowser()
     order = order.filter(name => name != address).concat([address])
     focusRequested = true
+  state closeReturnId = -1
   action routeWindow:
-    if !focusRequested:
+    if top(nav).id != closeReturnId && !focusRequested:
       order = recency.filter(name => name != top(nav).name).concat([top(nav).name])
+    closeReturnId = -1
   task routeChanged when true key=top(nav).id:
     after(1, routeWindow)
   action keepRevision:
@@ -783,6 +785,8 @@ component App:
         kept = kept.concat([KeptRevision(address=address, title=articleTitle, revision=resolved.version.revision, content=resolved.artifact.content, blocks=blocks, sources=sources)])
       raiseWindow(address)
   action dismissWindow(address: string):
+    if desktop && address == top(nav).name && depth(nav) > 1:
+      closeReturnId = match stack(nav).at(-2) { case some(previous) => previous.id, case none => -1 }
     order = recency.filter(name => name != address)
     focusRequested = true
     if privateWindows.filter(v => v.area == address).length > 0:
