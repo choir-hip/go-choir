@@ -141,3 +141,10 @@ read error. A missing older row can also reach edition reconstruction.
 Require an explicit full read to verify the complete ordered history against
 the engine cursor before returning events or building witnesses. Keep the
 ordinary reopen path bounded.
+
+### Cursor continuity during upgrade
+
+At 90c8c3a03b a legacy scan checked only the last record. A missing first
+record, duplicate position or reset head could be accepted. The intent write
+also accepted an empty receipt. Verify the whole newly sequenced interval
+during legacy upgrade and the exact next receipt before committing a batch.

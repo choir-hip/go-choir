@@ -431,12 +431,12 @@ func (e *Engine) persistBatchIntent(ctx context.Context, batch Batch, digest str
 	if err != nil {
 		return 0, fmt.Errorf("persist batch intent %s: %w", batch.ID, err)
 	}
+	seq, err := nextIntentSequence(receipt.Records, rec, e.intentInboxSeq)
+	if err != nil {
+		return 0, err
+	}
 	if err := tx.Commit(writeCtx); err != nil {
 		return 0, fmt.Errorf("commit batch intent %s: %w", batch.ID, err)
-	}
-	var seq int64
-	if len(receipt.Records) > 0 {
-		seq = receipt.Records[0].InboxSeq
 	}
 	if err := e.durable.hooks.afterIntent(batch.ID); err != nil {
 		return seq, err
@@ -585,4 +585,11 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 	e.guest.ResetWorldMachineSnapshotCache()
 	restoreWM()
 	return nil
+}
+
+func nextIntentSequence(rows []types.InboxRecordReceipt, rec types.CommitmentRecord, previous int64) (int64, error) {
+	if len(rows) != 1 || rows[0].RecordID != rec.RecordID || rows[0].Inbox != rec.Inbox || rows[0].InboxSeq <= 0 || rows[0].InboxSeq != previous+1 {
+		return 0, fmt.Errorf("durable newsroom: invalid intent receipt for %s after %d", rec.RecordID, previous)
+	}
+	return rows[0].InboxSeq, nil
 }

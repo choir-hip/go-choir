@@ -158,3 +158,13 @@ cannot return a memory suffix. Ordinary reopen checks the tail only.
 Red guest checkpoint, evidence and projection change. No new authority,
 history deletion or live proof. Discard before activation. After writing new
 inbox or anchor references, retain a compatible reader until migration.
+
+### Intent sequence continuity
+
+Legacy upgrade now proves that every sequenced intent from one through the
+head occurs exactly once. Before committing an intent the writer requires one
+receipt for its record and inbox at the next position. A fixture which removed
+the head but left sequenced records now exercises the refusal on a separate
+copy. The valid mixed upgrade and the malformed range and receipt tests passed
+locally. Red offline recovery boundary. No history deletion, new authority or
+live changes. Discard the candidate before activation to undo.
