@@ -36,6 +36,7 @@ export function workspace(request:typeof fetch){
         headers['X-Choir-Computer']=computer
       }
       const response=await request(origin+path,{credentials:'include',cache:'no-store',redirect:'error',headers,signal:AbortSignal.timeout(15000)})
+      if(response.status===404&&area==='Imported documents'&&!key&&path==='/api/files/Imported%20documents')return Response.json([])
       if(!response.ok)return refusal()
       return response
     }
@@ -96,7 +97,7 @@ export function workspace(request:typeof fetch){
           result.title=selected.subject
           result.rows=threadOf(selected,rows).map(m=>({key:'message:'+m.id,title:from(m)||m.subject,detail:m.snippet||m.at}))
         }else{
-          result.rows=threadRows(rows,Date.now()).map(r=>({
+          result.rows=threadRows(rows,0).map(r=>({
             key:r.count>1?'thread:'+JSON.stringify({id:r.id,cursor:page}):'message:'+r.id,
             title:r.subject,detail:r.sender+(r.count>1?' · '+r.count+' messages':'')
           }))

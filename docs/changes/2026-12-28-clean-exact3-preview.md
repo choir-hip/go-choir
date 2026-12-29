@@ -954,3 +954,10 @@ before opening it. A vanished thread must fail instead of opening a different
 message. Keep private headings and navigation controls off screen while
 checking the account. The folder and thread reads have the same protected
 surfaces and rollback as the private windows. No send or write authority.
+
+On session outage the prior visit could wait forever. Offer Check again
+without releasing the previous owner's data. A first-run missing Imports
+folder is empty, while missing child files and other failures stay errors.
+Thread dates are unused, so pass a constant to the shared formatter.
+The reader is still text only. PDF, EPUB, media, extraction and import
+creation remain unaccepted.

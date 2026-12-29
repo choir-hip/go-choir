@@ -2342,11 +2342,11 @@ component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: st
           if listing.ticket == ticket && !listing.error && listing.title != area:
             text listing.title font-size=18 color=ink flex=1 line-clamp=2
           button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
-      if checking || owner != visit.owner:
+      if checking || (owner != "" && owner != visit.owner):
         text "Checking account…" color=muted
       elif owner == "":
         text "Open Settings to sign in or check your account." testId=`private-signin-${area}` color=ink
-        button "Check again" press=check min-height=44 appearance="none" color=accent
+        button "Check again" testId=`private-retry-${area}` press=check min-height=44 appearance="none" color=accent
       elif listing.ticket != ticket:
         text "Loading…" color=muted
       elif listing.error:

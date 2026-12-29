@@ -66,3 +66,10 @@ test('HTML-only mail shows readable text without scripts, external content or ma
  expect(page.body).toContain('Read me')
  expect(page.body).not.toMatch(/script|bad|example.invalid|<p>/)
 })
+test('only a missing Imports root is an empty folder',async()=>{
+ const path='/api/files/Imported%20documents'
+ const missing=()=>new Response(null,{status:404})
+ expect((await fixture({[path]:missing()}).run('a','c','Imported documents','')).rows).toEqual([])
+ await expect(fixture({[path+'/sub']:missing()}).run('a','c','Imported documents','folder:/Imported documents/sub')).rejects.toThrow()
+ await expect(fixture({[path]:new Response(null,{status:503})}).run('a','c','Imported documents','')).rejects.toThrow()
+})
