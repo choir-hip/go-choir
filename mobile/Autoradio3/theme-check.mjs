@@ -264,12 +264,12 @@ try {
    const near=(a,b)=>Math.abs(a-b)<1
    return near(bar.x,10)&&near(bar.width,innerWidth-20)&&near(bar.bottom,innerHeight-10)&&
      near(bar.height,!open&&rect('bar-play')?93:76)&&near(mark.x,24)&&near(mark.bottom,innerHeight-24)&&
-     (!open||(near(sheet.width,bar.width)&&near(sheet.left,bar.left)&&near(sheet.height,innerHeight*.62)&&near(sheet.bottom,bar.top-12)))
+     (!open||(near(sheet.width,bar.width)&&near(sheet.left,bar.left)&&near(sheet.height,Math.min(innerHeight-98,Math.max(522,innerHeight*.62)))&&near(sheet.bottom,bar.top-12)))
  },open)
  await lensGeometry(true)
  check(await id('signedout-banner').count()===0,'opening the tray hides the account notice')
  check(await page.getByLabel('Dismiss menu',{exact:true}).evaluate(el=>el.tabIndex<0),'outside press stays out of Tab order')
- check(true,'open Simplex shares Exact 2 lens, mark and tray bounds')
+ check(true,'open Simplex preserves the lens and mark while fitting short screens')
  async function checkFieldPaint(name){
  const expected=JSON.parse(execFileSync('bun',['-e',`import {brushPaint} from "./mobile/AutoradioLab/rothko-brush.ts";import {groundTones} from "./mobile/AutoradioLab/rothko-field.ts";import theme from "./mobile/AutoradioLab/themes/${name}.json";const c=theme.colors;console.log(JSON.stringify({colors:brushPaint(c.paper+"|"+c.paper2+"|ground",c).coats.map(x=>x.tint),opacity:groundTones(c).veil}))`],{cwd:path.resolve(import.meta.dirname,"../..")}))
  await page.waitForFunction(expected=>{
@@ -536,7 +536,8 @@ try {
    const last=el.querySelector('button[aria-label="Textures"]').getBoundingClientRect()
    return max>0 && last.right<=innerWidth && last.left>=0 && last.width>=44
  }),'narrow dock scrolls to Textures without overflowing the page')
- await page.setViewportSize(originalSize)
+ await page.waitForFunction(()=>{const s=document.querySelector('[data-testid=launcher-scroll]');return s.scrollHeight<=s.clientHeight+1})
+ await id('launcher-dock').evaluate(el=>el.scrollLeft=0)
  await page.setViewportSize({width:390,height:667})
  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid=launcher-scroll]');return s.scrollHeight<=s.clientHeight+1})
  await id('dock-next').click()
