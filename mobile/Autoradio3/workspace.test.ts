@@ -175,3 +175,8 @@ test('quarantined, outbound without recipients and missing sender cannot seed Re
   expect((await load('a','c','Mail','message:m')).reply).toBe('')
  }
 })
+
+test('inbound attachments show safe names without fetching the outbound route',async()=>{
+ const {run}=fixture({'/api/email/messages/m':{message:{id:'m'},text_body:'Read',attachments:[{id:'x',filename:'report.pdf',size_bytes:12}]}})
+ expect((await run('a','c','Mail','message:m')).body).toContain('report.pdf')
+})

@@ -86,7 +86,7 @@ export async function workspaceCheck(page,base){
      approvals++
      approving.resolve()
      await releaseApproval.promise
-     return r.abort()
+     return r.fulfill({status:202,json:{status:'sent'}})
    }
    if(p==='/api/email/drafts/draft1/approval-email'){
      approvals++
@@ -188,9 +188,21 @@ export async function workspaceCheck(page,base){
   computer='away'
   await open('files')
   await id('private-changed-Files').waitFor()
+  await open('mail')
+  await id('private-changed-Mail').click()
+  await id('mail-drafts').click()
+  await id('item-Mail-1').click()
+  await id('approval-unknown').waitFor()
+  const accepted=page.waitForResponse(r=>r.url().endsWith('/lost/approval-email'))
   releaseApproval.resolve()
+  assert.equal((await accepted).status(),202)
+  await id('approval-unknown').waitFor()
+  assert.equal(await id('approval-mail').count(),0)
   computer='c'
   await open('mail')
+  await id('private-changed-Mail').click()
+  await id('mail-drafts').click()
+  await id('item-Mail-1').click()
   await id('approval-unknown').waitFor()
   await id('compose-mail').click()
   await id('cancel-mail').click()
@@ -244,13 +256,17 @@ export async function workspaceCheck(page,base){
   assert.equal(await id('body-Mail').count(),0)
   await open('mail')
   await id('compose-mail').click()
+  await id('mail-to').fill('next@example.invalid')
   await id('mail-body').fill('New account')
+  assert.equal(await id('save-mail').isDisabled(),true)
   const readback=page.waitForResponse(r=>r.url().endsWith('/drafts/draft1'))
   releaseSave.resolve()
   await readback
   await open('files')
   await open('mail')
   assert.equal(await id('mail-body').inputValue(),'New account')
+  assert.equal(await id('save-mail').isEnabled(),true)
+  assert.equal(await page.getByText(/Save unconfirmed/).count(),0)
   assert.equal(saves,2)
   assert.equal(approvals,2)
   owner=''

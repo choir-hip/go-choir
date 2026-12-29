@@ -1,3 +1,4 @@
+import {safeFilename} from '../AutoradioLab/mail-model.ts'
 import {encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
 import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
 
@@ -182,6 +183,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         result.subject=replySubject(detail.summary.subject)
         const readable=blocks(detail.text,detail.html)
         result.body=readable.blocks.map(block=>block.text).join('\n\n')+(readable.cut?'\n\nMessage shortened.':'')
+        if(detail.attachments.length)result.body+='\n\nAttachments · '+detail.attachments.map(a=>safeFilename(a.filename)).join(', ')+'\nInbound download unavailable.'
       }else{
         const thread=key.startsWith('thread:')?JSON.parse(key.slice(7)):null
         const page=thread?thread.cursor:key.startsWith('cursor:')?key.slice(7):''

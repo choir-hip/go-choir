@@ -1159,3 +1159,10 @@ the composition leaves its bytes for the existing server cleanup. Never
 download an inbound attachment from the outbound route. Intercepted
 requests only. Revert the client to withdraw this behavior without
 changing saved drafts or delivery authority.
+
+An untagged rejected mutation must not lock another composer's Save.
+Never clear an in-flight mutation slot. New typing is independent of the
+old write. Guard saves while a previous call drains, and retire a pending
+approval to unconfirmed on a verified change of computer. Test an actual
+202 while switched, and check the next owner's Save state before and
+after a delayed response. Show inbound attachment metadata only.
