@@ -253,8 +253,12 @@ func TestSyntheticProvider429FailsFastAndIsNeverParked(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"error":"Too many concurrent requests"}`)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = fmt.Fprint(w, `{"id":"c","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, `data: {"id":"c","choices":[{"finish_reason":"stop","delta":{"content":"ok"}}]}
+
+data: [DONE]
+
+`)
 	}))
 	defer server.Close()
 	p := newTestSynthetic(server)
@@ -263,8 +267,8 @@ func TestSyntheticProvider429FailsFastAndIsNeverParked(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "synthetic: status 429") || strings.Contains(err.Error(), "concurrent") {
 		t.Fatalf("429 error = %v, want a sanitized status 429", err)
 	}
-	if _, err := p.Stream(context.Background(), syntheticUserRequest(), func(StreamChunk) {}); err != nil {
-		t.Fatalf("call after 429: %v", err)
+	if resp, err := p.Stream(context.Background(), syntheticUserRequest(), func(StreamChunk) {}); err != nil || resp == nil || resp.Text != "ok" {
+		t.Fatalf("call after 429: %+v, %v", resp, err)
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("upstream calls = %d, want 2 (no retry, no parking)", calls.Load())

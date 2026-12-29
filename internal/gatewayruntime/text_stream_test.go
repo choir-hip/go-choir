@@ -24,7 +24,7 @@ import (
 //  4. a refusal before the first chunk (the typed provider quota, any non-200)
 //     is not an error before any delta, so the pool cannot walk past it;
 //  5. the gateway's untyped {"error":...} line after streaming began is read
-//     as a clean end (parseGatewaySSE does), and a half answer is spoken as a
+//     as a clean end, and a half answer is spoken as a
 //     whole one;
 //  6. a body that ends without [DONE] is taken for complete;
 //  7. a cancelled context is not seen by the caller as cancellation.

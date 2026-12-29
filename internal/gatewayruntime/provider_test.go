@@ -227,3 +227,22 @@ func writeJSON(t *testing.T, w http.ResponseWriter, value any) {
 		t.Fatalf("encode response: %v", err)
 	}
 }
+
+func TestExecuteGatewayErrorAfterDelta(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"content_block_delta\",\"delta\":\"partial\"}\n\ndata: {\"error\":\"stream failed\"}\n\n"))
+	}))
+	defer server.Close()
+	p := New(server.URL, "fixture")
+	p.SetRuntimeLLMConfig("fireworks", "accounts/fireworks/models/deepseek-v4-flash", "none")
+	run := &types.RunRecord{RunID: "fixture", Prompt: "fixture"}
+	err := p.Execute(t.Context(), run, func(kind types.EventKind, _ string, _ json.RawMessage) {
+		if kind == types.EventRunDelta {
+			t.Error("failed task published a delta")
+		}
+	})
+	if err == nil || run.Result != "" {
+		t.Fatal("partial stream accepted as final")
+	}
+}

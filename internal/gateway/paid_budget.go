@@ -696,7 +696,9 @@ func (p *paidSpendProvider) refusal(model string) error {
 }
 
 func (p *paidSpendProvider) count(ctx context.Context, req provider.LLMRequest, resp *provider.LLMResponse, err error) {
-	if err != nil || resp == nil {
+	// A failed stream can carry provider usage even when no answer is
+	// publishable. Never infer a charge from a dispatch alone.
+	if resp == nil || (err != nil && resp.Usage.InputTokens <= 0 && resp.Usage.OutputTokens <= 0) {
 		return
 	}
 	// A free request is priced by the id asked: the vendor's served id may

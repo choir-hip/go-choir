@@ -84,9 +84,16 @@ func TestOpenCodeProviderRetriesOnAnotherKeyAfter402(t *testing.T) {
 	pool := newOpenCodeKeyPool([]openCodeKey{{name: "OPENCODE_API_KEY", value: "key-empty"}, {name: "OPENCODE_API_KEY_ALT_0", value: "key-funded"}})
 	p := &OpenCodeProvider{keys: pool, modelID: "deepseek-v4.1-flash", baseURL: srv.URL, providerName: "opencode-go", httpClient: srv.Client()}
 
+	var statuses []int
+	ctx := WithInferenceAttempts(context.Background(), func(model string) func(int) {
+		if model != p.modelID {
+			t.Fatalf("selected %q", model)
+		}
+		return func(status int) { statuses = append(statuses, status) }
+	})
 	// Several sessions, so at least one starts on the empty key.
 	for _, session := range []string{"s1", "s2", "s3", "s4", "s5", "s6"} {
-		resp, err := p.Call(context.Background(), LLMRequest{ConversationID: session, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "hi"}}}}})
+		resp, err := p.Call(ctx, LLMRequest{ConversationID: session, Messages: []Message{{Role: "user", Content: []Block{{Type: "text", Text: "hi"}}}}})
 		if err != nil {
 			t.Fatalf("%s: %v", session, err)
 		}
@@ -96,6 +103,14 @@ func TestOpenCodeProviderRetriesOnAnotherKeyAfter402(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if len(statuses) != 7 {
+		t.Fatalf("dispatch statuses %v", statuses)
+	}
+	for i, status := range statuses {
+		if status != 200 && (status != 402 || i+1 == len(statuses) || statuses[i+1] != 200) {
+			t.Fatalf("retry order %v", statuses)
+		}
+	}
 	if seen["Bearer key-empty"] != 1 {
 		t.Fatalf("empty key called %d times, want exactly 1 (then parked)", seen["Bearer key-empty"])
 	}

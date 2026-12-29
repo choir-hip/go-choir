@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"os"
 	"strings"
@@ -183,7 +184,21 @@ func main() {
 	// The Jev Decisions route is independently gated. Its OpenRouter key stays
 	// in the gateway environment; disabled transport never falls back to an
 	// unpinned model or a direct TypeSafe endpoint.
-	handler.SetJevTransport(gateway.NewJevTransportFromEnv(cfg.JevJudgmentsEnabled))
+	judgments := gateway.NewJevTransportFromEnv(cfg.JevJudgmentsEnabled)
+	handler.SetJevTransport(judgments)
+	handler.SetInferenceJournal(judgments)
+	s.AddDrainedShutdownHook(func(ctx context.Context) {
+		if err := handler.CloseInferenceJournal(ctx); err != nil {
+			log.Printf("gateway: attempt journal drain failed: %v", err)
+			return
+		}
+		// Only this hook has both HTTP drain proof and a completed sidecar sync.
+		ack := handler.InferenceJournalBounds()
+		data, err := json.Marshal(ack)
+		if err == nil && ack.WritesOK && ctx.Err() == nil {
+			log.Printf("gateway: attempt writer drained %s", data)
+		}
+	})
 
 	// M22b / C20: wire per-service health checkers so GET /health/{service}
 	// can probe the live host dependencies (gateway.DefaultServiceHealthURLs)

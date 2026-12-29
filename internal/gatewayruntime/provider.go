@@ -138,16 +138,13 @@ func (p *Provider) Execute(ctx context.Context, task *types.RunRecord, emit prov
 	}
 
 	log.Printf("gateway-runtime: streaming task %s through gateway (prompt_len=%d)", task.RunID, len(task.Prompt))
+	// Task events persist. Hold their boundaries until the gateway confirms
+	// success. StreamText has a separate live callback for spoken output.
+	var deltas []string
 	resp, err := p.stream(ctx, req, func(chunk streamChunk) {
-		if chunk.Delta == "" {
-			return
+		if chunk.Delta != "" {
+			deltas = append(deltas, chunk.Delta)
 		}
-		deltaPayload, _ := json.Marshal(map[string]string{
-			"text":     chunk.Delta,
-			"provider": "gateway",
-			"routed":   "true",
-		})
-		emit(types.EventRunDelta, "execution", deltaPayload)
 	})
 	if err != nil {
 		failPayload, _ := json.Marshal(map[string]string{
@@ -158,6 +155,15 @@ func (p *Provider) Execute(ctx context.Context, task *types.RunRecord, emit prov
 		})
 		emit(types.EventRunProgress, "execution", failPayload)
 		return fmt.Errorf("gateway call failed: %w", err)
+	}
+
+	for _, delta := range deltas {
+		deltaPayload, _ := json.Marshal(map[string]string{
+			"text":     delta,
+			"provider": "gateway",
+			"routed":   "true",
+		})
+		emit(types.EventRunDelta, "execution", deltaPayload)
 	}
 
 	progressPayload, _ := json.Marshal(map[string]string{
@@ -468,27 +474,55 @@ func gatewayStatusError(status string, body []byte) error {
 	return &gatewayHTTPStatusError{status: status, message: fmt.Sprintf("gateway client: status %s (sanitized)", status)}
 }
 
-func parseGatewaySSE(body io.Reader, onChunk func(streamChunk)) (*llmResponse, error) {
-	var accumulated llmResponse
+// The gateway emits one JSON object per data line, followed by [DONE]
+// only on success. Both consumers must reject broken frames and bare EOF.
+func scanGatewaySSE(body io.Reader, onChunk func(streamChunk)) error {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		if name, ok := strings.CutPrefix(line, "event:"); ok && strings.TrimSpace(name) == "error" {
+			return fmt.Errorf("gateway client: stream failed")
+		}
+		data, ok := strings.CutPrefix(line, "data:")
+		if !ok {
 			continue
 		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data: "))
-		if data == "" || data == "[DONE]" {
+		data = strings.TrimSpace(data)
+		if data == "" {
 			continue
+		}
+		if data == "[DONE]" {
+			return nil
 		}
 		var chunk streamChunk
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			log.Printf("gateway-runtime: unmarshal stream chunk: %v", err)
-			continue
+		if data[0] != '{' || json.Unmarshal([]byte(data), &chunk) != nil {
+			return fmt.Errorf("gateway client: malformed stream chunk")
+		}
+		if raw := bytes.TrimSpace(chunk.Error); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+			// handleStreamingInference sends a sanitized string. Never
+			// echo an unexpected object or a content delta as a diagnostic.
+			var message string
+			if json.Unmarshal(raw, &message) == nil && message != "" {
+				return fmt.Errorf("gateway client: stream error: %s", message)
+			}
+			return fmt.Errorf("gateway client: stream failed")
 		}
 		if chunk.Type == "error" {
-			return nil, fmt.Errorf("gateway client: stream error: %s", chunk.Delta)
+			return fmt.Errorf("gateway client: stream failed")
 		}
+		onChunk(chunk)
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("gateway client: read stream: %w", err)
+	}
+	return fmt.Errorf("gateway client: stream ended before its completion marker")
+}
+
+func parseGatewaySSE(body io.Reader, onChunk func(streamChunk)) (*llmResponse, error) {
+	var accumulated llmResponse
+	var text, reasoning strings.Builder
+	err := scanGatewaySSE(body, func(chunk streamChunk) {
 		onChunk(chunk)
 		if chunk.ID != "" {
 			accumulated.ID = chunk.ID
@@ -497,26 +531,33 @@ func parseGatewaySSE(body io.Reader, onChunk func(streamChunk)) (*llmResponse, e
 			accumulated.Model = chunk.Model
 		}
 		if chunk.Delta != "" {
-			accumulated.Text += chunk.Delta
+			text.WriteString(chunk.Delta)
 		}
 		if chunk.ReasoningDelta != "" {
-			accumulated.ReasoningContent += chunk.ReasoningDelta
+			reasoning.WriteString(chunk.ReasoningDelta)
 		}
 		if chunk.StopReason != "" {
 			accumulated.StopReason = chunk.StopReason
 		}
-		if chunk.Usage != nil {
-			accumulated.Usage.InputTokens = chunk.Usage.InputTokens
-			accumulated.Usage.OutputTokens = chunk.Usage.OutputTokens
-			if chunk.Usage.CacheReported {
-				accumulated.Usage.CachedInputTokens = chunk.Usage.CachedInputTokens
+		if u := chunk.Usage; u != nil {
+			if u.InputTokens > 0 {
+				accumulated.Usage.InputTokens = u.InputTokens
+			}
+			if u.OutputTokens > 0 {
+				accumulated.Usage.OutputTokens = u.OutputTokens
+			}
+			if u.CacheReported {
+				if u.CachedInputTokens > 0 || !accumulated.Usage.CacheReported {
+					accumulated.Usage.CachedInputTokens = u.CachedInputTokens
+				}
 				accumulated.Usage.CacheReported = true
 			}
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("gateway client: read stream: %w", err)
-	}
+	accumulated.Text, accumulated.ReasoningContent = text.String(), reasoning.String()
 	accumulated.ProviderName = "gateway"
 	return &accumulated, nil
 }
@@ -710,17 +751,18 @@ type contentToolCall struct {
 }
 
 type streamChunk struct {
-	Type           string       `json:"type"`
-	Delta          string       `json:"delta,omitempty"`
-	ReasoningDelta string       `json:"reasoning_delta,omitempty"`
-	ToolCallDelta  string       `json:"tool_call_delta,omitempty"`
-	ToolCallID     string       `json:"tool_call_id,omitempty"`
-	ToolCallName   string       `json:"tool_call_name,omitempty"`
-	StopReason     string       `json:"stop_reason,omitempty"`
-	Usage          *streamUsage `json:"usage,omitempty"`
-	Index          int          `json:"index,omitempty"`
-	Model          string       `json:"model,omitempty"`
-	ID             string       `json:"id,omitempty"`
+	Error          json.RawMessage `json:"error,omitempty"`
+	Type           string          `json:"type"`
+	Delta          string          `json:"delta,omitempty"`
+	ReasoningDelta string          `json:"reasoning_delta,omitempty"`
+	ToolCallDelta  string          `json:"tool_call_delta,omitempty"`
+	ToolCallID     string          `json:"tool_call_id,omitempty"`
+	ToolCallName   string          `json:"tool_call_name,omitempty"`
+	StopReason     string          `json:"stop_reason,omitempty"`
+	Usage          *streamUsage    `json:"usage,omitempty"`
+	Index          int             `json:"index,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	ID             string          `json:"id,omitempty"`
 }
 
 type streamUsage struct {

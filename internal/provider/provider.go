@@ -146,6 +146,13 @@ type MediaSource struct {
 
 // LLMResponse is the unified response shape from all provider backends.
 type LLMResponse struct {
+	// ReportedModel excludes local model fallbacks. Host diagnostics only.
+	ReportedModel string `json:"-"`
+	// Host-only distinctions lost when normalizing Anthropic usage for
+	// billing. A write total alone does not establish a TTL or a read count.
+	CacheReadUnknown   bool `json:"-"`
+	UnsplitWriteTokens int  `json:"-"`
+
 	// ID is the provider-assigned response identifier.
 	ID string `json:"id"`
 
@@ -305,6 +312,8 @@ type StreamUsage struct {
 // must not leak credentials in error messages or logs.
 type Provider interface {
 	// Call executes the LLM request and returns the response.
+	// For both Call and Stream an error may accompany an accounting-only
+	// response (some Call implementations consume SSE). Never publish it.
 	// Implementations should return structured errors that the runtime
 	// can surface as task failures without crashing (VAL-RUNTIME-008).
 	Call(ctx context.Context, req LLMRequest) (*LLMResponse, error)
@@ -524,7 +533,7 @@ func (p *BedrockProvider) Call(ctx context.Context, req LLMRequest) (*LLMRespons
 
 	log.Printf("provider: bedrock call model=%s region=%s", logModel(redactModel(modelID)), p.region)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("bedrock: http call: %w", err)
 	}
@@ -807,7 +816,7 @@ func (p *FireworksProvider) Call(ctx context.Context, req LLMRequest) (*LLMRespo
 
 	log.Printf("provider: fireworks call model=%s", logModel(modelID))
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("fireworks: http call: %w", err)
 	}
@@ -840,7 +849,7 @@ func (p *FireworksProvider) Stream(ctx context.Context, req LLMRequest, onChunk 
 
 	log.Printf("provider: fireworks stream model=%s", logModel(modelID))
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("fireworks: stream http call: %w", err)
 	}
@@ -996,7 +1005,7 @@ func (p *SyntheticProvider) call(ctx context.Context, req LLMRequest, onChunk fu
 	}
 
 	log.Printf("provider: synthetic call model=%s stream=%t reasoning=%s", logModel(modelID), req.Stream, logModel(body.ReasoningEffort))
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("synthetic: http call: %w", err)
 	}
@@ -1277,7 +1286,7 @@ func (p *ChatGPTProvider) doStreamRequest(ctx context.Context, body openAIReques
 		httpReq.Header.Set("session_id", body.PromptCacheKey)
 		httpReq.Header.Set("conversation_id", body.PromptCacheKey)
 	}
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, body.Model)
 	if err != nil {
 		return nil, fmt.Errorf("chatgpt: http call: %w", err)
 	}
@@ -1512,7 +1521,7 @@ func (p *OpenCodeProvider) call(ctx context.Context, req LLMRequest, onChunk fun
 		}
 
 		log.Printf("provider: %s call model=%s key=%s", p.providerName, logModel(modelID), key.name)
-		r, err := p.httpClient.Do(httpReq)
+		r, err := doInference(p.httpClient, httpReq, modelID)
 		if err != nil {
 			return nil, fmt.Errorf("%s: http call: %w", p.providerName, err)
 		}
@@ -1831,14 +1840,18 @@ type openAIChatCompletionUsage struct {
 	PromptCacheMissTokens *int `json:"prompt_cache_miss_tokens,omitempty"`
 }
 
-// mergeStreamUsage folds a later stream usage report into the last one. A
-// report with token counts replaces the counts; a sparse report (cache
-// fields only) keeps the earlier counts and adds its cache fields, so a
-// trailing cache report never zeroes the call's tokens.
+// Stream reports are cumulative. A sparse snapshot may include only one
+// total or only cache fields. Never add snapshots or lose a prior total.
 func mergeStreamUsage(last, next openAIChatCompletionUsage) openAIChatCompletionUsage {
 	merged := next
-	if next.PromptTokens == 0 && next.CompletionTokens == 0 {
-		merged.PromptTokens, merged.CompletionTokens, merged.TotalTokens = last.PromptTokens, last.CompletionTokens, last.TotalTokens
+	if merged.PromptTokens == 0 {
+		merged.PromptTokens = last.PromptTokens
+	}
+	if merged.CompletionTokens == 0 {
+		merged.CompletionTokens = last.CompletionTokens
+	}
+	if merged.TotalTokens == 0 {
+		merged.TotalTokens = last.TotalTokens
 	}
 	if merged.PromptTokensDetails == nil {
 		merged.PromptTokensDetails = last.PromptTokensDetails
@@ -2230,6 +2243,14 @@ type anthropicUsage struct {
 	} `json:"cache_creation,omitempty"`
 }
 
+func (r *LLMResponse) noteAnthropicCache(u anthropicUsage) {
+	r.CacheReadUnknown = u.CacheReadInputTokens == nil
+	r.UnsplitWriteTokens = r.Usage.CacheWrite1hTokens
+	if u.CacheCreation != nil {
+		r.UnsplitWriteTokens = max(0, r.UnsplitWriteTokens-max(0, u.CacheCreation.Ephemeral1h))
+	}
+}
+
 // usage maps an Anthropic usage object to Usage. Anthropic's input_tokens
 // excludes cache reads and cache writes; InputTokens here is the whole
 // prompt so CachedInputTokens stays a subset of it.
@@ -2565,13 +2586,15 @@ func parseBedrockResponse(resp *http.Response, modelID string) (*LLMResponse, er
 	}
 
 	result := &LLMResponse{
-		ID:           payload.ID,
-		Model:        coalesce(payload.Model, modelID),
-		StopReason:   payload.StopReason,
-		Usage:        payload.Usage.usage(),
-		ProviderName: "bedrock",
+		ID:            payload.ID,
+		Model:         coalesce(payload.Model, modelID),
+		ReportedModel: payload.Model,
+		StopReason:    payload.StopReason,
+		Usage:         payload.Usage.usage(),
+		ProviderName:  "bedrock",
 	}
 
+	result.noteAnthropicCache(payload.Usage)
 	for _, block := range payload.Content {
 		switch block.Type {
 		case "text":
@@ -2608,13 +2631,15 @@ func parseAnthropicResponse(resp *http.Response, modelID string, providerName st
 	}
 
 	result := &LLMResponse{
-		ID:           payload.ID,
-		Model:        coalesce(payload.Model, modelID),
-		StopReason:   payload.StopReason,
-		Usage:        payload.Usage.usage(),
-		ProviderName: providerName,
+		ID:            payload.ID,
+		Model:         coalesce(payload.Model, modelID),
+		ReportedModel: payload.Model,
+		StopReason:    payload.StopReason,
+		Usage:         payload.Usage.usage(),
+		ProviderName:  providerName,
 	}
 
+	result.noteAnthropicCache(payload.Usage)
 	for _, block := range payload.Content {
 		switch block.Type {
 		case "text":
@@ -2654,10 +2679,11 @@ func parseOpenAIChatCompletionsResponse(resp *http.Response, modelID string, pro
 	}
 
 	result := &LLMResponse{
-		ID:           payload.ID,
-		Model:        coalesce(payload.Model, modelID),
-		Usage:        payload.Usage.usage(),
-		ProviderName: providerName,
+		ID:            payload.ID,
+		Model:         coalesce(payload.Model, modelID),
+		ReportedModel: payload.Model,
+		Usage:         payload.Usage.usage(),
+		ProviderName:  providerName,
 	}
 
 	if len(payload.Choices) == 0 {
@@ -2697,6 +2723,19 @@ func parseOpenAIChatCompletionsResponse(resp *http.Response, modelID string, pro
 		providerName, logModel(result.Model), result.StopReason, result.Usage.InputTokens, result.Usage.OutputTokens, result.Usage.CachedInputTokens, result.Usage.CacheReported, len(result.Text), len(result.ToolCalls))
 
 	return result, nil
+}
+
+// streamFailure retains only the evidence consumed by the attempt journal.
+// Never return buffered text, reasoning, tool calls or a successful stop.
+func (r *LLMResponse) streamFailure(err error) (*LLMResponse, error) {
+	return &LLMResponse{
+		ProviderName:       r.ProviderName,
+		Model:              r.Model,
+		ReportedModel:      r.ReportedModel,
+		Usage:              r.Usage,
+		CacheReadUnknown:   r.CacheReadUnknown,
+		UnsplitWriteTokens: r.UnsplitWriteTokens,
+	}, err
 }
 
 func parseOpenAIChatCompletionsStream(body io.Reader, modelID string, providerName string, onChunk func(StreamChunk)) (*LLMResponse, error) {
@@ -2781,13 +2820,17 @@ func parseOpenAIChatCompletionsStream(body io.Reader, modelID string, providerNa
 		})
 	}
 
-	if err := readOpenAISSE(body, func(data []byte) error {
-		if len(data) == 0 || strings.TrimSpace(string(data)) == "[DONE]" {
-			return nil
+	done := false
+	if err := readOpenAISSE(body, func(data []byte, readErr error) error {
+		if string(data) == "[DONE]" {
+			done = true
+			return readErr
 		}
 		var payload struct {
-			ID      string `json:"id"`
-			Model   string `json:"model"`
+			Type    string           `json:"type"`
+			Error   *json.RawMessage `json:"error"`
+			ID      string           `json:"id"`
+			Model   string           `json:"model"`
 			Choices []struct {
 				Delta struct {
 					Content          any    `json:"content"`
@@ -2808,14 +2851,27 @@ func parseOpenAIChatCompletionsStream(body io.Reader, modelID string, providerNa
 			} `json:"choices"`
 			Usage openAIChatCompletionUsage `json:"usage"`
 		}
-		if err := json.Unmarshal(data, &payload); err != nil {
-			return nil
-		}
+		decodeErr := json.Unmarshal(data, &payload)
 		if payload.ID != "" {
 			result.ID = payload.ID
 		}
 		if payload.Model != "" {
 			result.Model = payload.Model
+			result.ReportedModel = payload.Model
+		}
+		if payload.Usage.present() {
+			lastUsage = mergeStreamUsage(lastUsage, payload.Usage)
+		}
+		if readErr != nil {
+			return readErr
+		}
+		if decodeErr != nil || string(data) == "null" || payload.Error != nil || payload.Type == "error" {
+			return fmt.Errorf("invalid or failed chat stream event")
+		}
+		for _, choice := range payload.Choices {
+			if choice.FinishReason == "error" {
+				return fmt.Errorf("chat stream error")
+			}
 		}
 		emitStart()
 		for _, choice := range payload.Choices {
@@ -2860,15 +2916,16 @@ func parseOpenAIChatCompletionsStream(body io.Reader, modelID string, providerNa
 				finishReason = choice.FinishReason
 			}
 		}
-		if payload.Usage.present() {
-			lastUsage = mergeStreamUsage(lastUsage, payload.Usage)
-		}
 		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("%s: read chat completions stream: %w", providerName, err)
+		result.Usage = lastUsage.usage()
+		return result.streamFailure(fmt.Errorf("%s: read chat completions stream: %w", providerName, err))
 	}
-	if !finishSeen {
-		finishReason = "stop"
+	// Some compatible endpoints finish with [DONE] alone. Others close
+	// after finish_reason and an optional trailing usage snapshot.
+	if !finishSeen && !done {
+		result.Usage = lastUsage.usage()
+		return result.streamFailure(fmt.Errorf("%s: chat stream ended before completion", providerName))
 	}
 	finish(finishReason, lastUsage)
 	if !lastUsage.present() {
@@ -2944,7 +3001,7 @@ func canonicalJSON(raw json.RawMessage) json.RawMessage {
 //  5. message_delta — final stop_reason and cumulative output token count
 //  6. message_stop — stream complete
 //
-// Unknown events (ping, error, etc.) are silently skipped.
+// Unknown events are skipped. An error event terminates the stream.
 func parseSSEStream(body io.Reader, modelID string, providerName string, onChunk func(StreamChunk)) (*LLMResponse, error) {
 	body = withStallWatchdog(body)
 	defer stopStallWatchdog(body)
@@ -2967,41 +3024,47 @@ func parseSSEStream(body io.Reader, modelID string, providerName string, onChunk
 		json strings.Builder
 	})
 
+	var startUsage anthropicUsage
+	stopped, done, errorEvent := false, false, false
 	for scanner.Scan() {
 		line := scanner.Text()
-
-		// SSE lines starting with "event: " set the event type.
-		// We don't need to track this — the event type is in the JSON data.
-		if strings.HasPrefix(line, "event: ") {
+		if name, ok := strings.CutPrefix(line, "event:"); ok && strings.TrimSpace(name) == "error" {
+			// Consume the error data before returning so its final usage is visible.
+			errorEvent = true
 			continue
 		}
-
-		// SSE lines starting with "data: " contain the payload.
-		if !strings.HasPrefix(line, "data: ") {
+		if errorEvent && line == "" {
+			break
+		}
+		payload, ok := strings.CutPrefix(line, "data:")
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(payload)
 
 		// "[DONE]" signals stream completion.
 		if data == "[DONE]" {
+			done = true
 			break
 		}
-
 		var event struct {
-			Type         string          `json:"type"`
-			Index        int             `json:"index"`
-			Model        string          `json:"model"`
-			ID           string          `json:"id"`
-			Delta        json.RawMessage `json:"delta"`
-			Message      json.RawMessage `json:"message"`
-			ContentBlock json.RawMessage `json:"content_block"`
-			Usage        anthropicUsage  `json:"usage"`
+			Error        *json.RawMessage `json:"error"`
+			Type         string           `json:"type"`
+			Index        int              `json:"index"`
+			Model        string           `json:"model"`
+			ID           string           `json:"id"`
+			Delta        json.RawMessage  `json:"delta"`
+			Message      json.RawMessage  `json:"message"`
+			ContentBlock json.RawMessage  `json:"content_block"`
+			Usage        anthropicUsage   `json:"usage"`
 		}
 
-		if err := json.Unmarshal([]byte(data), &event); err != nil {
-			// Skip malformed events.
-			continue
+		if err := json.Unmarshal([]byte(data), &event); err != nil || data == "null" || errorEvent || event.Type == "error" || event.Error != nil {
+			if event.Model != "" {
+				result.Model, result.ReportedModel = event.Model, event.Model
+			}
+			result.noteMessagesFailure(startUsage, event.Usage)
+			return result.streamFailure(fmt.Errorf("%s: invalid or failed messages stream event", providerName))
 		}
 
 		switch event.Type {
@@ -3016,13 +3079,11 @@ func parseSSEStream(body io.Reader, modelID string, providerName string, onChunk
 				result.ID = msg.ID
 				if msg.Model != "" {
 					result.Model = msg.Model
+					result.ReportedModel = msg.Model
 				}
-				start := msg.Usage.usage()
-				result.Usage.InputTokens = start.InputTokens
-				result.Usage.CachedInputTokens = start.CachedInputTokens
-				result.Usage.CacheReported = start.CacheReported
-				result.Usage.CacheWrite5mTokens = start.CacheWrite5mTokens
-				result.Usage.CacheWrite1hTokens = start.CacheWrite1hTokens
+				startUsage = msg.Usage
+				result.Usage = startUsage.usage()
+				result.noteAnthropicCache(startUsage)
 			}
 			onChunk(StreamChunk{
 				Type:  "message_start",
@@ -3110,7 +3171,9 @@ func parseSSEStream(body io.Reader, modelID string, providerName string, onChunk
 			if err := json.Unmarshal(event.Delta, &delta); err == nil {
 				result.StopReason = delta.StopReason
 			}
-			result.Usage.OutputTokens = event.Usage.OutputTokens
+			if event.Usage.OutputTokens > 0 {
+				result.Usage.OutputTokens = event.Usage.OutputTokens
+			}
 			onChunk(StreamChunk{
 				Type:       "message_delta",
 				StopReason: result.StopReason,
@@ -3118,29 +3181,17 @@ func parseSSEStream(body io.Reader, modelID string, providerName string, onChunk
 			})
 
 		case "message_stop":
-			onChunk(StreamChunk{
-				Type:       "message_stop",
-				StopReason: result.StopReason,
-			})
-
-		case "ping":
-			// Ignore ping events.
-
-		case "error":
-			var errData struct {
-				Error struct {
-					Type    string `json:"type"`
-					Message string `json:"message"`
-				} `json:"error"`
-			}
-			if err := json.Unmarshal([]byte(data), &errData); err == nil {
-				log.Printf("provider: %s stream error: %s (sanitized)", providerName, logModel(errData.Error.Type))
-			}
+			stopped = true
 		}
 	}
-
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("%s: read stream: %w", providerName, err)
+		return result.streamFailure(fmt.Errorf("%s: read stream: %w", providerName, err))
+	}
+	if errorEvent || (!stopped && !done) {
+		return result.streamFailure(fmt.Errorf("%s: messages stream ended without success", providerName))
+	}
+	if stopped {
+		onChunk(StreamChunk{Type: "message_stop", StopReason: result.StopReason})
 	}
 
 	RecordCacheUsage(providerName, result.Usage)
@@ -3151,17 +3202,42 @@ func parseSSEStream(body io.Reader, modelID string, providerName string, onChunk
 	return result, nil
 }
 
+// A Messages error may supply a final output count alone. Keep the start
+// event's input and cache provenance when this snapshot omits them.
+func (r *LLMResponse) noteMessagesFailure(start, last anthropicUsage) {
+	if last.InputTokens == 0 {
+		last.InputTokens = start.InputTokens
+	}
+	if last.OutputTokens == 0 {
+		last.OutputTokens = r.Usage.OutputTokens
+	}
+	if last.CacheReadInputTokens == nil {
+		last.CacheReadInputTokens = start.CacheReadInputTokens
+	}
+	if last.CacheCreationInputTokens == nil {
+		last.CacheCreationInputTokens = start.CacheCreationInputTokens
+	}
+	if last.CacheCreation == nil {
+		last.CacheCreation = start.CacheCreation
+	}
+	r.Usage = last.usage()
+	r.noteAnthropicCache(last)
+}
+
 // responsesUsage maps a Responses API usage object, whose cache report is
 // input_tokens_details.cached_tokens.
-func responsesUsage(usage map[string]any) Usage {
-	out := Usage{
-		InputTokens:  int(numberValue(usage["input_tokens"])),
-		OutputTokens: int(numberValue(usage["output_tokens"])),
+func responsesUsage(out Usage, usage map[string]any) Usage {
+	// Snapshots are cumulative. A failed response may omit earlier fields.
+	if v, ok := usage["input_tokens"].(float64); ok && v > 0 {
+		out.InputTokens = int(v)
+	}
+	if v, ok := usage["output_tokens"].(float64); ok && v > 0 {
+		out.OutputTokens = int(v)
 	}
 	if details, ok := usage["input_tokens_details"].(map[string]any); ok {
-		if cached, ok := details["cached_tokens"]; ok {
+		if cached, ok := details["cached_tokens"].(float64); ok && (cached > 0 || !out.CacheReported) {
 			out.CacheReported = true
-			out.CachedInputTokens = int(numberValue(cached))
+			out.CachedInputTokens = int(cached)
 		}
 	}
 	return out.normalizeCache()
@@ -3198,24 +3274,41 @@ func parseOpenAIStreamLogged(body io.Reader, modelID string, providerName string
 		result.StopReason = "tool_use"
 	}
 
-	if err := readOpenAISSE(body, func(data []byte) error {
-		if len(data) == 0 || strings.TrimSpace(string(data)) == "[DONE]" {
-			return nil
+	terminal := false
+	if err := readOpenAISSE(body, func(data []byte, readErr error) error {
+		if string(data) == "[DONE]" {
+			return readErr
 		}
 		var payload map[string]any
-		if err := json.Unmarshal(data, &payload); err != nil {
-			return nil
+		if err := json.Unmarshal(data, &payload); err != nil || payload == nil {
+			return fmt.Errorf("malformed response event")
 		}
 		typ := stringValue(payload["type"])
+		response, _ := payload["response"].(map[string]any)
+		if response == nil {
+			response = payload
+		}
+		if model := stringValue(response["model"]); model != "" {
+			result.Model, result.ReportedModel = model, model
+		}
+		if usage, ok := response["usage"].(map[string]any); ok {
+			result.Usage = responsesUsage(result.Usage, usage)
+		}
+		if readErr != nil {
+			return readErr
+		}
+		status := stringValue(response["status"])
+		if status == "failed" || status == "cancelled" || typ == "response.cancelled" || typ == "response.failed" || typ == "error" || response["error"] != nil || payload["error"] != nil {
+			// Preserve the known diagnostic without reflecting arbitrary provider text.
+			if e, ok := response["error"].(map[string]any); ok && e["code"] == "server_error" {
+				return fmt.Errorf("response server_error (sanitized)")
+			}
+			return fmt.Errorf("response failed (sanitized)")
+		}
 		switch typ {
 		case "response.created":
-			if response, ok := payload["response"].(map[string]any); ok {
-				result.ID = stringValue(response["id"])
-				if model := stringValue(response["model"]); model != "" {
-					result.Model = model
-				}
-				onChunk(StreamChunk{Type: "message_start", ID: result.ID, Model: result.Model})
-			}
+			result.ID = stringValue(response["id"])
+			onChunk(StreamChunk{Type: "message_start", ID: result.ID, Model: result.Model})
 		case "response.output_text.delta":
 			text := stringValue(payload["delta"])
 			if text != "" {
@@ -3278,20 +3371,15 @@ func parseOpenAIStreamLogged(body io.Reader, modelID string, providerName string
 				})
 			}
 		case "response.completed", "response.incomplete":
-			response, _ := payload["response"].(map[string]any)
-			if response != nil {
-				result.ID = stringValue(response["id"])
-				if model := stringValue(response["model"]); model != "" {
-					result.Model = model
-				}
-				if usage, ok := response["usage"].(map[string]any); ok {
-					result.Usage = responsesUsage(usage)
-				}
-				if typ == "response.incomplete" {
-					if details, ok := response["incomplete_details"].(map[string]any); ok {
-						if reason := stringValue(details["reason"]); reason != "" {
-							result.StopReason = reason
-						}
+			if _, ok := payload["response"].(map[string]any); !ok {
+				return fmt.Errorf("missing terminal response")
+			}
+			terminal = true
+			result.ID = stringValue(response["id"])
+			if typ == "response.incomplete" {
+				if details, ok := response["incomplete_details"].(map[string]any); ok {
+					if reason := stringValue(details["reason"]); reason != "" {
+						result.StopReason = reason
 					}
 				}
 			}
@@ -3303,23 +3391,15 @@ func parseOpenAIStreamLogged(body io.Reader, modelID string, providerName string
 				StopReason: result.StopReason,
 				Usage:      result.Usage.streamUsage(),
 			})
-		case "response.failed":
-			response, _ := payload["response"].(map[string]any)
-			errType := "failed"
-			if response != nil {
-				if e, ok := response["error"].(map[string]any); ok {
-					if code := stringValue(e["code"]); code != "" {
-						errType = code
-					}
-				}
-			}
-			return fmt.Errorf("%s: response %s (sanitized)", providerName, errType)
 		}
 		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("%s: read stream: %w", providerName, err)
+		return result.streamFailure(fmt.Errorf("%s: read stream: %w", providerName, err))
 	}
 
+	if !terminal {
+		return result.streamFailure(fmt.Errorf("%s: responses stream ended before completion", providerName))
+	}
 	onChunk(StreamChunk{Type: "message_stop", StopReason: result.StopReason})
 	RecordCacheUsage(providerName, result.Usage)
 	log.Printf("provider: %s stream complete model=%s stop=%s tokens_in=%d tokens_out=%d cached_in=%d cache_reported=%t text_len=%d tool_calls=%d ttfb_ms=%d%s",
@@ -3636,17 +3716,24 @@ func userHomeDir() string {
 	return "."
 }
 
-func readOpenAISSE(body io.Reader, fn func([]byte) error) error {
+func readOpenAISSE(body io.Reader, fn func([]byte, error) error) error {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	var data []byte
+	var frameErr error
 	dispatch := func() error {
 		if len(data) == 0 {
-			return nil
+			return frameErr
 		}
 		payload := bytes.TrimSpace(data)
 		data = nil
-		return fn(payload)
+		if err := scanner.Err(); err != nil {
+			return fn(payload, err)
+		}
+		if len(payload) == 0 {
+			return frameErr
+		}
+		return fn(payload, frameErr)
 	}
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -3656,7 +3743,11 @@ func readOpenAISSE(body io.Reader, fn func([]byte) error) error {
 			}
 			continue
 		}
-		if strings.HasPrefix(line, ":") || strings.HasPrefix(line, "event:") {
+		if name, ok := strings.CutPrefix(line, "event:"); ok {
+			switch strings.TrimSpace(name) {
+			case "error", "response.failed", "response.cancelled":
+				frameErr = fmt.Errorf("failed stream event")
+			}
 			continue
 		}
 		if strings.HasPrefix(line, "data:") {
@@ -3664,10 +3755,13 @@ func readOpenAISSE(body io.Reader, fn func([]byte) error) error {
 			data = append(data, '\n')
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return err
+	// A final complete JSON line can arrive with a read error before the
+	// blank separator. Observe it as at EOF, preserving the transport cause.
+	err := dispatch()
+	if scanErr := scanner.Err(); scanErr != nil {
+		return scanErr
 	}
-	return dispatch()
+	return err
 }
 
 func stringValue(v any) string {

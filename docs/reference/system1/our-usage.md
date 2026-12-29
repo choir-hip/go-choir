@@ -356,3 +356,110 @@ awk -F'\t' '$1>="2026-11-10T04:08" {n++; i+=$4; o+=$5; c+=$6} END{print n, i, o,
 ```
 
 J is one day: rerun after the next full day before reading a trend; the 13+ bin (81 calls) is sparse.
+
+## Gateway attempt journal (producer contract, 2026-12-29)
+
+The gateway appends private mode 0600 JSONL to `inference-attempts.jsonl` in
+the directory of `GATEWAY_JEV_RECEIPT_PATH`. Parse as
+`gateway.AttemptReceipt`, schema `choir.gateway_attempt.v1`. This file covers
+authenticated inference after provider resolution (including OpenAI chat),
+Anthropic relay Messages dispatches after authorization and budget checks,
+and enabled Jev Decide calls from guests and host scoring. Authentication,
+malformed route requests, disabled routes, search, images, embeddings and
+credential refresh are outside this population. Relay pre-dispatch refusals,
+model listing and token counting are excluded. The separate required Jev
+distribution file retains its original semantics. Never export it as usage.
+
+- Each process writer has a UUID and a one-based append sequence. Each
+  admission has a fresh UUID `call_id`, `status=admitted`, `attempt=0`,
+  `final=false`. Exclude this witness from totals.
+- Each explicit inference HTTP Do has one outcome keyed by (call_id, attempt),
+  numbered from 1 with `dispatched=true`. A retry follows a nonfinal failure.
+  A local refusal is final with attempt 0 and dispatched false. Each admission
+  needs exactly one final outcome. Status is succeeded, failed or refused.
+  `http_status` is upstream only. A failed parse or required receipt write
+  can have HTTP 200. See `error_class` for timeout, cancelled, limited, held,
+  http, transport, response, receipt, circuit_open, quota or local. Quota
+  includes typed budget refusals. A failed refresh after a 401 can leave
+  the inference outcome classified as HTTP 401. A new guest request is a new
+  admission even on retry. Redirects and retries inside net/http are opaque.
+- UTC `occurred_at` is admission time or dispatch start. Latency in ms runs
+  from admission for attempt 1 or local refusal, then from each retry.
+  `upstream_ms` runs from Do through processing until return or next dispatch
+  (Jev through body read). Jev `queued_ms` measures limiter acquisition.
+  Missing timings mean unobserved. Stage is the route (inference, openai_chat,
+  jev, anthropic_relay). Editorial stage needs separate evidence.
+- Provider is the resolved route. Requested and selected models distinguish
+  the request from the concrete dispatch choice. Served model requires an
+  upstream model field. Served provider is the adapter name for inference
+  or the reported Jev provider. Absent values stay unknown. Local refusals
+  have no selected model. Jev only takes metadata from 2xx responses.
+  Model, provider, desk and site names outside the compiled public vocabulary
+  are represented by `sha256:` plus lowercase hex of the field bytes. A
+  digest identifies an opaque value and establishes no pricing authority.
+  Pass original desk names to IndexGuestRuns for matching.
+- `usage_source` is unknown, provider_normalized, anthropic_relay or
+  openrouter_decisions. The relay uses the bounded JSON/SSE billing tap.
+  Positive uncached input plus reads and unsplit writes yields whole input.
+  Missing or zero counters stay unknown. Client abort estimates stay in the
+  budget only. Partial streams can have partial usage even on HTTP 200.
+  Cache reads and writes (5m, 1h and unsplit) are subsets of input. Do not
+  sum them into input. Normalized zero totals and zero writes lack presence
+  information and are omitted. Jev retains explicit zero and upstream
+  decimal USD cost. Missing fields never establish zero spend. No new prices.
+- Restrict both sources to authorized computers and time windows before
+  using `gateway.IndexGuestRuns(refs).MatchRun(row)`. Run hash is lowercase
+  SHA-256 hex over the exact X-Choir-Run bytes. The computer comes from auth,
+  desk/run/site are diagnostic claims. Conflicting desk, decision or incident
+  on one run prevents attribution. A run match is contextual, never proof
+  of an individual decision. Never add guest, shadow meter, distribution or
+  paid-budget totals to these attempts. Exclude private data before export.
+
+### Attempt writer boundaries
+
+One process writer owns one segment. The receipt schema and file name stay
+unchanged. The request goroutine assigns a sequence and offers an immutable
+row to a 2,048-row queue without waiting for space. One worker appends and
+syncs batches of up to 128 rows or on a 100 ms tick. These storage budgets
+never govern model admission. At overflow only diagnostic rows are lost.
+A crash may lose queued rows, including admissions. An open writer cannot
+certify a window. Required Jev distribution writes remain synchronous.
+
+- Only the in-process `InferenceJournalBounds()` accessor exposes live writer bounds,
+  even while storage stalls. `last` counts all offers before sealing, including
+  overflow. `synced` counts acknowledged rows. `lost` includes dropped,
+  unencodable and unacknowledged rows. A failed sync can leave visible bytes.
+  `last - synced - lost` is pending. Public GET /health omits writer details.
+- The worker writes an opening and a provisional closing JournalBounds
+  line to `inference-attempts.jsonl.writers`. A closing line always has
+  `closed=true`, `provisional=true` and `writes_ok=false`. Visible bytes
+  cannot confirm their own sync or exclude an offer racing the write.
+- Only successful HTTP Shutdown enables the drained gateway hook. Timeout
+  leaves the segment open. Ordinary shutdown hooks still run. The drained
+  hook calls `h.CloseInferenceJournal(ctx)` to seal offers and drain the
+  queue. After success it records `gateway: attempt writer drained` with
+  the JSON acknowledgement from `h.InferenceJournalBounds()`. A cancelled
+  wait or failed sync cannot issue that acknowledgement. In disposable
+  tests stop all callers before closing and sampling the same API.
+- Supply `gatewayusage.ClosedBounds(open, proposal, ack)` with the matching
+  independently collected acknowledgement from the drained hook. Require
+  exact writer ID, opening and seal instants, counters and sequence interval.
+  Only the acknowledgement has `writes_ok=true`. Reject outstanding calls,
+  loss, storage errors, late offers, missing or duplicate processes and
+  unmatched records. Any later offer invalidates local health. Independently
+  verify producer quiescence and process inventory. Health alone, a stale
+  snapshot or a synthesized acknowledgement cannot establish provenance.
+- Bounds are inclusive [1,last] across computers. A verified idle writer
+  contributes [1,0] and no rows, including when a fresh spool has no data
+  file. Missing evidence alone never establishes idle. Validate segmentation
+  independently before selecting one computer. Open or interleaved writers
+  cannot prove production coverage through this verifier alone.
+- Diagnostic data and bounds stop growing at 512 MiB and 8 MiB respectively.
+  Cooperating processes lock each size check and append. A batch that would
+  exceed the budget fails as a whole. No truncation or deletion occurs.
+  Archive closed evidence externally before capacity is exhausted. There is
+  no automatic rotation. These local budgets need production sizing.
+- BenchmarkAttemptJournal measured 2.36 microseconds per pair of offers on
+  temporary Mac storage (100 calls, 2026-12-29), excluding asynchronous disk
+  work and final drain. The earlier synchronous path took 17.9 ms per pair.
+  Production throughput and tail latency remain unmeasured.

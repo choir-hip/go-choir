@@ -304,3 +304,46 @@ func TestPaidSpendPricesFreeRequestsByTheAskedIDNotTheServedID(t *testing.T) {
 		}
 	}
 }
+
+type partialSpendStub struct{ spendStub }
+
+func (p *partialSpendStub) Call(context.Context, provider.LLMRequest) (*provider.LLMResponse, error) {
+	p.calls++
+	return &provider.LLMResponse{Model: riverModel, Usage: p.usage}, context.Canceled
+}
+func (p *partialSpendStub) Stream(ctx context.Context, r provider.LLMRequest, _ func(provider.StreamChunk)) (*provider.LLMResponse, error) {
+	return p.Call(ctx, r)
+}
+
+func TestPaidSpendPartialFailure(t *testing.T) {
+	for _, method := range []string{"Call", "Stream"} {
+		t.Run(method, func(t *testing.T) {
+			s := newTestSpend(t, "", &spendClock{time.Date(2026, 11, 9, 15, 30, 0, 0, time.UTC)})
+			p := &partialSpendStub{spendStub{name: "river"}}
+			w := &paidSpendProvider{inner: p, spend: s}
+			ctx := provider.WithImageDecodeCaller(context.Background(), "vm-z")
+			req := provider.LLMRequest{Model: riverModel}
+			invoke := func() (*provider.LLMResponse, error) {
+				if method == "Call" {
+					return w.Call(ctx, req)
+				}
+				return w.Stream(ctx, req, nil)
+			}
+			if _, err := invoke(); err != context.Canceled || s.Snapshot().Providers["river"].Calls != 0 {
+				t.Fatal("empty failure counted or error changed")
+			}
+			p.usage.InputTokens = 10_000_000
+			resp, err := invoke()
+			if err != context.Canceled || resp == nil || resp.Usage != p.usage {
+				t.Fatal("failure metadata changed")
+			}
+			d := s.Snapshot().Providers["river"]
+			if d.Calls != 1 || !near(d.Computers["vm-z"], 1.2) {
+				t.Fatalf("partial spend %+v", d)
+			}
+			if _, err := invoke(); !provider.IsQuotaExhausted(err) || p.calls != 2 {
+				t.Fatal("budget did not stop subsequent dispatch")
+			}
+		})
+	}
+}

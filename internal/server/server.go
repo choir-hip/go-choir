@@ -59,10 +59,21 @@ type Server struct {
 	listenerSource  func() (net.Listener, error)
 	shutdownTimeout time.Duration
 	// shutdownHooks run in order during Shutdown, after the HTTP server has
-	// stopped accepting and in-flight requests finished, each bounded by the
+	// attempted to drain in-flight requests, each bounded by the
 	// shutdown timeout.
 	hookMu        sync.Mutex
-	shutdownHooks []func(ctx context.Context)
+	shutdownHooks []shutdownHook
+}
+
+type shutdownHook struct {
+	run           func(context.Context)
+	requiresDrain bool
+}
+
+// AddDrainedShutdownHook runs only after HTTP Shutdown reports success.
+// Hooks that must also clean up on timeout use AddShutdownHook.
+func (s *Server) AddDrainedShutdownHook(fn func(context.Context)) {
+	s.addShutdownHook(shutdownHook{run: fn, requiresDrain: true})
 }
 
 // AddShutdownHook registers fn to run during Shutdown (SIGTERM or SIGINT),
@@ -70,24 +81,31 @@ type Server struct {
 // shutdown timeout. The autoputer uses it to seal the open run-telemetry
 // window. A hook that outlives its context is abandoned, not waited for.
 func (s *Server) AddShutdownHook(fn func(ctx context.Context)) {
-	if s == nil || fn == nil {
+	s.addShutdownHook(shutdownHook{run: fn})
+}
+
+func (s *Server) addShutdownHook(hook shutdownHook) {
+	if s == nil || hook.run == nil {
 		return
 	}
 	s.hookMu.Lock()
-	s.shutdownHooks = append(s.shutdownHooks, fn)
+	s.shutdownHooks = append(s.shutdownHooks, hook)
 	s.hookMu.Unlock()
 }
 
-func (s *Server) runShutdownHooks() {
+func (s *Server) runShutdownHooks(drained bool) {
 	s.hookMu.Lock()
-	hooks := append([]func(ctx context.Context){}, s.shutdownHooks...)
+	hooks := append([]shutdownHook{}, s.shutdownHooks...)
 	s.hookMu.Unlock()
 	for _, hook := range hooks {
+		if hook.requiresDrain && !drained {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			hook(ctx)
+			hook.run(ctx)
 		}()
 		select {
 		case <-done:
@@ -363,10 +381,11 @@ func (s *Server) Start() {
 func (s *Server) Shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
 	defer cancel()
-	if err := s.httpServer.Shutdown(ctx); err != nil {
+	err := s.httpServer.Shutdown(ctx)
+	if err != nil {
 		log.Printf("%s: shutdown error: %v", s.serviceName, err)
 	}
-	s.runShutdownHooks()
+	s.runShutdownHooks(err == nil)
 	select {
 	case s.done <- struct{}{}:
 	default:

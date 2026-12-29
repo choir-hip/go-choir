@@ -113,7 +113,7 @@ func (p *OpenRouterProvider) call(ctx context.Context, req LLMRequest, onChunk f
 	}
 
 	log.Printf("provider: openrouter call model=%s stream=%t reasoning=%s", logModel(modelID), req.Stream, logModel(body.ReasoningEffort))
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("openrouter: http call: %w", err)
 	}
