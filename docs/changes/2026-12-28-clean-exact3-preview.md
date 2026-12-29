@@ -884,3 +884,16 @@ lifetime of an offer. The server owns that lifetime. Spend the offer on
 confirmed success, expiry, purge, explicit dismissal or an account change.
 For any other cancellation failure reconcile the cookie first. An unresolved
 offer stays available to the person, with no automatic second request.
+
+### Ask in the clean player
+
+Red. The player lacks an in-place question and reply. Test whether a
+frozen question, source and turn identifier can reconcile through the
+existing Autoradio thread after a lost reply. Refuse a changed owner or
+computer, a response for another thread and a malformed reply. Keep new
+typing separate. Never repeat a POST when checking delivery.
+Protected surfaces are browser session, computer selection and chat turn
+submission. No new server authority, persistence, grants or route changes.
+Use intercepted browser traffic and scripted failures before staging.
+Rollback by reverting the client and restoring the prior preview. This
+does not retract an accepted question.
