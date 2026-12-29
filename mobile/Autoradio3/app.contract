@@ -2904,8 +2904,8 @@ component LibraryPane(playTake: action(string), takePlaying: string, takeFailed:
     showingSource = false
     search = ""
   action loadAgain:
-    check()
     save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
+    check()
   view:
     if !bound || editing != visit.address:
       column flex=1 width="100%" min-height=0 gap=10:
