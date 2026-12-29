@@ -283,4 +283,6 @@ test('chapter pictures pass only through the verified host, with fallback text f
  expect(JSON.stringify(result.preview)).not.toContain('bytes')
  expect(result.preview.find(b=>b.kind==='image')?.slot).toBe('plate-1')
  expect(result.preview.some(b=>b.text.includes('Boat'))).toBe(true)
+ const noSlots=await fixture({'/api/files/A.epub?disposition=inline':new Response(bytes)},false,()=>[]).run('a','c','Files',chapter)
+ expect(noSlots.preview.find(b=>b.text==='Harbour')?.kind).toBe('paragraph')
 })

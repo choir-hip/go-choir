@@ -406,10 +406,17 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
       }
     }else return refusal()
     await verify()
-    if(illustrations.length && illustrate){
-      const slots=illustrate(illustrations)
+    if(illustrations.length){
+      const slots=illustrate?.(illustrations)??[]
       let i=0
-      for(const part of result.preview)if(part.kind==='image')part.slot=slots[i++]||''
+      for(const part of result.preview)if(part.kind==='image'){
+        const slot=slots[i++]
+        if(slot)part.slot=slot
+        else{
+          part.kind='paragraph'
+          part.text=part.text||'[image]'
+        }
+      }
     }
     return result
   }
