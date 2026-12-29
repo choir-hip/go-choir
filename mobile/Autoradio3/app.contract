@@ -1283,7 +1283,7 @@ component App:
                                     button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`Read story: ${item.title}. ${item.record == "" ? item.episodeTitle : "Excerpt"}${item.show == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
                                       row width="100%" min-height=52 align-items="center" gap=8 pointer-events="none":
                                         column flex=1 min-width=0 gap=2 align-items="flex-start":
-                                          text `${item.record == "" ? item.episodeTitle : "Excerpt"}${item.show == "" ? "" : " · " + item.show}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=theme.muted line-clamp=1
+                                          text `${item.record == "" ? (item.episodeTitle == "Story summary" ? "Summary" : item.episodeTitle) : "Excerpt"}${item.show == "" ? "" : " · " + item.show}` testId=`heard-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=theme.muted line-clamp=1
                                           text item.title font-family="ui-serif" font-size="-exact-subheadline" font-weight=600 width="100%" text-align="left" color=theme.fg line-clamp=1
                                         text "Played" font-family="system-ui" font-size="-exact-footnote" color=theme.muted flex-shrink=0
                                         svg viewBox="0 0 16 16" width=16 height=16 aria-hidden=true pointer-events="none":

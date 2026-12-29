@@ -406,3 +406,8 @@ rows with a kind label above the title. Check the populated pane at
 320, 390 and 430 points, including the title and source announced by
 Read, and preserve paused position and focus after Back. Keep the show
 name, including Autopaper for public narration.
+
+The 320-point label fits a 182px column. Measuring the uppercase
+summary caption without clamping gave 197px in both browsers despite
+equal scrollWidth and clientWidth. Check the natural width of the
+visible caption and retain the complete accessible name.

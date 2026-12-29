@@ -719,3 +719,9 @@ and Back focus in WebKit and Chromium. Run it as .mjs with FRONTEND
 and STATIC_WEB set, or omit STATIC_WEB and pass the live commit.
 It uses the public feed. Physical phones remain unverified. Revert
 and restore the previous exact3 package to undo.
+
+The visible summary caption now reads “Summary · Autopaper” so
+it fits at 320 points. Read still announces “Story summary”.
+The heard-width-20261229 probe logged about 151px in 182px available
+for the public summary sample in both engines. Long podcast names
+can still truncate to one line.

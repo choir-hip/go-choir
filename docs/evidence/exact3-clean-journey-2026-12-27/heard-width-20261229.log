@@ -1,0 +1,10 @@
+b805a6447dea82b7db18995c7748d6d7ce5be88e786e03ab7aa25875299db7ba  mobile/Autoradio3/app.contract
+2eedf753a5249ff549a66aa6bf289b1c68aab0b46300d069bbd79a2d6a92ac64  mobile/Autoradio3/regressions.mjs
+[ 'uppercase', 182, 151.36416625976562 ]
+chromium 147.0.7727.15 252 52 chevron opens reader and Back restores focus
+[ 'uppercase', 182, 151.3749237060547 ]
+webkit 26.4 252 52 chevron opens reader and Back restores focus
+ok: Heard row geometry and accessible story at 320 {"fits":true,"height":52,"hit":52,"inside":true,"name":"Read story: Section exclusive. Story summary · Autopaper. Played","border":"0px","pane":164,"count":3}
+ok: Heard row geometry and accessible story at 390 {"fits":true,"height":52,"hit":52,"inside":true,"name":"Read story: Section exclusive. Story summary · Autopaper. Played","border":"0px","pane":164,"count":3}
+ok: Heard row geometry and accessible story at 430 {"fits":true,"height":52,"hit":52,"inside":true,"name":"Read story: Section exclusive. Story summary · Autopaper. Played","border":"0px","pane":164,"count":3}
+offline fixtures: PASS (live stale-response test excluded)

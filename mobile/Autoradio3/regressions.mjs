@@ -397,11 +397,17 @@ try {
       await settledAxis()
       const metrics=await page.getByTestId('radio-heard-0').evaluate(row=>{
         const button=row.querySelector('button'), r=row.getBoundingClientRect(), b=button.getBoundingClientRect()
-        return {height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.width-r.width)<1,
+        const caption=button.querySelector('[data-testid="heard-kind-0"]')
+        const copy=caption.cloneNode(true)
+        copy.style.cssText+=';position:absolute;width:max-content;white-space:nowrap;-webkit-line-clamp:unset'
+        caption.parentElement.append(copy)
+        const fits=copy.getBoundingClientRect().width<=caption.getBoundingClientRect().width+0.5
+        copy.remove()
+        return {fits:fits && caption.textContent==='Summary · Autopaper',height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.width-r.width)<1,
           name:button.getAttribute('aria-label'),border:getComputedStyle(row).borderTopWidth,
           pane:row.parentElement.clientHeight,count:row.parentElement.children.length}
       })
-      check(metrics.height===52 && metrics.hit===52 && metrics.inside && metrics.border==='0px' &&
+      check(metrics.fits && metrics.height===52 && metrics.hit===52 && metrics.inside && metrics.border==='0px' &&
         metrics.pane===8+52*metrics.count && ['Section exclusive','Story summary','Autopaper','Played'].every(t=>metrics.name.includes(t)),
         'Heard row geometry and accessible story at '+width+' '+JSON.stringify(metrics))
     }
