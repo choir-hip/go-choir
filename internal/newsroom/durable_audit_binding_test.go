@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -813,6 +814,13 @@ func TestRecoveryRejectsPartialBatchHistory(t *testing.T) {
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
 	}
+	m, err := measureDurableColdReload(ctx, sc, DurableOptions{GuestStorePath: filepath.Join(dir, "guest"), ProjectionPath: filepath.Join(dir, "editorial.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.BatchIntentsListed != 1 || m.TailIndexReads != 1 || m.InterruptedIndexReads != 0 {
+		t.Fatalf("unexpected crash tail measurement: %+v", m)
+	}
 	e = openDurableTest(t, sc, dir, false, nil)
 	defer e.Close()
 	if e.processedBatches != 2 || len(e.interruptedBatches) != 1 || len(e.processedIDs) != 0 {
@@ -887,5 +895,36 @@ func TestRecoveryRejectsRepositionedBatch(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "indexed batch") {
 		t.Fatal(err)
+	}
+}
+
+func TestCheckpointBatchIdentityCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		processed   int
+		indexed     uint64
+		ids         []string
+		interrupted string
+		ok          bool
+	}{
+		{"padded duplicate", 2, 0, []string{" b "}, "b", false},
+		{"padded interruption", 2, 0, []string{"b"}, " b ", false},
+		{"invalid extra ID", 1, 0, []string{"b", "  "}, "", false},
+		{"repeated list entry", 2, 0, []string{"b", "b"}, "", false},
+		{"complete overlap", 2, 0, []string{"a", "b"}, "b", true},
+		{"interruption only", 1, 0, nil, "b", true},
+		{"negative count", -1, 0, nil, "", false},
+		{"indexed interruption", 1, 1, nil, "b", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			interrupted := map[string]InterruptedBatchRecord{}
+			if tc.interrupted != "" {
+				interrupted[tc.interrupted] = InterruptedBatchRecord{ID: tc.interrupted}
+			}
+			err := checkBatchCoverage(tc.processed, tc.indexed, slices.Values(tc.ids), interrupted)
+			if (err == nil) != tc.ok {
+				t.Fatalf("want ok=%v, got %v", tc.ok, err)
+			}
+		})
 	}
 }

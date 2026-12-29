@@ -129,6 +129,7 @@ type durableReloadMetrics struct {
 	IntentInboxHead             int64
 	IntentInboxCursor           int64
 	BatchIntentsListed          int
+	TailIndexReads              int
 	InterruptedIndexReads       int
 	InterruptedBatchIntentsRead int
 	InterruptedBatchIntentBytes int
@@ -927,6 +928,7 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 	}
 	var intentHead int64
 	var intentsListed int
+	tailIndexReads := 0
 	interruptedIndexReads := 0
 	interruptedReads := 0
 	interruptedBytes := 0
@@ -943,6 +945,22 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 			return durableReloadMetrics{}, err
 		}
 		intentsListed = len(uncommitted)
+		if saved.BatchIndexRoot != "" {
+			for i, rec := range uncommitted {
+				intent, err := verifyBatchIntentRecord(rec, sc.OwnerID, sc.ComputerID, "", saved.IntentInbox, saved.IntentInboxSeq+int64(i)+1, true)
+				if err != nil {
+					return durableReloadMetrics{}, err
+				}
+				_, found, reads, err := lookupBatchIndexEntry(ctx, guest, sc.OwnerID, sc.ComputerID, saved.BatchIndexRoot, intent.BatchID)
+				if err != nil {
+					return durableReloadMetrics{}, err
+				}
+				if found {
+					return durableReloadMetrics{}, fmt.Errorf("indexed batch %q in uncommitted tail", intent.BatchID)
+				}
+				tailIndexReads += reads
+			}
+		}
 		for _, ib := range saved.InterruptedBatches {
 			if saved.BatchIndexRoot != "" {
 				entry, found, reads, err := lookupBatchIndexEntry(ctx, guest, sc.OwnerID, sc.ComputerID, saved.BatchIndexRoot, ib.ID)
@@ -1028,6 +1046,7 @@ func measureDurableColdReload(ctx context.Context, sc Scenario, opts DurableOpti
 		IntentInboxHead:             intentHead,
 		IntentInboxCursor:           saved.IntentInboxSeq,
 		BatchIntentsListed:          intentsListed,
+		TailIndexReads:              tailIndexReads,
 		InterruptedIndexReads:       interruptedIndexReads,
 		InterruptedBatchIntentsRead: interruptedReads,
 		InterruptedBatchIntentBytes: interruptedBytes,

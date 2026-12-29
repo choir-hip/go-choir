@@ -418,3 +418,14 @@ has the same problem. Use one distinct-identity check for checkpoint load
 and recovery, including the indexed count when available. A complete
 overlapping legacy set must still open. An interruption-only checkpoint
 with full identity evidence is valid even without committed deliveries.
+
+Coverage also needs the index's canonical ID rule. A padded copy of an
+interruption can inflate the distinct count before insertion rejects it.
+Exercise both collections and reject malformed IDs even when the number
+of valid identities alone suffices. Keep valid overlaps and interruption-only
+stores readable.
+
+The cold-read measurement also needs to walk the index for unseen tail
+intents before restart recovery. Exercise one committed ID and one pending
+intent. Expect one listed intent, one root leaf visited for absence, and
+zero retained-interruption lookups. Keep the cost categories separate.
