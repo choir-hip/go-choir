@@ -160,6 +160,8 @@ export function scopedHTML(input) {
 [data-testid="source-paint"] [data-testid="coat-undercoat"]{fill:var(--field-under)!important}
 [data-testid="source-paint"] [data-testid="coat-halo"]{fill:var(--field-halo)!important}
 /* Vertical list edge scrolling must not advance the horizontal Heard pager. */
+/* The virtual collection already spans all rows. Let its outer coats reach the pane fade. */
+[data-testid="radio-next-list"]{overflow:visible!important}
 [data-testid="radio-axis-view"]{mask-image:linear-gradient(to bottom,transparent,#000 12px,#000 calc(100% - 12px),transparent)}
 [data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid="library-title"]{display:block!important;white-space:nowrap;text-overflow:ellipsis}
