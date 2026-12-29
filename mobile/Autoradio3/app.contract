@@ -206,7 +206,8 @@ type AskResult = { state: string, answer: string, computer: string, thread: stri
 type LibraryVisit = { generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
-type LibraryPage = { preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
+type WriteResult = { state: string, revision: string, id: string }
+type LibraryPage = { doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
 
 type PageInfo = {
@@ -734,6 +735,57 @@ component App:
       privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
   task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
     after(1, bindComputer)
+  state editArea = ""
+  state editOwner = ""
+  state editComputer = ""
+  state editDoc = ""
+  state editBase = ""
+  state editTitle = ""
+  state editText = ""
+  state confirmDiscard = false
+  mutation written as shape WriteResult then savedDocument
+  derive editorBound = editArea != "" && currentOwner == editOwner && confirmedComputer == editComputer && !checkingScope
+  action startEdit(area: string, doc: string, base: string, title: string, words: string):
+    if editArea == "" && currentOwner != "" && confirmedComputer != "":
+      editOwner = currentOwner
+      editComputer = confirmedComputer
+      editArea = area
+      editDoc = doc
+      editBase = base
+      editTitle = title
+      editText = words
+      confirmDiscard = false
+      written = none
+  action changeTitle(value: string):
+    editTitle = value
+    confirmDiscard = false
+  action changeText(value: string):
+    editText = value
+    confirmDiscard = false
+  action forgetEditor:
+    editArea = ""
+    editOwner = ""
+    editComputer = ""
+    editTitle = ""
+    editText = ""
+    editBase = ""
+    editDoc = ""
+    written = none
+  task forgetOldEditor when editArea != "" && !pending(account) && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != editOwner)):
+    after(1, forgetEditor)
+  action cancelEdit:
+    if confirmDiscard:
+      forgetEditor()
+    else:
+      confirmDiscard = true
+  action savedDocument:
+    if editorBound && ((written?.state ?? "") == "saved" || (written?.state ?? "") == "created"):
+      privateWindows = privateWindows.map(v => v.area == editArea && v.owner == editOwner && v.computer == editComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + (written?.id ?? "")] : [])) : v)
+      forgetEditor()
+  action saveDocument:
+    if editorBound && !pending(written) && (editDoc != "" || editTitle.trim() != "") && (written?.state ?? "") != "unknown":
+      confirmDiscard = false
+      send written = commitDocument(editOwner, editComputer, editDoc, editBase, editTitle, editText)
   action saveVisit(next: LibraryVisit):
     privateWindows = privateWindows.map(v => v.area == next.area ? next : v)
   action clearVisits:
@@ -1852,7 +1904,17 @@ component App:
               row width="100%" align-items="center":
                 text visit.area class=theme.read font-size=24 color=theme.fg flex=1
                 button "Close" id=`kept-${visit.area}` press=dismissWindow(visit.area) min-height=44 appearance="none" color=theme.accent
-              LibraryPane(visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              if editorBound && editArea == visit.area && visit.owner == editOwner && visit.computer == editComputer:
+                if editDoc == "":
+                  input value=editTitle input=changeTitle aria-label="Document title" placeholder="Document title" testId="texture-title" disabled=pending(written) min-height=44 color=theme.fg background-color=theme.paper2
+                else:
+                  text editTitle color=theme.fg font-size=18 line-clamp=2
+                  textarea value=editText input=changeText aria-label="Markdown source" testId="texture-source" disabled=pending(written) width="100%" flex=1 min-height=80 font-size=17 color=theme.fg background-color=theme.paper2
+                text (pending(written) ? "Saving…" : failed(written) || (written?.state ?? "") == "unknown" ? "Could not confirm the write. Check the document before trying again." : (written?.state ?? "") == "conflict" ? "The document changed. Copy your draft before reopening." : (written?.state ?? "") == "unsupported" ? "This edit would replace structured content." : (written?.state ?? "") == "large" ? "This change exceeds the server size limit." : (written?.state ?? "") != "" ? "Could not save. Check your connection and account." : "Unsaved · kept in this tab until reload") testId="texture-state" color=theme.muted font-size=14
+                row width="100%" gap=16:
+                  button (confirmDiscard ? "Discard draft" : "Cancel") press=cancelEdit disabled=pending(written) min-height=44 color=theme.accent appearance="none"
+                  button (editDoc == "" ? "Create" : "Save") press=saveDocument testId="save-texture" disabled=(pending(written) || failed(written) || (written?.state ?? "") == "unknown" || (editDoc == "" && editTitle.trim() == "")) min-height=44 color=theme.accent appearance="none"
+              LibraryPane(edit=startEdit, editing=editArea, visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         for copy in kept key=copy.address:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=copy.address, title=`${copy.title} · v${copy.revision}`, desktop=desktop, active=(frontWindow == copy.address), shown=(desktop || frontWindow == copy.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
@@ -2349,7 +2411,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   state showingSource = false
   action toggleSource:
     showingSource = !showingSource
@@ -2379,60 +2441,66 @@ component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: st
     check()
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
   view:
-    column flex=1 width="100%" min-height=0 gap=10:
-      if bound:
-        row width="100%" align-items="center" gap=12:
-          if history.length > 0:
-            button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
-          if listing.ticket == ticket && !listing.error && listing.title != area:
-            text listing.title font-size=18 color=ink flex=1 line-clamp=2
-          button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
-      if checking || (owner != "" && owner != visit.owner):
-        text "Checking account…" color=muted
-      elif owner == "":
-        text "Open Settings to sign in or check your account." testId=`private-signin-${area}` color=ink
-        button "Check again" testId=`private-retry-${area}` press=check min-height=44 appearance="none" color=accent
-      elif computer == "":
-        button "Check computer again" press=check min-height=44 color=accent
-      elif visit.computer == "":
-        text "Opening computer…" color=muted
-      elif computer != visit.computer:
-        button "Computer changed. Open current computer" testId=`private-changed-${area}` press=switchComputer min-height=44 color=accent
-      elif listing.ticket != ticket:
-        text "Loading…" color=muted
-      elif listing.error:
-        text "Could not open this item. Check your connection and computer, then refresh." color=ink
-      else:
-        if listing.rows.length > 0 && listing.body == "":
-          input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
-        if listing.preview.length > 0:
-          button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
-        scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
-          column width="100%" gap=8 padding-bottom=180:
-            if listing.preview.length > 0 && !showingSource:
-              column width="100%" max-width=720 gap=14 testId=`body-${area}`:
-                for part, i in listing.preview key=i:
-                  if part.kind == "h":
-                    text part.text role="heading" aria-level=part.level color=ink font-size=(part.level == 1 ? 28 : 22) font-weight=700 overflow-wrap="anywhere"
-                  elif part.kind == "link":
-                    link href=part.href target="_blank" rel="noopener noreferrer" color=accent:
-                      text part.text font-size=16 overflow-wrap="anywhere"
-                  elif part.kind == "rule":
-                    box width="100%" height=1 background-color=muted
-                  elif part.kind == "code" || part.kind == "table":
-                    text part.text font-family="ui-monospace" font-size=15 color=ink white-space="pre-wrap" overflow-wrap="anywhere" background-color=paper padding=10
-                  elif part.kind == "quote":
-                    text part.text color=muted font-size=18 line-height=1.55 padding-left=16 overflow-wrap="anywhere"
-                  else:
-                    text part.text color=ink font-size=18 line-height=1.55 overflow-wrap="anywhere"
-            elif listing.body != "":
-              text listing.body testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
-            elif matches.length == 0:
-              text (search == "" ? "No items here." : "No matches.") color=muted
-            for row, n in matches key=row.key:
-              button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
-                column width="100%" gap=4 align-items="flex-start":
-                  text row.title color=ink font-size=18 line-clamp=2
-                  text row.detail color=muted font-size=13 line-clamp=1
-            if listing.more != "":
-              button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent
+    if !bound || editing != area:
+      column flex=1 width="100%" min-height=0 gap=10:
+        if bound:
+          row width="100%" align-items="center" gap=12:
+            if history.length > 0:
+              button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
+            if listing.ticket == ticket && !listing.error && listing.title != area:
+              text listing.title font-size=18 color=ink flex=1 line-clamp=2
+            button "Refresh" press=loadAgain color=accent appearance="none" min-height=44
+        if checking || (owner != "" && owner != visit.owner):
+          text "Checking account…" color=muted
+        elif owner == "":
+          text "Open Settings to sign in or check your account." testId=`private-signin-${area}` color=ink
+          button "Check again" testId=`private-retry-${area}` press=check min-height=44 appearance="none" color=accent
+        elif computer == "":
+          button "Check computer again" press=check min-height=44 color=accent
+        elif visit.computer == "":
+          text "Opening computer…" color=muted
+        elif computer != visit.computer:
+          button "Computer changed. Open current computer" testId=`private-changed-${area}` press=switchComputer min-height=44 color=accent
+        elif listing.ticket != ticket:
+          text "Loading…" color=muted
+        elif listing.error:
+          text "Could not open this item. Check your connection and computer, then refresh." color=ink
+        else:
+          if listing.doc != "" || (area == "Textures" && keyNow == ""):
+            if editing == "":
+              button (listing.doc == "" ? "New document" : "Edit") testId=`edit-${area}` press=edit(area, listing.doc, listing.base, (listing.doc == "" ? "" : listing.title), listing.body) min-height=44 color=accent appearance="none"
+            else:
+              text `Finish the draft in ${editing} before editing another document.` color=muted
+          if listing.rows.length > 0 && listing.body == "":
+            input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
+          if listing.preview.length > 0:
+            button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
+          scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
+            column width="100%" gap=8 padding-bottom=180:
+              if listing.preview.length > 0 && !showingSource:
+                column width="100%" max-width=720 gap=14 testId=`body-${area}`:
+                  for part, i in listing.preview key=i:
+                    if part.kind == "h":
+                      text part.text role="heading" aria-level=part.level color=ink font-size=(part.level == 1 ? 28 : 22) font-weight=700 overflow-wrap="anywhere"
+                    elif part.kind == "link":
+                      link href=part.href target="_blank" rel="noopener noreferrer" color=accent:
+                        text part.text font-size=16 overflow-wrap="anywhere"
+                    elif part.kind == "rule":
+                      box width="100%" height=1 background-color=muted
+                    elif part.kind == "code" || part.kind == "table":
+                      text part.text font-family="ui-monospace" font-size=15 color=ink white-space="pre-wrap" overflow-wrap="anywhere" background-color=paper padding=10
+                    elif part.kind == "quote":
+                      text part.text color=muted font-size=18 line-height=1.55 padding-left=16 overflow-wrap="anywhere"
+                    else:
+                      text part.text color=ink font-size=18 line-height=1.55 overflow-wrap="anywhere"
+              elif listing.body != "":
+                text listing.body testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
+              elif matches.length == 0:
+                text (search == "" ? "No items here." : "No matches.") color=muted
+              for row, n in matches key=row.key:
+                button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
+                  column width="100%" gap=4 align-items="flex-start":
+                    text row.title color=ink font-size=18 line-clamp=2
+                    text row.detail color=muted font-size=13 line-clamp=1
+              if listing.more != "":
+                button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent

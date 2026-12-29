@@ -1,0 +1,71 @@
+// Explicit owner actions only. The browser supplies its origin. Web cookies
+// and the selected computer are checked separately from document identity.
+import {workspace,segment} from './workspace.ts'
+import {merge,projectBody} from '../AutoradioLab/texture-body.ts'
+export function writeDocument(request:typeof fetch,origin:string){
+  return async(owner:string,computer:string,doc:string,base:string,title:string,words:string)=>{
+    const result=(state:string,revision='',id=doc)=>({state,revision,id})
+    if(!owner||!computer||origin!=='https://choir.news'||(!doc&&!title.trim()))return result('invalid')
+    const check=()=>workspace(request,origin)(owner,computer,'scope','')
+    let attempted=false
+    const call=async(path:string,body?:string)=>{
+      if(body)attempted=true
+      return request(origin+'/api/texture/'+path,{method:body?'POST':'GET',body,credentials:'include',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Choir-Computer':computer}})
+    }
+    async function read(path:string){
+      const reply=await call(path)
+      if(reply.status!==200)throw Error('Unavailable')
+      return reply.json()
+    }
+    async function document(id:string){
+      const data=await read('documents/'+segment(id))
+      const row=data?.document??data
+      if(row?.doc_id!==id||row.archived_at||row.owner_id&&row.owner_id!==owner||row.computer_id&&row.computer_id!==computer)throw Error('Document changed')
+      return row
+    }
+    async function revision(id:string){
+      const data=await read('revisions/'+segment(id))
+      const row=data?.revision??data
+      if(row?.doc_id!==doc||row.revision_id!==id||typeof row.content!=='string')throw Error('Revision changed')
+      return row
+    }
+    try{
+      await check()
+      if(!doc){
+        const reply=await call('documents',JSON.stringify({title:title.trim()}))
+        if(reply.status!==201)return result('unknown')
+        const made=await reply.json()
+        if(!made?.doc_id||made.owner_id!==owner)return result('unknown')
+        const row=await document(made.doc_id)
+        await check()
+        return row.title===title.trim()?result('created','',made.doc_id):result('unknown')
+      }
+      const row=await document(doc)
+      if((row.current_revision_id??'')!==base)return result('conflict')
+      const parent=base?await revision(base):{content:''}
+      const merged=merge(parent.body_doc??null,parent.content,words)
+      if(merged.opaqueEdits)return result('unsupported')
+      const content=projectBody(merged.body)
+      const payload:Record<string,unknown>={content,body_doc:merged.body,idempotency_key:crypto.randomUUID()}
+      if(base)payload.parent_revision_id=base
+      if(row.trajectory_id){
+        const life=await read('lifecycle/'+segment(row.trajectory_id))
+        const version=life?.trajectory?.lifecycle_version
+        if(!base||!Number.isSafeInteger(version)||version<=0)return result('conflict')
+        payload.expected_lifecycle_version=version
+      }
+      const body=JSON.stringify(payload)
+      if(new TextEncoder().encode(body).length>1048576)return result('large')
+      await check()
+      const reply=await call('documents/'+segment(doc)+'/revisions',body).catch(()=>null)
+      if(reply?.status===409)return result('conflict')
+      if(reply&&reply.status>=400&&reply.status<500)return result('refused')
+      const ack=reply?.status===201?await reply.json():null
+      const head=(await document(doc)).current_revision_id
+      if(!head||head===base||ack&&(ack.doc_id!==doc||ack.revision_id!==head))return result('unknown')
+      const saved=await revision(head)
+      await check()
+      return (saved.parent_revision_id??'')===base&&saved.content===content?result('saved',head):result('unknown')
+    }catch{return result(attempted?'unknown':'unavailable')}
+  }
+}

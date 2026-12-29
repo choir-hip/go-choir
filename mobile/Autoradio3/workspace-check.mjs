@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
- let owner='first',computer='c'
+ let writes=0,owner='first',computer='c'
  const routes=['**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
@@ -23,6 +23,16 @@ export async function workspaceCheck(page,base){
    if(p==='/auth/session')return r.fulfill({json:owner?{authenticated:true,user:{id:owner,email:'test@example.invalid'}}:{authenticated:false}})
    if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:computer,current:true}]}})
    assert.equal(r.request().headers()['x-choir-computer'],computer)
+   if(p==='/api/texture/documents/n/revisions'&&r.request().method()==='POST'){
+     writes++
+     const payload=r.request().postDataJSON()
+     assert.equal(payload.parent_revision_id,'r')
+     assert.equal(payload.content,'Changed note')
+     if(writes===1)return r.fulfill({status:409,json:{}})
+     responses['/api/texture/documents/n'].document.current_revision_id='next'
+     responses['/api/texture/revisions/next']={doc_id:'n',revision_id:'next',parent_revision_id:'r',content:payload.content}
+     return r.fulfill({status:201,json:responses['/api/texture/revisions/next']})
+   }
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
    if(!responses[p])return r.abort()
@@ -52,6 +62,17 @@ export async function workspaceCheck(page,base){
   await id('body-Textures').filter({hasText:'Previous text'}).waitFor()
   await id('back-Textures').click()
   await id('body-Textures').filter({hasText:'Notebook body'}).waitFor()
+  await id('edit-Textures').click()
+  await id('texture-source').fill('Changed note')
+  await page.setViewportSize({width:1024,height:768})
+  assert.equal(await id('texture-source').inputValue(),'Changed note')
+  await page.setViewportSize({width:390,height:844})
+  await id('save-texture').click()
+  await id('texture-state').filter({hasText:'changed'}).waitFor()
+  assert.equal(await id('texture-source').inputValue(),'Changed note')
+  await id('save-texture').click()
+  await id('body-Textures').filter({hasText:'Changed note'}).waitFor()
+  assert.equal(writes,2)
   await open('imported')
   await id('item-Imported documents-0').click()
   await id('body-Imported documents').filter({hasText:'Private text'}).waitFor()
@@ -78,7 +99,7 @@ export async function workspaceCheck(page,base){
   await id('item-Files-1').filter({hasText:'Large.md'}).click()
   await id('frame-Files').getByText('Could not open this item.',{exact:false}).waitFor()
   assert.equal(await id('body-Files').count(),0)
-  responses['/api/texture/revisions/r']={revision:{doc_id:'other',revision_id:'r',content:'Wrong body'}}
+  responses['/api/texture/revisions/next']={revision:{doc_id:'other',revision_id:'r',content:'Wrong body'}}
   await open('notebook')
   await id('private-changed-My notebook').click()
   await id('frame-My notebook').getByText('Could not open this item.',{exact:false}).waitFor()
