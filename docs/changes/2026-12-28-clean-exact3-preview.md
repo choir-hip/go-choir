@@ -1797,3 +1797,18 @@ preview fell through to Radio. Check the root aliases for each supported
 app on direct, query and hash entry, signed-out reload, close, sign-in
 and return. Do not let an address choose an account, computer or action.
 Do not rewrite nested addresses as if the app root preserved their meaning.
+
+Chromium and WebKit opened private app roots without an account,
+reloaded Mail, entered Account and returned, then closed to Radio.
+Pasting the old hash into an open tab originally stayed on Radio because
+Exact treats an anchor push as an HTML fragment. The preview now routes
+recognized app and story bookmarks there too. The packaged Chromium
+journeys and all themes passed. Nested private addresses and the root
+cutover remain open.
+
+In the meantime the loader alone was released on the viewer base at
+bb1c1040c2ca77b80e3d1f62046191f8297d1f6d. The live preview in both
+Chromium and WebKit showed moving Gzhel blades while the catalog was
+held, then the first headline and no remaining launch surface when the
+real response arrived. Paper stayed healthy. Undo that release with
+`scripts/deploy-exact-web --site exact3 --rollback`.
