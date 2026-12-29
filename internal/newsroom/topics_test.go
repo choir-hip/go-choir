@@ -19,7 +19,7 @@ func TestCategoryReports(t *testing.T) {
 	child := worldmachine.NewsroomBeatEntityID("sports/basketball")
 	parent := worldmachine.NewsroomBeatEntityID("sports")
 	run := findResearch(t, r, "arena-closure-cause")
-	if run.TopicDeskID != child || len(run.Casts) != 2 || run.Casts[0].Inbox != run.Casts[1].Inbox {
+	if run.DeskID != fixtureResearchActor || run.BeatSlug != "sports/basketball" || len(run.Casts) != 3 || run.Casts[0].Inbox != run.Casts[1].Inbox {
 		t.Fatal("wrong investigation assignment")
 	}
 	matched := false
@@ -72,6 +72,27 @@ func TestResearchPressure(t *testing.T) {
 		}
 	}
 	replay(1)
+	for i := 0; i < 10; i++ {
+		d := sc.Batches[i].Deliveries[0]
+		d.CaptureID = "geo-" + d.CaptureID
+		d.DeliveryID = d.CaptureID
+		d.URL += "/geo"
+		d.Entities = []string{"entity:weather"}
+		sc.Batches[i].Deliveries = append([]Delivery{d}, sc.Batches[i].Deliveries...)
+	}
+	replay(1)
+	for i := 0; i < 10; i++ {
+		sc.Batches[i].Deliveries = sc.Batches[i].Deliveries[1:]
+	}
+	// Retag one of four documents as an apparent fifth arrival.
+	saved := sc.Batches[9].Deliveries[0]
+	copy := sc.Batches[7].Deliveries[0]
+	copy.CaptureID, copy.DeliveryID, copy.Questions = saved.CaptureID, saved.DeliveryID, saved.Questions
+	copy.URL += "/"
+	copy.Entities = append(copy.Entities, "entity:extra")
+	sc.Batches[9].Deliveries[0] = copy
+	replay(0)
+	sc.Batches[9].Deliveries[0] = saved
 	sc.Start = base.Add(time.Second)
 	replay(0)
 	sc.Start = base
@@ -79,6 +100,10 @@ func TestResearchPressure(t *testing.T) {
 		sc.Research = append(sc.Research, ResearchFixture{QuestionKey: sc.Batches[i].ID, Question: "resolved?", Answer: "yes", Sufficient: true, EvidenceCaptureIDs: []string{sc.Batches[i].ID}, EvidenceSource: "wire"})
 	}
 	replay(0)
+	for i := range sc.Research {
+		sc.Research[i].Sufficient = false
+	}
+	replay(1)
 	sc.Research = nil
 	for i := 0; i < 5; i++ {
 		sc.Batches[i].Deliveries[0].Entities = []string{"entity:basketball", "entity:unrelated"}
@@ -91,4 +116,69 @@ func TestResearchPressure(t *testing.T) {
 		sc.Batches[i].Deliveries[0].Questions = []string{"single"}
 	}
 	replay(0)
+}
+
+func TestContextDoesNotCorroborate(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	e, err := Open(ctx, sc, RunOptions{ProjectionPath: t.TempDir() + "/db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	for i := range sc.Batches {
+		if err := e.ProcessBatch(ctx, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := e.wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range e.publications {
+		for _, r := range p.Revisions {
+			if len(r.TranscludedRevisionIDs) == 0 {
+				continue
+			}
+			outlets := worldmachine.UnderlyingOutlets(snap, r.RevisionEventID)
+			for _, id := range r.TranscludedRevisionIDs {
+				for _, other := range e.publications {
+					for _, v := range other.Revisions {
+						if v.RevisionID == id && containsString(outlets.VisitedEvents, v.RevisionEventID) {
+							t.Fatal("unrelated context counted as corroboration", id)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestNewSharedQuestionReadsBothHistories(t *testing.T) {
+	sc := mustScenario(t)
+	sc.Batches[1].Deliveries[0].Questions = nil
+	sc.Batches[1].Deliveries[1].Questions = nil
+	sc.Batches[7].Deliveries[0].Questions = nil
+	for i, d := range sc.Batches[1].Deliveries[:2] {
+		d.DeliveryID = fmt.Sprintf("shared-%d", i)
+		d.Questions = []string{"shared-new"}
+		sc.Batches[9].Deliveries = append(sc.Batches[9].Deliveries, d)
+	}
+	r, err := RunOffline(context.Background(), sc, RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := findResearch(t, r, "shared-new")
+	if len(run.Requests) != 2 {
+		t.Fatal("missing subscriber")
+	}
+	for _, req := range run.Requests {
+		for _, pub := range r.Publications {
+			if pub.IncidentID == run.Requests[0].IncidentID || pub.IncidentID == run.Requests[1].IncidentID {
+				if !containsString(req.PriorRevisionIDs, pub.Revisions[0].RevisionID) {
+					t.Fatal("missing shared context", req.PriorRevisionIDs)
+				}
+			}
+		}
+	}
 }
