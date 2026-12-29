@@ -455,6 +455,10 @@ select what they transclude. Only that editorial act places material
 before readers or listeners. Preserve the underlying articles. Measure
 the understanding conveyed and the attention consumed.
 
+Seed research topics from the Paper categories. Learn sub-beats from
+[observed research throughput and source evidence](choir-persistent-newsroom-2026-12-27.md#learning-the-topic-graph-from-work).
+Sub-beats report to their parent, which composes the report for the front.
+
 Start at routing. Capture supplies research. Each research desk retrieves
 earlier Textures and builds on them through revision or pinned transclusion
 before the beat synthesizes across accounts.
