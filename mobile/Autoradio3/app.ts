@@ -294,7 +294,7 @@ export async function showEpisodes(feed:string):Promise<Track[]>{
   return episodes(feed)
 }
 
-import {webAccount} from './account-host.ts'
+import {browserOrigin,webAccount} from './account-host.ts'
 export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string}>{
   return webAccount(op,address,owner)
 }
@@ -306,6 +306,6 @@ export async function submitAsk(owner:string,computer:string,thread:string,id:st
 
 import {workspace} from './workspace.ts'
 export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:{key:string,title:string,detail:string}[]}>{
-  try{return {...await workspace(fetch)(owner,computer,area,key),ticket,error:false}}
+  try{return {...await workspace(fetch,browserOrigin())(owner,computer,area,key),ticket,error:false}}
   catch{return {ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }

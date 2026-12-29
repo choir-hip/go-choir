@@ -529,6 +529,7 @@ component App:
     addressInput = value
   action accountRequest(op: string):
     if !pending(account):
+      scopeGeneration = scopeGeneration + 1
       send account = accountAction(op, addressInput, op == "logout" ? (account?.owner ?? "") : "")
       addressInput = ""
   action checkBrowser:
@@ -722,6 +723,16 @@ component App:
     after(1, cancelDrag)
   state kept: KeptRevision[] = []
   state privateWindows: LibraryVisit[] = []
+  state scopeGeneration = 0
+  derive scopeTicket = `${currentOwner}|${scopeGeneration}`
+  resource scope = openWorkspace(currentOwner, "", "scope", "", scopeTicket) when privateWindows.length > 0 && currentOwner != "" && !pending(account) && page.visibilityState != "hidden" as shape LibraryPage else empty()
+  derive checkingScope = pending(account) || page.visibilityState == "hidden" || (currentOwner != "" && pending(scope))
+  derive confirmedComputer = !checkingScope && currentOwner != "" && !failed(scope) && scope.ticket == scopeTicket && !scope.error ? scope.computer : ""
+  action bindComputer:
+    if confirmedComputer != "":
+      privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
+  task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
+    after(1, bindComputer)
   action saveVisit(next: LibraryVisit):
     privateWindows = privateWindows.map(v => v.area == next.area ? next : v)
   action clearVisits:
@@ -731,7 +742,8 @@ component App:
   action launchPrivate(area: string):
     closeMenu()
     accountRequest("check")
-    raiseWindow(area)
+    order = order.filter(name => name != area).concat([area])
+    focusRequested = true
     if privateWindows.filter(v => v.area == area).length == 0:
       privateWindows = privateWindows.concat([LibraryVisit(generation=0, area=area, owner=currentOwner, computer="", trail=[])])
   state order: string[] = []
@@ -755,6 +767,8 @@ component App:
   task focusAfterMount when focusRequested && !trayOpen:
     after(1, focusWindow)
   action raiseWindow(address: string):
+    if privateWindows.filter(v => v.area == address).length > 0:
+      checkBrowser()
     order = order.filter(name => name != address).concat([address])
     focusRequested = true
   action routeWindow:
@@ -1818,7 +1832,7 @@ component App:
               row width="100%" align-items="center":
                 text visit.area class=theme.read font-size=24 color=theme.fg flex=1
                 button "Close" id=`kept-${visit.area}` press=dismissWindow(visit.area) min-height=44 appearance="none" color=theme.accent
-              LibraryPane(visit=visit, save=saveVisit, owner=currentOwner, checking=(pending(account) || page.visibilityState == "hidden"), check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
+              LibraryPane(visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         for copy in kept key=copy.address:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=copy.address, title=`${copy.title} · v${copy.revision}`, desktop=desktop, active=(frontWindow == copy.address), shown=(desktop || frontWindow == copy.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
@@ -2315,12 +2329,13 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
           text "◢" color=accent font-size=14 pointer-events="none"
 
-component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   derive history = visit.trail
   state search = ""
   derive keyNow = match history.at(-1) { case some(value) => value, case none => "" }
-  derive ticket = `${owner}|${area}|${visit.generation}|${keyNow}`
-  resource listing = openWorkspace(owner, visit.computer, area, keyNow, ticket) when owner != "" && owner == visit.owner && !checking as shape LibraryPage else empty()
+  derive bound = owner != "" && owner == visit.owner && computer != "" && computer == visit.computer && !checking
+  derive ticket = `${owner}|${computer}|${area}|${visit.generation}|${keyNow}`
+  resource listing = openWorkspace(owner, visit.computer, area, keyNow, ticket) when bound as shape LibraryPage else empty()
   derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()))
   action filterRows(value: string):
     search = value
@@ -2331,11 +2346,15 @@ component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: st
   action previousItem:
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)))
     search = ""
+  action switchComputer:
+    save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]))
+    search = ""
   action loadAgain:
+    check()
     save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
   view:
     column flex=1 width="100%" min-height=0 gap=10:
-      if !checking && owner != "" && owner == visit.owner:
+      if bound:
         row width="100%" align-items="center" gap=12:
           if history.length > 0:
             button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
@@ -2347,6 +2366,12 @@ component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: st
       elif owner == "":
         text "Open Settings to sign in or check your account." testId=`private-signin-${area}` color=ink
         button "Check again" testId=`private-retry-${area}` press=check min-height=44 appearance="none" color=accent
+      elif computer == "":
+        button "Check computer again" press=check min-height=44 color=accent
+      elif visit.computer == "":
+        text "Opening computer…" color=muted
+      elif computer != visit.computer:
+        button "Computer changed. Open current computer" testId=`private-changed-${area}` press=switchComputer min-height=44 color=accent
       elif listing.ticket != ticket:
         text "Loading…" color=muted
       elif listing.error:

@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
- let owner='first'
+ let owner='first',computer='c'
  const routes=['**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
-  '/api/files':[{name:'Notes',type:'directory'}],
+  '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
   '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
   '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10}],
   '/api/texture/edition':{found:true,doc_id:'n'},
@@ -20,8 +20,9 @@ export async function workspaceCheck(page,base){
    const p=decodeURIComponent(new URL(r.request().url()).pathname)
    if(p==='/auth/session'&&owner==='offline')return r.abort()
    if(p==='/auth/session')return r.fulfill({json:owner?{authenticated:true,user:{id:owner,email:'test@example.invalid'}}:{authenticated:false}})
-   if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:'c',current:true}]}})
-   assert.equal(r.request().headers()['x-choir-computer'],'c')
+   if(p==='/api/compute/status')return r.fulfill({json:{computers:[{computer_id:computer,current:true}]}})
+   assert.equal(r.request().headers()['x-choir-computer'],computer)
+   if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
    if(!responses[p])return r.abort()
    return r.fulfill({json:responses[p]})
@@ -56,6 +57,26 @@ export async function workspaceCheck(page,base){
   owner='first'
   await id('private-retry-Files').click()
   await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
+  computer='second'
+  await open('files')
+  await id('private-changed-Files').waitFor()
+  assert.equal(await id('body-Mail').count(),0)
+  assert.equal(await id('item-Files-0').count(),0)
+  await id('private-changed-Files').click()
+  await id('item-Files-0').filter({hasText:'Notes'}).waitFor()
+  assert.equal(await id('item-Files-2').count(),0)
+  await id('item-Files-1').filter({hasText:'Large.md'}).click()
+  await id('frame-Files').getByText('Could not open this item.',{exact:false}).waitFor()
+  assert.equal(await id('body-Files').count(),0)
+  responses['/api/texture/revisions/r']={revision:{doc_id:'other',revision_id:'r',content:'Wrong body'}}
+  await open('notebook')
+  await id('private-changed-My notebook').click()
+  await id('frame-My notebook').getByText('Could not open this item.',{exact:false}).waitFor()
+  assert.equal(await id('body-My notebook').count(),0)
+  owner='next'
+  await open('files')
+  await id('item-Files-0').filter({hasText:'Notes'}).waitFor()
+  assert.equal(await id('body-Mail').count(),0)
   owner=''
   await open('files')
   await id('private-signin-Files').waitFor()

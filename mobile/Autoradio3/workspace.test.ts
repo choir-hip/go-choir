@@ -17,7 +17,7 @@ function fixture(routes:Record<string,unknown>,change=false){
    if(body instanceof Response)return body
    if(!body)throw Error('unexpected request')
    return Response.json(body)
- })
+ },'https://choir.news')
  return {run,reads}
 }
 test('folders and text paths remain inside Files and encode names once',async()=>{
@@ -72,4 +72,13 @@ test('only a missing Imports root is an empty folder',async()=>{
  expect((await fixture({[path]:missing()}).run('a','c','Imported documents','')).rows).toEqual([])
  await expect(fixture({[path+'/sub']:missing()}).run('a','c','Imported documents','folder:/Imported documents/sub')).rejects.toThrow()
  await expect(fixture({[path]:new Response(null,{status:503})}).run('a','c','Imported documents','')).rejects.toThrow()
+})
+test('a foreign browser origin cannot issue a workspace request',async()=>{
+ let count=0
+ await expect(workspace(async()=>{count++;throw Error()},'https://other.invalid')('a','','Files','')).rejects.toThrow()
+ expect(count).toBe(0)
+})
+test('streaming past the file budget fails even without a length header',async()=>{
+ const body=new ReadableStream({start(c){c.enqueue(new Uint8Array(3000000));c.enqueue(new Uint8Array(2000001));c.close()}})
+ await expect(fixture({'/api/files/x.md?disposition=inline':new Response(body)}).run('a','c','Files','file:/x.md')).rejects.toThrow()
 })

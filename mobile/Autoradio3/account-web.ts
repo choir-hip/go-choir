@@ -14,3 +14,4 @@ export async function webAccount(op:string,email:string,owner:string){
   })
   return client(op,email,owner)
 }
+export function browserOrigin(){return window.location.origin}
