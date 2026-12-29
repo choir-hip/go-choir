@@ -21,6 +21,17 @@ export function keyboardLayout(win) {
     event.preventDefault()
     event.returnValue=true
   })
+  // Preserve desktop Enter to send, with Shift+Enter and phone Return for
+  // paragraphs. Let the same Exact action handle every delivery guard.
+  doc.addEventListener('keydown',event=>{
+    if(event.key!=='Enter'||event.isComposing||event.keyCode===229||event.shiftKey||event.altKey||
+       !event.target?.matches?.('[data-testid="ask-draft"]'))return
+    if(win.matchMedia('(pointer:coarse)').matches && !event.ctrlKey && !event.metaKey)return
+    const send=doc.querySelector('[data-testid="ask-send"]')
+    if(!send)return
+    event.preventDefault()
+    if(!event.repeat && !send.disabled)send.click()
+  })
   if(!view)return
   let baseline=view.scale, scheduled=false
   function layout(){
@@ -86,6 +97,7 @@ export function scopedHTML(input) {
 [data-testid="theme-root"] [data-testid="texture-source"]{font-size:max(var(--entry-minimum,17px),18px)!important;outline:none;caret-color:var(--focus-ink);overflow-wrap:anywhere}
 [data-testid="paper-sections"] [aria-pressed="true"]{font-weight:650;text-decoration:underline;text-underline-offset:6px}
 [data-testid="theme-root"] :focus-visible:not([data-testid="texture-source"]){outline:2px solid var(--focus-ink);outline-offset:2px}
+[data-testid="theme-root"] textarea[data-testid="ask-draft"]{field-sizing:content;resize:none;overflow-y:auto;overflow-wrap:anywhere;scrollbar-width:none}
 [data-testid="theme-root"] [data-testid="ask-draft"]:focus{outline:none;background:color-mix(in srgb,var(--focus-ink) 7%,transparent)!important}
 [data-testid="theme-root"] [data-testid="mail-body"]{resize:none;caret-color:var(--focus-ink);font-size:max(var(--entry-minimum,17px),18px)!important}
 [data-testid="theme-root"] :is([data-testid="mail-body"],[data-testid="mail-to"],[data-testid="mail-subject"]):focus{outline:none;caret-color:var(--focus-ink)}

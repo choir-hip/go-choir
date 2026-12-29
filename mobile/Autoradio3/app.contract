@@ -725,11 +725,6 @@ component App:
   action editDraft(value: string):
     draft = value
     draftOwner = currentOwner
-  action submitPrompt:
-    if asking && ownsDraft && !pending(account):
-      postAsk()
-    else:
-      startAsk()
   action postAsk:
     if !browsing && passageReady && ownsDraft && !uncertainAsk && draft.trim() != "" && !pending(response) && !pending(account):
       send response = submitAsk(currentOwner, ownsReply ? (response?.computer ?? "") : resumedComputer, ownsReply ? (response?.thread ?? "") : resumedThread, "", draft.trim(), sourceAddress, sourceTitle, attachedText, true)
@@ -1743,7 +1738,7 @@ component App:
         removedRoutes = removedRoutes.filter(route => route != story.route)
         let reordered = tracks.slice(0, index + 1).concat(matches.length == 1 ? matches : [story]).concat(otherUpcoming)
         if immediate:
-          startAt(index + 1, otherUpcoming.length)
+          startAt(index + 1, otherUpcoming.length, story.id)
         tracks = reordered
         if frontWindow == "paper":
           paperActionEntry = paperEntryId
@@ -1808,27 +1803,27 @@ component App:
     if source >= 0 && dest >= 0 && dest != source:
       tracks = tracks.slice(0, index + 1).concat(rest.slice(0, dest)).concat([trackAt(shownRows, source)]).concat(rest.slice(dest)).concat(upcoming.slice(shownRows.length))
 
-  action startAt(to: number, left: number):
-    if sounded:
-      heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
+  action startAt(to: number, left: number, entering: string):
+    let history = heard.filter(old => old.id != entering)
+    heard = sounded ? [current].concat(history.filter(old => old.id != current.id)).slice(0, 8) : history
     if left < 7 && !pending(front) && !pending(clips):
       retrySources()
     retryTrack()
     index = to
 
   action replayHeard(item: Track):
-    heard = heard.filter(old => old.id != item.id)
     if hasTrack && item.id == current.id:
+      heard = heard.filter(old => old.id != item.id)
       retryTrack()
     elif hasTrack:
       let past = tracks.slice(0, index + 1).filter(t => t.id != item.id)
       let future = upcoming.filter(t => t.id != item.id)
-      startAt(past.length, future.length)
+      startAt(past.length, future.length, item.id)
       tracks = past.concat([item]).concat(future)
     selectQueue()
   action playNow(to: number):
     if to >= 0 && to < tracks.length && to != index:
-      startAt(to, tracks.length - to - 1)
+      startAt(to, tracks.length - to - 1, trackAt(tracks, to).id)
     elif to == index && !playing:
       togglePlay()
 
@@ -2777,7 +2772,7 @@ component App:
                       elif earlierTurns.body != "":
                         Transcript(tag="ask-prior", turns=earlierTurns.preview, desk=earlierTurns.title, ink=theme.fg, muted=theme.muted, readClass=theme.read)
                     if question != "":
-                      text question testId="ask-question" color=theme.muted
+                      text question testId="ask-question" white-space="pre-wrap" overflow-wrap="anywhere" color=theme.muted
                       if pending(response):
                         text "Waiting for Autoradio…" color=theme.fg
                       elif failed(response) || !ownsReply:
@@ -2909,12 +2904,12 @@ component App:
                 text current.title class=theme.read font-size=12 color=theme.fg line-clamp=1 flex=2 min-width=0 testId="bar-title"
                 text status font-family="system-ui" font-size=11 color=theme.muted line-clamp=1 testId="bar-status"
                 text clock(clampedElapsed) font-family="ui-monospace" font-size=11 color=theme.muted testId="bar-elapsed"
-          row height=60 align-items="center" gap=6:
+          row min-height=60 align-items="center" gap=6:
             button press=toggleMenu aria-expanded=trayOpen testId="bar-mark" id="simplex-button" aria-label=(trayOpen ? "Close Simplex menu" : "Open Simplex menu") appearance="none" padding=0 width=48 height=48 background-color="transparent" flex-shrink=0:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                 SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
             if page.platform == "web" && !trayOpen:
-              input value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft submit=submitPrompt testId="ask-draft" font-family="system-ui" placeholder="Ask Autoradio…" aria-label="Ask Autoradio" flex=1 min-width=0 height=48 padding="0px 14px" border-width=0 font-size=17 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
+              textarea value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft testId="ask-draft" font-family="system-ui" placeholder="Ask Autoradio…" aria-label="Ask Autoradio" flex=1 min-width=0 min-height=48 max-height=(asking ? max(48, min(144, (viewport.height - viewport.keyboardHeight) * 0.24)) : 48) line-height=1.35 padding="12px 10px" box-sizing="border-box" border-width=0 font-size=17 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
               if asking && !browsing && currentOwner != "" && !pending(account):
                 button "Send" testId="ask-send" press=postAsk disabled=(!passageReady || !ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent
             else:

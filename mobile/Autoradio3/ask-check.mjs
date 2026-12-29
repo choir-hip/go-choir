@@ -42,6 +42,21 @@ export async function askCheck(page,base){
      const bar=document.querySelector('[data-testid=bar-now]').getBoundingClientRect()
      return Math.abs(bar.bottom-visualViewport.height)<=12 && bar.left>=0 && bar.right<=innerWidth
    })
+   const prompt=id('ask-draft')
+   const idle=(await prompt.boundingBox()).height
+   await prompt.fill('First thought')
+   await prompt.press('Shift+Enter')
+   await page.keyboard.insertText('Second thought')
+   assert.equal(await prompt.inputValue(),'First thought\nSecond thought')
+   assert.equal(posts,0)
+   await prompt.fill('Long question with context. '.repeat(22))
+   const full=await prompt.boundingBox()
+   assert.ok(full.height>idle && full.height<=150)
+   assert.ok(await prompt.evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight>el.clientHeight))
+   assert.ok(await id('bar-now').evaluate(el=>Math.abs(el.getBoundingClientRect().bottom-visualViewport.height)<=12))
+   assert.ok(await id('ask-send').evaluate(el=>el.getBoundingClientRect().bottom<=visualViewport.height))
+   await prompt.dispatchEvent('keydown',{key:'Enter',isComposing:true})
+   assert.equal(posts,0)
    await page.evaluate(()=>{
      delete visualViewport.height
      visualViewport.dispatchEvent(new Event('resize'))
@@ -104,10 +119,12 @@ export async function askCheck(page,base){
    await id('ask-prior').filter({hasText:'Second draft'}).waitFor()
    assert.equal(posts,2)
    const selected=body.thread_id
-   await id('ask-draft').fill('Continue here')
-   await id('ask-send').click()
+   await prompt.fill('Continue here\nwith details')
+   await prompt.press('Enter')
    await id('ask-answer').waitFor()
    await id('ask-prior').filter({hasText:'Earlier answer'}).waitFor()
+   assert.equal(body.words,'Continue here\nwith details')
+   assert.equal((await prompt.boundingBox()).height,idle)
    assert.doesNotMatch(await id('ask-prior').innerText(),/Continue here/)
    await id('ask-draft').fill('Third draft')
    await id('ask-expand').click()

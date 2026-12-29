@@ -1708,3 +1708,9 @@ Device and production checks remain open.
 Review found multi-topic matches lost their priority and replay left an
 active clip in Heard. Apply the shared front ranker to matched rows using
 the newest publication time and remove the replayed entry before advancing.
+
+Chat composer (orange, revert). A long or pasted question disappears
+sideways in the single line and paragraph breaks are stripped. Check the
+idle and growing height, keyboard and Send clearance, Shift+Enter, Enter,
+composition and pending-turn suppression, multiline wire text and collapse
+after sending. The shared prompt stays mounted through history and reply.
