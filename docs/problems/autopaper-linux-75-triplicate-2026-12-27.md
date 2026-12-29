@@ -564,3 +564,24 @@ offline replay, compare the same corrected article with and without
 delivery to front reconciliation. Reject the experiment if the intervention
 does not change the reconciled revision. Compare exact lead, order,
 revision and overlay. This is a dependency test, not a live ranking trace.
+
+[Beat dependency control](../evidence/beat-front-20261229.go.txt) passed
+at 08aa564b7 on the scripted sports/geography replay. Run from repo root.
+
+```sh
+overlay=$(mktemp)
+printf '{"Replace":{"%s/internal/newsroom/beat_front_dependency_test.go":"%s/docs/evidence/beat-front-20261229.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -p 1 -count=1 -v ./internal/newsroom -run '^TestBeatFrontDependency$'
+rm "$overlay"
+```
+
+Removing the pending correction before edition 3 kept the front's
+reconciled revision at v1 instead of v2. Both runs led with
+`pub-sports-fe20fcd64a746ce7-v2` and produced identical publication
+order and score overlay. In `internal/newsroom/edition.go`,
+`editionCandidates` walks the publication order and takes each latest
+revision regardless of reconciliation. This test reproduces the current
+bypass. It is not a passing acceptance test for the intended design.
+A nomination is also weaker than an authored beat revision. Preserve
+the raw library in both arms and test which material the editors actually
+transclude. This replay says nothing about a particular live decision.

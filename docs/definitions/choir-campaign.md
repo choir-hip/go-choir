@@ -449,19 +449,22 @@ DeepSeek reviewing. Use both independent seats for protected changes.
 **K27 editorial objective (owner, December 29).** Give the most consequential
 developments the best placement and sustain a deeply sourced account as
 each major story unfolds. Judge the [story and edition together](choir-persistent-newsroom-2026-12-27.md#editorial-depth-and-order).
-Article volume, citations and revision counts are diagnostics. A report
-can improve understanding without earning another article or front slot.
+Raw articles are reading material for beat desks. Each beat, the global
+front, a reader's edition and Autoradio write their own accounts and
+select what they transclude. Only that editorial act places material
+before readers or listeners. Preserve the underlying articles. Measure
+the understanding conveyed and the attention consumed.
 
-Start at routing. Splitting evidence across parallel documents can leave
-each account thin and make one event compete for multiple front slots.
+Start at routing. Route related articles to the same responsible desk.
+A missed connection can split one developing account across front slots.
 Trace the [three Linux 7.5 stories](../problems/autopaper-linux-75-triplicate-2026-12-27.md)
 from capture through publication. Record which candidates vector search,
 BM25 and graph lookups actually supplied, which reached the desk and why
 each new document opened. Replay the same evidence after 243 intervening
-publications and with concurrent arrivals. Require one story route for the
-same patch and finding, with new evidence revising that story. Keep the
+publications and with concurrent arrivals. Require one continuing reader-facing
+account of the same patch and finding. Preserve all three inputs. Keep the
 unrelated headset patch and genuinely distinct angles separate. Measure
-duplicate openings and false merges on a wider held-out sample. Verify the
+repeated reader-facing coverage and false merges on a wider sample. Verify the
 result on the front page and in Autoradio. Review existing duplicates for
 reversible consolidation that preserves old links and revision history.
 

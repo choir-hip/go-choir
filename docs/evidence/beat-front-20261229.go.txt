@@ -1,0 +1,66 @@
+package newsroom
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"testing"
+)
+
+func TestBeatFrontDependency(t *testing.T) {
+	ctx := context.Background()
+	run := func(withhold bool) EditionRecord {
+		sc := mustScenario(t)
+		e, err := Open(ctx, sc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "editorial.db")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.Close()
+		for i, b := range sc.Batches {
+			target := b.Edition != nil && b.Edition.ID == "edition-3"
+			var correction NominationRecord
+			if target {
+				for j, id := range e.front.pending {
+					n := e.nominationByID[id]
+					if n.Kind != "publication_revision" || n.RevisionNumber != 2 {
+						continue
+					}
+					correction = n
+					if withhold {
+						e.front.pending = slices.Delete(e.front.pending, j, j+1)
+						delete(e.front.pendingSet, id)
+					}
+					break
+				}
+				if correction.RevisionID == "" || e.front.latestByIncident[correction.IncidentID].RevisionNumber != 1 {
+					t.Fatal("missing v1 to v2 transition")
+				}
+			}
+			if err := e.ProcessBatch(ctx, i); err != nil {
+				t.Fatal(err)
+			}
+			if target {
+				ed := e.editions[len(e.editions)-1]
+				seen := e.front.latestByIncident[correction.IncidentID]
+				want := 2
+				if withhold {
+					want = 1
+				}
+				if seen.RevisionNumber != want || seen.PublicationID != correction.PublicationID {
+					t.Fatalf("reconciliation v%d", seen.RevisionNumber)
+				}
+				if len(ed.Witness.Stories) == 0 || ed.LeadPublicationID != correction.PublicationID || ed.Witness.Stories[0].RevisionID != correction.RevisionID {
+					t.Fatal("front did not lead with the corrected publication revision")
+				}
+				t.Logf("withheld=%t reconciled=v%d lead=%s", withhold, seen.RevisionNumber, ed.Witness.Stories[0].RevisionID)
+				return ed
+			}
+		}
+		t.Fatal("missing edition")
+		return EditionRecord{}
+	}
+	a, b := run(false), run(true)
+	if !slices.Equal(a.Stories, b.Stories) || a.ScoreOverlaySHA256 != b.ScoreOverlaySHA256 {
+		t.Fatal("order or overlay changed")
+	}
+}
