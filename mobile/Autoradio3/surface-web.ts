@@ -50,13 +50,17 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
     const card=row||tag.startsWith('shelf-entry-')||queue||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
     const g=groundPaint(seed+'|'+w+'x'+h)
-    const body=queue?palette.paper:card?palette.paper2:paper
+    const body=card?palette.paper2:paper
     const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
     const halo=(tint.halo||body)
     // Crop the broad outer halo on list items. Spread the softer interior
     // past the neighboring row without enlarging any hit boxes.
     const box=list?[g.bleed-4,g.bleed-3,w+8,h+6].join(' '):'0 0 '+g.fullWidth+' '+g.fullHeight
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
+    // Fade the top and bottom over the adjoining paint. Swatches keep
+    // their opaque sampled palette for contrast against unrelated themes.
+    const blend=list&&!sample
+    if(blend)svg+='<linearGradient id="wash" x1="0" y1="0" x2="0" y2="1"><stop stop-color="white" stop-opacity="0"/><stop offset=".16" stop-color="white"/><stop offset=".84" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient><mask id="blend"><rect width="100%" height="100%" x="'+(g.bleed-4)+'" y="'+(g.bleed-3)+'" fill="url(#wash)"/></mask><g mask="url(#blend)">'
     for(const c of g.coats){
       const color=c.role==='body'?body:c.role==='halo'?halo:under
       // A queue item sits on another field. Carry its pigment through
@@ -64,9 +68,9 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       if(list && c.role==='undercoat')continue
       svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'
     }
-    if(list&&!sample){
+    if(blend){
       const face=g.coats.filter(c=>c.opacity===1).at(-1)!
-      svg+='<path data-list-wash="" fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
+      svg+='<path fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
     }
     if(masks&&!reduced&&g.hasTiles&&tint.brushed){
       const colors=brushPaint(body+'|'+under+'|',palette).coats
@@ -78,6 +82,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       }
       svg+='</g>'
     }
+    if(blend)svg+='</g>'
     let rule=rules.get(el)
     if(!rule){
       const sheet=stylesheet.sheet!
