@@ -946,14 +946,9 @@ component App:
   action rowSize(width: number, height: number):
     if rowWidth != width:
       rowWidth = width
-  state cardWidth = 0
-  action cardSize(width: number, height: number):
-    if cardWidth != width:
-      cardWidth = width
   resource sourceLayers = sourcePaint(sourceTarget, sourceQuote, sourceWidth, sourceHeight, theme.id, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && citation != "" && sourceWidth > 0 && sourceHeight > 0 as shape FieldLayer[] else empty()
   resource leadLayers = fieldLayers("front-page", leadWidth, leadHeight, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && leadWidth > 0 && leadHeight > 0 as shape FieldLayer[] else empty()
   resource paperRowLayers = fieldLayers("paper-row", rowWidth, 188, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && rowWidth > 0 as shape FieldLayer[] else empty()
-  resource prefsLayers = fieldLayers("preferences", cardWidth, 160, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
 
   resource queueLayers = fieldLayers("radio-queue-card", queueW, queueH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && queueW > 0 && queueH > 0 as shape FieldLayer[] else empty()
   derive noticeMessage = "Sign in to ask Autoradio."
@@ -3441,7 +3436,7 @@ component App:
                     button "Done" aria-keyshortcuts="Escape" font-weight=600 press=dismissWindow("Settings") testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
                 if accountOpen:
                   column width="100%" flex-shrink=0:
-                    column testId="account-field" width="100%" gap=12 padding=18 box-sizing="border-box":
+                    column testId="account-field" width="100%" gap=0 padding=18 box-sizing="border-box":
                       if pending(account):
                         text "Checking with Choir…" role="status" color=theme.fg
                       elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
@@ -3515,7 +3510,7 @@ component App:
                           text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg)
                 elif appearanceOpen:
                   text (theme.fixed ? theme.name + " stays " + theme.scheme + ". Mode applies to adaptive themes." : theme.name) color=theme.muted testId="theme-name" padding="6px 16px"
-                  row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
+                  row width="100%" gap=0 padding="0 16px 12px" box-sizing="border-box":
                     for mode in ["system", "light", "dark"] key=mode:
                       button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none":
                         text ((appearanceMode == mode ? "✓ " : "") + (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark")) font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg)
@@ -3526,7 +3521,7 @@ component App:
                         text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=default_fg
                       for card in palettes key=card.id:
                         button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none" --sample-inks=card.previewInks --sample-paper=card.paper --sample-paper2=card.paper2:
-                          row width="100%" min-height=64 align-items="center" padding="8px 12px" gap=8 box-sizing="border-box":
+                          row width="100%" min-height=48 align-items="center" padding="0 0" gap=8 box-sizing="border-box":
                             column flex=1 min-width=0 gap=4 align-items="flex-start":
                               text card.name color=card.fg font-size=17 font-weight=600
                               text (card.fixed ? `Always ${card.scheme}` : card.scheme) font-size=12 color=card.muted
@@ -3534,21 +3529,17 @@ component App:
                             box width=14 height=14 background-color=card.accent2 border-radius=7
                             text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg
                 else:
-                  column width="100%" flex-shrink=0:
-                    column width="100%" gap=(viewport.height < 510 ? 14 : 30) padding=16 box-sizing="border-box":
-                      column position="relative" z-index=0 width="100%" padding="6px 16px" box-sizing="border-box":
-                        if colorField:
-                          PaintedField(tag="settings-personal", layers=prefsLayers, measure=cardSize, body="transparent")
-                        if page.platform == "web":
-                          button "Account" press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%"
-                        button press=showAppearance testId="settings-appearance" appearance="none" min-height=50 width="100%":
-                          row width="100%" align-items="center":
-                            text "Appearance" flex=1 text-align="left" color=theme.fg
-                            text theme.name color=theme.muted font-size=14
-                        button press=toggleVoices testId="voice-menu" id="voice-menu" appearance="none" min-height=50 width="100%":
-                          row width="100%" align-items="center":
-                            text "Voice" flex=1 text-align="left" color=theme.fg
-                            text voiceLabel color=theme.muted font-size=14
+                  column width="100%" gap=0 padding="14px 16px" box-sizing="border-box":
+                    if page.platform == "web":
+                      button "Account" press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%"
+                    button press=showAppearance testId="settings-appearance" appearance="none" min-height=50 width="100%":
+                      row width="100%" align-items="center":
+                        text "Appearance" flex=1 text-align="left" color=theme.fg
+                        text theme.name color=theme.muted font-size=14
+                    button press=toggleVoices testId="voice-menu" id="voice-menu" appearance="none" min-height=50 width="100%":
+                      row width="100%" align-items="center":
+                        text "Voice" flex=1 text-align="left" color=theme.fg
+                        text voiceLabel color=theme.muted font-size=14
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
       column display=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0) ? "none" : "flex") inert=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
