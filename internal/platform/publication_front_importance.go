@@ -38,8 +38,9 @@ const frontImportanceMaxAge = 24 * time.Hour
 
 // frontImportanceFile is the scores file's schema (version 1).
 type frontImportanceFile struct {
-	Version int                           `json:"version"`
-	Scores  map[string]frontImportanceRow `json:"scores"`
+	Version  int                           `json:"version"`
+	ScoredAt string                        `json:"scored_at,omitempty"`
+	Scores   map[string]frontImportanceRow `json:"scores"`
 	// SectionList is the section list the rows' SectionP answer, written by
 	// the host scorer (internal/frontimportance); absent in files written
 	// before section lists.
@@ -57,6 +58,8 @@ type frontImportanceRow struct {
 	// section list it is recomputed at load from SectionP and the list's
 	// thresholds; without one it is a legacy section (frontSections).
 	Section string `json:"section,omitempty"`
+	// ScoredAt is when the host scorer last wrote this row (RFC3339).
+	ScoredAt string `json:"scored_at,omitempty"`
 	// SectionP is P(yes) per section question, keyed by the SHA-256 of the
 	// normalized question text.
 	SectionP map[string]float64 `json:"section_p,omitempty"`
@@ -259,5 +262,87 @@ func (s *Service) attachFrontImportance(stories []FrontStory) {
 			stories[i].Sections = row.Sections
 			stories[i].SectionFallback = row.SectionFallback
 		}
+	}
+}
+
+type frontImportanceSnapshot struct {
+	status   string
+	scoredAt string
+	scores   map[string]frontImportanceRow
+}
+
+// snapshotAt reads the configured scores file strictly as of observedAt
+// without mutating the live cache. It enforces no future leakage: a file whose
+// scored_at (or mtime when scored_at is absent) is strictly after observedAt is
+// refused as future_excluded rather than attached.
+func (c *frontImportanceCache) snapshotAt(observedAt time.Time) frontImportanceSnapshot {
+	c.mu.Lock()
+	path := c.path
+	c.mu.Unlock()
+	if path == "" {
+		return frontImportanceSnapshot{status: PaperScoreOverlayUnconfigured}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return frontImportanceSnapshot{status: PaperScoreOverlayMissing}
+		}
+		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
+	}
+	if info.IsDir() {
+		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
+	}
+	var file frontImportanceFile
+	if err := json.Unmarshal(raw, &file); err != nil || file.Version != 1 {
+		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
+	}
+	observedAt = observedAt.UTC()
+	refTime := info.ModTime().UTC()
+	scoredAtRaw := strings.TrimSpace(file.ScoredAt)
+	if scoredAtRaw != "" {
+		parsed, perr := parsePaperTimestamp(scoredAtRaw)
+		if perr != nil {
+			return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
+		}
+		refTime = parsed
+	}
+	if refTime.After(observedAt) {
+		return frontImportanceSnapshot{
+			status:   PaperScoreOverlayFutureExcluded,
+			scoredAt: refTime.Format(time.RFC3339Nano),
+		}
+	}
+	if observedAt.Sub(refTime) > frontImportanceMaxAge {
+		return frontImportanceSnapshot{
+			status:   PaperScoreOverlayStale,
+			scoredAt: refTime.Format(time.RFC3339Nano),
+		}
+	}
+	var list *sectionlist.Published
+	if file.SectionList != nil && file.SectionList.Valid() {
+		list = file.SectionList
+	}
+	scores := make(map[string]frontImportanceRow, len(file.Scores))
+	for id, row := range file.Scores {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		if row.Prominence != nil {
+			p := *row.Prominence
+			if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
+				continue
+			}
+		}
+		row.Importance = 0
+		scores[id] = resolveSections(row, list)
+	}
+	return frontImportanceSnapshot{
+		status:   PaperScoreOverlayPresent,
+		scoredAt: refTime.Format(time.RFC3339Nano),
+		scores:   scores,
 	}
 }
