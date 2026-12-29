@@ -1952,3 +1952,9 @@ confirmation of the inspected channel or removal. Protect grants and
 session identity. No change to existing clients or authority. Test
 mismatched owners, lost replies, cancel and tab switches with intercepted
 traffic. Live Google consent unproved. Revert the client before the proxy.
+
+Repeated loss of nested formatting came from representing independent
+type choices as one exclusive run kind. Resolve weight, slant and fixed
+pitch independently from both block and spans, and exercise computed
+styles on marked text inside a code block and inline code. Presentation
+only (orange). Revert to undo.

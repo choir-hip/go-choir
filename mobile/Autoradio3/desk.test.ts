@@ -104,7 +104,9 @@ test('mixed marks and public evidence stay attached to the visible block',()=>{
  const nodes=[{type:'paragraph',content:['strong','emphasis','code','code strong','code emphasis','strong emphasis code'].map(text=>({type:'text',text,marks:text.split(' ').map(type=>({type}))}))},
  {type:'claims',id:'c',rows:[{claim:'True',verdict:'supported',refs:[ref]},{claim:'Hidden',verdict:'unsupported',refs:[secret]}]},chart]
  const rows=documentPanels('choir.texture_doc.v4',nodes,true)
- expect(rows[0].runs.map(r=>r.kind)).toEqual(['strong','emph','code','codeBold','codeItalic','codeBoldItalic'])
+ expect(rows[0].runs.map(r=>[r.bold,r.italic,r.mono])).toEqual([
+  [true,false,false],[false,true,false],[false,false,true],[true,false,true],[false,true,true],[true,true,true]
+ ])
  expect(rows[1].runs.map(r=>r.source)).toEqual(['one'])
  expect(rows[2].runs.map(r=>r.source)).toEqual(['src_paper'])
  expect(JSON.stringify(rows)).not.toContain('secret')

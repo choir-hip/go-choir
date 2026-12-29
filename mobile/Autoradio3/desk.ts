@@ -2,7 +2,7 @@ import {normalizeChoirDeskV4Response} from '../AutoradioLab/choir-desk-v4-model.
 
 type Item={id:string,target:string,focus:string[],label:string,value:string,detail:string}
 type Edge={from:number,to:number,path:string,relation:string}
-type Inline={kind:string,text:string,source:string,title:string,excerpt:string,url:string}
+type Inline={bold:boolean,italic:boolean,mono:boolean,kind:string,text:string,source:string,title:string,excerpt:string,url:string}
 type GridRow={cells:{text:string,numeric:boolean,date:string}[]}
 export type Panel={runs:Inline[],grid:GridRow[],initial:ReturnType<typeof displayScenario>,model:string,image:string,alt:string,block:string,section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
 function panel(section:string,kind:string,title:string,detail=''):Panel{
@@ -152,13 +152,16 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean,
      links.set(id,{title:typeof label==='string'&&label.trim()?label:target.hostname,url:target.href})
    }catch{/* Source without a web destination. */}
  }
- function inline(row:Panel,kind:string,text:string,source=''){
+ function inline(row:Panel,kind:string,text:string,source='',marks:string[]=[]){
    if(source){
      if(row.runs.at(-1)?.source===source)return
      if(!numbers.has(source))numbers.set(source,numbers.size+1)
      text='['+numbers.get(source)+']'
    }
-   if(text)row.runs.push({kind,text,source,title:'',url:'',excerpt:'',...links.get(source)})
+   if(text)row.runs.push({kind,text,source,title:'',url:'',excerpt:'',...links.get(source),
+     bold:row.kind==='heading'||kind==='strong'||marks.includes('strong'),
+     italic:row.kind==='blockquote'||kind==='emph'||marks.some(m=>m==='emphasis'||m==='em'||m==='italic'),
+     mono:row.kind==='code_block'||kind==='code'||marks.includes('code')})
  }
  function prose(n:Obj,row:Panel,depth=0){
    if(depth>20)return
@@ -167,11 +170,7 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean,
    if(n.type==='hard_break')inline(row,'text','\n')
    if(typeof n.text==='string'){
      const marks=Array.isArray(n.marks)?n.marks.map(m=>m?.type):[]
-     const italic=marks.some(m=>m==='emphasis'||m==='em'||m==='italic')
-     const bold=marks.includes('strong')
-     const kind=marks.includes('code') ? 'code'+(bold?'Bold':'')+(italic?'Italic':'')
-       : bold?(italic?'boldItalic':'strong'):italic?'emph':'text'
-     inline(row,kind,n.text)
+     inline(row,'text',n.text,'',marks)
    }
    if(Array.isArray(n.content))n.content.forEach((child,i)=>{
      if(!child||typeof child!=='object')return

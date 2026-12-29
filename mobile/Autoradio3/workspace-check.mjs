@@ -6,7 +6,9 @@ import {readFileSync as readChart} from 'node:fs'
 const scenario={type:'scenario',id:'s',caption:'Distance',as_of:'2026-01-01',params:[{name:'d',unit:'km',min:0,max:20,default:5,assumption:true}],outputs:[{name:'travel',unit:'km',expr:{op:'param',name:'d'}}]}
 const para={type:'para',id:'lead',spans:[{kind:'text',text:'A '},{kind:'strong',text:'short'},{kind:'text',text:' line.'}]}
 const matrix={type:'matrix',id:'grid',caption:'Revenue',columns:[{label:'Year'},{label:'2025',numeric:true},{label:'2026',numeric:true}],rows:[{cells:[{value:'Sales'},{value:'4'},{value:'6'}]}]}
-const diagram={schema:'choir.texture_doc.v4',doc:{content:[JSON.parse(readChart(new URL('./desk-chart.test.json',import.meta.url))),scenario,para,matrix]}}
+const diagram={schema:'choir.texture_doc.v4',doc:{content:[JSON.parse(readChart(new URL('./desk-chart.test.json',import.meta.url))),scenario,para,matrix,
+ {type:'code_block',content:[{type:'text',text:'Block specimen',marks:[{type:'strong'},{type:'emphasis'}]}]},
+ {type:'paragraph',content:[{type:'text',text:'Inline specimen',marks:[{type:'strong'},{type:'emphasis'},{type:'code'}]}]}]}}
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
  const printing=await page.context().browser().newPage()
@@ -362,6 +364,14 @@ export async function workspaceCheck(page,base){
   await id('texture-chart').filter({hasText:'Temperature'}).waitFor()
   await id('texture-chart').getByText('Morning').click()
   await id('desk-expanded').waitFor()
+  for(const sample of ['Block specimen','Inline specimen']){
+    const style=await id('typed-prose').getByText(sample,{exact:true}).evaluate(el=>{
+      const s=getComputedStyle(el)
+      return [s.fontWeight,s.fontStyle,s.fontFamily]
+    })
+    assert.deepEqual(style.slice(0,2),['700','italic'])
+    assert.match(style[2],/monospace/)
+  }
   assert.ok(await id('typed-prose').filter({hasText:'short'}).evaluate(el=>el.offsetHeight<40))
   assert.ok(await id('typed-grid').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   await id('scenario-up').click()

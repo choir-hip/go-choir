@@ -270,7 +270,7 @@ type Prediction = { name: string, text: string, unit: string, ok: bool, error: s
 type Projection = { model: string, params: Variable[], outs: Prediction[] }
 type Forecast = { params: Variable[], outs: Prediction[] }
 type Projections = { rows: Projection[] }
-type DocumentRun = { kind: string, text: string, source: string, title: string, excerpt: string, url: string }
+type DocumentRun = { bold: bool, italic: bool, mono: bool, kind: string, text: string, source: string, title: string, excerpt: string, url: string }
 type GridCell = { text: string, numeric: bool, date: string }
 type GridLine = { cells: GridCell[] }
 type DeskRow = { runs: DocumentRun[], grid: GridLine[], initial: Forecast, model: string, image: string, alt: string, block: string, section: string, kind: string, title: string, detail: string, items: PanelItem[], edges: PanelEdge[], bars: PanelBar[], lines: PanelLine[], dots: PanelDot[] }
@@ -3598,10 +3598,10 @@ component DocumentBlock(predictions: Projection[], adjust: action(string, number
                 button run.text press=cite(j) aria-expanded=(expanded == j) appearance="none" color=accent font-size=14 testId="typed-citation"
               elif run.source != "" || run.kind == "date":
                 text run.text font-size=14 color=muted font-family="system-ui"
-              elif item.kind == "code_block" || run.kind.startsWith("code"):
-                text run.text font-family="ui-monospace" font-size=15 font-weight=(run.kind.startsWith("codeBold") || item.kind == "heading" ? 700 : 400) font-style=(run.kind.endsWith("Italic") || item.kind == "blockquote" ? "italic" : "normal")
+              elif run.mono:
+                text run.text font-family="ui-monospace" font-size=15 font-weight=(run.bold ? 700 : 400) font-style=(run.italic ? "italic" : "normal")
               else:
-                text run.text font-weight=(run.kind == "strong" || run.kind == "boldItalic" || item.kind == "heading" ? 700 : run.kind == "entity" ? 600 : 400) font-style=(run.kind == "emph" || run.kind == "boldItalic" || item.kind == "blockquote" ? "italic" : "normal")
+                text run.text font-weight=(run.bold ? 700 : run.kind == "entity" ? 600 : 400) font-style=(run.italic ? "italic" : "normal")
           for run, j in item.runs key=j:
             if run.url != "" && expanded == j:
               column position="relative" z-index=0 width="100%" padding=16 margin-top=18 gap=8 box-sizing="border-box" testId="typed-source":
