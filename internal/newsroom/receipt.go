@@ -56,6 +56,9 @@ func (e *Engine) BuildReceipt() Receipt {
 		Editions:         append([]EditionRecord(nil), e.editions...),
 		Restart:          e.restart,
 	}
+	if e.processedBatches > 0 && e.processedBatches <= len(e.sc.Batches) {
+		r.TopicSplits = e.topicSplits(snap, e.sc.Batches[e.processedBatches-1].At)
+	}
 	r.Costs = e.buildCostLedger()
 	r.Digest = ""
 	r.Digest = shaHex(mustJSON(r))

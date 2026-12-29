@@ -504,8 +504,9 @@ questions share one investigation across sources and interested beats.
 Different questions from a single capture can proceed independently.
 Return each result through the original cast to its own requesting desk
 and incident. Never copy a grant with an evidence reference. The offline
-fixture uses canonical question keys as the finest available topics and
-does not model live scheduling or infer identity from semantic similarity.
+fixture assigns the investigation to the first requesting topic desk in
+acceptance order. Its canonical question key identifies the work within
+that inbox. It does not infer equivalence from semantic similarity.
 
 Research, stories and beat desks maintain the vertical history of a
 subject. Membership can overlap. A beat selects exact story revisions
