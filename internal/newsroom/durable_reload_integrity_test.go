@@ -16,8 +16,9 @@ package newsroom
 //     or URI special characters in ProjectionPath;
 //   - DeepSeek #6: deleting only the front trajectory while beat trajectories
 //     or engine v1 remain causes silent re-bootstrap instead of refusal;
-//   - DeepSeek #7: linear cold-reload read cost across N batches must be
-//     measured explicitly without adding compaction or reclamation.
+//   - DeepSeek #7: bounded cold-reload read cost across increasing N batches
+//     (anchor + tail, indexed intent inbox, bounded projection journal) must be
+//     measured and verified explicitly without deleting history or silently capping.
 
 import (
 	"context"
@@ -1027,7 +1028,11 @@ func TestDurableFreshBootstrapRequiresCleanProjectionAndNoSidecars(t *testing.T)
 func TestDurableLinearColdReloadCostMeasurement(t *testing.T) {
 	ctx := context.Background()
 	sc := mustScenario(t)
-	counts := []int{8, 16, 32}
+	// Measure both anchor-aligned (8, 16, 32, 64) and worst-case max-tail (15, 31, 63)
+	// histories at a fixed active working set.
+	counts := []int{8, 15, 16, 31, 32, 63, 64}
+	desks := len(sc.Beats)
+	maxSnapshots := int(durableAnchorInterval) * (desks + 2)
 	var samples []durableReloadMetrics
 	for _, n := range counts {
 		dir := t.TempDir()
@@ -1051,6 +1056,7 @@ func TestDurableLinearColdReloadCostMeasurement(t *testing.T) {
 			}
 		}
 		ver := eng.persistVer
+		wantJournalLen := len(eng.ProjectionEvents())
 		if err := eng.Close(); err != nil {
 			t.Fatalf("close n=%d: %v", n, err)
 		}
@@ -1063,43 +1069,55 @@ func TestDurableLinearColdReloadCostMeasurement(t *testing.T) {
 		if err != nil {
 			t.Fatalf("measureDurableColdReload n=%d: %v", n, err)
 		}
-		// Verify full cold OpenDurable also succeeds and matches journal length.
+		// Verify full cold OpenDurable succeeds, does not retain full projEvents in RAM,
+		// and lazy ProjectionEvents() still returns the complete projection log.
 		reopened, err := OpenDurable(ctx, sc, opts)
 		if err != nil {
 			t.Fatalf("reopen n=%d: %v", n, err)
 		}
-		if got := len(reopened.ProjectionEvents()); got != m.ProjectionJournalEvents || got == 0 {
+		if len(reopened.projEvents) != 0 {
 			_ = reopened.Close()
-			t.Fatalf("n=%d projection journal events=%d measured=%d, want equal and > 0", n, got, m.ProjectionJournalEvents)
+			t.Fatalf("n=%d cold reopen loaded %d historical projEvents into RAM, want 0", n, len(reopened.projEvents))
+		}
+		if got := len(reopened.ProjectionEvents()); got != wantJournalLen || got == 0 {
+			_ = reopened.Close()
+			t.Fatalf("n=%d ProjectionEvents()=%d want %d (>0)", n, got, wantJournalLen)
 		}
 		_ = reopened.Close()
 
-		desks := len(sc.Beats)
 		if m.PersistVersion != ver || int(m.PersistVersion) != n+1 {
 			t.Fatalf("n=%d persistVer=%d want %d", n, m.PersistVersion, n+1)
 		}
-		if m.BaseVersion != 1 {
-			t.Fatalf("n=%d baseVer=%d want 1", n, m.BaseVersion)
+		if !m.Anchored {
+			t.Fatalf("n=%d expected anchored reload at ver=%d", n, ver)
 		}
-		if m.EngineRecordsRead != n+1 || m.FrontRecordsRead != n+1 || m.DeskRecordsRead != (n+1)*desks {
-			t.Fatalf("n=%d unexpected linear read counts: %+v", n, m)
+		wantAnchor := uint64(1) + ((ver-1)/durableAnchorInterval)*durableAnchorInterval
+		wantPerLineage := int(ver-wantAnchor) + 1
+		if m.BaseVersion != wantAnchor {
+			t.Fatalf("n=%d baseVer=%d want anchor %d", n, m.BaseVersion, wantAnchor)
 		}
-		if m.TotalSnapshotRecords != (n+1)*(desks+2) {
-			t.Fatalf("n=%d total snapshot reads=%d want %d", n, m.TotalSnapshotRecords, (n+1)*(desks+2))
+		if m.EngineRecordsRead != wantPerLineage || m.FrontRecordsRead != wantPerLineage || m.DeskRecordsRead != wantPerLineage*desks {
+			t.Fatalf("n=%d unexpected anchored read counts (want %d per lineage): %+v", n, wantPerLineage, m)
 		}
-		if m.BatchIntentsListed != n {
-			t.Fatalf("n=%d batch intents=%d want %d", n, m.BatchIntentsListed, n)
+		if m.TotalSnapshotRecords > maxSnapshots {
+			t.Fatalf("n=%d total snapshot reads=%d exceeds bounded budget %d", n, m.TotalSnapshotRecords, maxSnapshots)
+		}
+		if m.BatchIntentsListed != 0 || m.IntentInboxHead != int64(n) || m.IntentInboxCursor != int64(n) {
+			t.Fatalf("n=%d unexpected intent metrics: listed=%d head=%d cursor=%d", n, m.BatchIntentsListed, m.IntentInboxHead, m.IntentInboxCursor)
+		}
+		if m.ProjectionEventsRead > 1 {
+			t.Fatalf("n=%d caught-up reopen read %d editorial_events rows, want <= 1", n, m.ProjectionEventsRead)
 		}
 		samples = append(samples, m)
-		t.Logf("DeepSeek#7 linear cold reload n=%d version=%d base=%d engine_reads=%d front_reads=%d desk_reads=%d total_snapshot_reads=%d (desks=%d) batch_intents_listed=%d journal_events=%d elapsed=%s",
-			n, m.PersistVersion, m.BaseVersion, m.EngineRecordsRead, m.FrontRecordsRead, m.DeskRecordsRead, m.TotalSnapshotRecords, m.DeskCount, m.BatchIntentsListed, m.ProjectionJournalEvents, m.Elapsed)
+		t.Logf("DeepSeek#7 bounded cold reload n=%d ver=%d anchor=%d engine_reads=%d front_reads=%d desk_reads=%d total_snapshot_reads=%d (desks=%d) intents_listed=%d (inbox_head=%d) proj_rows_read=%d engine_anchor_bytes=%d total_snapshot_bytes=%d elapsed=%s",
+			n, m.PersistVersion, m.BaseVersion, m.EngineRecordsRead, m.FrontRecordsRead, m.DeskRecordsRead, m.TotalSnapshotRecords, m.DeskCount, m.BatchIntentsListed, m.IntentInboxHead, m.ProjectionEventsRead, m.EngineAnchorBytes, m.TotalSnapshotBytes, m.Elapsed)
 	}
-	// Confirm strictly linear scaling with history (no compaction/anchoring).
-	if !(samples[0].TotalSnapshotRecords < samples[1].TotalSnapshotRecords && samples[1].TotalSnapshotRecords < samples[2].TotalSnapshotRecords) {
-		t.Fatalf("expected strictly increasing linear snapshot reads, got %+v", samples)
+	// Confirm bounded O(1) snapshot record reads even as N scales 8x (8 -> 64)
+	// and max-tail scales from 15 -> 63 (both read exact same maxSnapshots=32).
+	if samples[len(samples)-1].TotalSnapshotRecords != desks+2 {
+		t.Fatalf("n=64 anchor-aligned snapshot reads=%d want %d", samples[len(samples)-1].TotalSnapshotRecords, desks+2)
 	}
-	ratio := float64(samples[2].TotalSnapshotRecords) / float64(samples[0].TotalSnapshotRecords)
-	if ratio < 3.0 {
-		t.Fatalf("expected ~4x read scaling from 8 to 32 batches, got %.2fx (%+v)", ratio, samples)
+	if samples[1].TotalSnapshotRecords != maxSnapshots || samples[5].TotalSnapshotRecords != maxSnapshots {
+		t.Fatalf("max-tail snapshot reads n=15 (%d) and n=63 (%d) want constant %d", samples[1].TotalSnapshotRecords, samples[5].TotalSnapshotRecords, maxSnapshots)
 	}
 }

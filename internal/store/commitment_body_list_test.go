@@ -180,3 +180,77 @@ func TestB3_ASparseMatchOverTwentyThousandRecordsIsBoundedByTheWindow(t *testing
 		t.Errorf("(B3) the sparse read took %v, over %s", took, said)
 	}
 }
+
+func TestListCommitmentRecordsBySubjectRefPageMultiPageNoSilentCap(t *testing.T) {
+	s := openAutoradioStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	const wantCount = 25
+	const targetKind = "test_paged_subject_ref"
+	for i := 0; i < wantCount; i++ {
+		rec := types.CommitmentRecord{
+			SchemaID: types.CommitmentRecordSchemaV1, RecordID: fmt.Sprintf("paged-rec:%02d", i),
+			Kind: types.CommitmentKindReport, Discrepancy: types.DiscrepancyUnresolved,
+			Provenance:  types.CommitmentProvenance{AgentID: "system:test", CommittedAt: now.Add(time.Duration(i) * time.Second).Format(time.RFC3339Nano)},
+			EmitterKind: types.CommitmentEmitterSystem, ComputerID: arComputer,
+			SubjectRefs: map[string]string{"record_kind": targetKind, "seq": fmt.Sprintf("%02d", i)},
+		}
+		if _, err := s.AppendCommitmentRecord(ctx, arOwner, arComputer, rec); err != nil {
+			t.Fatalf("append target %d: %v", i, err)
+		}
+		// Interleave a non-matching record and another computer's record.
+		other := rec
+		other.RecordID = fmt.Sprintf("other-kind:%02d", i)
+		other.SubjectRefs = map[string]string{"record_kind": "other_kind"}
+		if _, err := s.AppendCommitmentRecord(ctx, arOwner, arComputer, other); err != nil {
+			t.Fatalf("append other kind %d: %v", i, err)
+		}
+		foreignComp := rec
+		foreignComp.RecordID = fmt.Sprintf("foreign-comp:%02d", i)
+		foreignComp.ComputerID = "comp-other"
+		if _, err := s.AppendCommitmentRecord(ctx, arOwner, "comp-other", foreignComp); err != nil {
+			t.Fatalf("append foreign comp %d: %v", i, err)
+		}
+	}
+
+	var got []string
+	seen := map[string]bool{}
+	after := ""
+	pages := 0
+	for {
+		recs, next, err := s.ListCommitmentRecordsBySubjectRefPage(ctx, arOwner, arComputer, "record_kind", targetKind, after, 4)
+		if err != nil {
+			t.Fatalf("page %d (after=%q): %v", pages, after, err)
+		}
+		pages++
+		for _, r := range recs {
+			if seen[r.RecordID] {
+				t.Fatalf("duplicate record %s across pages", r.RecordID)
+			}
+			seen[r.RecordID] = true
+			got = append(got, r.RecordID)
+		}
+		if next == "" {
+			break
+		}
+		if next == after {
+			t.Fatalf("cursor stalled at %q", after)
+		}
+		after = next
+	}
+	if len(got) != wantCount {
+		t.Fatalf("got %d records across %d pages, want %d", len(got), pages, wantCount)
+	}
+	if pages != 7 {
+		t.Fatalf("pages = %d, want 7 (ceil(25/4))", pages)
+	}
+	for i := 0; i < wantCount; i++ {
+		wantID := fmt.Sprintf("paged-rec:%02d", i)
+		if got[i] != wantID {
+			t.Fatalf("got[%d] = %s, want %s", i, got[i], wantID)
+		}
+	}
+	if _, _, err := s.ListCommitmentRecordsBySubjectRefPage(ctx, arOwner, arComputer, "record_kind", targetKind, "not-a-cursor", 4); err == nil {
+		t.Fatalf("expected invalid cursor error")
+	}
+}

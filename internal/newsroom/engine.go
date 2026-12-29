@@ -109,13 +109,15 @@ type Engine struct {
 	// Durable guest-store adapter state (nil for the original in-memory
 	// offline replay). guest is the disposable or persisted internal/store
 	// SQLite state.db; durable owns paths/executor/trajectory indexes.
-	guest         *choirstore.Store
-	durable       *durableRuntime
-	currentBatch  string
-	processedIDs  map[string]bool
-	batchDigests  map[string]string
-	persistVer    uint64
-	commitmentIDs map[string]bool
+	guest          *choirstore.Store
+	durable        *durableRuntime
+	currentBatch   string
+	processedIDs   map[string]bool
+	batchDigests   map[string]string
+	persistVer     uint64
+	intentInbox    string
+	intentInboxSeq int64
+	commitmentIDs  map[string]bool
 	// batchWakeStart indexes wakes appended in the current batch so durable
 	// learning records do not scan the full wake history on each wake.
 	batchWakeStart int

@@ -137,3 +137,24 @@ compatibility before data inspection and reconcile marker requirements with
 the captured floor. Red restore and evidence surfaces. No new authority or
 change to learning policy. Revert a689b7ff1a to remove the extracted helpers
 and pinned test source.
+
+### Bounded cold reads and verified full history
+
+The offline candidate replaces a scan of every checkpoint and up to 100,000
+intents with periodic snapshots, a sequenced intent inbox and keyset pagination.
+It keeps the full guest delta history for disaster rebuild. With two fixture
+beats and unchanged activity, the integrated run read four snapshot records at
+128 batches and 32 at the longest tail. It read one projection row at the
+aligned checkpoint. This measures record counts only. Engine snapshot bytes
+grew from 70,776 at eight batches to 103,113 at 128. Retaining a full copy
+of linearly growing history every eight batches can cost quadratic cumulative
+bytes. S1 remains open. Legacy scans and a lost projection still cost a full
+rebuild.
+
+Deleting the earliest projection row left nine events that the candidate
+returned as complete. Explicit full reads and edition witnesses now verify
+ordered event digest, count and head against the held cursor. Read errors
+cannot return a memory suffix. Ordinary reopen checks the tail only.
+Red guest checkpoint, evidence and projection change. No new authority,
+history deletion or live proof. Discard before activation. After writing new
+inbox or anchor references, retain a compatible reader until migration.

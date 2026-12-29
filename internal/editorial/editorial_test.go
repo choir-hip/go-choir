@@ -1017,3 +1017,43 @@ func witnessOfCopy(t *testing.T, path string, opts WitnessOptions, epoch string)
 	}
 	return w
 }
+
+func TestProjectionEventsSinceBoundedRangeAndHashCheck(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "editorial.db")
+	p, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	const total = 10
+	for i := 1; i <= total; i++ {
+		ev := publishStep(t, uint64(i), fmt.Sprintf("ev-%02d", i), fmt.Sprintf("pub-%02d", i), fmt.Sprintf("doc-%02d", i), 1, fmt.Sprintf("Title %d", i), floatPtr(0.5), nil, nil, testClock(i), "Body words for event")
+		if _, err := p.Apply(ctx, []Event{ev}); err != nil {
+			t.Fatalf("apply %d: %v", i, err)
+		}
+	}
+	all, err := p.EventsSince(ctx, 0)
+	if err != nil || len(all) != total {
+		t.Fatalf("EventsSince(0) len=%d err=%v, want %d", len(all), err, total)
+	}
+	tail, err := p.EventsSince(ctx, 8)
+	if err != nil || len(tail) != 3 || tail[0].Sequence != 8 || tail[2].Sequence != 10 {
+		t.Fatalf("EventsSince(8) = %+v err=%v", tail, err)
+	}
+	headOnly, err := p.EventsSince(ctx, 10)
+	if err != nil || len(headOnly) != 1 || headOnly[0].Sequence != 10 {
+		t.Fatalf("EventsSince(10) = %+v err=%v", headOnly, err)
+	}
+	empty, err := p.EventsSince(ctx, 11)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("EventsSince(11) len=%d err=%v, want 0", len(empty), err)
+	}
+	// Tampering event_json without matching event_hash must be refused.
+	if _, err := p.db.ExecContext(ctx, `UPDATE editorial_events SET event_hash = '0000' WHERE sequence = 10`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.EventsSince(ctx, 10); err == nil {
+		t.Fatalf("EventsSince accepted mismatched event_hash")
+	}
+}

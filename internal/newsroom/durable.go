@@ -355,25 +355,26 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 	if err := proj.BindScope(ctx, e.scenarioCoreDigest()); err != nil {
 		return closeProj(err)
 	}
-	engineRecID, frontSnapRecID, frontStateVer, err := verifyDurableTrajectoryRecord(
-		traj, sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID, deskmanifest.Front, "front", "", 0, -1,
+	frontMeta, err := verifyDurableTrajectoryRecord(
+		traj, sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID, deskmanifest.Front, "front", "", 0, -1, nil,
 	)
 	if err != nil {
 		return closeProj(fmt.Errorf("verify front trajectory %s: %w", frontTID, err))
 	}
-	saved, journal, engineBaseVer, _, err := loadEngineCheckpointChainVerified(ctx, guest, sc.OwnerID, sc.ComputerID, engineRecID, frontStateVer)
+	saved, tailJournal, anchorCursor, engineBaseVer, _, _, _, err := loadEngineCheckpointChainAnchored(ctx, guest, sc.OwnerID, sc.ComputerID, frontMeta)
 	if err != nil {
 		return closeProj(err)
 	}
 	if saved.ScenarioCoreDigest != e.scenarioCoreDigest() {
 		return closeProj(fmt.Errorf("durable newsroom checkpoint scope mismatch: %w", editorial.ErrScopeMismatch))
 	}
-	if _, _, _, err := verifyDurableTrajectoryRecord(
-		traj, sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID, deskmanifest.Front, "front", engineRecID, saved.PersistVersion, saved.ProcessedBatches,
+	anchorSpec := frontMeta.anchorSpec()
+	if _, err := verifyDurableTrajectoryRecord(
+		traj, sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID, deskmanifest.Front, "front", frontMeta.engineRecID, saved.PersistVersion, saved.ProcessedBatches, &anchorSpec,
 	); err != nil {
 		return closeProj(fmt.Errorf("verify front trajectory %s against engine checkpoint: %w", frontTID, err))
 	}
-	cur, journal, err = reconcileEditorialJournal(ctx, proj, sc.Epoch, journal, saved.ProjectionCursor)
+	cur, err = reconcileEditorialJournalBounded(ctx, proj, guest, sc.OwnerID, sc.ComputerID, sc.Epoch, tailJournal, anchorCursor, engineBaseVer, saved.ProjectionCursor)
 	if err != nil {
 		return closeProj(err)
 	}
@@ -381,11 +382,14 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 		return closeProj(err)
 	}
 	e.projCursor = cur
-	e.projEvents = append([]editorial.Event(nil), journal...)
+	e.projEvents = nil
 	// Restore distinct front trajectory state.
-	frontSnap, _, err := loadFrontSnapshotChainVerified(ctx, guest, sc.OwnerID, sc.ComputerID, frontSnapRecID, frontSnapshotExpectation{
-		expectedVersion: saved.PersistVersion,
-		baseVersion:     engineBaseVer,
+	frontSnap, _, err := loadFrontSnapshotChainVerified(ctx, guest, sc.OwnerID, sc.ComputerID, frontMeta.snapRecID, frontSnapshotExpectation{
+		expectedVersion:   saved.PersistVersion,
+		baseVersion:       engineBaseVer,
+		anchored:          frontMeta.anchored,
+		anchorRecID:       frontMeta.anchorSnapRecID,
+		anchorStateDigest: frontMeta.anchorStateDigest,
 	})
 	if err != nil {
 		return closeProj(err)
@@ -404,18 +408,21 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 		if err != nil {
 			return closeProj(fmt.Errorf("load desk trajectory %s: %w", deskID, err))
 		}
-		_, snapID, _, err := verifyDurableTrajectoryRecord(
-			deskTraj, sc.OwnerID, sc.ComputerID, deskID, deskmanifest.Beat, expectedDesk.slug, engineRecID, saved.PersistVersion, saved.ProcessedBatches,
+		deskMeta, err := verifyDurableTrajectoryRecord(
+			deskTraj, sc.OwnerID, sc.ComputerID, deskID, deskmanifest.Beat, expectedDesk.slug, frontMeta.engineRecID, saved.PersistVersion, saved.ProcessedBatches, &anchorSpec,
 		)
 		if err != nil {
 			return closeProj(fmt.Errorf("verify desk trajectory %s: %w", deskID, err))
 		}
-		ds, _, err := loadDeskSnapshotChainVerified(ctx, guest, sc.OwnerID, sc.ComputerID, snapID, deskSnapshotExpectation{
-			deskID:          deskID,
-			role:            deskmanifest.Beat,
-			beatSlug:        expectedDesk.slug,
-			expectedVersion: saved.PersistVersion,
-			baseVersion:     engineBaseVer,
+		ds, _, err := loadDeskSnapshotChainVerified(ctx, guest, sc.OwnerID, sc.ComputerID, deskMeta.snapRecID, deskSnapshotExpectation{
+			deskID:            deskID,
+			role:              deskmanifest.Beat,
+			beatSlug:          expectedDesk.slug,
+			expectedVersion:   saved.PersistVersion,
+			baseVersion:       engineBaseVer,
+			anchored:          deskMeta.anchored,
+			anchorRecID:       deskMeta.anchorSnapRecID,
+			anchorStateDigest: deskMeta.anchorStateDigest,
 		})
 		if err != nil {
 			return closeProj(err)
@@ -460,6 +467,8 @@ func (e *Engine) bootstrapDurableFresh(ctx context.Context) (*Engine, error) {
 		restoreWM()
 		return nil, e.bootstrapError(err)
 	}
+	e.intentInbox = newsroomIntentInbox(e.sc.OwnerID, e.sc.ComputerID)
+	e.intentInboxSeq = 0
 	baselineBatch := Batch{ID: "", At: e.sc.Start}
 	staged, err := e.stageDurableCheckpoint(writeCtx, tx, baselineBatch, 1, "", nil)
 	if err != nil {
@@ -471,6 +480,7 @@ func (e *Engine) bootstrapDurableFresh(ctx context.Context) (*Engine, error) {
 		return nil, e.bootstrapError(fmt.Errorf("commit initial durable state: %w", err))
 	}
 	e.applyStagedCheckpoint(staged, 1)
+	e.projEvents = nil
 	e.guest.ResetWorldMachineSnapshotCache()
 	restoreWM()
 	return e, nil
@@ -523,43 +533,144 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 		}
 		e.openObligations = map[string]Obligation{}
 	}
-	intents, err := e.guest.ListCommitmentRecordsBySubjectRef(ctx, e.sc.OwnerID, e.sc.ComputerID, "record_kind", durableBatchIntentKind, 100000)
-	if err != nil {
-		return fmt.Errorf("list durable batch intents: %w", err)
-	}
-	sort.Slice(intents, func(i, j int) bool {
-		if intents[i].Observation.ObservedAt != intents[j].Observation.ObservedAt {
-			return intents[i].Observation.ObservedAt < intents[j].Observation.ObservedAt
-		}
-		return intents[i].RecordID < intents[j].RecordID
-	})
 	e.interruptedCaptures = make(map[string]*captureState)
 	e.interruptedSources = make(map[string]string)
-	for _, rec := range intents {
+	recordInterruptedDeliveries := func(intent durableBatchIntent) {
+		for _, d := range intent.Batch.Deliveries {
+			id := d.CaptureID
+			if e.captures[id] != nil || e.interruptedCaptures[id] != nil {
+				continue
+			}
+			e.interruptedCaptures[id] = &captureState{captureID: id, digest: deliveryDigest(d)}
+			d.CaptureID = ""
+			key := deliveryDigest(d)
+			if _, seen := e.interruptedSources[key]; !seen {
+				e.interruptedSources[key] = id
+			}
+		}
+	}
+	decodeVerifiedIntent := func(rec types.CommitmentRecord) (durableBatchIntent, error) {
 		var intent durableBatchIntent
 		if err := json.Unmarshal([]byte(rec.Observation.Excerpt), &intent); err != nil {
-			return fmt.Errorf("decode batch intent %s: %w", rec.RecordID, err)
+			return durableBatchIntent{}, fmt.Errorf("decode batch intent %s: %w", rec.RecordID, err)
 		}
 		if strings.TrimSpace(intent.BatchID) == "" {
-			return fmt.Errorf("batch intent %s has no batch id", rec.RecordID)
+			return durableBatchIntent{}, fmt.Errorf("batch intent %s has no batch id", rec.RecordID)
+		}
+		if wantRecID := "newsroom:batch:" + intent.BatchID; rec.RecordID != wantRecID {
+			return durableBatchIntent{}, fmt.Errorf("batch intent %s does not match canonical record id %s", rec.RecordID, wantRecID)
+		}
+		if rec.SubjectRefs["record_kind"] != durableBatchIntentKind {
+			return durableBatchIntent{}, fmt.Errorf("batch intent %s has unexpected record_kind %q", rec.RecordID, rec.SubjectRefs["record_kind"])
 		}
 		if got := shaHex(mustJSON(intent.Batch)); got != intent.BatchDigest {
-			return fmt.Errorf("batch intent %s digest %s does not match input %s", rec.RecordID, intent.BatchDigest, got)
+			return durableBatchIntent{}, fmt.Errorf("batch intent %s digest %s does not match input %s", rec.RecordID, intent.BatchDigest, got)
+		}
+		return intent, nil
+	}
+
+	var intents []types.CommitmentRecord
+	wantIntentInbox := newsroomIntentInbox(e.sc.OwnerID, e.sc.ComputerID)
+	if e.intentInbox != "" {
+		if e.intentInbox != wantIntentInbox {
+			return fmt.Errorf("durable newsroom: intent inbox %q does not match %q", e.intentInbox, wantIntentInbox)
+		}
+		headSeq, err := e.guest.InboxHead(ctx, e.sc.OwnerID, e.sc.ComputerID, e.intentInbox)
+		if err != nil {
+			return fmt.Errorf("read durable intent inbox head: %w", err)
+		}
+		if e.intentInboxSeq > headSeq {
+			return fmt.Errorf("durable newsroom: checkpoint intent_inbox_seq %d exceeds inbox head %d", e.intentInboxSeq, headSeq)
+		}
+		uncommitted, err := e.guest.ListInboxRecords(ctx, e.sc.OwnerID, e.sc.ComputerID, e.intentInbox, e.intentInboxSeq, 0)
+		if err != nil {
+			return fmt.Errorf("list durable uncommitted batch intents: %w", err)
+		}
+		wantCount := int(headSeq - e.intentInboxSeq)
+		if len(uncommitted) != wantCount {
+			return fmt.Errorf("durable newsroom: intent inbox gap between %d and head %d (got %d records, want %d)", e.intentInboxSeq, headSeq, len(uncommitted), wantCount)
+		}
+		for i, rec := range uncommitted {
+			wantSeq := e.intentInboxSeq + int64(i) + 1
+			if rec.InboxSeq != wantSeq {
+				return fmt.Errorf("durable newsroom: intent inbox record %s has sequence %d, want %d", rec.RecordID, rec.InboxSeq, wantSeq)
+			}
+		}
+		// Hydrate interrupted capture/source identities for already-recorded
+		// interrupted batches via O(|interruptedBatches|) point lookups.
+		priorInterrupted := make([]InterruptedBatchRecord, 0, len(e.interruptedBatches))
+		for _, ib := range e.interruptedBatches {
+			priorInterrupted = append(priorInterrupted, ib)
+		}
+		sort.Slice(priorInterrupted, func(i, j int) bool {
+			if !priorInterrupted[i].At.Equal(priorInterrupted[j].At) {
+				return priorInterrupted[i].At.Before(priorInterrupted[j].At)
+			}
+			return priorInterrupted[i].InputRecordID < priorInterrupted[j].InputRecordID
+		})
+		for _, ib := range priorInterrupted {
+			rec, err := e.guest.GetCommitmentRecord(ctx, e.sc.OwnerID, e.sc.ComputerID, ib.InputRecordID)
+			if err != nil {
+				return fmt.Errorf("load retained interrupted batch intent %s: %w", ib.InputRecordID, err)
+			}
+			if rec == nil {
+				return fmt.Errorf("durable newsroom: missing retained intent record %s for interrupted batch %s", ib.InputRecordID, ib.ID)
+			}
+			intent, err := decodeVerifiedIntent(*rec)
+			if err != nil {
+				return err
+			}
+			if intent.BatchID != ib.ID || intent.BatchDigest != ib.Digest {
+				return fmt.Errorf("newsroom interrupted batch %q conflicts with retained intent record %s", ib.ID, ib.InputRecordID)
+			}
+			recordInterruptedDeliveries(intent)
+		}
+		intents = uncommitted
+	} else {
+		// Legacy store without intent_inbox tracking: iterate all legacy batch
+		// intents with unbounded keyset pagination (never silently capped).
+		headSeq, err := e.guest.InboxHead(ctx, e.sc.OwnerID, e.sc.ComputerID, wantIntentInbox)
+		if err != nil {
+			return fmt.Errorf("read legacy intent inbox head: %w", err)
+		}
+		legacyIntents, err := listCommitmentRecordsBySubjectRefAll(ctx, e.guest, e.sc.OwnerID, e.sc.ComputerID, "record_kind", durableBatchIntentKind)
+		if err != nil {
+			return fmt.Errorf("list durable batch intents: %w", err)
+		}
+		if headSeq > 0 {
+			foundHead := false
+			for _, rec := range legacyIntents {
+				if rec.Inbox == wantIntentInbox && rec.InboxSeq == headSeq {
+					foundHead = true
+					break
+				}
+			}
+			if !foundHead {
+				return fmt.Errorf("durable newsroom: missing intent inbox head record seq %d in legacy recovery", headSeq)
+			}
+		}
+		sort.Slice(legacyIntents, func(i, j int) bool {
+			if legacyIntents[i].Observation.ObservedAt != legacyIntents[j].Observation.ObservedAt {
+				return legacyIntents[i].Observation.ObservedAt < legacyIntents[j].Observation.ObservedAt
+			}
+			return legacyIntents[i].RecordID < legacyIntents[j].RecordID
+		})
+		intents = legacyIntents
+	}
+
+	for _, rec := range intents {
+		intent, err := decodeVerifiedIntent(rec)
+		if err != nil {
+			return err
+		}
+		if rec.Inbox == wantIntentInbox && rec.InboxSeq > e.intentInboxSeq {
+			e.intentInbox = wantIntentInbox
+			e.intentInboxSeq = rec.InboxSeq
+			changed = true
 		}
 		_, interrupted := e.interruptedBatches[intent.BatchID]
 		if interrupted || !e.processedIDs[intent.BatchID] {
-			for _, d := range intent.Batch.Deliveries {
-				id := d.CaptureID
-				if e.captures[id] != nil || e.interruptedCaptures[id] != nil {
-					continue
-				}
-				e.interruptedCaptures[id] = &captureState{captureID: id, digest: deliveryDigest(d)}
-				d.CaptureID = ""
-				key := deliveryDigest(d)
-				if _, seen := e.interruptedSources[key]; !seen {
-					e.interruptedSources[key] = id
-				}
-			}
+			recordInterruptedDeliveries(intent)
 		}
 		if e.processedIDs[intent.BatchID] {
 			if prev := e.batchDigests[intent.BatchID]; prev != "" && prev != intent.BatchDigest {
@@ -577,7 +688,7 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 		if intent.Batch.At.After(batchClosedAt) {
 			batchClosedAt = intent.Batch.At
 		}
-		recs, err := e.guest.ListCommitmentRecordsBySubjectRef(ctx, e.sc.OwnerID, e.sc.ComputerID, "batch_id", intent.BatchID, 100000)
+		recs, err := listCommitmentRecordsBySubjectRefAll(ctx, e.guest, e.sc.OwnerID, e.sc.ComputerID, "batch_id", intent.BatchID)
 		if err != nil {
 			return fmt.Errorf("list interrupted batch %s evidence: %w", intent.BatchID, err)
 		}
@@ -694,6 +805,7 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 		return err
 	}
 	e.applyStagedCheckpoint(staged, nextVer)
+	e.projEvents = nil
 	e.guest.ResetWorldMachineSnapshotCache()
 	restoreWM()
 	return nil

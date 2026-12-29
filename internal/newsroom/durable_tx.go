@@ -206,6 +206,8 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 	}
 
 	isBaseline := rt.prevEngine == nil && nextVer == 1
+	writePeriodicAnchor := !isBaseline && shouldWritePeriodicAnchor(nextVer)
+	anchorStateDigests := map[string]string{}
 	// Deterministic trajectory order.
 	roles := e.trajectoryDesks()
 	deskIDs := make([]string, 0, len(roles))
@@ -217,6 +219,7 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 		role := roles[deskID]
 		slug := ""
 		var state []byte
+		var anchorState []byte
 		var err error
 		if role == "front" {
 			slug = "front"
@@ -228,6 +231,9 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 					d = &durableFrontDelta{Schema: durableFrontDeltaSchema, DeskID: curFront.DeskID}
 				}
 				state, err = json.Marshal(d)
+				if err == nil && writePeriodicAnchor {
+					anchorState, err = json.Marshal(curFront)
+				}
 			}
 		} else {
 			d := e.desks[deskID]
@@ -247,6 +253,9 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 					}
 				}
 				state, err = json.Marshal(dd)
+				if err == nil && writePeriodicAnchor {
+					anchorState, err = json.Marshal(curD)
+				}
 			}
 		}
 		if err != nil {
@@ -256,7 +265,7 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 		lr := types.LearningRecord{
 			Version: types.LearningVersion, DecisionID: recordID,
 			Stroke: types.LearningStrokeOutcome, Desk: deskID, SubjectRef: deskID,
-			Action: "newsroom_trajectory_snapshot", PolicyRev: durablePolicyRev,
+			Action: durableSnapshotAction, PolicyRev: durablePolicyRev,
 			DeskTrajectory: &types.DeskTrajectorySnapshot{
 				Schema: DurableTrajectorySchema, DeskID: deskID, BeatSlug: slug, Role: role,
 				StateVersion: nextVer, ProcessedBatches: e.processedBatches,
@@ -265,15 +274,36 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 			CreatedAt: atStr,
 		}
 		lrs = append(lrs, lr)
+		if writePeriodicAnchor {
+			anchorRecID := snapshotAnchorRecordID(deskID, nextVer)
+			anchorStateDigests[deskID] = shaHex(anchorState)
+			anchorLR := types.LearningRecord{
+				Version: types.LearningVersion, DecisionID: anchorRecID,
+				Stroke: types.LearningStrokeOutcome, Desk: deskID, SubjectRef: deskID,
+				Action: durableSnapshotAnchorAction, PolicyRev: durablePolicyRev,
+				DeskTrajectory: &types.DeskTrajectorySnapshot{
+					Schema: DurableTrajectorySchema, DeskID: deskID, BeatSlug: slug, Role: role,
+					StateVersion: nextVer, ProcessedBatches: e.processedBatches,
+					LastBatchID: batch.ID, State: anchorState,
+				},
+				CreatedAt: atStr,
+			}
+			lrs = append(lrs, anchorLR)
+		}
 	}
 
 	var engineState []byte
+	var anchorEngineState []byte
+	var anchorEngineDigest string
 	var err error
 	if isBaseline || rt.prevEngine == nil {
 		engineState, err = json.Marshal(curEngine)
 	} else {
 		delta := diffEngineSnapshot(rt.prevEngine, &curEngine, nextVer, batch, batchDigest, projectEvents)
 		engineState, err = json.Marshal(delta)
+		if err == nil && writePeriodicAnchor {
+			anchorEngineState, err = json.Marshal(curEngine)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("marshal engine checkpoint: %w", err)
@@ -281,21 +311,38 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 	engineRecID := engineRecordID(nextVer)
 	engineLR := types.LearningRecord{
 		Version: types.LearningVersion, DecisionID: engineRecID,
-		Stroke: types.LearningStrokeOutcome, Desk: "newsroom:coordinator", SubjectRef: "newsroom:engine",
-		Action: "newsroom_engine_checkpoint", PolicyRev: durablePolicyRev,
+		Stroke: types.LearningStrokeOutcome, Desk: durableEngineDeskID, SubjectRef: durableEngineSubjectRef,
+		Action: durableEngineAction, PolicyRev: durablePolicyRev,
 		DeskTrajectory: &types.DeskTrajectorySnapshot{
-			Schema: DurableStateSchema, DeskID: "newsroom:coordinator", Role: "engine",
+			Schema: DurableStateSchema, DeskID: durableEngineDeskID, Role: durableEngineRole,
 			StateVersion: nextVer, ProcessedBatches: e.processedBatches,
 			LastBatchID: batch.ID, State: engineState,
 		},
 		CreatedAt: atStr,
 	}
 	lrs = append(lrs, engineLR)
+	if writePeriodicAnchor {
+		anchorEngineRecID := engineAnchorRecordID(nextVer)
+		anchorEngineDigest = shaHex(anchorEngineState)
+		engineAnchorLR := types.LearningRecord{
+			Version: types.LearningVersion, DecisionID: anchorEngineRecID,
+			Stroke: types.LearningStrokeOutcome, Desk: durableEngineDeskID, SubjectRef: durableEngineSubjectRef,
+			Action: durableEngineAnchorAction, PolicyRev: durablePolicyRev,
+			DeskTrajectory: &types.DeskTrajectorySnapshot{
+				Schema: DurableStateSchema, DeskID: durableEngineDeskID, Role: durableEngineRole,
+				StateVersion: nextVer, ProcessedBatches: e.processedBatches,
+				LastBatchID: batch.ID, State: anchorEngineState,
+			},
+			CreatedAt: atStr,
+		}
+		lrs = append(lrs, engineAnchorLR)
+	}
 
 	records := make([]types.CommitmentRecord, 0, len(lrs))
 	for _, lr := range lrs {
 		recordID := "newsroom:learning:" + lr.DecisionID + ":" + lr.Stroke
-		if lr.Action == "newsroom_trajectory_snapshot" || lr.Action == "newsroom_engine_checkpoint" {
+		if lr.Action == durableSnapshotAction || lr.Action == durableEngineAction ||
+			lr.Action == durableSnapshotAnchorAction || lr.Action == durableEngineAnchorAction {
 			recordID = lr.DecisionID
 		}
 		records = append(records, learningCommitmentRecord(e.sc.OwnerID, e.sc.ComputerID, recordID, lr, at))
@@ -322,6 +369,17 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 			"last_batch_id":          batch.ID,
 			"last_batch_at":          atStr,
 		}
+		if writePeriodicAnchor {
+			patch[durableAnchorVersionRef] = strconv.FormatUint(nextVer, 10)
+			patch[durableAnchorEngineRef] = engineAnchorRecordID(nextVer)
+			patch[durableAnchorSnapshotRef] = snapshotAnchorRecordID(deskID, nextVer)
+			patch[durableAnchorEngineDigestRef] = anchorEngineDigest
+			patch[durableAnchorStateDigestRef] = anchorStateDigests[deskID]
+		}
+		if deskID == worldmachine.NewsroomFrontEntityID && e.intentInbox != "" {
+			patch[durableIntentInboxRef] = e.intentInbox
+			patch[durableIntentInboxSeqRef] = strconv.FormatInt(e.intentInboxSeq, 10)
+		}
 		if _, err := tx.UpdateTrajectorySubjectRefs(writeCtx, e.sc.OwnerID, tid, patch, at); err != nil {
 			return nil, fmt.Errorf("stage trajectory refs %s: %w", deskID, err)
 		}
@@ -344,13 +402,13 @@ func (e *Engine) applyStagedCheckpoint(st *stagedDurableCheckpoint, version uint
 	e.persistVer = version
 }
 
-func (e *Engine) persistBatchIntent(ctx context.Context, batch Batch, digest string) error {
+func (e *Engine) persistBatchIntent(ctx context.Context, batch Batch, digest string) (int64, error) {
 	if batch.ID == "" {
-		return nil
+		return 0, nil
 	}
 	writeCtx := durableCtx(ctx)
 	if err := e.durable.hooks.beforeIntent(batch.ID); err != nil {
-		return err
+		return 0, err
 	}
 	intent := durableBatchIntent{
 		BatchID: batch.ID, BatchDigest: digest,
@@ -358,17 +416,32 @@ func (e *Engine) persistBatchIntent(ctx context.Context, batch Batch, digest str
 		Batch:                    batch, RecordedAt: batch.At.UTC(),
 	}
 	rec := newBatchIntentRecord(e.sc.OwnerID, e.sc.ComputerID, intent)
+	req := types.CommitInboxRecordsRequest{
+		OwnerID: e.sc.OwnerID, ComputerID: e.sc.ComputerID,
+		CommandID: "newsroom:batch-intent:" + batch.ID,
+		Records:   []types.CommitmentRecord{rec},
+	}
+	cmdDigest, err := choirstore.ComputeCommitInboxRecordsDigest(req)
+	if err != nil {
+		return 0, fmt.Errorf("digest batch intent %s: %w", batch.ID, err)
+	}
+	req.CommandDigest = cmdDigest
 	tx := e.guest.BeginGuestTx(e.sc.OwnerID, e.sc.ComputerID)
-	if _, err := tx.AppendCommitmentRecord(writeCtx, e.sc.OwnerID, e.sc.ComputerID, rec, batch.At); err != nil {
-		return fmt.Errorf("persist batch intent %s: %w", batch.ID, err)
+	receipt, err := tx.CommitInboxRecords(writeCtx, req)
+	if err != nil {
+		return 0, fmt.Errorf("persist batch intent %s: %w", batch.ID, err)
 	}
 	if err := tx.Commit(writeCtx); err != nil {
-		return fmt.Errorf("commit batch intent %s: %w", batch.ID, err)
+		return 0, fmt.Errorf("commit batch intent %s: %w", batch.ID, err)
+	}
+	var seq int64
+	if len(receipt.Records) > 0 {
+		seq = receipt.Records[0].InboxSeq
 	}
 	if err := e.durable.hooks.afterIntent(batch.ID); err != nil {
-		return err
+		return seq, err
 	}
-	return nil
+	return seq, nil
 }
 
 func (e *Engine) persistCanonicalResearchRecord(ctx context.Context, batchID, questionKey, kind string, rec types.CommitmentRecord, at time.Time) error {
@@ -426,16 +499,19 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 			e.reopenErr = fmt.Errorf("newsroom: close and reopen after failed batch %q: %w", batch.ID, runErr)
 		}
 	}()
-	if err := e.persistBatchIntent(ctx, batch, digest); err != nil {
+	intentSeq, err := e.persistBatchIntent(ctx, batch, digest)
+	if err != nil {
 		return err
 	}
 	writeCtx := durableCtx(ctx)
 	tx := e.guest.BeginGuestTx(e.sc.OwnerID, e.sc.ComputerID)
 	rt := e.durable
 	rt.tx = tx
-	rt.batchProjStart = len(e.projEvents)
+	e.projEvents = nil
+	rt.batchProjStart = 0
 	rt.active = true
 	e.wm = tx.WorldMachine()
+	prevIntentInbox, prevIntentSeq := e.intentInbox, e.intentInboxSeq
 	restoreWM := func() {
 		e.wm = rt.realWM
 		rt.tx = nil
@@ -447,11 +523,19 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 	}
 	rollback := func() {
 		_ = e.proj.RollbackBatch()
+		e.projEvents = nil
+		e.intentInbox, e.intentInboxSeq = prevIntentInbox, prevIntentSeq
 		restoreWM()
 	}
 	if err := e.processScenarioBatchCore(ctx, batch); err != nil {
 		rollback()
 		return err
+	}
+	if batch.ID != "" {
+		e.intentInbox = newsroomIntentInbox(e.sc.OwnerID, e.sc.ComputerID)
+		if intentSeq > e.intentInboxSeq {
+			e.intentInboxSeq = intentSeq
+		}
 	}
 	nextVer := e.persistVer + 1
 	start := rt.batchProjStart
@@ -476,23 +560,28 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 		// Simulates a crash after the guest checkpoint committed and before
 		// the editorial projection transaction committed.
 		_ = e.proj.RollbackBatch()
+		e.projEvents = nil
 		restoreWM()
 		return err
 	}
 	if err := rt.hooks.beforeProjection(batch.ID); err != nil {
 		_ = e.proj.RollbackBatch()
+		e.projEvents = nil
 		restoreWM()
 		return err
 	}
 	if err := e.proj.CommitBatch(ctx); err != nil {
+		e.projEvents = nil
 		restoreWM()
 		return fmt.Errorf("commit editorial projection batch: %w", err)
 	}
 	if err := rt.hooks.afterProjection(batch.ID); err != nil {
+		e.projEvents = nil
 		restoreWM()
 		return err
 	}
 	e.applyStagedCheckpoint(staged, nextVer)
+	e.projEvents = nil
 	e.guest.ResetWorldMachineSnapshotCache()
 	restoreWM()
 	return nil

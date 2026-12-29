@@ -159,6 +159,35 @@ func (s *Store) ListCommitmentRecordsBySubjectRef(ctx context.Context, ownerID, 
 	return records, nil
 }
 
+// ListCommitmentRecordsBySubjectRefPage lists live commitment records for one
+// owner/computer whose subject_refs[key] equals value in ascending obj_id
+// order using keyset pagination, with strict decoding and no silent total cap.
+// next is "" when the final page has been read.
+func (s *Store) ListCommitmentRecordsBySubjectRefPage(ctx context.Context, ownerID, computerID, key, value, after string, limit int) (records []types.CommitmentRecord, next string, err error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	ownerID, computerID, value = strings.TrimSpace(ownerID), strings.TrimSpace(computerID), strings.TrimSpace(value)
+	if ownerID == "" || computerID == "" || value == "" || !subjectRefKeyRe.MatchString(key) {
+		return nil, "", fmt.Errorf("commitment record page by subject ref requires owner, computer, a key and a value")
+	}
+	afterID, err := calibrationCursor(after)
+	if err != nil {
+		return nil, "", err
+	}
+	return s.calibrationBodyPage(ctx, objectgraph.BodyPageQuery{
+		Kind:       string(ogKindCommitmentRecord),
+		OwnerID:    ownerID,
+		ComputerID: computerID,
+		Matches: []objectgraph.JSONFieldMatch{
+			{JSONPath: "$.subject_refs." + key, Value: value},
+		},
+		AfterObjID: afterID,
+		Descending: false,
+		Limit:      limit,
+	})
+}
+
 // ListCommitmentRecordsBySubjectRefOfComputer is ListCommitmentRecordsBySubjectRef
 // with the computer filter in the query, so the limit counts only this
 // computer's rows (the run sheet replay pages by it: another identity's rows

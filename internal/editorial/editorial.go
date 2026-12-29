@@ -342,21 +342,45 @@ func (p *Projection) queryContext(ctx context.Context, query string, args ...any
 // can rebuild earlier witnesses from the persisted log without replaying input
 // batches or guessing the order.
 func (p *Projection) Events(ctx context.Context) ([]Event, error) {
+	return p.EventsSince(ctx, 0)
+}
+
+// EventsSince returns applied production projection events with sequence >= minSeq
+// in canonical (sequence, event_id) order using idx_editorial_events_sequence.
+// When minSeq == 0 it returns all applied events.
+func (p *Projection) EventsSince(ctx context.Context, minSeq uint64) ([]Event, error) {
+	return p.readEvents(ctx, minSeq, nil)
+}
+
+// VerifiedEvents checks the full ordered event log against a caller-held
+// checkpoint. A self-consistent subset is not a complete history.
+func (p *Projection) VerifiedEvents(ctx context.Context, expected Cursor) ([]Event, error) {
+	return p.readEvents(ctx, 0, &expected)
+}
+
+func (p *Projection) readEvents(ctx context.Context, minSeq uint64, expected *Cursor) ([]Event, error) {
 	if p == nil || p.db == nil {
 		return nil, errors.New("editorial: nil projection")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rows, err := p.queryContext(ctx, `SELECT event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
+	var rows *sql.Rows
+	var err error
+	if minSeq == 0 {
+		rows, err = p.queryContext(ctx, `SELECT event_hash, event_json FROM editorial_events ORDER BY sequence ASC, event_id ASC`)
+	} else {
+		rows, err = p.queryContext(ctx, `SELECT event_hash, event_json FROM editorial_events WHERE sequence >= ? ORDER BY sequence ASC, event_id ASC`, minSeq)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	h := sha256.New()
 	var out []Event
 	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
+		var storedHash, raw string
+		if err := rows.Scan(&storedHash, &raw); err != nil {
 			return nil, err
 		}
 		var ev Event
@@ -366,10 +390,30 @@ func (p *Projection) Events(ctx context.Context) ([]Event, error) {
 		if err := ev.Validate(); err != nil {
 			return nil, fmt.Errorf("editorial: stored event invalid: %w", err)
 		}
+		gotHash, err := ev.canonicalHash()
+		if err != nil {
+			return nil, fmt.Errorf("editorial: hash stored event: %w", err)
+		}
+		if gotHash != storedHash {
+			return nil, fmt.Errorf("editorial: stored event %s hash %s does not match recorded %s", ev.EventID, gotHash, storedHash)
+		}
+		if expected != nil {
+			fmt.Fprintf(h, "%d\x00%s\x00%s\n", ev.Sequence, ev.EventID, gotHash)
+		}
 		out = append(out, ev)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if expected != nil {
+		var head uint64
+		if len(out) > 0 {
+			head = out[len(out)-1].Sequence
+		}
+		if len(out) != expected.EventCount || head != expected.HeadSequence ||
+			(len(out) > 0 || expected.HeadDigest != "") && hex.EncodeToString(h.Sum(nil)) != expected.HeadDigest {
+			return nil, errors.New("editorial: event history disagrees with checkpoint")
+		}
 	}
 	return out, nil
 }

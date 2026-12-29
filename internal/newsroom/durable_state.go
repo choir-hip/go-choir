@@ -168,6 +168,8 @@ type durableEngineSnapshot struct {
 	Emitted               map[string]string                    `json:"emitted,omitempty"`
 	ProjSeq               uint64                               `json:"proj_seq"`
 	ProjectionCursor      editorial.Cursor                     `json:"projection_cursor"`
+	IntentInbox           string                               `json:"intent_inbox,omitempty"`
+	IntentInboxSeq        int64                                `json:"intent_inbox_seq,omitempty"`
 	CommitmentIDs         map[string]bool                      `json:"commitment_ids,omitempty"`
 	IncidentOrder         []string                             `json:"incident_order,omitempty"`
 }
@@ -359,7 +361,7 @@ func (e *Engine) captureEngineSnapshot(version uint64) durableEngineSnapshot {
 		OpenObligations: map[string]Obligation{}, ObligationOrder: append([]string(nil), e.obligationOrder...),
 		Restart: e.restart, InterruptedBatches: map[string]InterruptedBatchRecord{},
 		Emitted: map[string]string{}, ProjSeq: e.projSeq,
-		ProjectionCursor: e.projCursor, CommitmentIDs: map[string]bool{},
+		ProjectionCursor: e.projCursor, IntentInbox: e.intentInbox, IntentInboxSeq: e.intentInboxSeq, CommitmentIDs: map[string]bool{},
 		IncidentOrder: append([]string(nil), e.incidentOrder...),
 	}
 	for k, v := range e.batchDigests {
@@ -579,6 +581,8 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 		e.emitted[k] = v
 	}
 	e.projSeq = s.ProjSeq
+	e.intentInbox = s.IntentInbox
+	e.intentInboxSeq = s.IntentInboxSeq
 	e.commitmentIDs = map[string]bool{}
 	for k, v := range s.CommitmentIDs {
 		if v {
