@@ -125,6 +125,7 @@ type RestartRecord struct {
 // Receipt is the complete deterministic replay result. Digest is the SHA-256
 // of the canonical JSON of Receipt with Digest empty.
 type Receipt struct {
+	TopicSplits      []TopicSplit        `json:"topic_splits,omitempty"`
 	Schema           string              `json:"schema"`
 	Version          int                 `json:"version"`
 	Name             string              `json:"name"`
@@ -332,6 +333,7 @@ type ResearchReuse struct {
 }
 
 type ResearchRun struct {
+	TopicDeskID        string                   `json:"topic_desk_id"`
 	ID                 string                   `json:"id"`
 	QuestionKey        string                   `json:"question_key"`
 	Question           string                   `json:"question"`
@@ -398,6 +400,8 @@ type PublicationRecord struct {
 }
 
 type NominationRecord struct {
+	OriginDeskID    string    `json:"origin_desk_id"`
+	ReportPath      []string  `json:"report_path"`
 	NominationID    string    `json:"nomination_id"`
 	FromDeskID      string    `json:"from_desk_id"`
 	Kind            string    `json:"kind"`
@@ -477,6 +481,7 @@ type EditionOmission struct {
 }
 
 type EditionRecord struct {
+	BeatReports        []BeatReport      `json:"beat_reports,omitempty"`
 	ID                 string            `json:"id"`
 	Clock              time.Time         `json:"clock"`
 	Head               uint64            `json:"head"`
