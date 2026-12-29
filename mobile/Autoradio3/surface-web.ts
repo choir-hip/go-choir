@@ -139,11 +139,15 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
 // selected video in the Autoradio queue. Leave navigation to Exact.
 let stopPlayer:(()=>void)|undefined
 let player:{key:string, control:(play:boolean)=>void}|undefined
-export function mountVideo(src:string,playing:boolean,sequence:number){
+// Keep one position only for remounting this play, never for another
+// selection or replay. No video data is written to device storage.
+let resume={key:'',second:0}
+export function mountVideo(src:string,playing:boolean,sequence:number,visible:boolean){
   const key=src+'|'+sequence
-  if(player?.key===key){player.control(playing);return}
+  if(resume.key!==key)resume={key,second:0}
+  if(visible&&player?.key===key){player.control(playing);return}
   stopPlayer?.()
-  if(!src)return
+  if(!src||!visible)return
   let frame:HTMLIFrameElement|undefined
   const origin='https://www.youtube.com'
   const send=(event:string,func='',args:string[]=[])=>frame?.contentWindow?.postMessage(JSON.stringify({event,func,args}),origin)
@@ -157,6 +161,10 @@ export function mountVideo(src:string,playing:boolean,sequence:number){
     if(event.origin!==origin||!frame?.isConnected||event.source!==frame.contentWindow)return
     let payload
     try{payload=JSON.parse(event.data)}catch{return}
+    if(payload?.event==='infoDelivery'&&Number.isFinite(payload.info?.currentTime)&&payload.info.currentTime>=0){
+      resume.second=Math.floor(payload.info.currentTime)
+      return
+    }
     if(payload?.event==='onReady'){control(desired);return}
     if(payload?.event!=='onStateChange')return
     const action=payload.info===0?'ended':payload.info===1?'started':payload.info===2?'paused':''
@@ -178,10 +186,13 @@ export function mountVideo(src:string,playing:boolean,sequence:number){
       control(desired)
     }
     const link=new URL(src)
+    if(resume.second>0)link.searchParams.set('start',String(resume.second))
     link.searchParams.set('origin',location.origin)
     link.searchParams.set('autoplay',desired?'1':'0')
     frame.src=link.href
     ;(slot.shadowRoot??slot.attachShadow({mode:'open'})).replaceChildren(frame)
+    const radio=slot.closest<HTMLElement>('[data-testid="radio-page"]')
+    if(radio)radio.scrollTop=0
     observer.disconnect()
   }
   const observer=new MutationObserver(attach)

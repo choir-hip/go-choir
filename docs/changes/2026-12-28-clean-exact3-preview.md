@@ -2115,3 +2115,9 @@ copy opens in place. Existing owner, file and size checks still apply.
 Previously PDFs needed a second click. The intercepted file check exercises
 direct open, resize, release on Back and copy recovery. Revert this viewer
 change to restore the intermediate screen.
+
+The same-video path now adopts the selected timestamp. Radio retains
+the player's last reported second in tab memory through a remount, clears
+video entries on disconnect, and opens YouTube from a video detail action.
+The intercepted player reports 81 seconds after a link at 47. Revert with
+the queue change above.
