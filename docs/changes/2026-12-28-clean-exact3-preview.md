@@ -2173,6 +2173,8 @@ Check direct horizontal movement, deliberate queue paging, and tinted,
 distinct queue bodies at mobile sizes. Orange presentation, yellow tests.
 Revert this change to undo. No playback or queue ordering change.
 The owner also found that isolated rims made each row look boxed. Share
-the vertical paint bleed across neighboring list rows without moving
-their controls. Verify the painted extent crosses the next row and the
-queue retains its 64px drag pitch.
+full Rothko contour across clickable lists. Cropping the projection
+left straight sides even after the rows overlapped. Keep the feathers
+inside the column and let adjacent rows share their paint. Reduce
+queue pitch to 54px with 44px controls and test rendered alpha at
+the sides and across the join. Scope horizontal overscroll to Radio.
