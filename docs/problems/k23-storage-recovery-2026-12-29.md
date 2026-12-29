@@ -100,3 +100,19 @@ The HTTP contract should describe only records visible in the requested
 computer. Preserve capability refusals before lookup, internal error
 classification and the guest's fail-closed missing-record behavior. Test
 identical post-authorization responses and distinct storage errors.
+
+### Audit history and release review
+
+At 6bb500b742 a checkpoint pins inbox positions but cannot independently
+verify the batch digest or no-op body returned by a later lookup. A missing
+accepted intent can look like an unseen batch. Hold activation until a
+checkpoint proves both presence and absence for duplicate detection and
+binds the ordered no-op history used in receipts. Preserve the fixed-state
+anchor byte test and measure lookup costs separately from reopen costs.
+
+Release review 1 (Gemini Helium, 4c813631ee through 3bb23863b0) supports
+keeping security epoch 129 for the combined release. Record the thirteen
+unconditional assessments separately from the two held for combined review
+(2fc6ce834216 and fe5838f42bd5). A changed guest floor still requires cold
+boot verification. The startup-refused archive worker and the audit history
+hold remain functional blockers independent of this metadata.
