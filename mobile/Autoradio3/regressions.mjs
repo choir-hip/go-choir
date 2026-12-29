@@ -1226,6 +1226,15 @@ try {
     const expanded=page.getByTestId('reader-field-expanded')
     await expanded.getByTestId('field-contour').waitFor()
     check(await expanded.evaluate(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)'),'expanded source has only painted edges')
+    check(await expanded.getByTestId('source-paint').getByTestId('coat-body').first().evaluate(path=>{
+      const pigment=getComputedStyle(path).getPropertyValue('--field-body').trim()
+      const probe=document.createElement('span')
+      probe.style.color=pigment
+      document.body.append(probe)
+      const expected=getComputedStyle(probe).color
+      probe.remove()
+      return !!probe.style.color && expected===getComputedStyle(path).fill
+    }),'expanded citation SVG uses its measured pigment')
     await page.getByText('Full public evidence',{exact:true}).waitFor({timeout:3000})
     await cite.click()
     check(!await page.getByText('Full public evidence',{exact:true}).count(),'citation expands and folds in place')

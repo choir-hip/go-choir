@@ -235,7 +235,10 @@ test('story citations use only unambiguous public evidence, retain ordinary brac
   expect(read()[0].runs.filter(x=>x.url).map(x=>x.route)).toEqual(['','/pub/texture/other'])
   expect(read()[0].runs[1].excerpt).toBe('Full evidence')
   const long='First   paragraph. '+ 'more '.repeat(100)
-  expect(read([{...refs[0],excerpt:long}],{...proof,snapshot_text:''})[0].runs[1].pigmentQuote).toBe(long.trim())
+  expect(read([{...refs[0],excerpt:long}],{...proof,snapshot_text:''})[0].runs[1].pigmentQuote).toBe('')
+  const fallback={...proof,snapshot_text:'',ref:{quote:long}}
+  expect(read(refs,fallback)[0].runs[1].pigmentQuote).toBe(long.trim())
+  expect(read(refs,{...fallback,access_policy:{visibility:'private',route:'owner'}})[0].runs[1].pigmentQuote).toBe('')
   expect(read(refs,{...proof,access_policy:{visibility:'private',route:'owner'}})[0].runs[1].excerpt).not.toBe('Full evidence')
   expect(read([...refs,{...refs[0],url:'https://different.example/'}])[0].runs.some(x=>x.text==='[1]'&&x.url)).toBe(false)
 })

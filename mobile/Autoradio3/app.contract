@@ -128,7 +128,8 @@ type RenderBlock = {
 
 type StoryRun = {pigmentQuote:string, text:string, title:string, route:string, url:string, excerpt:string}
 type EvidencePolicy = {route:string?, visibility:string?}
-type Evidence = {anchor_id:string?, source_entity_id:string?, snapshot_text:string?, access_policy:EvidencePolicy?}
+type EvidenceRef = {quote:string?}
+type Evidence = {ref:EvidenceRef?, anchor_id:string?, source_entity_id:string?, snapshot_text:string?, access_policy:EvidencePolicy?}
 type DisplayBlock = {
   runs: StoryRun[],
   id: string,
@@ -2212,7 +2213,7 @@ component App:
                             button "×" aria-label="Close Shows" focus=claimWindowControl id="shows-close" press=leaveShows min-width=44 min-height=44 font-size=23 appearance="none" color=theme.accent
                       if feed == "":
                         row width="100%" align-items="center" gap=10:
-                          input type="search" input=editShowQuery value=showText aria-label="Search podcasts" placeholder="Search podcasts" testId="shows-query" min-width=0 flex=1 min-height=44 font-size=17 color=theme.fg background-color=theme.paper2
+                          input type="search" input=editShowQuery value=showText aria-label="Search podcasts" placeholder="Search podcasts" testId="shows-query" min-width=0 flex=1 min-height=44 font-size=17 color=theme.fg background-color=theme.paper2 focus=claimWindowControl
                           button "Search" press=searchShows min-height=44 testId="search-shows" appearance="none" color=theme.accent
                         if following.length > 0:
                           text "Following" font-family="system-ui" font-size=15 color=theme.fg
@@ -2269,12 +2270,12 @@ component App:
                     column width="100%" max-width=760 gap=8:
                       row width="100%" align-items="center" justify-content="space-between":
                         text "Autopaper" font-family="system-ui" font-size=22 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
-                        button "Radio" id="paper-radio" press=returnToRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none"
+                        button "Radio" id="paper-radio" press=returnToRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none" focus=claimWindowControl
                       scroll testId="paper-sections" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                         row width="max-content" gap=18 align-items="center":
-                          button "Front page" press=chooseSection("") testId="section-front" flex-shrink=0 white-space="nowrap" min-height=44 aria-pressed=(sectionId == "") color=(sectionId == "" ? theme.accent : theme.fg) appearance="none"
+                          button "Front page" press=chooseSection("") testId="section-front" flex-shrink=0 white-space="nowrap" min-height=44 aria-pressed=(sectionId == "") color=(sectionId == "" ? theme.accent : theme.fg) appearance="none" focus=claimWindowControl
                           for categoryItem in categories key=categoryItem.id:
-                            button categoryItem.label press=chooseSection(categoryItem.id) testId=`section-${categoryItem.id}` flex-shrink=0 white-space="nowrap" min-height=44 aria-pressed=(sectionId == categoryItem.id) color=(sectionId == categoryItem.id ? theme.accent : theme.fg) appearance="none"
+                            button categoryItem.label press=chooseSection(categoryItem.id) testId=`section-${categoryItem.id}` flex-shrink=0 white-space="nowrap" min-height=44 aria-pressed=(sectionId == categoryItem.id) color=(sectionId == categoryItem.id ? theme.accent : theme.fg) appearance="none" focus=claimWindowControl
                       box height=4
                       if listingBusy:
                         text "Loading stories…" font-family="system-ui" color=theme.fg
@@ -2380,12 +2381,12 @@ component App:
               if !desktop:
                 row width="100%" align-items="center":
                   text "Choir Desk" font-family="system-ui" font-size=24 color=theme.fg flex=1
-                  button "Close" id="kept-Choir Desk" testId="desk-close" press=dismissWindow("Choir Desk") min-height=44 appearance="none" color=theme.accent
+                  button "Close" id="kept-Choir Desk" testId="desk-close" press=dismissWindow("Choir Desk") min-height=44 appearance="none" color=theme.accent focus=claimWindowControl
               scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                 row width="max-content" gap=16:
                   for section in ["Briefing", "Health", "Live", "Architecture"] key=section:
-                    button section testId=`desk-${section}` press=chooseDesk(section) appearance="none" white-space="nowrap" flex-shrink=0 min-height=44 color=(section == deskSection ? theme.fg : theme.accent)
-                  button "Refresh" testId="desk-refresh" press=refreshDesk disabled=pending(readings) appearance="none" white-space="nowrap" flex-shrink=0 min-height=44 color=theme.accent
+                    button section testId=`desk-${section}` press=chooseDesk(section) appearance="none" white-space="nowrap" flex-shrink=0 min-height=44 color=(section == deskSection ? theme.fg : theme.accent) focus=claimWindowControl
+                  button "Refresh" testId="desk-refresh" press=refreshDesk disabled=pending(readings) appearance="none" white-space="nowrap" flex-shrink=0 min-height=44 color=theme.accent focus=claimWindowControl
               if hideReadings:
                 text "Checking access…" color=theme.muted
               elif failed(readings):
@@ -2411,7 +2412,7 @@ component App:
               if !desktop && visit.area == "Takes":
                 row width="100%" align-items="center":
                   text visit.area font-family="system-ui" font-size=24 color=theme.fg flex=1
-                  button "Close" id=`kept-${visit.address}` press=dismissWindow(visit.address) min-height=44 appearance="none" color=theme.accent
+                  button "Close" id=`kept-${visit.address}` press=dismissWindow(visit.address) min-height=44 appearance="none" color=theme.accent focus=claimWindowControl
               if visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer:
                 row width="100%" gap=16:
                   button (mailDiscard ? "Discard draft" : "Cancel") id=`kept-${visit.address}` focus=claimWindowControl press=cancelMail testId="cancel-mail" disabled=pending(receipt) min-height=44 color=theme.accent appearance="none"
@@ -2419,8 +2420,8 @@ component App:
                   button "Save draft" press=saveMail testId="save-mail" disabled=(pickingMail || pending(stagedMail) || pending(receipt) || mailOutcome == "unknown" || mailOutcome == "saved") min-height=44 color=theme.accent appearance="none"
                 scroll width="100%" flex=1 min-height=0:
                   column width="100%" gap=10 padding-bottom=170:
-                    input value=mailTo input=mailRecipient aria-label="To" placeholder="To" disabled=savingHere testId="mail-to" min-height=44 background-color=theme.paper2 color=theme.fg
-                    input value=mailSubject input=mailTitle aria-label="Subject" placeholder="Subject" disabled=savingHere testId="mail-subject" min-height=44 background-color=theme.paper2 color=theme.fg
+                    input value=mailTo input=mailRecipient aria-label="To" placeholder="To" disabled=savingHere testId="mail-to" min-height=44 background-color=theme.paper2 color=theme.fg focus=claimWindowControl
+                    input value=mailSubject input=mailTitle aria-label="Subject" placeholder="Subject" disabled=savingHere testId="mail-subject" min-height=44 background-color=theme.paper2 color=theme.fg focus=claimWindowControl
                     if page.platform == "web":
                       button (pickingMail ? "Attaching…" : "Attach file") press=pickMailFile testId="attach-mail" disabled=(!canAttach || mailFiles.length >= 10) min-height=44 color=theme.accent appearance="none"
                       if fileProblem != "":
@@ -2429,7 +2430,7 @@ component App:
                         row width="100%" align-items="center" gap=10:
                           text attachment.filename flex=1 line-clamp=1 color=theme.fg
                           button "Remove" disabled=(!canAttach) press=removeMailFile(attachment.id) testId=`remove-mail-${attachment.id}` min-height=44 color=theme.accent appearance="none"
-                    textarea value=mailText input=mailBody aria-label="Message" placeholder="Write a message" testId="mail-body" disabled=savingHere width="100%" height=180 color=theme.fg background-color=theme.paper2
+                    textarea value=mailText input=mailBody aria-label="Message" placeholder="Write a message" testId="mail-body" disabled=savingHere width="100%" height=180 color=theme.fg background-color=theme.paper2 focus=claimWindowControl
                     text (savingHere ? "Saving…" : mailOutcome == "unknown" ? "Save unconfirmed. Check Drafts before creating another copy." : mailOutcome == "alias" ? "No sending address is available." : mailOutcome == "invalid" ? "Check the recipients and message." : mailOutcome != "" ? "Could not save. Check your account and connection." : "Saving does not send your message.") color=theme.muted
               elif visit.area == "Mail" && composing && currentOwner == mailOwner && confirmedComputer != "" && confirmedComputer != mailComputer:
                 text "Switch back to resume your mail draft." color=theme.muted
@@ -3209,7 +3210,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
             scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
               row width="max-content" gap=16:
                 for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
-                  button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none"
+                  button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
           if area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
           if listing.slot != "":

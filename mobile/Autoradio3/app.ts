@@ -66,7 +66,7 @@ type RenderBlock = {
   text_hash: string;
 };
 type SourceParagraph = {type?:string|null;text?:string|null;attrs?:{id?:string|null;source_entity_id?:string|null;display_mode?:string|null}|null;content?:SourceParagraph[]|null}
-type Evidence = {anchor_id?:string|null;source_entity_id?:string|null; snapshot_text?:string|null; access_policy?:{route?:string|null;visibility?:string|null}|null}
+type Evidence = {ref?:{quote?:string|null}|null;anchor_id?:string|null;source_entity_id?:string|null; snapshot_text?:string|null; access_policy?:{route?:string|null;visibility?:string|null}|null}
 type StoryRun = {pigmentQuote:string; text:string; title:string; route:string; url:string; excerpt:string}
 type DisplayBlock = {
   runs: StoryRun[];
@@ -125,13 +125,13 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
   const snapshots=new Map<string,string>()
   const bySource=new Map<string,string[]>()
   for(const t of evidence??[]){
-    if(t.source_entity_id && t.access_policy?.route==='public' && t.access_policy.visibility==='public' && t.snapshot_text?.trim())
-      {
-        if(t.anchor_id)snapshots.set(JSON.stringify([t.source_entity_id,t.anchor_id]),t.snapshot_text.trim())
-        const quotes=bySource.get(t.source_entity_id)??[]
-        quotes.push(t.snapshot_text.trim())
-        bySource.set(t.source_entity_id,quotes)
-      }
+    if(!t.source_entity_id || t.access_policy?.route!=='public' || t.access_policy.visibility!=='public')continue
+    const quote=t.snapshot_text?.trim()||t.ref?.quote?.trim()
+    if(!quote)continue
+    if(t.anchor_id)snapshots.set(JSON.stringify([t.source_entity_id,t.anchor_id]),quote)
+    const quotes=bySource.get(t.source_entity_id)??[]
+    quotes.push(quote)
+    bySource.set(t.source_entity_id,quotes)
   }
   for(const ref of refs??[]){
     const source=presentSources([ref],page)[0]
@@ -141,7 +141,7 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
       if(marks.has(n)&&marks.get(n)?.url!==source.url){marks.set(n,null);continue}
       ids.set(n,ref.id??'')
       marks.set(n,{text:'['+n+']',title:source.title,url:source.url,route:ref.target_kind==='story'?ref.route!:'',
-        excerpt:source.excerpt,pigmentQuote:ref.excerpt?.trim()??""})
+        excerpt:source.excerpt,pigmentQuote:""})
     }
   }
   // The projector walks source nodes in order, merging adjacent equal

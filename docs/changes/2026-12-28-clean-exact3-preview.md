@@ -1650,3 +1650,9 @@ Retain the scoped create identity immediately after validation. A read
 failure before revision dispatch may retry with that ID and expect_empty.
 A missing create reply remains ambiguous and cannot be retried. Count both
 requests and verify the same ID on retry.
+
+A shortened display excerpt could color a story citation differently from
+its Exact 2 anchor. Use the public snapshot or its public reference quote,
+never a display excerpt as the seed. Verify the computed SVG body pigment.
+Pending window focus could also override a user's first control selection.
+Let actual controls cancel it. Orange client presentation only. Revert to undo.
