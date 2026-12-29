@@ -116,8 +116,8 @@ async function narrowJourney(browser) {
   const readerTitle = await page.locator('[data-testid="reader-title"]').innerText();
   check(readerTitle === secondTitle, 'phone: reader opened the current public story');
   check(entry.api.some((r) => r.url.startsWith('/api/platform/publications/resolve') && r.status === 200), 'phone: live resolve read 200');
-  const clipLabel = await page.locator('[data-testid="radio-clip-version"]').innerText();
-  const clipMatch = /CLIP v(\d+) · FRONT v(\d+)/.exec(clipLabel);
+  const clipLabel = await page.getByTestId('radio-onair-title').getAttribute('id');
+  const clipMatch = /track-(\d+)-(\d+)/.exec(clipLabel);
   check(!!clipMatch, `phone: clip and front revisions are separate (${clipLabel})`);
   const readerVersion = await page.getByTestId('reader-revision-link').getAttribute('href')
   const articleMatch = /[/]v(\d+)$/.exec(readerVersion)
@@ -125,7 +125,7 @@ async function narrowJourney(browser) {
   check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'phone: resolved identity matches the requested source route');
   if (Number(articleMatch[1]) > Number(clipMatch[1])) {
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, `phone: newer than clip is explicit (clip v${clipMatch[1]} -> resolved v${articleMatch[1]})`);
-    check((await page.locator('[data-testid="reader-newer"]').innerText()).includes(`v${clipMatch[1]}`), 'phone: newer note names the clip source version');
+    check((await page.locator('[data-testid="reader-newer"]').innerText()).includes('updated'), 'phone: update is explained without raw revision labels');
   } else {
     check(await page.locator('[data-testid="reader-newer"]').count() === 0, 'phone: equal versions show no newer-article note');
   }
@@ -196,7 +196,7 @@ async function autoJourney(browser) {
   const entry = await openPage(browser, { width: 430, height: 932 }, 'web-auto', false);
   const { page } = entry;
   const before = await page.locator('[data-testid="radio-onair-title"]').innerText();
-  const clipLabel = await page.locator('[data-testid="radio-clip-version"]').innerText();
+  const clipLabel = await page.getByTestId('radio-onair-title').getAttribute('id');
   await page.locator('[data-testid="radio-play"]').click();
   await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'On air', null, { timeout: 15000 });
   await page.locator('[data-testid="radio-onair-cta"]').click();

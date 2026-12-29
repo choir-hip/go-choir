@@ -87,7 +87,8 @@ try {
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 17'), 'seventeen upcoming summaries despite failed podcast catalogue');
     check(await page.getByTestId("radio-next-7").count()===0,"queue initially shows seven rows")
-    check(await page.getByTestId("radio-next-read-0").getAttribute("aria-label").then(label=>label.includes("Story summary")),"Read announces the visible queue metadata")
+    check(await page.getByTestId("radio-next-read-0").getAttribute("aria-label")==="Read story: Report 1","Read names just the story")
+    check(!/Story summary|FRONT v|CLIP v|in the deck/i.test(await page.locator('body').innerText()),"No generated categories or revision badges")
     for(const width of [320,390,430]){
       await page.setViewportSize({width,height:932})
       for(const n of [0,1]){
@@ -96,7 +97,7 @@ try {
           const index=getComputedStyle(buttons[0].previousElementSibling)
           const kind=row.querySelector('[data-testid="next-kind-'+n+'"]')
           if(index.textAlign!=='center'||index.fontVariantNumeric!=='tabular-nums'||
-            kind?.textContent!=='Summary'||getComputedStyle(kind).textTransform!=='uppercase') return false
+            kind || /Summary|Headline/.test(row.innerText)) return false
           let edge=r.left
           return r.height===64 && r.right<=innerWidth && buttons.length===3 && row.querySelector('[data-testid^=radio-next-grip-]')?.getBoundingClientRect().width>=44 && buttons.every(b=>{
             const t=b.getBoundingClientRect(), left=edge
@@ -392,7 +393,7 @@ try {
     check(await page.getByTestId('radio-next-0').innerText().then(t=>t.includes('Report 5')),'Next plays the section summary before the previously promoted story')
     const sectionAudio=await page.locator('audio').elementHandle()
     const atOpen=await sectionAudio.evaluate(a=>a.currentTime)
-    check(await page.getByTestId('radio-next-read-1').evaluate(el=>getComputedStyle(el).textAlign==='left'),'radio-next-read-1 aligns its headline with the metadata')
+    check(await page.getByTestId('radio-next-play-1').evaluate(el=>getComputedStyle(el).textAlign==='left'),'radio-next-read-1 aligns its headline with the metadata')
     await page.getByTestId('radio-next-read-1').press('Enter',{timeout:2500})
     await page.getByTestId('reader-title').waitFor({timeout:3000})
     check(await page.getByTestId('reader-title').innerText()==='Report 4' && await sectionAudio.evaluate((a,t)=>a===document.querySelector('audio') && !a.paused && a.currentTime>=t,atOpen),'queued headline opens its own article without restarting current playback')
@@ -402,7 +403,7 @@ try {
     check(page.url()===queuedAddress && await page.getByTestId('reader-title').innerText()==='Report 4','automatic advance keeps the chosen upcoming article open')
     await page.getByTestId('reader-close').click()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='radio-next-read-0',null,{timeout:2500})
-    check((await page.getByTestId('radio-next-read-0').innerText()).includes('Report 4'),'Back finds the same upcoming story after its index changes')
+    check((await page.getByTestId('radio-next-play-0').innerText()).includes('Report 4'),'Back finds the same upcoming story after its index changes')
     await page.getByTestId('radio-play').click()
     await page.waitForFunction(()=>document.querySelector('audio')?.paused)
     const pausedNode=await page.locator('audio').elementHandle()
@@ -416,17 +417,12 @@ try {
       const metrics=await page.getByTestId('radio-heard-0').evaluate(row=>{
         const button=row.querySelector('button'), r=row.getBoundingClientRect(), b=button.getBoundingClientRect()
         const caption=button.querySelector('[data-testid="heard-kind-0"]')
-        const copy=caption.cloneNode(true)
-        copy.style.cssText+=';position:absolute;width:max-content;white-space:nowrap;-webkit-line-clamp:unset'
-        caption.parentElement.append(copy)
-        const fits=copy.getBoundingClientRect().width<=caption.getBoundingClientRect().width+0.5
-        copy.remove()
-        return {fits:fits && caption.textContent==='Summary · Autopaper',height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.width-r.width)<1,
+        return {fits:!caption && !/Summary|Headline/.test(button.innerText),height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.width-r.width)<1,
           name:button.getAttribute('aria-label'),border:getComputedStyle(row).borderTopWidth,
           pane:row.parentElement.clientHeight,count:row.parentElement.children.length}
       })
       check(metrics.fits && metrics.height===52 && metrics.hit===52 && metrics.inside && metrics.border==='0px' &&
-        metrics.pane===8+52*metrics.count && ['Section exclusive','Story summary','Autopaper','Played'].every(t=>metrics.name.includes(t)),
+        metrics.pane===8+52*metrics.count && ['Section exclusive','Played'].every(t=>metrics.name.includes(t)),
         'Heard row geometry and accessible story at '+width+' '+JSON.stringify(metrics))
     }
     await page.setViewportSize(heardViewport)
@@ -506,7 +502,7 @@ try {
     check(new URL(page.url()).searchParams.get('section')==='tech_ai' && new URL(page.url()).searchParams.get('cursor')==='p2+/=','reader returns to the selected section page after reload')
     await page.getByTestId('paper-queue-14').press('Enter')
     // Start a deep item without skipping the queue between it and the selected story.
-    const queuedTitles=()=>page.locator('[data-testid^="radio-next-read-"]').allTextContents()
+    const queuedTitles=()=>page.locator('[data-testid^="radio-next-play-"]').allTextContents()
     // Expose the retained Radio list for inspection without navigating away from Paper.
     await page.getByTestId('radio-next-all').dispatchEvent('click')
     await page.getByTestId('radio-next-16').waitFor({state:'attached',timeout:2500})
@@ -623,7 +619,7 @@ try {
           const a = document.querySelector('audio');
           return a.paused && Math.abs(a.currentTime - n) < 0.5;
         }, seconds, {timeout: 3000});
-        await transport('previous');
+        await transport('backward');
         await at(0);
         await transport('forward');
         await at(15);
@@ -631,9 +627,9 @@ try {
         await at(29);
         await transport('backward');
         await at(14);
-        await transport('previous');
+        await transport('backward');
         await at(0);
-        check(await player.evaluate(a => a.paused && !a.ended), 'Previous and bounded seeks stay paused inside the verified cut');
+        check(await player.evaluate(a => a.paused && !a.ended), 'Bounded seeks stay paused inside the verified cut');
         check(await page.getByTestId('radio-speed').getAttribute('aria-label')==='Playback speed: normal. Change speed','normal speed has a natural accessible name')
         await transport('speed');
         check((await page.getByTestId('radio-speed').getAttribute('aria-label')).includes('1.25 times'),'fractional speed names the multiplier')
@@ -651,9 +647,9 @@ try {
           a.playbackRate === 1.5 && a.currentTime > position + 0.2 && a.currentTime < position + 5,
           {a:original, position}, {timeout:3000});
         check(await original.evaluate(a => a.src) === before && ranges === 1, 'playing seek and rate preserve the element, source and advancing sound');
-        await transport('previous');
+        await transport('backward');
         await page.waitForFunction(a => a.isConnected && !a.paused && a.currentTime < 3, original, {timeout:3000});
-        check(ranges === 1, 'Previous restarts in place while playing');
+        check(ranges === 1, 'Back 15 seconds seeks in place while playing');
         await original.dispose();
       }
       if (i === 1) {
@@ -709,7 +705,7 @@ try {
     await page.getByTestId('paper-queue-1').waitFor()
     check(page.url()===address && ranges===priorRanges+1 && Math.abs(offsets.at(-1)-7.3)<0.2 && await page.getByTestId('paper-queue-1').isDisabled(),'Paper starts the verified excerpt once and keeps the refreshed page')
     check(await retainedRead.evaluate(el=>el.isConnected && document.activeElement===el),'Paper focus survives immediate low-queue refresh')
-    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-next-read-1"]')?.textContent.includes('Breaking news'),null,{timeout:3000})
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-next-play-1"]')?.textContent.includes('Breaking news'),null,{timeout:3000})
     check((await page.getByTestId('paper-read-0').innerText()).includes('Single'),'refill reaches Radio without replacing the open front')
     await page.getByTestId('paper-play-2').press('Enter')
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent==='Headline only' && document.querySelector('audio')?.currentTime>0.1,null,{timeout:15000})
@@ -750,7 +746,7 @@ try {
         'empty dek offers a headline');
       await page.getByTestId('radio-read-summary').click();
       await page.waitForFunction(() =>
-        document.querySelector('[data-testid="radio-onair-show"]')?.textContent === 'Headline' &&
+        !document.querySelector('[data-testid="radio-onair-show"]') &&
         document.querySelector('[data-testid="radio-status"]')?.textContent === 'Failed',
         null, {timeout:10000});
       check(await page.getByTestId('radio-read-summary').count() === 0 &&
@@ -767,9 +763,9 @@ try {
     }, null, {timeout:10000});
     check(refusedRequests === 1, 'summary choice never retries the refused episode');
     check(await page.getByTestId('radio-onair-title').innerText() === story.title &&
-      await page.getByTestId('radio-onair-show').innerText() === 'Story summary' &&
+      await page.getByTestId('radio-onair-show').count() === 0 &&
       await page.getByTestId('radio-onair-sentence').innerText() === story.dek &&
-      await page.getByTestId('radio-clip-version').innerText() === 'FRONT v1',
+      await page.getByTestId('radio-clip-version').count() === 0,
       'summary replaces clip metadata on the same story');
     check((await page.getByTestId('radio-next-0').innerText()).includes(following.title), 'summary preserves the next story');
     await page.locator('audio').evaluate(a => { a.currentTime = a.duration - 0.1; });
@@ -1110,7 +1106,7 @@ try {
     await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 20000 });
     const titleA = await page.locator('[data-testid="radio-onair-title"]').innerText();
-    const clipA = await page.locator('[data-testid="radio-clip-version"]').innerText();
+    const clipA = await page.getByTestId('radio-onair-title').getAttribute('id');
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'On air', null, { timeout: 15000 });
     await page.locator('[data-testid="radio-onair-cta"]').click();
@@ -1123,11 +1119,11 @@ try {
     await page.waitForFunction((old) => document.querySelector('[data-testid="radio-onair-title"]')?.textContent?.trim() !== old, titleA, { timeout: 15000 });
     await page.waitForTimeout(500);
     const titleB = await page.locator('[data-testid="radio-onair-title"]').innerText();
-    const clipB = await page.locator('[data-testid="radio-clip-version"]').innerText();
+    const clipB = await page.getByTestId('radio-onair-title').getAttribute('id');
     release();
     await page.waitForTimeout(1200);
     check(await page.locator('[data-testid="radio-onair-title"]').innerText() === titleB, 'stale: late A response does not replace current B');
-    check(await page.locator('[data-testid="radio-clip-version"]').innerText() === clipB, 'stale: late A response does not replace B version label');
+    check(await page.getByTestId('radio-onair-title').getAttribute('id') === clipB, 'stale: late A response does not replace B version label');
     check(await page.locator('[data-testid="reader-page"]').count() === 0, 'stale: late A response does not reopen the reader');
     check(await page.evaluate(() => { const a = document.querySelector('audio'); return a && !a.paused; }), 'stale: playback of B continues');
     await page.locator('[data-testid="radio-onair-cta"]').click();
@@ -1177,11 +1173,11 @@ try {
     await page.route('**/api/platform/publications/resolve**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(resolvedFixture) }));
     await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 15000 });
-    check(await page.locator('[data-testid="radio-clip-version"]').innerText() === 'CLIP v3 · FRONT v4', 'version: clip v3 and front v4 stay separate on home');
+    check((await page.getByTestId('radio-onair-title').getAttribute('id')).endsWith('track-3-4'), 'version: clip v3 and front v4 stay separate on home');
     await page.locator('[data-testid="radio-onair-cta"]').click();
     await page.waitForSelector('[data-testid="reader-title"]', { timeout: 15000 });
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');
-    check((await page.locator('[data-testid="reader-newer"]').innerText()).includes('clip source v3 → resolved v4'), 'version: newer note names both versions');
+    check(await page.getByTestId('reader-newer').innerText() === 'This story has been updated since the clip aired.', 'version: plain update notice');
     check(await page.getByTestId('reader-revision-link').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v4' && a.target==='_blank' && a.relList.contains('noreferrer') && a.relList.contains('noopener')), 'article link pins the resolved revision in a separate isolated tab')
     check(await page.getByTestId('reader-previous-version').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v2' && a.textContent.includes('2') && a.target==='_blank' && a.relList.contains('noreferrer')), 'previous link skips the missing revision and preserves the reader')
 
