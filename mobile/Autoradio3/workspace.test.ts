@@ -82,3 +82,21 @@ test('streaming past the file budget fails even without a length header',async()
  const body=new ReadableStream({start(c){c.enqueue(new Uint8Array(3000000));c.enqueue(new Uint8Array(2000001));c.close()}})
  await expect(fixture({'/api/files/x.md?disposition=inline':new Response(body)}).run('a','c','Files','file:/x.md')).rejects.toThrow()
 })
+test('history follows the named parent, not the next version number or a new notebook edition',async()=>{
+ const routes={
+  '/api/texture/edition':{found:true,doc_id:'n'},
+  '/api/texture/documents/n':{doc_id:'n',title:'Notes',current_revision_id:'r4'},
+  '/api/texture/revisions/r4':{doc_id:'n',revision_id:'r4',version_number:4,parent_revision_id:'r2',content:'Today'},
+  '/api/texture/revisions/r2':{doc_id:'n',revision_id:'r2',version_number:2,content:'Yesterday'}
+ }
+ const {run}=fixture(routes)
+ const head=await run('a','c','My notebook','')
+ expect(head.rows[0].title).toContain('Previous')
+ routes['/api/texture/edition'].doc_id='other'
+ const prior=await run('a','c','My notebook',head.rows[0].key)
+ expect(prior.title).toContain('v2')
+ expect(prior.body).toBe('Yesterday')
+ expect(prior.rows).toEqual([])
+ routes['/api/texture/revisions/r2'].revision_id='r3'
+ await expect(run('a','c','My notebook',head.rows[0].key)).rejects.toThrow()
+})

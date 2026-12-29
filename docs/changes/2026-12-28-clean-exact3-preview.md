@@ -969,3 +969,13 @@ window activation or refresh, invalidate the displayed ticket while checking
 the computer. Never follow the old path into another computer. Test switching
 computers and owners, an off-origin client, streaming oversize and a mismatched
 revision. These are intercepted checks, not live account acceptance.
+
+### Reading earlier private revisions
+
+The first document view always requested the head. Follow the actual
+parent revision ID from the owner's revision response instead of assuming
+consecutive version numbers or fetching thousands of full documents.
+Keep old snapshots read only. Check both document and revision IDs and
+retain the selected notebook document across a change of edition. Test
+an incorrect parent response, a skipped version and Back to the head.
+Orange, revert to remove the parent navigation. This adds no writes.

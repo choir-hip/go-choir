@@ -2377,7 +2377,7 @@ component LibraryPane(visit: LibraryVisit, save: action(LibraryVisit), owner: st
       elif listing.error:
         text "Could not open this item. Check your connection and computer, then refresh." color=ink
       else:
-        if listing.rows.length > 0:
+        if listing.rows.length > 0 && listing.body == "":
           input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
         scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
           column width="100%" gap=8 padding-bottom=180:

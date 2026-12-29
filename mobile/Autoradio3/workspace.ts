@@ -53,18 +53,29 @@ export function workspace(request:typeof fetch,browserOrigin:string){
     await verify()
     const result:Page={computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
-    async function texture(id:string){
+    async function texture(id:string,snapshot=""){
       const data=await json('/api/texture/documents/'+segment(id))
       const doc=data?.document??data
       if(doc?.doc_id!==id||doc.archived_at||!doc.current_revision_id)return refusal()
-      const current=await json('/api/texture/revisions/'+segment(doc.current_revision_id))
+      const revision=snapshot||doc.current_revision_id
+      const current=await json('/api/texture/revisions/'+segment(revision))
       const rev=current?.revision??current
-      if(rev?.doc_id!==id||rev.revision_id!==doc.current_revision_id||typeof rev.content!=='string')return refusal()
-      result.title=doc.title||area
+      if(rev?.doc_id!==id||rev.revision_id!==revision||typeof rev.content!=='string')return refusal()
+      const version=Number.isSafeInteger(rev.version_number)?' · v'+rev.version_number:''
+      result.title=(doc.title||area)+version+(snapshot?' · Historical copy':'')
+      const parent=rev.parent_revision_id
+      if(typeof parent==='string'&&parent&&parent!==revision){
+        segment(parent)
+        result.rows.push({key:'revision:'+JSON.stringify([id,parent]),title:'Previous revision',detail:rev.created_at||''})
+      }
       result.body=rev.content||'Empty document'
     }
     const cursor=key.startsWith('cursor:')?'&cursor='+encodeURIComponent(key.slice(7)):''
-    if(area==='My notebook'){
+    if((area==='Textures'||area==='My notebook')&&key.startsWith('revision:')){
+      const pair=JSON.parse(key.slice(9))
+      if(!Array.isArray(pair)||pair.length!==2||pair.some(value=>typeof value!=='string'||!value))return refusal()
+      await texture(pair[0],pair[1])
+    }else if(area==='My notebook'){
       const edition=await json('/api/texture/edition')
       if(edition?.found===true)await texture(edition.doc_id)
       else if(edition?.found===false)result.body='No notebook yet.'
