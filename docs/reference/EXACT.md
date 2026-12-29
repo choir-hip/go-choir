@@ -1368,6 +1368,11 @@ generated keys contain pipes. Web SVG fills and opacities are finite
 literal alternatives derived from the same functions. The app still
 measures the tile before calculating the contour and clipped wash.
 
+File menus use Exact contextPopover and popovertarget on the same popover.
+The Files and Imported documents menus mount conditionally with different
+IDs. The web_mounted_references manifest entry lets the web renderer bind
+each invoker to its live target as folders and viewers replace one another.
+
 Exact 3 Web image templates keep a square SVG view box even with a stretched
 mask. The preview paints currentColor across the masked viewport for page
 and field strokes. Keep the rectangular screenshot probes in theme-check.mjs.
