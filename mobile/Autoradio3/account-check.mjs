@@ -8,7 +8,7 @@ export async function accountCheck(page,base){
  const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}})
  const rpId=new URL(base).hostname
  const pattern='**/auth/**'
- let recoveries=0,signed=false,finishes=0,current='fixture',switches=0
+ let redemptions=0,recoveries=0,signed=false,finishes=0,current='fixture',switches=0
  await page.route(pattern,async r=>{
   const path=new URL(r.request().url()).pathname
   if(path==='/auth/session')return r.fulfill({json:signed?{authenticated:true,user:{id:current,email:'listener@example.invalid'}}:{authenticated:false}})
@@ -17,6 +17,12 @@ export async function accountCheck(page,base){
    current=r.request().postDataJSON().user_id
    switches++
    return r.fulfill({json:{authenticated:true}})
+  }
+  if(path==='/auth/email/verify'){
+   assert.deepEqual(r.request().postDataJSON(),{token:'choir_st_'+'q'.repeat(43)})
+   redemptions++
+   signed=true
+   return r.fulfill({json:{ok:true,user:{id:current,email:'listener@example.invalid'}}})
   }
   if(path==='/auth/recovery/verify'){
    recoveries++
@@ -93,6 +99,28 @@ export async function accountCheck(page,base){
   assert.equal(signed,false)
   await id('replace-key').click()
   await id('account-logout').waitFor()
+  assert.equal(recoveries,1)
+  signed=false
+  for(const suffix of ['/', '']){
+   await page.goto(base+'signin/email'+suffix+'#token=choir_st_'+'q'.repeat(43))
+   await id('email-link').waitFor()
+   assert.equal(redemptions,0)
+   assert.equal(await page.evaluate(()=>location.hash),'')
+   assert.equal(await id('frame-emailLink').count(),0)
+   if(suffix){
+    await id('cancel-link').click()
+    await id('account-login').waitFor()
+    assert.equal(await id('email-link').count(),0)
+   }
+  }
+  await id('email-link').click()
+  await id('account-logout').waitFor()
+  assert.equal(redemptions,1)
+  signed=false
+  await page.goto(base+'signin/email#token=choir_rt_'+'x'.repeat(43))
+  await id('account-login').waitFor()
+  assert.equal(await page.evaluate(()=>location.hash),'')
+  assert.equal(redemptions,1)
   assert.equal(recoveries,1)
   console.log('ok intercepted WebAuthn assertion, switch, logout, email proof and creation')
  }finally{

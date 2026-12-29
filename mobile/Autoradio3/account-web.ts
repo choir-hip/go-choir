@@ -1,12 +1,18 @@
 // Only the Web host can present a browser passkey. No root unwrapping is
 // requested by this client. Keep the one-use cancellation offer in memory.
 import {browserAccount} from './session'
-let recovery=''
+let link:{kind:'recovery'|'email-link',token:string}|undefined
 function readLink(){
-  if(location.origin!=='https://choir.news'||!/^\/(exact3\/)?recover\/?$/.test(location.pathname)||!location.hash)return
-  const token=new URLSearchParams(location.hash.slice(1)).get('token')||''
+  if(location.origin!=='https://choir.news')return
+  const path=location.pathname.replace(/^\/exact3\//,'/').replace(/\/$/,'')
+  if(path!=='/recover'&&path!=='/signin/email')return
+  if(!location.hash)return
+  const tokens=new URLSearchParams(location.hash.slice(1)).getAll('token')
   history.replaceState(history.state,'',location.pathname)
-  recovery=/^choir_rt_[A-Za-z0-9_-]{43}$/.test(token)?token:''
+  const token=tokens.length===1?tokens[0]:''
+  const recovery=path==='/recover'
+  const valid=recovery?/^choir_rt_[A-Za-z0-9_-]{43}$/:/^choir_st_[A-Za-z0-9_-]{43}$/
+  link={kind:recovery?'recovery':'email-link',token:valid.test(token)?token:''}
 }
 let client:ReturnType<typeof browserAccount>|undefined
 export async function webAccount(op:string,email:string,owner:string){
@@ -26,11 +32,16 @@ export async function webAccount(op:string,email:string,owner:string){
     return credential.toJSON()
   })
   readLink()
-  const token=recovery
-  if(op!=='check')recovery=''
-  const result=await client(op,op==='verify-recovery'?token:email,owner)
-  if(result.state==='signed')recovery=''
-  if(op==='check'&&result.state==='out'&&recovery)return {state:'recovery',owner:'',message:'Verify the recovery link from your email.'}
+  const offer=link
+  if(op!=='check')link=undefined
+  const value=op==='verify-recovery'?(offer?.kind==='recovery'?offer.token:''):
+    op==='email-link'?(offer?.kind==='email-link'?offer.token:''):email
+  const result=await client(op,value,owner)
+  if(result.state==='signed')link=undefined
+  if(op==='check'&&result.state==='out'&&offer){
+    if(!offer.token)return {state:'out',owner:'',message:'Open a fresh link from your email.'}
+    return {state:offer.kind,owner:'',message:offer.kind==='recovery'?'Verify the recovery link from your email.':'Only sign in if you requested this link on a device you trust. It works once.'}
+  }
   return result
 }
 export function browserOrigin(){return window.location.origin}

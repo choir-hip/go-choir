@@ -200,3 +200,28 @@ test('visibility retains the code challenge, cancel forgets it and recovery requ
  expect((await run('replace-key','','')).state).toBe('out')
  expect(created).toBe(0)
 })
+
+test('email sign-in needs an explicit request, signed-out preflight and matching session readback',async()=>{
+ const token='choir_st_'+'q'.repeat(43)
+ for(const mode of ['ok','signed','wrong','bad','lost','expired','disabled']){
+  let posts=0
+  const run=browserAccount('https://choir.news',async(url,init)=>{
+    if(String(url).endsWith('/auth/session'))return Response.json(mode==='signed'||posts?signed:out)
+    expect(new URL(String(url)).pathname).toBe('/auth/email/verify')
+    expect(init?.method).toBe('POST')
+    expect(init?.credentials).toBe('include')
+    expect(init?.redirect).toBe('manual')
+    expect(JSON.parse(String(init?.body))).toEqual({token})
+    posts++
+    if(mode==='lost')throw Error('lost')
+    if(mode==='expired'||mode==='disabled')return Response.json({},{status:mode==='expired'?400:403})
+    return Response.json({ok:true,user:{...signed.user,id:mode==='wrong'?'other':signed.user.id}})
+  },async()=>{throw Error('no passkey')})
+  await run('check','','')
+  expect(posts).toBe(0)
+  const outcome=await run('email-link',mode==='bad'?token.slice(1):token,'')
+  expect(outcome.state==='signed').toBe(mode==='ok')
+  expect(JSON.stringify(outcome)).not.toContain(token)
+  expect(posts).toBe(mode==='signed'||mode==='bad'?0:1)
+ }
+})

@@ -67,13 +67,13 @@ export function scopedHTML(input) {
   }
   let html=once(input,'<meta charset="utf-8">','<meta charset="utf-8"><base href="/exact3/">')
   html=once(html,'routeAddress=()=>location.pathname+location.search',
-    "routeAddress=()=>location.pathname.slice('/exact3'.length).replace(/^[/](privacy|terms|support|recover|paper|shows|read)[/]$/,'/$1')+location.search")
+    "routeAddress=()=>location.pathname.slice('/exact3'.length).replace(/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read)[/]$/,'/$1')+location.search")
   html=once(html,"(null,'',published?url:url+location.hash)", "(null,'','/exact3'+url+(published?'':location.hash))")
   // Exact intercepts same-origin History replacements as in-app links.
-  // A host-only fragment scrub on the recovery page must reach the browser.
+  // A host-only fragment scrub on a one-use link page must reach the browser.
   const navigation="navigation.addEventListener('navigate',event=>{"
   if(html.includes(navigation))html=once(html,navigation,navigation+
-    "if(event.navigationType==='replace'&&location.hash&&location.pathname.replace(/\\/$/,'')==='/exact3/recover'&&event.destination.url===location.origin+location.pathname)return;")
+    "if(event.navigationType==='replace'&&location.hash&&['/exact3/recover','/exact3/signin/email'].includes(location.pathname.replace(/\\/$/,''))&&event.destination.url===location.origin+location.pathname)return;")
   for(const prefix of ['assets/','exact-modules.','exact-app-modules/']) {
     if(!html.includes('"/'+prefix)) throw Error('Missing '+prefix)
     html=html.replaceAll('"/'+prefix,'"/exact3/'+prefix)

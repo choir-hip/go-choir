@@ -292,6 +292,7 @@ routes nav:
     shows "/shows"
     paper "/paper" ?section: string = "" & cursor: string = "" identity
     recover "/recover"
+    emailLink "/signin/email"
     privacy "/privacy"
     terms "/terms"
     support "/support"
@@ -602,19 +603,16 @@ component App:
         nav = push(nav, path("support"))
   task initialAccount when !policyOpen && page.platform == "web" && page.visibilityState != "hidden":
     after(1, checkBrowser)
-  state linkPresented = false
   action finishLinkRoute:
     nav = reset(nav, path("home"))
-  task leaveLinkRoute when top(nav).name == "recover" && !pending(account) && (account?.state ?? "") != "":
-    after(1, finishLinkRoute)
+  task leaveLinkRoute when (top(nav).name == "recover" || top(nav).name == "emailLink") && !pending(account) && (account?.state ?? "") != "":
+    after(1, presentLink)
   action presentLink:
-    linkPresented = true
+    finishLinkRoute()
     if !trayOpen:
       toggleMenu()
     showSettings()
     accountOpen = true
-  task arrivedLink when !linkPresented && !pending(account) && (account?.state ?? "") == "recovery":
-    after(1, presentLink)
   action toggleAccount:
     if !accountOpen:
       accountRequest("check")
@@ -1250,7 +1248,7 @@ component App:
   state focusRequested = false
   derive homeId = match stack(nav).filter(entry => entry.name == "home").at(0) { case some(home) => home.id, case none => -1 }
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
+  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
@@ -2614,6 +2612,10 @@ component App:
                   elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
                     text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg
                     button "Check again" appearance="none" press=accountRequest("check") min-height=44 color=theme.accent
+                  elif (account?.state ?? "") == "email-link":
+                    text (account?.message ?? "") color=theme.fg
+                    button "Sign in" testId="email-link" appearance="none" press=accountRequest("email-link") color=theme.accent min-height=44
+                    button "Cancel" testId="cancel-link" appearance="none" press=accountRequest("cancel-code") color=theme.fg min-height=44
                   elif (account?.state ?? "") == "recovery" || (account?.state ?? "") == "replace-key":
                     text (account?.message ?? "") color=theme.fg
                     if (account?.state ?? "") == "recovery":

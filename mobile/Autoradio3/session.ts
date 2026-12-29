@@ -72,6 +72,20 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
     if(op==='cancel-code')return before.state==='signed'?changed():out
     if(op==='check'&&attempt)return result('code','Enter the eight-digit code sent to '+attempt.email+'.')
     if(op==='check'&&recovered)return result('replace-key','Create a passkey for '+recovered.address+'?')
+    if(op==='email-link'){
+      if(before.state!=='out'||owner)return changed()
+      if(!/^choir_st_[A-Za-z0-9_-]{43}$/.test(email))return result('out','Open a fresh sign-in link from your email.')
+      try{
+        const res=await postPublic(env,'/auth/email/verify',{token:email})
+        if(res.status===400)return result('out','This link has expired or was already used. Request a new one.')
+        if(res.status===403)return result('out','Email sign-in is unavailable for this account.')
+        const body=res.body as {ok?:boolean,user?:{id?:string}}
+        if(res.status!==200||body?.ok!==true||!body.user?.id)return unknown()
+        const after=await session()
+        if(!after)return unknown()
+        return after.state==='signed'&&after.owner===body.user.id?result('signed','Signed in to Choir',after.owner):changed()
+      }catch{return unknown()}
+    }
     if(op==='verify-recovery'){
       if(before.state!=='out'||owner||!email)return changed()
       try{

@@ -1719,3 +1719,12 @@ Chromium and WebKit exercised multiline entry, a short visual viewport,
 history and uncertain-reply recovery. Chromium replayed the original
 clip with only its predecessor in Heard. All 127 app unit tests passed.
 Touch Return adds a line. Desktop Enter sends and Shift+Enter adds a line.
+
+Email sign-in entry (red, session). The sign-in fragment currently has
+only a Svelte destination. A dedicated Exact route should consume nothing
+until confirmation. Protect the one-use bearer, cookie and user identity.
+Failure list: scanner redemption, visible fragments, wrong kind or path,
+cancel and repeat, another member appearing, mismatched success and lost
+delivery. Evidence is an intercepted browser and session unit fixtures.
+No credential in Contract state, server changes, authority expansion or
+root routing change. Revert this entry and its client patch to roll back.
