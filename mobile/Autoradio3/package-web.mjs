@@ -67,8 +67,24 @@ function previewAddress(location) {
   const page=root ? new URLSearchParams(location.search).get('page') : ''
   const hash=root && location.hash.startsWith('#/pub/texture/')
   const appPath=root ? (location.hash.startsWith('#/p/') ? location.hash.slice(1) : !hash && page ? (page.startsWith('/') ? page : '/p/'+page) : '') : path
-  const app=appPath.match(/^[/]p[/](radio|paper|shows|settings|textures|mailbox|file|imported|notebook|choir-desk)[/]?$/)?.[1]
+  const app=appPath.match(/^[/]p[/](radio|paper|shows|settings|textures|mailbox|file|imported|notebook|choir-desk|activity|computers|takes)[/]?$/)?.[1]
   if(app)return app==='radio'?'/':app==='paper'||app==='shows'?'/'+app:'/?entry='+app
+  const entry=(area,key)=>'/?entry='+area+(key?'&target='+encodeURIComponent(key):'')
+  if(appPath.startsWith('/p/')){
+    let tail
+    try{tail=decodeURIComponent(appPath.slice(3)).replace(/[/]$/,'')}catch{return '/'}
+    if(/[\\\x00-\x1f]/.test(tail)||tail.split('/').some(x=>x==='.'||x==='..'))return '/'
+    if(tail==='mail'||tail==='mailbox/inbox')return entry('mailbox')
+    if(tail==='library')return entry('imported')
+    if(tail==='onboarding')return '/paper?edition=mine'
+    if(tail==='paper/front')return '/paper'
+    if(/^paper[/]section[/][a-z0-9_-]+$/i.test(tail))return '/paper?section='+tail.split('/')[2]
+    if(/^settings[/](account|appearance|voice|root)$/.test(tail))return entry('settings',tail.slice(9))
+    if(/^mailbox[/](drafts|sent|quarantine)$/.test(tail))return entry('mailbox',tail.slice(8))
+    if(/^(texture|doc|textures)[/][a-z0-9_-]+$/i.test(tail))return entry('textures','doc:'+tail.split('/')[1])
+    if(/^file[/].+/.test(tail))return entry('file','folder:/'+tail.slice(5).replace(/^[/]+/,''))
+    if(/^(message|draft)[/][a-z0-9_-]+$/i.test(tail))return entry('mailbox',tail.replace('/',':'))
+  }
   const raw=hash ? location.hash.slice(1) : root ? page : path
   const match=raw?.match(/^\/pub\/texture\/([^/]+)(\/v[1-9][0-9]{0,8})?\/?$/)
   if(match){
@@ -78,7 +94,7 @@ function previewAddress(location) {
         return '/read?page='+encodeURIComponent('/pub/texture/'+slug+(match[2]||''))
     } catch { /* An invalid escape cannot name a publication. */ }
   }
-  return path+location.search
+  return root||/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read)$/.test(path)?path+location.search:'/'
 }
 
 export function scopedHTML(input) {

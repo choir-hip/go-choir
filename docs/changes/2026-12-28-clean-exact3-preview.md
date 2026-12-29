@@ -1864,3 +1864,10 @@ On owner switch, retire the previous YouTube query, list and cursor before
 another owner can load them. The initial browser test caught disabled
 video results because a playable video has a video id and no list id.
 Use either, keeping removed videos disabled. Revert to undo.
+
+An unknown bookmark reached Exact's missing route screen and could crash
+the renderer. Recognize older launcher paths for Settings subpages, Mail
+folders, apps, stories, sections and document IDs. Use Radio as the fallback
+for unknown paths. Private entries still wait for a bound visit. Give the
+public sign-in notice a direct Account action. Unit checks cover unknown
+and malformed paths and signed-out routing. Revert to undo.

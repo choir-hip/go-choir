@@ -153,3 +153,15 @@ test('Exact app roots accept only known destinations and leave unrelated pages a
  }
  for(const path of ['p/mailbox/a','p/file/../../bad','privacy?page=mailbox','p/unknown','recover#/p/mailbox','read?page=shows'])expect(read(path)).not.toStartWith('/?entry=')
 })
+
+test('legacy navigation never feeds an unknown route to the renderer',()=>{
+ const address=scopedHTML(minimal).split('const routeAddress=')[1].split(';history[')[0]
+ const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/exact3/'+path))
+ for(const name of ['takes','activity','computers'])expect(read('p/'+name)).toBe('/?entry='+name)
+ expect(read('p/settings/account')).toBe('/?entry=settings&target=account')
+ expect(read('p/paper/section/world')).toBe('/paper?section=world')
+ expect(read('p/file/Reports')).toBe('/?entry=file&target=folder%3A%2FReports')
+ expect(read('#/p/mailbox/sent')).toBe('/?entry=mailbox&target=sent')
+ expect(read('p/texture/notes')).toBe('/?entry=textures&target=doc%3Anotes')
+ for(const path of ['not-an-app','p/unknown','p/file/%00','p/texture/%ZZ','pub/texture/invalid/v0'])expect(read(path)).toBe('/')
+})

@@ -304,7 +304,7 @@ source resolveStory(encoded: string) -> Resolved:
   timeout 15000
 
 routes nav:
-  home "/" ?entry: string = ""
+  home "/" ?entry: string = "" & target: string = ""
     shows "/shows"
     paper "/paper" ?section: string = "" & cursor: string = "" identity
     recover "/recover"
@@ -855,7 +855,7 @@ component App:
   resource prefsLayers = fieldLayers("preferences", min(viewport.width - 48, 648), 160, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && min(viewport.width - 48, 648) > 0 as shape FieldLayer[] else empty()
   resource toolsLayers = fieldLayers("computer", min(viewport.width - 48, 648), 252, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && min(viewport.width - 48, 648) > 0 as shape FieldLayer[] else empty()
   resource queueLayers = fieldLayers("radio-queue-card", queueW, queueH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && queueW > 0 && queueH > 0 as shape FieldLayer[] else empty()
-  derive noticeMessage = "This is the public paper. Sign in to ask Autoradio."
+  derive noticeMessage = "Sign in to ask Autoradio."
   state launchW = 0
   state launchH = 0
   action launchSize(width: number, height: number):
@@ -1027,9 +1027,10 @@ component App:
   resource scope = openWorkspace(currentOwner, "", "scope", "", scopeTicket) when (privateWindows.length > 0 || (asking && browsing)) && currentOwner != "" && !pending(account) && page.visibilityState != "hidden" as shape LibraryPage else empty()
   derive checkingScope = pending(account) || page.visibilityState == "hidden" || (currentOwner != "" && pending(scope))
   derive confirmedComputer = !checkingScope && currentOwner != "" && !failed(scope) && scope.ticket == scopeTicket && !scope.error ? scope.computer : ""
+  derive initialTarget = (entryArea == "Files" && entryTarget.startsWith("folder:") || entryArea == "Textures" && entryTarget.startsWith("doc:") || entryArea == "Mail" && (entryTarget == "drafts" || entryTarget == "quarantine" || entryTarget == "sent" || entryTarget.startsWith("message:") || entryTarget.startsWith("draft:"))) ? entryTarget : ""
   action bindComputer:
     if confirmedComputer != "":
-      privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
+      privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=(v.area == entryArea && initialTarget != "" ? [initialTarget] : [])) : v)
   task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
     after(1, bindComputer)
   state composing = false
@@ -1389,7 +1390,8 @@ component App:
       fromPaper = false
   state closingRoute = false
   derive appEntry = top(nav).name == "home" ? searchParam(top(nav), "entry") : ""
-  derive entryArea = appEntry == "mailbox" ? "Mail" : appEntry == "file" ? "Files" : appEntry == "textures" ? "Textures" : appEntry == "notebook" ? "My notebook" : appEntry == "imported" ? "Imported documents" : appEntry == "choir-desk" ? "Choir Desk" : ""
+  derive entryTarget = appEntry != "" ? searchParam(top(nav), "target") : ""
+  derive entryArea = appEntry == "activity" ? "Activity" : appEntry == "computers" ? "Computers" : appEntry == "takes" ? "Takes" : appEntry == "mailbox" ? "Mail" : appEntry == "file" ? "Files" : appEntry == "textures" ? "Textures" : appEntry == "notebook" ? "My notebook" : appEntry == "imported" ? "Imported documents" : appEntry == "choir-desk" ? "Choir Desk" : ""
   state openedEntry = -1
   action clearEntry:
     nav = replace(nav, path("home"))
@@ -1402,6 +1404,12 @@ component App:
         if !trayOpen:
           toggleMenu()
         showSettings()
+        if entryTarget == "account":
+          accountOpen = true
+        elif entryTarget == "appearance":
+          showAppearance()
+        elif entryTarget == "voice":
+          voicesOpen = true
       elif entryArea == "Choir Desk":
         launchDesk()
       elif entryArea != "":
@@ -3041,6 +3049,7 @@ component App:
             else:
               box position="absolute" inset=-1 resize=noticeSize pointer-events="none" aria-hidden=true
             text noticeMessage font-family="system-ui" font-size="-exact-footnote" color=theme.fg line-height=1.3 line-clamp=2 flex=1 min-width=0
+            button "Sign in" testId="banner-login" press=openSignIn appearance="none" min-height=44 color=theme.accent font-weight=600 flex-shrink=0
             button press=dismissNotice testId="signedout-dismiss" flex-shrink=0 aria-label="Dismiss sign-in reminder" appearance="none" width=44 height=44:
               text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
 
