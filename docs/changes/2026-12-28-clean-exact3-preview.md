@@ -1967,3 +1967,9 @@ Older web builds need reload after rollout. App keys retain their own
 identity. Redemption already checks completion owner and binding.
 Drop late channel errors on shelf changes. No change to grants or custody.
 Test the cookie transition with a fixture. Undo by reverting.
+
+Neon reproduced lost section state from the dock and destructive desktop
+Radio navigation. Exercise section retention, minimized cues, a drag out
+of zoom and a drag from the background. Separate raising retained windows
+from navigating to the front page. Give each new app a staggered position,
+quiet inactive controls and the Reader its headline. Orange. Revert to undo.

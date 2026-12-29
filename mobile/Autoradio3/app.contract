@@ -1039,7 +1039,7 @@ component App:
   action cancelDrag:
     drag = WindowRect(address="", x=0, y=0, w=0, h=0)
   action previewDrag(next: WindowRect):
-    if desktop && next.address == frontWindow:
+    if desktop:
       drag = next
   task cancelOnLayoutChange when drag.address != "" && (!desktop || drag.address != frontWindow):
     after(1, cancelDrag)
@@ -1833,6 +1833,16 @@ component App:
     elif !desktop && (paperOpen || readerOpen || showsOpen):
       returnToRadio()
 
+  action restorePaper:
+    if desktop && visitingPaper && closedPaper == 0:
+      resumePage("paper")
+    else:
+      launchPaper()
+  action paperRadio:
+    if desktop && !radioHidden && visibleAddresses.indexOf("home") >= 0:
+      raiseWindow("home")
+    else:
+      launchRadio()
   action launchPaper:
     closedPaper = 0
     raiseWindow("paper")
@@ -2662,7 +2672,7 @@ component App:
 
         for e in stack(nav).filter(entry => entry.name == "reader" || entry.name == "shows" || entry.name == "paper") key=e.id:
           if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
-            DeskWindow(stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            DeskWindow(stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle == "" ? "Story" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
                   column width="100%" align-items="center" padding="6px 18px 164px" box-sizing="border-box":
@@ -2847,7 +2857,7 @@ component App:
                     column width="100%" max-width=760 gap=8:
                       row width="100%" align-items="center" justify-content="space-between":
                         text "AUTOPAPER" class=theme.read font-size=24 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
-                        button "Radio" id="paper-radio" press=returnToRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none" focus=claimWindowControl
+                        button "Radio" id="paper-radio" press=paperRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none" focus=claimWindowControl
                       scroll testId="paper-sections" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                         row width="max-content" gap=18 align-items="center":
                           button "Front page" press=chooseSection("") testId="section-front" flex-shrink=0 white-space="nowrap" min-height=44 aria-pressed=(!mineOpen && sectionId == "") color=(!mineOpen && sectionId == "" ? theme.accent : theme.fg) appearance="none" focus=claimWindowControl
@@ -3382,6 +3392,8 @@ component App:
                           row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center":
                             if frontWindow == tile.address:
                               box width=3 height=16 background-color=theme.fg
+                            elif desktop && minimized.indexOf(tile.address) >= 0:
+                              box width=12 height=3 background-color=theme.muted testId=`minimized-${tile.address}`
                             text tile.title max-width=170 line-clamp=1 font-family="system-ui" color=theme.fg font-size=13
                         button "×" appearance="none" press=dockDismiss(tile.address) testId=`dock-dismiss-${tile.address}` aria-label=`Close ${tile.title}` min-height=44 min-width=44 color=theme.muted font-size=21
                     row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
@@ -3393,16 +3405,20 @@ component App:
                         row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
                           if frontWindow == "home":
                             box width=3 height=16 background-color=theme.fg
+                          elif desktop && minimized.indexOf("home") >= 0:
+                            box width=12 height=3 background-color=theme.muted testId=`minimized-${"home"}`
                           text "Autoradio" font-family="system-ui" color=theme.fg font-size=13
                     row position="relative" z-index=0 height=52 min-width=76 flex-shrink=0 align-items="center":
                       if colorField:
                         PaintedField(tag="dock-field-paper:front", layers=paperTile, measure=paperTileSize, body=theme.paper2)
                       else:
                         box position="absolute" inset=0 background-color=theme.paper2 z-index=-1 pointer-events="none"
-                      button press=launchPaper appearance="none" aria-label="Autopaper" padding=0:
+                      button press=restorePaper appearance="none" aria-label="Autopaper" padding=0:
                         row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
                           if frontWindow == "paper":
                             box width=3 height=16 background-color=theme.fg
+                          elif desktop && minimized.indexOf("paper") >= 0:
+                            box width=12 height=3 background-color=theme.muted testId=`minimized-${"paper"}`
                           text "Autopaper" font-family="system-ui" color=theme.fg font-size=13
                       if visitingPaper && closedPaper == 0:
                         button "×" appearance="none" press=dockDismiss("paper") testId="dock-dismiss-paper" aria-label="Close Autopaper" min-height=44 min-width=44 color=theme.muted font-size=21
@@ -3415,6 +3431,8 @@ component App:
                         row height=52 gap=6 padding="0px 16px" box-sizing="border-box" align-items="center" justify-content="center":
                           if frontWindow == "Textures":
                             box width=3 height=16 background-color=theme.fg
+                          elif desktop && minimized.indexOf("Textures") >= 0:
+                            box width=12 height=3 background-color=theme.muted testId=`minimized-${"Textures"}`
                           text "Textures" font-family="system-ui" color=theme.fg font-size=13
                       if privateWindows.filter(v => v.address == "Textures").length > 0:
                         button "×" appearance="none" press=dockDismiss("Textures") testId="dock-dismiss-Textures" aria-label="Close Textures" min-height=44 min-width=44 color=theme.muted font-size=21
@@ -3768,8 +3786,8 @@ component DeskWindow(stackOrder: string[], exposed: string[], minimize: action(s
   derive areaW = max(1, screenW - 24)
   derive areaH = max(1, screenH - 148)
   derive initialW = min(780, areaW >= 1120 && (address == "home" || address == "paper") ? (areaW - 28) / 2 : areaW * 0.67)
-  derive step = address.startsWith("document-") ? (slot - 1) % 5 * 26 : 0
-  derive initialX = address.startsWith("document-") ? 32 + step : address == "home" ? 12 : (address == "reader" ? (areaW - initialW) / 2 + 12 : areaW - initialW + 12)
+  derive step = address.startsWith("document-") ? (slot - 1) % 5 * 26 : (address == "home" || address == "paper" ? 0 : address == "shows" ? 22 : address == "Textures" ? 44 : address == "Mail" ? 66 : address == "Files" ? 88 : address == "Choir Desk" ? 110 : address == "reader" ? 0 : 32)
+  derive initialX = address.startsWith("document-") ? 32 + step : address == "home" ? 12 : (address == "reader" ? (areaW - initialW) / 2 + 12 : areaW - initialW + 12 - step)
   derive saved = match frames.filter(f => f.address == address).at(0) { case some(f) => f, case none => WindowRect(address=address, x=initialX, y=(address == "home" ? 12 : 40 + step), w=initialW, h=areaH - 44 - step) }
   derive leftEdge = zoomed ? 12 : min(max(12, saved.x + dx), max(12, areaW + 12 - min(areaW, max(340, saved.w))))
   derive topEdge = zoomed ? 12 : min(max(12, saved.y + dy), max(12, areaH + 12 - min(areaH, max(160, saved.h))))
@@ -3777,6 +3795,10 @@ component DeskWindow(stackOrder: string[], exposed: string[], minimize: action(s
   derive frameH = zoomed ? areaH : min(areaH + 12 - topEdge, max(160, saved.h + dh))
   action move(x: number, y: number):
     preview(WindowRect(address=address, x=dx + x, y=dy + y, w=0, h=0))
+    if !active:
+      raiseWindow(address)
+    if zoomed:
+      zoomed = false
   action grow(x: number, y: number):
     preview(WindowRect(address=address, x=0, y=0, w=dw + x, h=dh + y))
   action east(x: number, y: number):
@@ -3790,9 +3812,9 @@ component DeskWindow(stackOrder: string[], exposed: string[], minimize: action(s
   view:
     column testId=`frame-${address}` position="absolute" left=(desktop ? leftEdge : 0) top=(desktop ? topEdge : 0) width=(desktop ? `${frameW}px` : "100%") height=(desktop ? `${frameH}px` : "100%") --frame-depth=`${stackOrder.indexOf(address) + 1}` z-index=(active ? 2 : 1) inert=(!present) opacity=(present ? 1 : 0) background-color=(desktop ? paper : "transparent") border-width=(desktop ? 1 : 0) border-style="solid" border-color=(active ? accent : rule) border-radius=(desktop ? 12 : 0) box-sizing="border-box" overflow="hidden":
       if desktop:
-        row inert=(!active) height=42 flex-shrink=0 width="100%" align-items="center" border-bottom-width=1 border-bottom-style="solid" border-bottom-color=rule:
+        row inert=(!active) height=42 flex-shrink=0 width="100%" align-items="center" opacity=(active ? 1 : 0.65):
           row id=`move-${address}` tabindex=-1 testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 padding-left=16 align-items="center":
-            text title line-clamp=1 font-family="system-ui" font-weight=600 color=(active ? accent : ink) pointer-events="none"
+            text (address == "reader" && active ? "Story" : title) line-clamp=1 font-family="system-ui" font-weight=600 color=(active ? accent : ink) pointer-events="none"
           button "−" focus=claim testId=`minimize-${address}` aria-label=`Minimize ${title}` press=minimize(address) appearance="none" color=ink width=42 height=42 font-size=20
           button (zoomed ? "❐" : "□") focus=claim testId=`zoom-${address}` aria-label=(zoomed ? "Restore window" : "Maximize window") press=zoom appearance="none" color=ink width=42 height=42 font-size=19
           button "×" focus=claim testId=`close-${address}` aria-label=`Close ${title}` press=dismiss(address) appearance="none" color=ink width=44 height=42 font-size=22
@@ -3800,11 +3822,12 @@ component DeskWindow(stackOrder: string[], exposed: string[], minimize: action(s
         children
       if desktop && !active:
         button press=raiseWindow(address) testId=`raise-${address}` aria-label=`Bring ${title} forward` appearance="none" position="absolute" inset=0 background-color="transparent"
+        button aria-label=`Move ${title}` tabindex=-1 appearance="none" testId=`lift-${address}` press=raiseWindow(address) pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" position="absolute" left=12 top=0 right=130 height=42
       if desktop && active && !zoomed:
         box testId=`east-${address}` pan=east panrelease=commit pancancel=cancel touch-action="none" cursor="ew-resize" position="absolute" right=0 top=42 bottom=32 width=8
         box testId=`south-${address}` pan=south panrelease=commit pancancel=cancel touch-action="none" cursor="ns-resize" position="absolute" left=0 bottom=0 right=32 height=8
         row testId=`size-${address}` pan=grow panrelease=commit pancancel=cancel touch-action="none" cursor="nwse-resize" position="absolute" right=0 bottom=0 width=32 height=32 align-items="center" justify-content="center":
-          text "◢" color=accent font-size=14 pointer-events="none"
+          text "◢" color=ink opacity=0.42 font-size=12 pointer-events="none"
 
 component LibraryPane(coats: FieldLayer[], measure: action(number, number), second: string, signIn: action(), claim: action(), dismiss: action(string), readClass: string, launch: action(string), desktop: bool, playTake: action(string), takePlaying: string, takeFailed: string, control: action(string, string), controlling: bool, requestKey: string, resultState: string, readStory: action(string, string), compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, newDoc: action(), write: action(Writing), forget: action(string), closeVisit: action(string), clearance: number, pages: Writing[], sending: bool, editing: string, visit: LibraryVisit, save: action(LibraryVisit, bool), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
   derive showPdf = web && bound && keyNow.startsWith("pdf:") && keyNow.toLowerCase().endsWith(".pdf")
