@@ -1179,7 +1179,7 @@ try {
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');
     check(await page.getByTestId('reader-newer').innerText() === 'This story has been updated since the clip aired.', 'version: plain update notice');
     check(await page.getByTestId('reader-revision-link').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v4' && a.target==='_blank' && a.relList.contains('noreferrer') && a.relList.contains('noopener')), 'article link pins the resolved revision in a separate isolated tab')
-    check(await page.getByTestId('reader-previous-version').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v2' && a.textContent.includes('2') && a.target==='_blank' && a.relList.contains('noreferrer')), 'previous link skips the missing revision and preserves the reader')
+    check(await page.getByTestId('reader-previous-version').evaluate(a=>a.href==='https://choir.news/pub/texture/fixture-version/v2' && a.textContent.trim()==='Previous version ↗' && a.target==='_blank' && a.relList.contains('noreferrer')), 'previous link skips the missing revision and preserves the reader')
 
     check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
     if (prefix) {
