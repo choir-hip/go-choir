@@ -1,4 +1,4 @@
-import { fadeIn, fadeOut } from './tray-timing.mjs'
+import { fadeIn, fadeOut, riseIn, riseOut } from './tray-timing.mjs'
 // Static Exact emits root-relative URLs. Scope only generated asset addresses
 // and history I/O. API endpoints, external links and reader IDs stay intact.
 import fs from 'node:fs'
@@ -51,11 +51,18 @@ export function scopedHTML(input) {
 </style>`)
   // Seed only a newly mounted sheet. A reversal keeps the presented alpha.
   const tray='[data-testid="appearance-menu"]'
+  const moving='html:not([data-slow]) '+tray
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
-@media(prefers-reduced-motion:reduce){
 ${tray}{animation:none!important;opacity:1;transition:${fadeIn.transition}}
 ${tray}[inert]{opacity:0;transition:${fadeOut.transition}}
+/* Leave the restored notice and player in flow. Anchor the retiring
+   sheet at the open player height (76), stack gap (12) and safe inset. */
+${tray}[inert]{position:absolute!important;left:10px;right:10px;width:auto!important;bottom:calc(88px + max(10px, env(safe-area-inset-bottom) - 20px));pointer-events:none!important}
 @starting-style{${tray}{opacity:0}}
+@media(prefers-reduced-motion:no-preference){
+${moving}{translate:0 0;transition-property:opacity,translate;transition-duration:${riseIn.ms}ms;transition-timing-function:${riseIn.curve}}
+${moving}[inert]{translate:${riseOut.offset};transition-duration:${riseOut.ms}ms;transition-timing-function:${riseOut.curve}}
+@starting-style{${moving}{opacity:0;translate:${riseIn.offset}}}
 }
 </style>`)
   return verifyScope(html.replace(/'\/'\s*\+\s*(\$(?:media|image)Assets\[k\])/g,"'/exact3/'+$1"))
