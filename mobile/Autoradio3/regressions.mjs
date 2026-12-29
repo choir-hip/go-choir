@@ -1,4 +1,4 @@
-import {checkBackground,installSessionProbe} from './background-check.mjs'
+import {checkTransport,checkBackground,installSessionProbe} from './background-check.mjs'
 // Fixture/interception regressions for the clean Exact 3 Autoradio Web client.
 // Usage: BASE=http://127.0.0.1:8788 node regressions.mjs
 // The empty-overlap and stale-response fixtures are test doubles only, kept in
@@ -302,6 +302,7 @@ try {
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent === 'Report 1' && (document.querySelector('audio')?.currentTime ?? 0)>0.15, null, {timeout:10000});
     check(await page.locator('[data-testid="radio-heard-count"]').innerText()==='1', 'automatic advance plays the next summary');
     await checkBackground(page,"Report 1")
+    await checkTransport(page)
     const playingNode=await page.locator('audio').elementHandle()
     const beforeMove=await playingNode.evaluate(a=>[a.src,a.currentTime])
     await dragQueue(page,1,0)

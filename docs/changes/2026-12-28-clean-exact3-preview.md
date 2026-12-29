@@ -2599,3 +2599,7 @@ Test both source types with a visibility change during real playback,
 the playhead advancing, no replacement, and deliberate Pause respected.
 Desktop visibility simulation cannot prove physical iPhone suspension.
 Proof pending. Revert this client change and restore the prior preview.
+The listener also reports absent background transport controls after
+interruption. Test explicit system Pause and Play as well as an external
+pause. Keep controls bound to the current source while paused, release
+them on retirement, and keep Exact's displayed state in sync.

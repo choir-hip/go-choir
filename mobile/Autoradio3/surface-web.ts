@@ -4,32 +4,58 @@
 import {fieldBrush,groundPaint,groundTones} from '../AutoradioLab/rothko-field.ts'
 import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 
-// Exact's playback manifest allows audible audio in a hidden tab. Safari
-// also has a browser audio session, independent of that renderer policy.
-// Leave recording and other explicitly selected categories alone.
+// Exact keeps audible programmes running in hidden pages and supplies
+// metadata. WebKit's audio category and system transport are separate.
+// Keep the transport while paused so an interruption can be resumed.
 if (typeof document !== 'undefined') {
-  let owner: HTMLAudioElement | undefined
+  let retire: (() => void) | undefined
+  let current: HTMLAudioElement | undefined
   document.addEventListener('play', event => {
     const audio = event.target
-    if (!(audio instanceof HTMLAudioElement) || audio.id !== 'radio-audio' || audio.paused || audio.muted || !audio.volume || audio === owner) return
-    try {
-      const session = (navigator as Navigator & {audioSession?: {type:string}}).audioSession
-      if (!session || (session.type !== 'auto' && !(owner && session.type === 'playback'))) return
-      if (session.type === 'auto') session.type = 'playback'
-      owner = audio
-      // Source replacement may detach the old player before its pause fires.
-      const listeners = new AbortController()
-      const release = () => {
-        if (!audio.paused && !audio.ended && !audio.error && audio.isConnected) return
-        listeners.abort()
-        if (owner !== audio) return
-        owner = undefined
-        try {
-          if (session.type === 'playback') session.type = 'auto'
-        } catch { /* The browser owns the final session policy. */ }
-      }
-      for (const name of ['pause','ended','emptied','error']) audio.addEventListener(name,release,{signal:listeners.signal})
-    } catch { /* Unsupported session policies must never block playback. */ }
+    if (!(audio instanceof HTMLAudioElement) || audio.id !== 'radio-audio' || audio.paused || audio.muted || !audio.volume || audio === current) return
+    retire?.()
+    current = audio
+    const media = navigator.mediaSession
+    const listeners = new AbortController()
+    const options = {signal:listeners.signal}
+    let claimed = false
+    const state = () => {
+      if (audio !== current) return
+      const playing = !listeners.signal.aborted && !audio.paused && !audio.ended
+      try {
+        const session = (navigator as Navigator & {audioSession?: {type:string}}).audioSession
+        if (playing && session?.type === 'auto') {
+          session.type = 'playback'
+          claimed = true
+        } else if (!playing && claimed) {
+          if (session?.type === 'playback') session.type = 'auto'
+          claimed = false
+        }
+      } catch { /* Category support is optional. */ }
+      if (media) media.playbackState = playing ? 'playing' : 'paused'
+    }
+    function action(name:'play'|'pause', fn:(()=>void)|null) {
+      try { media?.setActionHandler(name,fn) } catch { /* Unsupported transport. */ }
+    }
+    action('pause',()=>{if (audio.isConnected && audio === current) audio.pause()})
+    action('play',()=>{
+      if (audio.isConnected && audio === current && audio.paused && !audio.ended)
+        void audio.play().catch(state)
+    })
+    const release = () => {
+      if (current !== audio) return
+      listeners.abort()
+      state()
+      action('play',null)
+      action('pause',null)
+      if (media) media.playbackState = 'none'
+      current = undefined
+      retire = undefined
+    }
+    retire = release
+    for (const name of ['pause','play']) audio.addEventListener(name,state,options)
+    for (const name of ['ended','emptied','error']) audio.addEventListener(name,release,options)
+    state()
   },true)
 }
 

@@ -1699,7 +1699,6 @@ component App:
     after(1, suspendVideo)
   action videoStarted:
     if visibleVideo:
-      playing = true
       onPlay()
   action videoPaused:
     if visibleVideo:
@@ -2411,12 +2410,14 @@ component App:
       tracks = tracks.slice(0, index).concat([summaryOf(current)]).concat(upcoming)
 
   action onPlay:
+    playing = true
     sounded = true
     error = ""
     status = "On air"
 
   action onPause:
-    if status == "On air":
+    if status == "On air" || status == "Starting":
+      playing = false
       status = "Paused"
 
   state speedOpen = false
@@ -2482,7 +2483,8 @@ component App:
   action onEnded:
     if fullEpisode:
       listening = listening.filter(place => place.page != current.id)
-    if playing:
+    // HTML media sends pause before ended at the natural boundary.
+    if playing || (sounded && status == "Paused"):
       advance(true)
 
   action refuseCut:
