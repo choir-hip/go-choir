@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yusefmosiah/go-choir/internal/historycatalog"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
@@ -73,33 +72,23 @@ func (h *APIHandler) handleRunEvents(w http.ResponseWriter, r *http.Request, own
 	readCtx := store.WithReadConsistency(r.Context(), store.ReadRelaxed)
 	// Reader-first archive path: when an archive reader is installed and its
 	// verified guest catalog covers this run through the projection head, serve
-	// the page from sealed tape. Incomplete coverage falls back to the hot
-	// store; unavailable or corrupt tape is a visible refusal.
-	history, readErr := h.rt.historyReaderForRead()
-	if readErr != nil {
-		log.Printf("runtime api: archive run events: %v", readErr)
+	// the page from sealed tape under runHistoryMu quiescence. Incomplete
+	// coverage falls back to the hot store; unavailable or corrupt tape is a
+	// visible refusal.
+	page, served, aerr := h.rt.readArchiveRunEventsPage(readCtx, ownerID, runID, after, limit)
+	if aerr != nil {
+		log.Printf("runtime api: archive run events: %v", aerr)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to list run events"})
 		return
 	}
-	if history != nil && strings.TrimSpace(h.rt.cfg.ComputerID) != "" {
-		if headSeq, headDigest, okHead := h.rt.historyReadHead(readCtx); okHead {
-			auth := historycatalog.Authz{ComputerID: h.rt.cfg.ComputerID, OwnerID: ownerID, Capability: historycatalog.CapabilityRead}
-			page, aerr := history.ReadRunEvents(readCtx, auth, runID, after, limit, headSeq, headDigest)
-			if aerr == nil {
-				// The archive reader owns lookahead, including at its maximum limit.
-				resp := runEventsResponse{Events: page.Events, NextAfter: page.NextAfter}
-				if resp.Events == nil {
-					resp.Events = []types.EventRecord{}
-				}
-				writeAPIJSON(w, http.StatusOK, resp)
-				return
-			}
-			if !historyIncompleteOnly(aerr) {
-				log.Printf("runtime api: archive run events: %v", aerr)
-				writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to list run events"})
-				return
-			}
+	if served {
+		// The archive reader owns lookahead, including at its maximum limit.
+		resp := runEventsResponse{Events: page.Events, NextAfter: page.NextAfter}
+		if resp.Events == nil {
+			resp.Events = []types.EventRecord{}
 		}
+		writeAPIJSON(w, http.StatusOK, resp)
+		return
 	}
 	// Read one past the page to learn whether another page exists.
 	events, err := h.rt.Store().ListEventsAfter(readCtx, runID, after, limit+1)
