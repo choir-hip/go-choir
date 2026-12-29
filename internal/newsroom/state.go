@@ -63,6 +63,7 @@ type incidentState struct {
 }
 
 type captureState struct {
+	observedAt     time.Time // batch admitting this annotation, even for a delayed delivery
 	delivery       Delivery
 	captureID      string
 	digest         string

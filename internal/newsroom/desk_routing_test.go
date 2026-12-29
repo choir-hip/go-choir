@@ -85,8 +85,8 @@ func TestDeskRouting(t *testing.T) {
 		}
 	})
 	t.Run("version", func(t *testing.T) {
-		if ReceiptVersion != 5 || ReceiptSchema != "choir.newsroom-offline-replay-receipt.v5" {
-			t.Fatal("changed receipt needs v5")
+		if ReceiptVersion != 6 || ReceiptSchema != "choir.newsroom-offline-replay-receipt.v6" {
+			t.Fatal("changed receipt needs v6")
 		}
 	})
 	t.Run("accepted beat judgment is immutable", func(t *testing.T) {
@@ -281,13 +281,13 @@ func TestReplayIdentityBoundaries(t *testing.T) {
 	}
 	t.Run("feed provenance", func(t *testing.T) {
 		r := e.research["new-question"]
-		if len(e.conflicts) > 0 || r == nil || r.Requests[0].SourceID != "metro" || e.captures[follow.CaptureID].delivery.SourceID != "wire" {
+		if len(e.conflicts) > 0 || r == nil || r.Requests[0].SourceID != "metro" || r.Casts[0].SubjectRefs["delivery_id"] != "follow" || e.captures[follow.CaptureID].delivery.SourceID != "wire" {
 			t.Fatal("feed redelivery lost provenance or changed content")
 		}
 	})
 	t.Run("late requester", func(t *testing.T) {
 		r := e.research["arena-closure-cause"]
-		if len(r.RequestedBy) != 2 || len(r.Reuses) != 1 || len(r.Casts) != 2 || len(r.Reports) != 2 || len(r.Attributions) != 2 || r.Reports[1].ParentID != r.Casts[1].RecordID || r.Reports[1].Inbox != r.Requests[1].DeskID || r.Attributions[1].ResultID != r.ResultID {
+		if len(r.RequestedBy) != 2 || len(r.Reuses) != 1 || len(r.Casts) != 2 || len(r.Reports) != 2 || len(r.Attributions) != 2 || r.Reports[1].ParentID != r.Casts[1].RecordID || r.Reports[1].Inbox != r.Requests[1].DeskID || r.Attributions[1].ResultID != r.ResultID || r.Reports[1].SubjectRefs["delivery_id"] == "" || !strings.Contains(r.Justification, r.Requests[1].Justification) {
 			t.Fatal("second desk missing reply to reused question")
 		}
 	})
