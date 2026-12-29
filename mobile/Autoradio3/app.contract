@@ -260,6 +260,7 @@ type Viewport = {
 
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type Writing = { address: string, owner: string, computer: string, doc: string, base: string, words: string, synced: string, problem: string, leave: string }
+type DesktopLayout = { owner: string, computer: string, visits: LibraryVisit[], order: string[], minimized: string[], desk: bool, serial: number }
 type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
 type FolderOrder = { ticket: string, rows: LibraryItem[] }
 type LibraryItem = { canCopy: bool, bytes: number, modified: number, format: string, terms: string, attached: bool, key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
@@ -1444,6 +1445,36 @@ component App:
   derive stackOrder = visibleAddresses.filter(a => recency.indexOf(a) < 0).concat(recency)
   derive exposed = stackOrder.filter(a => !desktop || minimized.indexOf(a) < 0)
   derive frontWindow = exposed.at(-1) ?? ""
+  // One restore per page lifetime. A foreground action wins a delayed load.
+  state layoutStarted = false
+  state layoutReady = false
+  state layoutGeneration = 0
+  mutation remembered as shape DesktopLayout
+  derive layoutRoute = !policyOpen && top(nav).name != "recover" && top(nav).name != "emailLink" && appEntry == ""
+  derive settledMember = !pending(account) && (currentOwner != "" || (account?.state ?? "") == "out")
+  action startLayout:
+    layoutStarted = true
+    layoutGeneration = scopeGeneration
+    send remembered = reopenDesktop(desktop && layoutRoute ? currentOwner : "")
+  task loadLayout when page.platform == "web" && !layoutStarted && settledMember:
+    after(1, startLayout)
+  action finishLayout:
+    layoutReady = true
+    if desktop && layoutRoute && !failed(remembered) && !pending(account) && layoutGeneration == scopeGeneration && currentOwner != "" && (remembered?.owner ?? "") == currentOwner && privateWindows.length == 0 && !deskOpen && !trayOpen && !asking && documentSerial == 0:
+      privateWindows = remembered?.visits ?? []
+      documentSerial = remembered?.serial ?? 0
+      deskOpen = remembered?.desk ?? false
+      order = remembered?.order ?? []
+      minimized = remembered?.minimized ?? []
+    remembered = none
+  task restoreLayout when layoutStarted && !layoutReady && !pending(remembered):
+    after(1, finishLayout)
+  mutation layoutStored as shape bool
+  derive layoutKey = stackOrder.join("|") + ":" + minimized.join("|") + ":" + privateWindows.map(v => `${v.address}/${v.generation}/${v.computer}`).join("|")
+  action storeLayout:
+    send layoutStored = rememberDesktop(currentOwner, confirmedComputer, privateWindows, stackOrder, minimized, deskOpen)
+  task trackLayout when layoutReady && settledMember && !checkingScope && (desktop || currentOwner == "") key=`${currentOwner}|${confirmedComputer}|${layoutKey}`:
+    after(1, storeLayout)
   action minimizeWindow(address: string):
     minimized = minimized.filter(a => a != address).concat([address])
     focusRequested = true

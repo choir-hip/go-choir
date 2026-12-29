@@ -644,3 +644,22 @@ export function readerArt(revision:string,url:string|null,alt:string|null,credit
   })
   return {revision,url:hero?.url??'',alt:hero?.alt??'',credit:hero?.credit??'',pictures}
 }
+
+import {takeDesktop,storeDesktop} from './surface-host.ts'
+import {packDesktop,unpackDesktop,emptyDesktop,type Visit,type Desktop} from './desktop.ts'
+export async function reopenDesktop(owner:string):Promise<Desktop>{
+  const saved=unpackDesktop(takeDesktop(),owner)
+  if(!saved.computer)return emptyDesktop()
+  try{
+    const read=workspace(fetch,browserOrigin())
+    // Resolve document titles from the scoped index, never the saved layout.
+    const docs=saved.visits.some(v=>v.slot>0)
+    const list=await read(owner,saved.computer,docs?'Textures':'scope','')
+    for(const v of saved.visits)if(v.slot)v.label=list.rows.find(r=>r.key===v.trail[0])?.title||'Texture'
+    return saved
+  }catch{return emptyDesktop()}
+}
+export function rememberDesktop(owner:string,computer:string,visits:Visit[],order:string[],minimized:string[],desk:boolean):boolean{
+  storeDesktop(packDesktop(owner,computer,visits,order,minimized,desk))
+  return true
+}

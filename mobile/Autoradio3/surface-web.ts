@@ -229,3 +229,21 @@ export function mountVideo(src:string,playing:boolean,sequence:number,visible:bo
   }
   attach()
 }
+
+// Tab storage and the navigation type are Web-only. Consume the hint once,
+// including on a normal navigation, so bookmarks always take precedence.
+const desktopKey='choir.exact3.desktop.v1'
+export function takeDesktop():string{
+  try{
+    const raw=sessionStorage.getItem(desktopKey)
+    sessionStorage.removeItem(desktopKey)
+    const nav=performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming|undefined
+    return nav?.type==='reload' ? raw??'' : ''
+  }catch{return ''}
+}
+export function storeDesktop(raw:string):void{
+  try{
+    if(raw)sessionStorage.setItem(desktopKey,raw)
+    else sessionStorage.removeItem(desktopKey)
+  }catch{try{sessionStorage.removeItem(desktopKey)}catch{}}
+}

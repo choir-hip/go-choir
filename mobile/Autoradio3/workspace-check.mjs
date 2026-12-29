@@ -244,6 +244,44 @@ export async function workspaceCheck(page,base){
   const open=async name=>{await id('bar-mark').click();await id('menu-'+name).click()}
   await page.setViewportSize({width:1280,height:900})
   responses['/api/texture/documents'].documents.push({doc_id:'book',title:'Zine'})
+  // Restore only scoped window membership, never a private body or draft.
+  const layoutKey='choir.exact3.desktop.v1'
+  const stored=()=>page.evaluate(k=>sessionStorage.getItem(k),layoutKey)
+  await open('mail')
+  await id('item-Mail-0').waitFor()
+  await id('minimize-Mail').click()
+  await open('files')
+  await id('item-Files-0').waitFor()
+  await open('textures')
+  await id('item-Textures-1').click()
+  await id('frame-document-1').getByText('Extracted pages',{exact:true}).waitFor()
+  await page.waitForFunction(k=>sessionStorage.getItem(k)?.includes('book'),layoutKey)
+  const layout=await stored()
+  assert.doesNotMatch(layout,/Zine|Extracted pages|First note|Large.md/)
+  const before=writes
+  await page.reload()
+  await id('frame-document-1').getByText('Extracted pages',{exact:true}).waitFor()
+  await id('item-Files-0').waitFor({state:'attached'})
+  assert.equal(await id('frame-Mail').evaluate(el=>getComputedStyle(el).opacity),'0')
+  await id('close-document-1').click()
+  await page.waitForFunction(k=>sessionStorage.getItem(k)&&!sessionStorage.getItem(k).includes('book'),layoutKey)
+  await page.reload()
+  await id('item-Textures-1').waitFor()
+  assert.equal(await id('frame-document-1').count(),0)
+  for(const swap of ['computer','member','logout']){
+    await page.evaluate(([k,v])=>sessionStorage.setItem(k,v),[layoutKey,layout])
+    computer=swap==='computer'?'away':'c'
+    owner=swap==='member'?'other':swap==='logout'?'':'first'
+    await page.reload()
+    await page.waitForFunction(k=>!sessionStorage.getItem(k),layoutKey)
+    await id('bar-mark').click()
+    await id('launcher-dock').waitFor()
+    for(const name of ['Mail','Files','Textures','document-1'])assert.equal(await id('frame-'+name).count(),0)
+  }
+  assert.equal(writes,before)
+  owner='first'
+  computer='c'
+  await page.goto(base)
   await open('textures')
   const list=id('frame-Textures'),first=id('frame-document-1'),second=id('frame-document-2')
   const select=async n=>list.getByTestId('item-Textures-'+n).click()

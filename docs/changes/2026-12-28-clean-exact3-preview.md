@@ -2264,3 +2264,16 @@ two consecutive visible, non-inert menu frames in the page. Keep the
 five samples and median below 200 ms. Live timings with this yellow
 check were 155, 163, 173, 50 and 49 ms. Revert the check to restore the
 runner-inclusive timing. Physical phone timing remains unverified.
+
+### Desktop windows after a tab reload
+
+The K26 desktop audit lost Mail, Files and open Textures on refresh even
+though their rectangles survived. Rebuild the window list for a same-tab
+desktop reload after the current member and computer agree. Remember
+app roots, published document identifiers, stacking and minimized state.
+Never save drafts, filenames, subjects, titles, bodies or playback in
+this layout. Reloads fetch content through the existing scoped reader.
+Verify wrong member, switched computer, malformed storage, closed windows,
+duplicate documents, no writes, direct links and phone loads. This is
+local restoration only. Cross-device sync and live private proof remain
+unverified. Orange client behavior, yellow checks. Revert to undo.
