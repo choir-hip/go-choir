@@ -762,7 +762,7 @@ try {
      check(await page.evaluate(()=>{
        const rect=id=>document.querySelector('[data-testid="'+id+'"]').getBoundingClientRect()
        const axis=rect('radio-axis'), first=rect('radio-next-0'), last=rect('radio-next-6'), view=rect('radio-axis-view')
-       return ['radio-axis-prev','radio-axis-next','radio-next-all'].every(id=>{
+       return getComputedStyle(document.querySelector('[data-testid=radio-next-list]')).overflowY==='visible' && ['radio-axis-prev','radio-axis-next','radio-next-all'].every(id=>{
          const r=rect(id)
          return Math.abs(r.top-axis.top)<1 && r.width>=44 && r.right<=axis.right+1
        }) && first.width>=innerWidth-40 && first.top-view.top>=11 && view.bottom-last.bottom>=11
