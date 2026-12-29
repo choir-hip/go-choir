@@ -265,6 +265,9 @@ func validateLogicalDeep(l Logical) error {
 	if err := validateLogicalPair(l.Events, "choir_events", "choir_event_bodies", tableMap); err != nil {
 		return err
 	}
+	if l.Objects.SharedBodies > 0 && l.Coverage.ContentSharingMarker != "texture_revision_manifests_v1" {
+		return errors.New("storeoffline: reconstructed bodies without a recognized sharing marker")
+	}
 	if err := validateRunMemory(l.RunMemory, tableMap["run_memory_entries"]); err != nil {
 		return err
 	}
@@ -398,7 +401,22 @@ func validateLogicalPair(obj *LogicalObjects, header, body string, tableMap map[
 	if t.Objects != ht.Rows || t.HeaderBytes != ht.PayloadBytes {
 		return fmt.Errorf("storeoffline: %s total (%d rows, %d bytes) disagrees with logical.tables (%d rows, %d bytes)", header, t.Objects, t.HeaderBytes, ht.Rows, ht.PayloadBytes)
 	}
-	if t.BodyCount > bt.Rows || t.BodyBytes > bt.PayloadBytes {
+	// Shared revision bodies are reconstructed logical bytes. The body
+	// table holds their references, so only the inline portion fits here.
+	var revisions LogicalKind
+	if header == "og_objects" {
+		for _, k := range obj.Kinds {
+			if k.Kind == "choir.texture_revision" {
+				revisions = k
+			}
+		}
+	}
+	count, expanded := obj.SharedBodies, obj.SharedLogicalBytes
+	if count < 0 || expanded < 0 || count > revisions.BodyCount || expanded > revisions.BodyBytes ||
+		(count == 0) != (expanded == 0) || (count == revisions.BodyCount && expanded != revisions.BodyBytes) {
+		return fmt.Errorf("storeoffline: invalid shared revision totals in %s", header)
+	}
+	if t.BodyCount > bt.Rows || t.BodyBytes-expanded > bt.PayloadBytes {
 		return fmt.Errorf("storeoffline: %s bodies (%d rows, %d bytes) exceed %s table (%d rows, %d bytes)", header, t.BodyCount, t.BodyBytes, body, bt.Rows, bt.PayloadBytes)
 	}
 	return nil
@@ -510,6 +528,9 @@ func CheckExpectedReport(rep *Report, opts Options) error {
 func EvaluateClaimAttribution(rep *Report) (ClaimAttribution, error) {
 	if err := ValidateReport(rep); err != nil {
 		return ClaimAttribution{}, err
+	}
+	if rep.Logical.Objects.SharedBodies != 0 {
+		return ClaimAttribution{}, errors.New("storeoffline: reconstructed revisions cannot be attributed against a stored-column denominator")
 	}
 	var sourceRefBytes, textureRevBytes, runMemoryBytes int64
 	for _, k := range rep.Logical.Objects.Kinds {

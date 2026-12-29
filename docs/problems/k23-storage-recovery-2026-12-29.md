@@ -60,3 +60,13 @@ full checkpoint chain for every desk and materializes projection history.
 Bounded recovery and pending-research semantics remain unproved. The
 privacy, arrival timing, snapshot identity and fresh-projection fixes are
 being handled on separate branches and are absent from this pin.
+
+### December 29 — sealed report integration
+
+At a812bb67e9 TestOfflineMeasurementReconstructsSharedTextureBodiesAndRefusesCorruption
+failed on 3,750 reconstructed bytes versus 700 stored bytes. The recovered
+reader expands shared revisions while validation assumed inline bodies.
+Check inline bytes against stored size, bind expansion to measured revision
+counts and the sharing marker, and reject contradictory summaries. Do not
+compute a share from reconstructed revisions and a stored-column denominator.
+A comparable attribution for shared stores remains open.

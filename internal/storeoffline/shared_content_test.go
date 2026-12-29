@@ -203,3 +203,25 @@ func TestOfflineMeasurementReconstructsSharedTextureBodiesAndRefusesCorruption(t
 		t.Fatal("offline measurement accepted a corrupt shared content block")
 	}
 }
+
+func TestSharedReportAccountingBoundary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shared.db")
+	buildTimedProductionStore(t, path, true)
+	rep := runOffline(t, path)
+	if _, err := EvaluateClaimAttribution(rep); err == nil {
+		t.Fatal("mixed reconstructed and stored byte attribution")
+	}
+	for name, mutate := range map[string]func(*Report){
+		"negative":  func(r *Report) { r.Logical.Objects.SharedBodies = -1 },
+		"oversized": func(r *Report) { r.Logical.Objects.SharedLogicalBytes++ },
+		"unmarked":  func(r *Report) { r.Logical.Coverage.ContentSharingMarker = "" },
+		"events":    func(r *Report) { r.Logical.Events.SharedBodies = 1 },
+		"empty":     func(r *Report) { r.Logical.Objects.SharedBodies = 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if ValidateReport(cloneAndRehash(t, rep, mutate)) == nil {
+				t.Fatal("accepted inconsistent expansion")
+			}
+		})
+	}
+}
