@@ -141,7 +141,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
           if(item.target.startsWith('texture:')){
             const id=item.target.slice(8)
             if(id!=='.'&&id!=='..'&&!/[\\/\0]/.test(id))key='event:'+n+':'+id
-          }else if(item.target.startsWith('pub:')&&publicationRoute.test('/'+item.target.slice(4).replace(/\/v[1-9]\d*$/,''))){
+          }else if(item.target.startsWith('pub:')&&(publicationRoute.test('/'+item.target.slice(4))||publicationRoute.test('/'+item.target.slice(4).replace(/\/v[1-9]\d*$/,'')))){
             key='story:'+n+':/'+item.target.slice(4)
           }
           return {key,title:item.detail||item.label,detail:[item.title,item.stamp&&item.stamp+' UTC'].filter(Boolean).join(' · ')}
@@ -150,14 +150,18 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         if(Number.isSafeInteger(next)&&next>0&&(!before||next<before))result.more='before:'+next
       }
     }else if(area==='Chat'){
-      if(key.startsWith('thread:')){
-        const id=key.slice(7)
+      const prior=/^prior:([a-zA-Z0-9_.-]+):(.+)$/.exec(key)
+      if(key.startsWith('thread:')||prior){
+        const id=prior?prior[2]:key.slice(7)
         const thread=await json('/api/chat/threads/'+segment(id))
         if(thread?.thread_id!==id||thread.target?.kind!=='desk'||!thread.target.slug||!Array.isArray(thread.rows)||!thread.rows.length)return refusal()
         const desk=thread.target.slug
+        const boundary=prior?thread.rows.findIndex((row:any)=>row?.turn_id===prior[1]&&row.role==='user'):thread.rows.length
+        if(prior&&(desk!=='autoradio'||boundary<0))return refusal()
         const lines:string[]=thread.truncated?['Some older turns are unavailable.']:[]
-        for(const row of thread.rows){
+        for(const [index,row] of thread.rows.entries()){
           if(row?.thread_id!==id||row.target?.kind!=='desk'||row.target.slug!==desk||!['user','desk'].includes(row.role)||typeof row.text!=='string')return refusal()
+          if(index>=boundary)continue
           const label=row.role==='user'?'You':desk
           const state=['failed','interrupted'].includes(row.status)?(' · '+row.status):''
           lines.push(label+state+'\n'+row.text)

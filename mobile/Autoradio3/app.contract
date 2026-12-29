@@ -578,6 +578,13 @@ component App:
   derive uncertainAsk = ownsReply && ((response?.state ?? "") == "unknown" || (response?.state ?? "") == "uncertain-owner")
   state resumedThread = ""
   state resumedComputer = ""
+  derive priorAnswered = ownsReply && (response?.state ?? "") == "answered"
+  derive priorThread = priorAnswered ? (response?.thread ?? "") : (question == "" ? resumedThread : "")
+  derive priorComputer = priorAnswered ? (response?.computer ?? "") : resumedComputer
+  derive priorKey = priorAnswered ? `prior:${response?.id ?? ""}:${priorThread}` : `thread:${priorThread}`
+  derive priorTicket = `${currentOwner}|${priorComputer}|${priorKey}|${scopeGeneration}`
+  derive showPrior = expandedAsk && asking && ownsDraft && !pending(account) && !pending(response) && priorThread != "" && priorComputer != "" && page.visibilityState != "hidden"
+  resource earlierTurns = openWorkspace(currentOwner, priorComputer, "Chat", priorKey, priorTicket) when showPrior as shape LibraryPage else empty()
   derive mayResume = draft == "" && !pending(response) && !uncertainAsk && !pending(account)
   action showThreads:
     hideAsk()
@@ -2216,26 +2223,34 @@ component App:
                   text `About · ${sourceTitle}` flex=1 line-clamp=1 color=theme.muted
                   if question == "":
                     button "Remove" press=clearSource appearance="none" color=theme.accent min-height=44
-              if question != "":
+              if question != "" || showPrior:
                 scroll width="100%" height=(expandedAsk ? viewport.height * 0.36 : 100):
                   column width="100%" gap=8:
-                    text question testId="ask-question" color=theme.muted
-                    if pending(response):
-                      text "Waiting for Autoradio…" color=theme.fg
-                    elif failed(response) || !ownsReply:
-                      text "Could not confirm delivery." color=theme.fg
-                    elif (response?.state ?? "") == "answered":
-                      text (response?.answer ?? "") testId="ask-answer" color=theme.fg class=theme.read
-                    elif uncertainAsk:
-                      text "Delivery is uncertain. Check this turn before sending again." color=theme.fg
-                      button "Check delivery" testId="ask-check" press=checkAsk min-height=44 appearance="none" color=theme.accent
-                    elif (response?.state ?? "") == "failed":
-                      text "Autoradio received the question but could not finish the reply." color=theme.fg
-                    elif (response?.state ?? "") == "refused":
-                      text "Choir declined the request. Check the question and your account." color=theme.fg
-                    else:
-                      text "Not sent. Check your account, computer and question length." color=theme.fg
-                if !pending(response):
+                    if showPrior:
+                      if pending(earlierTurns):
+                        text "Loading earlier messages…" color=theme.muted
+                      elif failed(earlierTurns) || earlierTurns.ticket != priorTicket || earlierTurns.error || earlierTurns.thread != priorThread || earlierTurns.computer != priorComputer:
+                        text "Earlier messages are unavailable." color=theme.muted
+                      elif earlierTurns.body != "":
+                        text earlierTurns.body testId="ask-prior" white-space="pre-wrap" overflow-wrap="anywhere" color=theme.fg class=theme.read
+                    if question != "":
+                      text question testId="ask-question" color=theme.muted
+                      if pending(response):
+                        text "Waiting for Autoradio…" color=theme.fg
+                      elif failed(response) || !ownsReply:
+                        text "Could not confirm delivery." color=theme.fg
+                      elif (response?.state ?? "") == "answered":
+                        text (response?.answer ?? "") testId="ask-answer" color=theme.fg class=theme.read
+                      elif uncertainAsk:
+                        text "Delivery is uncertain. Check this turn before sending again." color=theme.fg
+                        button "Check delivery" testId="ask-check" press=checkAsk min-height=44 appearance="none" color=theme.accent
+                      elif (response?.state ?? "") == "failed":
+                        text "Autoradio received the question but could not finish the reply." color=theme.fg
+                      elif (response?.state ?? "") == "refused":
+                        text "Choir declined the request. Check the question and your account." color=theme.fg
+                      else:
+                        text "Not sent. Check your account, computer and question length." color=theme.fg
+                if question != "" && !pending(response):
                   row width="100%" gap=12:
                     if draft == "" && !uncertainAsk && (response?.state ?? "") != "answered":
                       button "Edit question" press=restoreAsk testId="ask-restore" min-height=44 appearance="none" color=theme.accent

@@ -183,13 +183,14 @@ test('inbound attachments show safe names without fetching the outbound route',a
 test('Activity reads scoped pages and keeps repeated subjects distinct without marking seen',async()=>{
  const path='/api/changelog?minor=1&limit=50'
  const event=(seq:number,subject:object)=>({inbox_seq:seq,changelog:{kind:'revision_committed',summary:'Saved note',subject}})
- const events=[event(5,{doc_id:'d'}),event(4,{doc_id:'d'}),event(3,{route_path:'https://example.invalid'}),event(2,{route_path:'/pub/texture/東京-1/v2'})]
+ const events=[event(5,{doc_id:'d'}),event(4,{doc_id:'d'}),event(3,{route_path:'https://example.invalid'}),event(2,{route_path:'/pub/texture/東京-1/v2'}),event(1,{route_path:'/pub/texture/v2'})]
  const routes={[path]:{events,next_before:2},[path+'&before=2']:{events:[]},
  '/api/texture/documents/d':{doc_id:'d',current_revision_id:'r'},'/api/texture/revisions/r':{doc_id:'d',revision_id:'r',content:'Hello'}}
  const {run,reads}=fixture(routes)
  const page=await run('a','c','Activity','')
  expect(page.rows[0].title).toBe('Saved note')
- expect(new Set(page.rows.map(row=>row.key)).size).toBe(4)
+ expect(new Set(page.rows.map(row=>row.key)).size).toBe(5)
+ expect(page.rows[4].key).toEndWith('/pub/texture/v2')
  expect(page.rows[2].key).toStartWith('note:')
  expect(page.rows[3].key).toEndWith('/pub/texture/東京-1/v2')
  expect((await run('a','c','Activity',page.rows[0].key)).body).toBe('Hello')
@@ -199,4 +200,17 @@ test('Activity reads scoped pages and keeps repeated subjects distinct without m
  for(const bad of [{}, {[path]:{}}, {[path]:{events:[null]}}])
    await expect(fixture(bad).run('a','c','Activity','')).rejects.toThrow()
  await expect(fixture(routes,true).run('a','c','Activity','')).rejects.toThrow()
+})
+test('expanded Chat shows history up to the current prompt and refuses unknown boundaries',async()=>{
+ const target={kind:'desk',slug:'autoradio'}
+ const prompt={thread_id:'one',target,role:'user',text:'First',turn_id:'u'}
+ const rows=[prompt,{...prompt,role:'desk',turn_id:'u.r',text:'Answer'}, {...prompt,text:'Second',turn_id:'v'}]
+ const {run}=fixture({'/api/chat/threads/one':{thread_id:'one',target,rows}})
+ const prior=await run('a','c','Chat','prior:v:one')
+ expect(prior.body).toContain('First')
+ expect(prior.body).toContain('Answer')
+ expect(prior.body).not.toContain('Second')
+ await expect(run('a','c','Chat','prior:missing:one')).rejects.toThrow()
+ target.slug='other'
+ await expect(run('a','c','Chat','prior:v:one')).rejects.toThrow()
 })

@@ -1292,3 +1292,15 @@ A story opened from Activity returned to the route behind the window.
 Exercise a Unicode story address through the phone reader and close back
 to the same event. Use the public slug grammar for Activity, with the
 optional pinned revision. Keep desktop recency and owner checks intact.
+
+### Expanded Chat transcript (orange, revert to undo)
+
+Expand only grew the last answer, and had nothing to show after resuming
+a thread. Use the scoped history reader for earlier turns. Check a
+resumed thread before typing, an answer with an earlier pair, duplicate
+suppression, foreign threads, inaccessible history and draft preservation.
+The current turn stays visible even if the history read fails. Read only,
+no new message dispatch. Live account proof remains open.
+
+The Activity route test also covers a story called v2. Validate bare
+addresses first so a slug that resembles a revision stays navigable.

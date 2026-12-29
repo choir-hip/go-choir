@@ -3,11 +3,16 @@ import assert from 'node:assert/strict'
 export async function askCheck(page,base){
  const id=name=>page.getByTestId(name)
  const routes=['**/auth/session','**/api/compute/status','**/api/chat/turns','**/api/chat/threads/*','**/api/chat/threads?**']
+ let earlier=[]
  let owner='first',posts=0,body,ready=false,offline=false,refuse=false
  await page.route(routes[0],r=>offline?r.abort():r.fulfill({json:{authenticated:true,user:{id:owner,email:'fixture@example.invalid'}}}))
  await page.route(routes[1],r=>r.fulfill({json:{computers:[{computer_id:'fixture',current:true}]}}))
  await page.route(routes[2],r=>{
    assert.equal(r.request().headers()['x-choir-computer'],'fixture')
+   if(posts===2){
+     const {thread_id,turn_id,target,words}=body
+     earlier=[{thread_id,turn_id,target,role:'user',text:words},{thread_id,turn_id:turn_id+'.r',target,role:'desk',text:'Earlier answer',status:'completed'}]
+   }
    posts++
    body=r.request().postDataJSON()
    if(refuse)return r.fulfill({status:400,body:''})
@@ -20,7 +25,7 @@ export async function askCheck(page,base){
    assert.equal(r.request().headers()['x-choir-computer'],'fixture')
    const prompt={thread_id,turn_id,target,role:'user',text:words}
    const reply={...prompt,role:'desk',turn_id:turn_id+'.r',parent_turn_id:turn_id,text:'A verified answer',status:'completed'}
-   return r.fulfill({json:{thread_id,target,rows:ready?[prompt,reply]:[prompt]}})
+   return r.fulfill({json:{thread_id,target,rows:ready?[...earlier,prompt,reply]:[prompt]}})
  })
  try{
    await page.goto(base)
@@ -76,10 +81,18 @@ export async function askCheck(page,base){
    await id('ask-history').click()
    await id('item-Chat-0').click()
    await id('continue-thread').click()
+   await id('ask-expand').click()
+   await id('ask-prior').filter({hasText:'Second draft'}).waitFor()
+   assert.equal(posts,2)
    const selected=body.thread_id
    await id('ask-draft').fill('Continue here')
    await id('ask-send').click()
    await id('ask-answer').waitFor()
+   await id('ask-prior').filter({hasText:'Earlier answer'}).waitFor()
+   assert.doesNotMatch(await id('ask-prior').innerText(),/Continue here/)
+   await id('ask-draft').fill('Third draft')
+   await id('ask-expand').click()
+   assert.equal(await id('ask-draft').inputValue(),'Third draft')
    assert.equal(body.thread_id,selected)
    assert.deepEqual(body.history,[{role:'listener',text:'Second draft'},{role:'radio',text:'A verified answer'}])
    assert.equal(posts,3)
