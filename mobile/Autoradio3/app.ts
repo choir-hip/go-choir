@@ -65,7 +65,7 @@ type RenderBlock = {
   span_id: string;
   text_hash: string;
 };
-type SourceParagraph = { content?: { type?:string|null;attrs?:{id?:string|null;source_entity_id?:string|null}|null }[]|null }
+type SourceParagraph = {type?:string|null;text?:string|null;attrs?:{id?:string|null;source_entity_id?:string|null;display_mode?:string|null}|null;content?:SourceParagraph[]|null}
 type Evidence = {anchor_id?:string|null;source_entity_id?:string|null; snapshot_text?:string|null; access_policy?:{route?:string|null;visibility?:string|null}|null}
 type StoryRun = {text:string; title:string; route:string; url:string; excerpt:string}
 type DisplayBlock = {
@@ -144,18 +144,49 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
         excerpt:source.excerpt})
     }
   }
-  function inline(text:string,index:number){
+  // The projector walks source nodes in order, merging adjacent equal
+  // markers separated only by spaces. Display blocks may split any node.
+  const groups=new Map<string,string[][]>()
+  function visit(nodes:SourceParagraph[]){
+    let previous=''
+    for(const node of nodes){
+      if(node.type==='text' && /^ *$/.test(node.text??''))continue
+      const source=node.attrs?.source_entity_id
+      if(node.type==='source_ref' && source && node.attrs?.display_mode!=='expanded_ref'){
+        const matches=groups.get(source)??[]
+        if(previous!==source)matches.push([])
+        const quote=snapshots.get(JSON.stringify([source,node.attrs?.id]))
+        if(quote)matches[matches.length-1].push(quote)
+        groups.set(source,matches)
+        previous=source
+      }else{
+        previous=''
+        if(node.content?.length)visit(node.content)
+      }
+    }
+  }
+  visit(paragraphs)
+  const counts=new Map<string,number>()
+  const offsets=new Map<string,number>()
+  const markers=/\[([1-9]\d*)\]/g
+  for(const block of blocks)for(const hit of (block.text||'').matchAll(markers)){
+    const id=ids.get(Number(hit[1]))
+    if(id)counts.set(id,(counts.get(id)??0)+1)
+  }
+  function inline(text:string){
     const runs:StoryRun[]=[]
     let start=0
     const plain=(text:string)=>{if(text)runs.push({text,title:'',url:'',route:'',excerpt:''})}
-    for(const hit of text.matchAll(/\[([1-9]\d*)\]/g)){
+    for(const hit of text.matchAll(markers)){
       const mark=marks.get(Number(hit[1]))
       if(!mark)continue
       plain(text.slice(start,hit.index))
       const id=ids.get(Number(hit[1]))
-      const anchors=paragraphs[index]?.content?.filter(n=>n.type==='source_ref'&&n.attrs?.source_entity_id===id)??[]
-      const quotes=anchors.map(n=>snapshots.get(JSON.stringify([id,n.attrs?.id]))).filter(Boolean)
-      const unique=id&&bySource.get(id)
+      const matches=id?groups.get(id):undefined
+      const offset=offsets.get(id??'')??0
+      if(id)offsets.set(id,offset+1)
+      const quotes=id && matches && matches.length===counts.get(id)?matches[offset]:[]
+      const unique=id && !matches && bySource.get(id)
       const excerpt=[...new Set(quotes)].join('\n\n')||(unique&&unique.length===1?unique[0]:mark.excerpt)
       runs.push({...mark,excerpt})
       start=hit.index!+hit[0].length
@@ -186,7 +217,7 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
       end: block.end || 0,
       kind,
       text: text.trim(),
-      runs:inline(text.trim(),index),
+      runs:inline(text.trim()),
       level,
     };
   }).filter((b,i)=>i!==0 || b.kind!=='heading' || b.text!==title.trim());
