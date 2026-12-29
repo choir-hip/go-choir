@@ -426,3 +426,12 @@ the tray on an open section, or goes Back to it from its reader.
 Test the section URL and a reader over a cursor page. Ordinary Back
 must retain the section, whereas explicit Paper should reach the
 front without duplicate panes, lost audio or stale reader focus.
+
+At b6427b460 a held front response left focus on bar-mark after
+Simplex opened Paper in Chromium and WebKit. Only a specific returning
+story requires loaded listings. Check focus before releasing the feed.
+
+Browser Back after explicit Paper from a reader restored the cursor
+URL with two interactive paper-page nodes in both browsers. Both
+used the last entry's data. Render only that entry, preserving it
+behind a reader. Require one pane after Back and Forward.

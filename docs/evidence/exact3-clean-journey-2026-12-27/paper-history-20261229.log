@@ -1,0 +1,22 @@
+4e52349dbc3faa08b0ec23d0e5cb8e45222bcc1d2fca23d52a826c9b40e3352d  mobile/Autoradio3/app.contract
+Browser history rows show path, Paper pane count and reader Back count
+b6427b460
+147.0.7727.15 before feed response bar-mark
+goBack /exact3/paper?cursor=p2&section=tech_ai 2 0
+Packaged candidate
+147.0.7727.15 before feed response paper-radio
+147.0.7727.15 section ["/exact3/paper",1,0,"paper-radio"]
+147.0.7727.15 reader ["/exact3/paper",1,0,"paper-radio"]
+goBack /exact3/paper?cursor=p2&section=tech_ai 1 0
+goForward /exact3/paper 1 0
+b6427b460
+26.4 before feed response bar-mark
+goBack /exact3/paper?cursor=p2&section=tech_ai 2 0
+Packaged candidate
+26.4 before feed response paper-radio
+26.4 section ["/exact3/paper",1,0,"paper-radio"]
+26.4 reader ["/exact3/paper",1,0,"paper-radio"]
+goBack /exact3/paper?cursor=p2&section=tech_ai 1 0
+goForward /exact3/paper 1 0
+189
+offline fixtures: PASS (live stale-response test excluded)

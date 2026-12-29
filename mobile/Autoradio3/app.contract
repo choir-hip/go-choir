@@ -602,8 +602,10 @@ component App:
 
   derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
   derive paperOpen = top(nav).name == "paper"
-  derive sectionId = match stack(nav).filter(e => e.name == "paper").at(-1) { case some(e) => searchParam(e, "section").trim(), case none => "" }
-  derive paperCursor = match stack(nav).filter(e => e.name == "paper").at(-1) { case some(e) => searchParam(e, "cursor"), case none => "" }
+  derive paperEntry = stack(nav).filter(e => e.name == "paper").at(-1)
+  derive paperEntryId = match paperEntry { case some(e) => e.id, case none => 0 }
+  derive sectionId = match paperEntry { case some(e) => searchParam(e, "section").trim(), case none => "" }
+  derive paperCursor = match paperEntry { case some(e) => searchParam(e, "cursor"), case none => "" }
   derive firstFront = sectionId == "" && paperCursor == ""
   derive visitingPaper = stack(nav).filter(e => e.name == "paper").length > 0
   derive holdingFront = visitingPaper && retainedFront.length > 0
@@ -1043,7 +1045,7 @@ component App:
       focus("paper-radio")
     returnFocus = false
 
-  task focusPaper when paperOpen && returnFocus && !listingBusy:
+  task focusPaper when paperOpen && returnFocus && (paperOrigin == "" || !listingBusy):
     after(1, focusPaperNow)
 
   state restoringRow = false
@@ -1296,7 +1298,7 @@ component App:
                                         svg viewBox="0 0 16 16" width=16 height=16 aria-hidden=true pointer-events="none":
                                           path d="M5 2 L11 8 L5 14 L4 13 L9 8 L4 3 Z" fill=theme.muted
 
-          if e.name == "paper":
+          if e.name == "paper" && e.id == paperEntryId:
             scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" inert=readerOpen id="paper-scroll" testId="paper-page" opacity=(readerOpen ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
               column width="100%" align-items="center" padding="20px 18px 144px" box-sizing="border-box":
                 column width="100%" max-width=760 gap=16:

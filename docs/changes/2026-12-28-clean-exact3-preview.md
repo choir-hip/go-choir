@@ -756,3 +756,11 @@ THEME_BROWSER and optionally STATIC_WEB. The probe supplies a fixture
 feed. The Chromium suite checks audio identity and ordinary Back.
 Physical phone behavior remains open. Revert and restore the previous
 exact3 package to undo.
+
+Only restoring a specific story waits for listings. On a held feed
+the Radio control now receives focus immediately. Browser Back after
+the reader shortcut can leave two Paper entries in the stack. Render
+the latest one, the entry already driving section and cursor. Both
+engines showed one pane after Back and Forward in the packaged
+paper-history-20261229 and paper-pending-20261229 probes. This does
+not change the browser's history or remove older stack entries.

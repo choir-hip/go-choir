@@ -1429,3 +1429,8 @@ The pinned compiler converts that transition to CSS linear() stops
 progress and the inner pane width for the snapped edge. Browser
 scroll events include smooth button turns and do not expose the
 Exact 2 finger release or rubber-band displacement.
+
+In the preview, browser Back after replacing a reader and its Paper
+section with the front can yield multiple Paper entries. Select the
+last Paper entry by numeric id for both the displayed list and its
+route parameters. Keep it mounted beneath the reader.

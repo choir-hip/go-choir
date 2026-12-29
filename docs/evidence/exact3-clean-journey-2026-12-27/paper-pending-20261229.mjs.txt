@@ -1,0 +1,23 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.resolve(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8).replace(/^(paper|read)$/,"shell.html")||'index.html')}))
+const errors=[]
+p.on('pageerror',e=>errors.push(e.message))
+let release
+const pending=new Promise(resolve=>release=resolve)
+await p.route('**/api/**',async r=>{if(r.request().url().includes('/front'))await pending;await r.fulfill({json:{stories:[],clips:[]}})})
+await p.goto('https://choir.news/exact3/',{waitUntil:'domcontentloaded'})
+await p.getByTestId('bar-mark').click({timeout:4000})
+await p.getByTestId('menu-paper').click({timeout:4000})
+await p.getByTestId('paper-radio').waitFor({timeout:4000})
+await p.waitForTimeout(350)
+const focus=await p.evaluate(()=>document.activeElement?.dataset.testid)
+console.log(browser.version(),'before feed response',focus)
+release()
+if(focus!=='paper-radio')throw Error('delayed focus')
+}finally{await browser.close()}
