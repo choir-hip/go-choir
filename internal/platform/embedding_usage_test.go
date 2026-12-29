@@ -1479,3 +1479,227 @@ func TestPurgePropagatesToRegclassErrorsAndHonorsSearchPath(t *testing.T) { // E
 		t.Fatalf("PurgeEmbeddingUsageOwner on alt search_path = (%d, %v), want (2, nil)", nUsage, err)
 	}
 }
+
+func TestEmbeddingUsageFractionalMicrosecondBoundsAndWatermarkExactness(t *testing.T) { // E9
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 20, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	// Persist rec0 at exact microsecond t0, and rec1 at t0 + 1us.
+	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+		Shape: "frac", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
+	}, []string{"item at t0"}); err != nil {
+		t.Fatalf("embed rec0: %v", err)
+	}
+	*clock = t0.Add(time.Microsecond)
+	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+		Shape: "frac", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
+	}, []string{"item at t0+1us"}); err != nil {
+		t.Fatalf("embed rec1: %v", err)
+	}
+	if err := f.store.FlushEmbeddingUsage(ctx); err != nil {
+		t.Fatalf("FlushEmbeddingUsage: %v", err)
+	}
+	// Advance clock past both records so windows up to t0+2us are closed.
+	*clock = t0.Add(2 * time.Microsecond)
+
+	allPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "frac", Limit: 10})
+	if err != nil || len(allPage.Records) != 2 {
+		t.Fatalf("seed records = %d (err=%v), want 2", len(allPage.Records), err)
+	}
+	rec0ID, rec1ID := allPage.Records[0].RecordID, allPage.Records[1].RecordID
+	if !allPage.Records[0].OccurredAt.Equal(t0) || !allPage.Records[1].OccurredAt.Equal(t0.Add(time.Microsecond)) {
+		t.Fatalf("unexpected persisted times: %s, %s", allPage.Records[0].OccurredAt, allPage.Records[1].OccurredAt)
+	}
+
+	h := NewHandler(f.svc)
+	for _, offsetNS := range []time.Duration{1 * time.Nanosecond, 500 * time.Nanosecond, 999 * time.Nanosecond} {
+		mid := t0.Add(offsetNS)
+		t.Run(fmt.Sprintf("split_%dns", offsetNS), func(t *testing.T) {
+			// 1. Direct DB query: [t0, mid) MUST contain ONLY rec0, [mid, t0+2us) MUST contain ONLY rec1.
+			left, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{
+				Shape: "frac", Since: t0, Until: mid, Limit: 10,
+			})
+			if err != nil {
+				t.Fatalf("left DB query: %v", err)
+			}
+			if len(left.Records) != 1 || left.Records[0].RecordID != rec0ID {
+				t.Fatalf("left [t0, t0+%dns) got %+v, want only %s", offsetNS, left.Records, rec0ID)
+			}
+			if !left.CoverageComplete || left.SnapshotUntil == nil || !left.SnapshotUntil.Equal(t0.Add(time.Microsecond)) {
+				t.Fatalf("left snapshot/completeness wrong: complete=%v until=%v", left.CoverageComplete, left.SnapshotUntil)
+			}
+
+			right, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{
+				Shape: "frac", Since: mid, Until: t0.Add(2 * time.Microsecond), Limit: 10,
+			})
+			if err != nil {
+				t.Fatalf("right DB query: %v", err)
+			}
+			if len(right.Records) != 1 || right.Records[0].RecordID != rec1ID {
+				t.Fatalf("right [t0+%dns, t0+2us) got %+v, want only %s", offsetNS, right.Records, rec1ID)
+			}
+
+			// 2. HTTP JSON + bounded NDJSON + unbounded NDJSON MUST agree identically on half-open partition and X-Snapshot-Until.
+			checkHTTP := func(urlStr, format string, wantID, wantSnap string) {
+				req := httptest.NewRequest(http.MethodGet, urlStr, nil)
+				req.RemoteAddr = "127.0.0.1:40000"
+				req.Header.Set("X-Internal-Caller", "true")
+				rec := httptest.NewRecorder()
+				h.HandleEmbeddingUsage(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s status=%d body=%s", urlStr, rec.Code, rec.Body.String())
+				}
+				if format == "json" {
+					var p EmbeddingUsagePage
+					if err := json.NewDecoder(bytes.NewReader(rec.Body.Bytes())).Decode(&p); err != nil {
+						t.Fatalf("decode json: %v", err)
+					}
+					if len(p.Records) != 1 || p.Records[0].RecordID != wantID {
+						t.Fatalf("json %s got %+v, want only %s", urlStr, p.Records, wantID)
+					}
+					if p.SnapshotUntil == nil || p.SnapshotUntil.UTC().Format(time.RFC3339Nano) != wantSnap {
+						t.Fatalf("json %s snapshot_until = %v, want %s", urlStr, p.SnapshotUntil, wantSnap)
+					}
+					return
+				}
+				if gotSnap := rec.Header().Get("X-Snapshot-Until"); gotSnap != wantSnap {
+					t.Fatalf("ndjson %s X-Snapshot-Until = %q, want %q", urlStr, gotSnap, wantSnap)
+				}
+				lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+				if len(lines) != 1 {
+					t.Fatalf("ndjson %s lines = %d (%q), want 1", urlStr, len(lines), rec.Body.String())
+				}
+				var item EmbeddingUsageRecord
+				if err := json.Unmarshal([]byte(lines[0]), &item); err != nil {
+					t.Fatalf("decode ndjson line: %v", err)
+				}
+				if item.RecordID != wantID {
+					t.Fatalf("ndjson %s record_id = %q, want %q", urlStr, item.RecordID, wantID)
+				}
+			}
+
+			midStr := mid.Format(time.RFC3339Nano)
+			t0Str := t0.Format(time.RFC3339Nano)
+			t2Str := t0.Add(2 * time.Microsecond).Format(time.RFC3339Nano)
+			wantLeftSnap := t0.Add(time.Microsecond).Format(time.RFC3339Nano)
+			wantRightSnap := t0.Add(2 * time.Microsecond).Format(time.RFC3339Nano)
+
+			checkHTTP(EmbeddingUsagePath+"?shape=frac&since="+t0Str+"&until="+midStr, "json", rec0ID, wantLeftSnap)
+			checkHTTP(EmbeddingUsagePath+"?shape=frac&since="+midStr+"&until="+t2Str, "json", rec1ID, wantRightSnap)
+			checkHTTP(EmbeddingUsagePath+"?shape=frac&format=ndjson&limit=10&since="+t0Str+"&until="+midStr, "ndjson", rec0ID, wantLeftSnap)
+			checkHTTP(EmbeddingUsagePath+"?shape=frac&format=ndjson&limit=10&since="+midStr+"&until="+t2Str, "ndjson", rec1ID, wantRightSnap)
+			checkHTTP(EmbeddingUsagePath+"?shape=frac&format=ndjson&since="+t0Str+"&until="+midStr, "ndjson", rec0ID, wantLeftSnap)
+			checkHTTP(EmbeddingUsagePath+"?shape=frac&format=ndjson&since="+midStr+"&until="+t2Str, "ndjson", rec1ID, wantRightSnap)
+
+			// 3. Sub-microsecond after cursor (mid|aaa) MUST skip rec0 (t0 < mid) and return ONLY rec1.
+			curPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{
+				Shape: "frac", After: encodeUsageCursor(mid, "aaa"), Limit: 10,
+			})
+			if err != nil {
+				t.Fatalf("sub-microsecond cursor query: %v", err)
+			}
+			if len(curPage.Records) != 1 || curPage.Records[0].RecordID != rec1ID {
+				t.Fatalf("cursor after t0+%dns got %+v, want only %s", offsetNS, curPage.Records, rec1ID)
+			}
+		})
+	}
+
+	// 4. Fractional future boundary check: with clock at t0+2us, until=t0+2us+1500ns
+	// (ceil=t0+4us > snapshotNow=t0+3us) MUST report window_not_closed!
+	futFrac, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{
+		Shape: "frac", Until: t0.Add(2*time.Microsecond + 1500*time.Nanosecond), Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("future fractional query: %v", err)
+	}
+	if futFrac.CoverageComplete || futFrac.CoverageReason != "window_not_closed" {
+		t.Fatalf("future fractional until = (complete=%v, reason=%q), want (false, window_not_closed)", futFrac.CoverageComplete, futFrac.CoverageReason)
+	}
+}
+
+func TestEmbeddingUsagePausedPreparationPurgePreventsAttribution(t *testing.T) { // E10
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 20, 30, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+
+	// Mixed batch: owner-prep-u will be fully purged AFTER embedCaptureBatchWithSource
+	// loads its capture and reads its body from disk, BEFORE embedInputsBetweenWith registers.
+	f.capture(t, "owner-prep-u", "comp-prep-u", "prep-u", "Prep Purged", "body for purged owner during prep", t0, false)
+	keptObj := f.capture(t, "owner-prep-keep", "comp-prep-keep", "prep-keep", "Prep Kept", "body for kept owner during prep", t0, false)
+
+	countingEmb := &usageReportingFake{
+		inner:       f.emb,
+		tokensPerIn: 25,
+		servedModel: "embeddinggemma-2",
+	}
+	f.store.SetEmbedder(countingEmb)
+
+	prepPaused := make(chan struct{}, 1)
+	prepRelease := make(chan struct{})
+	var pausedOnce atomic.Bool
+	f.store.vec.capturePrepHook = func() {
+		if pausedOnce.CompareAndSwap(false, true) {
+			prepPaused <- struct{}{}
+			<-prepRelease
+		}
+	}
+	defer func() { f.store.vec.capturePrepHook = nil }()
+
+	passDone := make(chan error, 1)
+	go func() {
+		_, err := f.svc.RunVectorPass(ctx)
+		passDone <- err
+	}()
+
+	select {
+	case <-prepPaused:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("embedCaptureBatchWithSource never reached preparation pause hook")
+	}
+
+	// Fully purge owner-prep-u while embedCaptureBatchWithSource is paused post-load, pre-embed.
+	if _, err := f.svc.PurgeAccountData(ctx, "owner-prep-u", []string{"comp-prep-u"}, t0.Add(-96*time.Hour), t0.Add(time.Hour)); err != nil {
+		t.Fatalf("PurgeAccountData(owner-prep-u) during paused prep: %v", err)
+	}
+
+	// Resume preparation.
+	close(prepRelease)
+	if err := <-passDone; err != nil {
+		t.Fatalf("RunVectorPass after paused prep: %v", err)
+	}
+
+	// Only 1 upstream embedder call (for owner-prep-keep alone), ZERO rows for owner-prep-u!
+	if countingEmb.calls != 1 {
+		t.Fatalf("upstream embedder calls = %d, want 1", countingEmb.calls)
+	}
+	uPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-prep-u", Limit: 20})
+	if err != nil || len(uPage.Records) != 0 {
+		t.Fatalf("owner-prep-u attributed usage after paused-prep purge: %+v err=%v", uPage, err)
+	}
+	var uRecs, uScopes, uVecs, uReady int
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM embedding_usage_records WHERE owner_id = 'owner-prep-u'`).Scan(&uRecs); err != nil || uRecs != 0 {
+		t.Fatalf("embedding_usage_records leaked owner-prep-u: count=%d err=%v", uRecs, err)
+	}
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM embedding_usage_scopes WHERE owner_id = 'owner-prep-u'`).Scan(&uScopes); err != nil || uScopes != 0 {
+		t.Fatalf("embedding_usage_scopes leaked owner-prep-u: count=%d err=%v", uScopes, err)
+	}
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_captures WHERE owner_id = 'owner-prep-u'`).Scan(&uVecs); err != nil || uVecs != 0 {
+		t.Fatalf("vec_captures leaked owner-prep-u: count=%d err=%v", uVecs, err)
+	}
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM capture_readiness WHERE owner_id = 'owner-prep-u'`).Scan(&uReady); err != nil || uReady != 0 {
+		t.Fatalf("capture_readiness leaked owner-prep-u: count=%d err=%v", uReady, err)
+	}
+
+	// Kept co-batched owner MUST still be embedded and attributed cleanly!
+	kPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-prep-keep", Limit: 20})
+	if err != nil || len(kPage.Records) != 1 || kPage.Records[0].ItemCount != 1 {
+		t.Fatalf("owner-prep-keep usage missing or wrong: %+v err=%v", kPage, err)
+	}
+	var keptVec int
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_captures WHERE capture_id = ?`, keptObj.CanonicalID).Scan(&keptVec); err != nil || keptVec != 1 {
+		t.Fatalf("owner-prep-keep missing vec_captures row: count=%d err=%v", keptVec, err)
+	}
+}

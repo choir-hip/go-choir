@@ -16,6 +16,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -1098,6 +1099,182 @@ func TestCaptureReadinessConcurrentPutObjectHistoricUncataloguedSerializesPrivac
 		err = f.store.corpus().QueryRowContext(ctx, `SELECT TRUE, owner_private FROM capture_readiness WHERE capture_id = ?`, sp.id).Scan(&crExists, &crPriv)
 		if err == nil && crExists && !crPriv {
 			t.Fatalf("historic capture %s has capture_readiness row with owner_private=FALSE after concurrent PutObject", sp.id)
+		}
+	}
+}
+
+func TestCaptureReadinessWindowedDistinguishesAbsentTableFromToRegclassError(t *testing.T) { // R10
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 16, 20, 0, 0, time.UTC)
+
+	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE IF EXISTS capture_readiness`); err != nil {
+		t.Fatalf("drop capture_readiness: %v", err)
+	}
+	f.store.retrievalState.captureReadinessReady.Store(false)
+
+	// 1. Genuine absent table with healthy DB -> empty windowed page, nil error, NO DDL.
+	page, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		IngestedSince: t0,
+		IngestedUntil: t0.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("absent table windowed query errored: %v", err)
+	}
+	if len(page.Records) != 0 {
+		t.Fatalf("absent table windowed records = %d, want 0", len(page.Records))
+	}
+	var recreated bool
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT to_regclass('capture_readiness') IS NOT NULL`).Scan(&recreated); err != nil {
+		t.Fatalf("check table absent: %v", err)
+	}
+	if recreated {
+		t.Fatalf("ListCaptureReadiness ran DDL and recreated capture_readiness")
+	}
+
+	// 2. to_regclass query error (cancelled ctx) MUST fail closed (NOT return empty 200 OK).
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := f.store.ListCaptureReadiness(cancelledCtx, CaptureReadinessQuery{
+		IngestedSince: t0,
+		IngestedUntil: t0.Add(time.Hour),
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("windowed ListCaptureReadiness swallowed to_regclass error: got %v, want context.Canceled", err)
+	}
+
+	h := NewHandler(f.svc)
+	req := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?ingested_since="+t0.Format(time.RFC3339), nil).WithContext(cancelledCtx)
+	req.RemoteAddr = "127.0.0.1:40000"
+	req.Header.Set("X-Internal-Caller", "true")
+	rec := httptest.NewRecorder()
+	h.HandleCaptureReadiness(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("HTTP windowed capture-readiness on to_regclass error = %d, want 500 (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCaptureReadinessReversedMultiRowPutBatchNoDeadlockAndPreservesDuplicateOrder(t *testing.T) { // R11
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 16, 30, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+	if err := f.store.ensureVectorTables(ctx); err != nil {
+		t.Fatalf("ensureVectorTables: %v", err)
+	}
+	if err := f.store.ensureCaptureReadinessTable(ctx); err != nil {
+		t.Fatalf("ensureCaptureReadinessTable: %v", err)
+	}
+
+	pubMeta := json.RawMessage(`{"title":"Batch Pub","url":"https://example.com/batch"}`)
+	privMeta := json.RawMessage(`{"title":"Batch Priv","url":"https://example.com/batch","labels":["owner_private:capture"]}`)
+
+	// 1. Duplicate CanonicalID order preservation inside PutBatch without mutating caller slice:
+	// [B1(public), A1(public), B2(private)] -> B2 MUST win in og_objects and capture_readiness.
+	callerObjs := []objectgraph.Object{
+		{
+			CanonicalID: "cap:dup-B", ObjectKind: objectgraph.WebCaptureObjectKind,
+			OwnerID: readyOwner, ComputerID: readyComputer, VersionID: "v1-pub", ContentHash: "h-b1",
+			Metadata: pubMeta, CreatedAt: t0, UpdatedAt: t0,
+		},
+		{
+			CanonicalID: "cap:dup-A", ObjectKind: objectgraph.WebCaptureObjectKind,
+			OwnerID: readyOwner, ComputerID: readyComputer, VersionID: "v1-a", ContentHash: "h-a1",
+			Metadata: pubMeta, CreatedAt: t0, UpdatedAt: t0,
+		},
+		{
+			CanonicalID: "cap:dup-B", ObjectKind: objectgraph.WebCaptureObjectKind,
+			OwnerID: readyOwner, ComputerID: readyComputer, VersionID: "v2-priv", ContentHash: "h-b2",
+			Metadata: privMeta, CreatedAt: t0, UpdatedAt: t0.Add(time.Second),
+		},
+	}
+	if err := f.og.PutBatch(ctx, objectgraph.Batch{Objects: callerObjs}); err != nil {
+		t.Fatalf("PutBatch with duplicates: %v", err)
+	}
+	if callerObjs[0].CanonicalID != "cap:dup-B" || callerObjs[1].CanonicalID != "cap:dup-A" || callerObjs[2].VersionID != "v2-priv" {
+		t.Fatalf("PutBatch mutated caller slice order: %+v", callerObjs)
+	}
+	gotB, err := f.og.GetObject(ctx, "cap:dup-B")
+	if err != nil || gotB.VersionID != "v2-priv" || !captureMetadataIsOwnerPrivate(gotB.Metadata) {
+		t.Fatalf("duplicate PutBatch lost last-write-wins order: obj=%+v err=%v", gotB, err)
+	}
+	pubDupPage, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{"cap:dup-A", "cap:dup-B"},
+	})
+	if err != nil || len(pubDupPage.Records) != 1 || pubDupPage.Records[0].CaptureID != "cap:dup-A" {
+		t.Fatalf("duplicate PutBatch public view = %+v (err=%v), want only cap:dup-A", pubDupPage.Records, err)
+	}
+
+	// 2. Concurrent reversed multi-row PutBatch ([inv-7..inv-0]) racing against
+	// writeCaptureVectorsWithSource ([inv-0..inv-7] FOR SHARE): MUST complete
+	// across repeated rounds with ZERO deadlocks (40P01) and zero privacy leaks.
+	const n = 8
+	ids := make([]string, n)
+	vecRows := make([]captureVectorRow, n)
+	for i := 0; i < n; i++ {
+		ids[i] = fmt.Sprintf("cap:inv-%02d", i)
+		if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO og_objects
+			(canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
+			VALUES (?, ?, ?, ?, 'v0', 'h0', NULL, '', 0, ?, ?, ?, FALSE, '')`,
+			ids[i], string(objectgraph.WebCaptureObjectKind), readyOwner, readyComputer, string(pubMeta), t0, t0); err != nil {
+			t.Fatalf("seed inv %s: %v", ids[i], err)
+		}
+		vecRows[i] = captureVectorRow{
+			ID: ids[i], Owner: readyOwner, Computer: readyComputer,
+			TextSHA: embedder.TextSHA(ids[i]), Day: t0, Vec: embedder.FakeVector(ids[i]),
+		}
+	}
+
+	const rounds = 20
+	var wg sync.WaitGroup
+	errCh := make(chan error, rounds*2)
+	for round := 0; round < rounds; round++ {
+		round := round
+		// Build reversed PutBatch [inv-07 .. inv-00]; on last round privatize odd IDs.
+		revObjs := make([]objectgraph.Object, 0, n)
+		for i := n - 1; i >= 0; i-- {
+			meta := pubMeta
+			if round == rounds-1 && i%2 == 1 {
+				meta = privMeta
+			}
+			revObjs = append(revObjs, objectgraph.Object{
+				CanonicalID: ids[i], ObjectKind: objectgraph.WebCaptureObjectKind,
+				OwnerID: readyOwner, ComputerID: readyComputer,
+				VersionID:   fmt.Sprintf("v-%d", round+1),
+				ContentHash: fmt.Sprintf("h-%d-%d", round+1, i),
+				Metadata:    meta,
+				CreatedAt:   t0,
+				UpdatedAt:   t0.Add(time.Duration(round+1) * time.Second),
+			})
+		}
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if err := f.store.writeCaptureVectorsWithSource(ctx, vecRows, CaptureReadySourceWorkerBackfill); err != nil {
+				errCh <- fmt.Errorf("round %d vector write: %w", round, err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if err := f.og.PutBatch(ctx, objectgraph.Batch{Objects: revObjs}); err != nil {
+				errCh <- fmt.Errorf("round %d reversed PutBatch: %w", round, err)
+			}
+		}()
+		wg.Wait()
+	}
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("lock-inversion stress failed: %v", err)
+	}
+	// Verify all odd IDs (privatized on final round) never leak in public view.
+	pubInv, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: ids,
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness inv: %v", err)
+	}
+	for _, r := range pubInv.Records {
+		if strings.HasSuffix(r.CaptureID, "1") || strings.HasSuffix(r.CaptureID, "3") || strings.HasSuffix(r.CaptureID, "5") || strings.HasSuffix(r.CaptureID, "7") {
+			t.Fatalf("privatized capture %s leaked into public view after reversed PutBatch stress", r.CaptureID)
 		}
 	}
 }
