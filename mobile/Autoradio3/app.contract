@@ -1464,8 +1464,8 @@ component App:
     trayClosedAt = performanceNow()
     trayOpen = false
     focus("simplex-button")
-    if settingsOpen:
-      resetLauncher()
+  task clearSettings when settingsOpen && !trayOpen:
+    after(1, resetLauncher)
 
   action chooseTheme(value: string):
     chosenPalette = value
