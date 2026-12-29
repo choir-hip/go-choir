@@ -189,7 +189,7 @@ export function scopedHTML(input) {
 [data-testid="window-title"] button:hover svg{filter:brightness(1.15)}
 [data-testid^="frame-"]:has(>[data-testid="window-title"]) :is([data-testid="settings-page"],[data-testid="paper-page"],[data-testid="reader-page"],[data-testid="shows-page"],[data-testid="radio-page"],[data-testid="workspace-scroll"],[data-testid="desk-scroll"]){scroll-padding-top:46px}
 /* Desktop lists scroll their tools with the content. Editors and media retain their own viewport. */
-[data-testid="window-title"]~* [data-testid="workspace-scroll"]:has([data-testid="workspace-list"]){margin-top:-48px;padding-top:48px}
+[data-testid="window-title"]~* [data-testid="workspace-scroll"]:first-child:has([data-testid="workspace-list"]){margin-top:-48px;padding-top:48px}
 [data-testid="window-title"]~* :is([data-testid="workspace-list"],[data-testid="desk-reading"]){flex:none!important;overflow:visible!important}
 [data-testid="window-title"]~* [data-testid="workspace-scroll"]:has([data-testid="workspace-list"])>*{flex-shrink:0}
 [data-testid^="frame-"]{z-index:var(--frame-depth)!important}

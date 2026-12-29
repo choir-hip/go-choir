@@ -2470,3 +2470,7 @@ cleared to Home. Keep the Account window in front during that replacement.
 No account operation or link handling changes. The first scrolling
 screenshot also showed text colliding with the title. Feather a blurred
 layer under the ink and put the Settings back control in the same row.
+Review found that opening Account over Appearance could select two panes.
+Use one pane name, key the desktop scroll surfaces, and stop voice preview
+when the launcher opens. Ask returns to the source below Settings. Check
+desktop Escape, account title, and phone focus on return to Apps.
