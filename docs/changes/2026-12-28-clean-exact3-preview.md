@@ -2140,3 +2140,8 @@ derive age from the server time. Test interleaved events, unseen major events,
 a minor event, activation and focus return. Reading never advances seen state.
 
 Restoring Shows across intervening Paper and Radio visits now reuses the duplicate Radio navigation entry. Closing Shows retires its earlier history copies as well. Covered by the desktop Shows fixture. Revert this restoration change to undo.
+
+Files and Imported documents showed raster pictures only at fit size, leaving
+small print hard to read. Check enlargement, two-axis scrolling, return to fit,
+and object URL cleanup on Back. The zoom belongs to the mounted picture.
+Orange viewer change, yellow browser check. Revert the viewer change to undo.
