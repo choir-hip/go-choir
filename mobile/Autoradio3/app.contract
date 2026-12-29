@@ -49,6 +49,7 @@ type RecentEpisodes = { items: LatestItem[], failed: number }
 type EpisodeFeed = { rows: Track[], summary: string, author: string }
 type SpokenLine = { ordinal: number, start: number, text: string }
 type EpisodeText = { key: string, owner: string, seconds: number, rows: SpokenLine[] }
+type PodcastChoices = { ticket: string, rows: ShowEntry[] }
 type ShowEntry = { title: string, feed: string, author: string }
 
 type ClipStory = {
@@ -1834,6 +1835,15 @@ component App:
   state showTitle = ""
   state episodeID = ""
   state following: ShowEntry[] = [] persist
+  derive checkingPodcasts = videoActive && showsTab == "Subscriptions" && currentOwner != "" && videoList == ""
+  derive podcastTicket = `${scopeTicket}|${confirmedComputer}|${showsEntryId}`
+  resource podcastChoices = computerPodcasts(currentOwner, confirmedComputer, podcastTicket, following) when checkingPodcasts as shape PodcastChoices else empty()
+  derive showChoices = checkingPodcasts && !pending(podcastChoices) && !failed(podcastChoices) && podcastChoices.ticket == podcastTicket
+  action retryPodcasts:
+    refresh podcastChoices
+  action followHere(show: ShowEntry):
+    if showChoices && podcastChoices.rows.filter(row => row.feed == show.feed).length > 0 && following.filter(row => row.feed == show.feed).length == 0:
+      following = following.concat([show])
   state listening: ReaderPlace[] = [] persist
   resource directory = findShows(showQuery, showsOpen && feed == "" && showsTab == "Podcasts") as shape ShowEntry[] else empty()
   resource publisher = showEpisodes(showsOpen ? feed : "") as shape EpisodeFeed else empty()
@@ -2962,7 +2972,7 @@ component App:
                             button "‹ Episodes" focus=claimWindowControl press=selectEpisode("") testId="episode-back" min-height=44 color=theme.accent appearance="none"
                           box flex=1
                           if feed != "" && episodeID == "":
-                            button (follows ? "Unfollow" : "Follow") focus=claimWindowControl press=toggleFollow testId="follow-show" min-height=44 color=theme.accent appearance="none"
+                            button (follows ? "Unfollow here" : "Follow here") focus=claimWindowControl press=toggleFollow testId="follow-show" min-height=44 color=theme.accent appearance="none"
                           if !desktop:
                             button "×" aria-label="Close Shows" focus=claimWindowControl id="shows-close" press=leaveShows min-width=44 min-height=44 font-size=23 appearance="none" color=theme.accent
                       if feed == "":
@@ -2994,9 +3004,25 @@ component App:
                                 button "Some shows couldn’t be read · Retry" press=retryRecent appearance="none" min-height=44 color=theme.accent
                           elif showsTab == "Subscriptions":
                             if following.length > 0:
-                              text "Followed podcasts" font-size=16 font-weight=600 color=theme.fg
+                              text "Followed on this device" font-size=16 font-weight=600 color=theme.fg
                             for show, i in following key=show.feed:
                               button show.title press=selectShow(show.feed, show.title) testId=`subscription-${i}` appearance="none" min-height=48 text-align="left" color=theme.fg
+                            if checkingPodcasts:
+                              if pending(podcastChoices):
+                                text "Checking your computer’s podcasts…" color=theme.muted
+                              elif failed(podcastChoices):
+                                button "Couldn’t load computer podcasts · Retry" press=retryPodcasts testId="retry-computer-shows" appearance="none" min-height=44 color=theme.accent
+                              elif showChoices && podcastChoices.rows.length > 0:
+                                text "From your computer" padding="14px 0 4px" font-size=16 font-weight=600 color=theme.fg
+                                text "Following here saves a show for everyone using this browser. Your computer subscriptions stay unchanged." font-size=14 color=theme.muted padding="0 0 10px"
+                                for pick, i in podcastChoices.rows key=pick.feed:
+                                  button testId=`subscription-computer-${i}` press=followHere(pick) appearance="none" min-height=48 width="100%":
+                                    row width="100%" position="relative" z-index=1 align-items="center" gap=8 padding="8px 0":
+                                      column flex=1 min-width=0:
+                                        text pick.title class=theme.read font-size=18 color=theme.fg overflow-wrap="anywhere"
+                                        if pick.author != "":
+                                          text pick.author font-size=14 color=theme.muted overflow-wrap="anywhere"
+                                      text "Follow here" font-size=14 color=theme.accent
                           if pending(videos) || !videoActive:
                             text "Loading…" color=theme.muted
                           elif failed(videos):

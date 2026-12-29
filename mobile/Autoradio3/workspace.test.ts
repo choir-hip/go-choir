@@ -380,3 +380,20 @@ test('formatted mail is released only after final identity and message checks',a
  expect(JSON.stringify(result)).not.toContain('Formatted alternative')
  expect(received).toEqual([html])
 })
+
+test('podcast subscriptions verify the requested computer and listener around the read',async()=>{
+ const path='/api/podcast/subscriptions?limit=200'
+ const body={subscriptions:[
+  {owner_id:'a',feed_url:'https://Example.org/feed',title:'Morning'},
+  {owner_id:'a',feed_url:'https://example.org/feed/',title:'Duplicate'},
+  {owner_id:'a',feed_url:'https://reader:pass@example.org/private'},
+  {owner_id:'a',feed_url:'http://example.org/plain'}
+ ]}
+ const read=(value:unknown,change=false,computer='c')=>fixture({[path]:value},change).run('a',computer,'Podcasts','')
+ expect((await read(body)).rows.map(r=>r.title)).toEqual(['Morning'])
+ expect((await read({subscriptions:null})).rows).toEqual([])
+ await expect(read(body,true)).rejects.toThrow()
+ await expect(read(body,false,'different')).rejects.toThrow()
+ await expect(read({subscriptions:[{owner_id:'other',feed_url:'https://example.org/feed'}]})).rejects.toThrow()
+ await expect(read({})).rejects.toThrow()
+})

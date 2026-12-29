@@ -7,6 +7,22 @@ export async function showsCheck(page,base){
  const popular='**/api/platform/podcast-popular**'
  const media='https://publisher.example/test.mp3'
  const captions='**/api/platform/podcast-transcript?*'
+ const computers='**/api/compute/status'
+ const subscriptions='**/api/podcast/subscriptions**'
+ const remote='https://publisher.example/computer'
+ let lookup=0,publisherLoads=0
+ const writes=[]
+ await page.route(computers,r=>r.fulfill({json:{computers:[{current:true,computer_id:'desk'}]}}))
+ await page.route(subscriptions,r=>{
+   if(r.request().method()!=='GET')writes.push(r.request().method())
+   assert.equal(r.request().headers()['x-choir-computer'],'desk')
+   if(!lookup++)return r.fulfill({status:503})
+   return r.fulfill({json:{subscriptions:[
+    {owner_id:'listener',feed_url:remote,title:'Ocean report'},
+    {owner_id:'listener',feed_url:remote+'/',title:'Duplicate'}
+   ]}})
+ })
+ await page.route(remote,r=>{publisherLoads++;return r.fulfill({body:'<rss><channel><title>Ocean report</title></channel></rss>'})})
  const session='**/auth/session'
  const signed=r=>r.fulfill({json:{authenticated:true,user:{id:'listener',email:'listener@example.invalid'}}})
  await page.route(session,signed)
@@ -166,6 +182,21 @@ export async function showsCheck(page,base){
   await id('video-remove').click()
   await id('video-connect').waitFor()
   assert.equal(removals,1)
+  await id('shows-Subscriptions').click()
+  await id('retry-computer-shows').click()
+  const choice=id('subscription-computer-0')
+  await choice.filter({hasText:'Ocean report'}).waitFor()
+  assert.equal(await id('subscription-computer-1').count(),0)
+  assert.equal(publisherLoads,0)
+  await choice.click()
+  await id('subscription-0').filter({hasText:'Ocean report'}).waitFor()
+  await choice.waitFor({state:'detached'})
+  await id('subscription-0').click()
+  await id('follow-show').click()
+  await page.getByRole('button',{name:'‹ All shows'}).click()
+  await choice.waitFor()
+  assert.equal(await id('subscription-0').count(),0)
+  assert.deepEqual(writes,[])
   await id('shows-Podcasts').click()
   await page.unroute(yt)
   await page.unroute(radioFeed)
@@ -192,7 +223,7 @@ export async function showsCheck(page,base){
   assert.equal(new URL(page.url()).pathname,new URL(base+"shows").pathname)
   await page.reload()
   await id('followed-0').click()
-  assert.equal(await id('follow-show').innerText(),'Unfollow')
+  assert.equal(await id('follow-show').innerText(),'Unfollow here')
   await id('show-episode-0').click()
   await id('play-episode').click()
   await id('episode-error').waitFor()
@@ -305,6 +336,6 @@ export async function showsCheck(page,base){
   console.log('ok Shows opens inside Exact, follows, restores, queues without playing and surfaces missing media')
  }finally{
   await page.unroute(session,signed)
-  for(const pattern of [popular,feed,media,captions])await page.unroute(pattern)
+  for(const pattern of [popular,feed,media,captions,computers,subscriptions,remote])await page.unroute(pattern)
  }
 }

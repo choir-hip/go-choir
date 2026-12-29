@@ -1,3 +1,4 @@
+import {decodeSubscriptions} from '../AutoradioLab/podcast-model.ts'
 import {parseLearning,outcomeWords,heardOf} from '../AutoradioLab/learning-model.ts'
 import {groupSkills,SLUG_RE,parseMacro} from '../AutoradioLab/skill-model.ts'
 import {validDesk} from './ask.ts'
@@ -122,6 +123,18 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
     const illustrations:Plate[]=[]
     const result:Page={structured:false,panels:[],reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
+    if(area==='Podcasts'&&!key){
+      const data=await json('/api/podcast/subscriptions?limit=200')
+      const rows=data?.subscriptions
+      if(rows!==null&&(!Array.isArray(rows)||rows.some(row=>row?.owner_id!==owner)))return refusal()
+      for(const show of decodeSubscriptions(data)){
+        const url=new URL(show.feedURL)
+        if(url.protocol==='https:'&&!url.username&&!url.password)
+          result.rows.push({key:url.href,title:show.title,detail:show.author})
+      }
+      await verify()
+      return result
+    }
     if(area==='Computers'){
       const current=await computerPage(request,browserOrigin,owner,computer)
       result.body='Your computer is '+current.state+'.\n'+current.detail

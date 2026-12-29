@@ -2408,3 +2408,18 @@ and WebKit loaded 62 episodes from the live ABC News feed, displayed
 description and notes, queued and played the first episode. Live signed-in
 transcript availability remains unproved.
 Orange client, yellow tests. Revert to undo.
+
+### Bring computer podcast subscriptions into Shows
+
+Exact 3 had only persistent browser follows. Exact 2 also reads the
+computer subscription list. That list, local follows and the platform
+transcription roster have different owners and lifetimes. The roster
+endpoint replaces the whole snapshot. A partial local list cannot safely
+stand in for it. The computer subscription handler has GET and POST but
+no removal operation. Keep the computer list separate under Subscriptions,
+read through the verified workspace, and let the listener deliberately
+follow a show on this browser. Identify browser-wide visibility before
+copying. Do not fetch publisher feeds just to list the computer's shows.
+Test stale owner and computer, duplicate feeds, unavailable computer,
+retry and explicit browser follow and removal. Proof pending. Orange
+client, yellow tests. Revert to undo.
