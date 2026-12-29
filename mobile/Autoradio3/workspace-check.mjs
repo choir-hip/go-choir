@@ -26,11 +26,15 @@ export async function workspaceCheck(page,base){
    if(p==='/api/texture/documents/n/revisions'&&r.request().method()==='POST'){
      writes++
      const payload=r.request().postDataJSON()
-     assert.equal(payload.parent_revision_id,'r')
+     assert.equal(payload.parent_revision_id,writes===1?'r':'other')
      assert.equal(payload.content,'Changed note')
-     if(writes===1)return r.fulfill({status:409,json:{}})
+     if(writes===1){
+       responses['/api/texture/documents/n'].document.current_revision_id='other'
+       responses['/api/texture/revisions/other']={doc_id:'n',revision_id:'other',parent_revision_id:'r',content:'Another edit'}
+       return r.fulfill({status:409,json:{}})
+     }
      responses['/api/texture/documents/n'].document.current_revision_id='next'
-     responses['/api/texture/revisions/next']={doc_id:'n',revision_id:'next',parent_revision_id:'r',content:payload.content}
+     responses['/api/texture/revisions/next']={doc_id:'n',revision_id:'next',parent_revision_id:'other',content:payload.content}
      return r.fulfill({status:201,json:responses['/api/texture/revisions/next']})
    }
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
@@ -70,6 +74,9 @@ export async function workspaceCheck(page,base){
   await id('save-texture').click()
   await id('texture-state').filter({hasText:'changed'}).waitFor()
   assert.equal(await id('texture-source').inputValue(),'Changed note')
+  assert.equal(await id('save-texture').isDisabled(),true)
+  await id('conflict-body').filter({hasText:'Another edit'}).waitFor()
+  await id('use-parent').click()
   await id('save-texture').click()
   await id('body-Textures').filter({hasText:'Changed note'}).waitFor()
   assert.equal(writes,2)
@@ -88,9 +95,19 @@ export async function workspaceCheck(page,base){
   owner='first'
   await id('private-retry-Files').click()
   await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
+  await open('textures')
+  await id('edit-Textures').click()
+  await id('texture-source').fill('Local edit')
   computer='second'
   await open('files')
   await id('private-changed-Files').waitFor()
+  await open('textures')
+  assert.equal(await id('texture-source').count(),0)
+  await id('discard-elsewhere').click()
+  await id('discard-elsewhere').click()
+  await id('private-changed-Textures').click()
+  await id('item-Textures-0').waitFor()
+  await open('files')
   assert.equal(await id('body-Mail').count(),0)
   assert.equal(await id('item-Files-0').count(),0)
   await id('private-changed-Files').click()
