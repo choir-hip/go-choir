@@ -2017,3 +2017,9 @@ track’s own picture, and the resolved edition’s own credited artwork
 and file pictures for Reader. Keep playback controls above art. Never
 borrow a newer edition’s picture for an older version. Orange. Revert
 to undo. Check revision isolation and credits in the browser fixture.
+
+Radio cycled only five speeds. Restore the Exact 2 range and 0.05×
+steps with a measured drag track, slower, faster and normal speed
+controls under the transport on demand. Reuse persisted speed and
+change rate on the active audio element. Orange. Revert to undo.
+Exercise paused and playing adjustments, reset and reload.

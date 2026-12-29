@@ -745,6 +745,11 @@ try {
         check(await player.evaluate(a => a.paused && !a.ended), 'Bounded seeks stay paused inside the verified cut');
         check(await page.getByTestId('radio-speed').getAttribute('aria-label')==='Playback speed: normal. Change speed','normal speed has a natural accessible name')
         await transport('speed');
+        await transport('speed-down')
+        check(await player.evaluate(a=>a.playbackRate===0.95),'rate can step down by five hundredths')
+        await transport('speed-reset')
+        check(await player.evaluate(a=>a.playbackRate===1),'one tap resets the speed')
+        for(let j=0;j<5;j++)await transport('speed-up')
         check((await page.getByTestId('radio-speed').getAttribute('aria-label')).includes('1.25 times'),'fractional speed names the multiplier')
         await page.waitForFunction(() => document.querySelector('audio')?.playbackRate === 1.25, null, {timeout:3000});
         check(await player.evaluate(a => a.paused) && ranges === 1, 'rate change preserves pause without refetching');
@@ -755,7 +760,8 @@ try {
         await transport('forward');
         await page.waitForFunction(a => a.isConnected && !a.paused && a.currentTime >= 15 && a.currentTime < 20, original, {timeout:3000});
         const position = await original.evaluate(a => a.currentTime);
-        await transport('speed');
+        for(let j=0;j<5;j++)await transport('speed-up')
+        await transport('speed')
         await page.waitForFunction(({a, position}) => a.isConnected && !a.paused &&
           a.playbackRate === 1.5 && a.currentTime > position + 0.2 && a.currentTime < position + 5,
           {a:original, position}, {timeout:3000});

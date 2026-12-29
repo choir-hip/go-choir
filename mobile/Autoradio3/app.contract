@@ -2246,8 +2246,27 @@ component App:
     if status == "On air":
       status = "Paused"
 
-  action cycleSpeed:
-    speed = speed == 1 ? 1.25 : speed == 1.25 ? 1.5 : speed == 1.5 ? 2 : speed == 2 ? 0.75 : 1
+  state speedOpen = false
+  state rateWidth = 0
+  state movingRate = 0
+  derive shownRate = movingRate > 0 ? floor(movingRate * 20 + 0.5) / 20 : speed
+  action toggleSpeed:
+    speedOpen = !speedOpen
+    movingRate = 0
+  action rateSize(width: number, height: number):
+    rateWidth = width
+  action changeRate(value: number):
+    speed = max(0.5, min(3, floor(value * 20 + 0.5) / 20))
+    movingRate = 0
+  action dragRate(x: number, y: number):
+    if rateWidth > 0:
+      let start = movingRate > 0 ? movingRate : speed
+      movingRate = min(3, max(0.5, start + 2.5 * x / rateWidth))
+  action commitRate(x: number, y: number):
+    if movingRate > 0:
+      changeRate(movingRate)
+  action cancelRate:
+    movingRate = 0
 
   state scrubWidth = 0
   state scrubSeq = -1
@@ -2611,9 +2630,19 @@ component App:
                                 path d="M3 3L14 10L3 17Z M14 3H17V17H14Z"
                               if scrubWidth >= 310 || !cutReady:
                                 text "Next" font-family="system-ui" font-size=15 font-weight=600 color=theme.fg aria-hidden=true
-                          button press=cycleSpeed testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
-                            text `${speed}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
+                          button press=toggleSpeed aria-expanded=speedOpen testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
+                            text `${shownRate}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
 
+                        if speedOpen:
+                          row gap=6 width="100%" align-items="center" testId="radio-speed-drawer":
+                            button "−" press=changeRate(speed - 0.05) disabled=(speed <= 0.5) appearance="none" aria-label="Slower" testId="radio-speed-down" width=44 height=44 color=theme.fg font-size=22
+                            column flex=1 min-width=0 height=44 justify-content="center" resize=rateSize pan=dragRate panrelease=commitRate pancancel=cancelRate testId="radio-speed-slider" aria-label="Drag to change playback speed":
+                              row width="100%" align-items="center":
+                                box width=`${(shownRate - 0.5) * 40}%` height=4 background-color=theme.accent
+                                box width=4 height=20 background-color=theme.accent margin-left=-2
+                                box flex=1 height=4 background-color=theme.rule
+                            button "+" press=changeRate(speed + 0.05) disabled=(speed >= 3) appearance="none" aria-label="Faster" testId="radio-speed-up" width=44 height=44 color=theme.fg font-size=22
+                            button "1×" press=changeRate(1) disabled=(speed == 1) appearance="none" aria-label="Normal speed" testId="radio-speed-reset" width=44 height=44 color=(speed == 1 ? theme.muted : theme.accent)
                         if current.imageUrl != "":
                           image current.imageUrl testId="radio-visual-stage" width="100%" height=(viewport.height < 620 ? 124 : wide ? 220 : 164) object-fit="contain" aria-label=(current.imageAlt == "" ? current.title : current.imageAlt)
                           if current.imageCredit != "":
