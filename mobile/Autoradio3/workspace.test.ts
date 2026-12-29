@@ -336,3 +336,19 @@ test('Notebook scorecard uses reported totals, never guesses from partial rows o
  await expect(score({[path]:{rows:[]}})).rejects.toThrow()
  await expect(score(routes,true)).rejects.toThrow()
 })
+
+test('Behind this line keeps the filter through pagination, rejects unrelated rows and separates overall totals',async()=>{
+ const path='/api/autoradio/learning?limit=200'
+ const card={scorecard:{settled:100,heard_through:81,open:4},notebook:{found:true,lines:[{ref:'',text:'Heading'},{ref:'lesson:L1',text:'Try more jazz'}]}}
+ const subset={...card,rows:[{claim_id:'id',title:'The Trio',caused_by:'lesson:L1',status:'open'}],next:'id +1'}
+ const {run}=fixture({[path]:card,[path+'&line=lesson%3AL1']:subset,[path+'&line=lesson%3AL1&after=id%20%2B1']:{...subset,next:'',truncated:true}})
+ const read=(key:string)=>run('a','c','My notebook',key)
+ const page=await read('score')
+ expect(page.rows.map(r=>r.title)).toEqual(['Try more jazz'])
+ const filtered=await read(page.rows[0].key)
+ expect(filtered.body).not.toContain('81 of 100')
+ expect(filtered.rows[0].title).toBe('The Trio')
+ expect((await read(filtered.more)).body).toContain('incomplete')
+ subset.rows[0].caused_by='try:T2'
+ await expect(read(page.rows[0].key)).rejects.toThrow()
+})

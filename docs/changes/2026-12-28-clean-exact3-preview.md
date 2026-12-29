@@ -2078,3 +2078,9 @@ Notebook scorecard (orange, revert to undo). The notebook only opened the
 current document. Restore its read-only listening scorecard from the shared
 learning parser with settled, open and unheard outcomes kept distinct.
 Check empty and incomplete records, account changes and return to the live editor.
+
+Notebook evidence (orange, revert to undo). Only the first page of predictions
+was reachable, with no route to the predictions behind individual lines. Use
+the returned notebook refs, line filter and next claim cursor. Global counts
+are not line counts. Test page boundaries, stale lines, changed scope and
+return to the scorecard.

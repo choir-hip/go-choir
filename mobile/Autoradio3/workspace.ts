@@ -170,19 +170,37 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         result.title=result.title.replace(' · Historical copy',' · Texture copy')
         result.rows=[]
       }
-    }else if(area==='My notebook'&&key==='score'){
-      const data=await json('/api/autoradio/learning?limit=200')
+    }else if(area==='My notebook'&&(key==='score'||key.startsWith('score:'))){
+      const params=key==='score'?['','']:JSON.parse(key.slice(6))
+      if(!Array.isArray(params)||params.length!==2||params.some(v=>typeof v!=='string'))return refusal()
+      const [line,after]=params
+      const pageKey=(ref:string,cursor:string)=>'score:'+JSON.stringify([ref,cursor])
+      const data=await json('/api/autoradio/learning?limit=200'+(line?'&line='+encodeURIComponent(line):'')+(after?'&after='+encodeURIComponent(after):''))
       const read=parseLearning(data)
       if(!read||!Number.isSafeInteger(data?.scorecard?.settled)||!Number.isSafeInteger(data.scorecard.open))return refusal()
       const card=read.card
       if(card.settled<0||card.open<0||card.settled>0&&(!Number.isSafeInteger(data.scorecard.heard_through)||card.heardThrough<0||card.heardThrough>card.settled))return refusal()
-      result.title='Listening scorecard'
-      result.body=[card.settled?card.heardThrough+' of '+card.settled+' heard through':'No settled forecasts yet',
+      const lines:{ref:string,text:string}[]=data.notebook?.found===true&&Array.isArray(data.notebook.lines)
+        ? data.notebook.lines.filter((v:any)=>typeof v?.ref==='string'&&v.ref&&typeof v.text==='string'&&v.text.trim()) : []
+      const selected=lines.find(item=>item.ref===line)
+      if(line&&(!selected||read.rows.some(row=>row.causedBy!==line)))return refusal()
+      if(read.next&&read.next!==after)result.more=pageKey(line,read.next)
+      result.title=selected?'Behind this line':'Listening scorecard'
+      result.body=selected?selected.text+(read.rows.length?'':'\nNo forecasts for this line yet.'):[card.settled?card.heardThrough+' of '+card.settled+' heard through':'No settled forecasts yet',
         [card.open+' open',card.overdue?card.overdue+' overdue':'',card.noVerdict?card.noVerdict+' without a verdict':''].filter(Boolean).join(' · '),
         ...card.byKind.filter(g=>g.resolved>0&&g.rate!==null).map(g=>g.label.replace(/_/g,' ')+' · '+heardOf(g)+' of '+g.resolved+' heard through')
       ].join('\n')
-      result.rows=read.rows.map((r,i)=>({key:'forecast:'+i,title:r.title||r.kind.replace(/_/g,' ')||'Forecast',
-        detail:[outcomeWords(r),r.pHeard===null?'':Math.round(r.pHeard*100)+'% predicted',longDate(r.forecastAt)].filter(Boolean).join(' · ')}))
+      if(read.truncated)result.body+='\nThe listening record is incomplete.'
+      if(!line&&!after){
+        const seen=new Set<string>()
+        for(const item of lines){
+          if(seen.has(item.ref))continue
+          seen.add(item.ref)
+          result.rows.push({key:pageKey(item.ref,''),title:item.text,detail:'Behind this line'})
+        }
+      }
+      result.rows.push(...read.rows.map((r,i)=>({key:'forecast:'+i,title:r.title||r.kind.replace(/_/g,' ')||'Forecast',
+        detail:[outcomeWords(r),r.pHeard===null?'':Math.round(r.pHeard*100)+'% predicted',longDate(r.forecastAt)].filter(Boolean).join(' · ')})))
     }else if(area==='My notebook'){
       const edition=await json('/api/texture/edition')
       if(edition?.found===true)await texture(edition.doc_id)
