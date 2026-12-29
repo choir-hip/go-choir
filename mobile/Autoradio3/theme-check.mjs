@@ -15,6 +15,17 @@ try {
  page.setDefaultTimeout(3500)
  const id = name => page.getByTestId(name)
  const check = (yes,msg) => { if(!yes) throw Error(msg); console.log('ok',msg) }
+ async function observeExit(){
+   await id('appearance-menu').evaluate(sheet=>{
+     window.exitCompleted=false
+     sheet.addEventListener('transitionend',event=>{
+       if(event.target===sheet && event.propertyName==='opacity' && sheet.inert){
+         window.exitCompleted=sheet.isConnected && Number(getComputedStyle(sheet).opacity)===0
+       }
+     })
+   })
+ }
+ const checkExit=async()=>check(await page.evaluate(()=>window.exitCompleted),'tray reaches zero opacity before retirement')
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message.slice(0,100)))
  page.on('request',r=>{if(/^\/(assets\/|exact-(app-)?modules[./])/.test(new URL(r.url()).pathname)) errors.push('escaped asset')})
@@ -26,6 +37,31 @@ try {
    const file=path.resolve(root,p.slice(prefix.length)||'index.html')
    return file.startsWith(root+'/') && fs.existsSync(file) && fs.statSync(file).isFile()?r.fulfill({path:file}):r.fulfill({path:path.join(root,'shell.html')})
  })
+ // A hidden accessibility node can leave a fully painted exit clone.
+ // Compare the same Paper pixels, excluding the moving player at the foot.
+ if(browser.browserType().name()==='chromium'){
+   await page.setViewportSize({width:1440,height:900})
+   await page.goto(base+'paper')
+   await id('paper-radio').waitFor({timeout:15000})
+   if(!root) await id('paper-read-0').or(page.getByText('There are no stories here right now.')).or(id('paper-older')).first().waitFor({timeout:20000})
+   await page.evaluate(()=>document.fonts.ready)
+   await page.waitForTimeout(800)
+   const capture=()=>page.screenshot({clip:{x:0,y:200,width:1440,height:530}})
+   const before=await capture()
+   await id('bar-mark').click()
+   await id('menu-close').waitFor()
+   await page.waitForTimeout(450)
+   check(!(await capture()).equals(before),'Simplex paints over desktop Paper')
+   await observeExit()
+   await id('bar-mark').click()
+   await page.waitForTimeout(5000)
+   await checkExit()
+   const after=await capture()
+   const copies=await page.locator('[data-exact-leaving], [data-testid="appearance-menu"]').count()
+   console.log('Paper dismissal', {copies,identical:after.equals(before)})
+   check(copies===0 && after.equals(before),'desktop Paper pixels restored after Simplex dismissal')
+   await page.setViewportSize({width:390,height:844})
+ }
  await page.goto(base)
  await id('bar-mark').waitFor()
  const viewportMeta=await page.locator('meta[name=viewport]').getAttribute('content')
@@ -100,26 +136,30 @@ try {
      resolve([e.target.inert,e.target.getAttribute('aria-hidden'),getComputedStyle(e.target).transitionDuration])
    },true))
  })
+ await observeExit()
  await page.keyboard.press('Escape')
  await id('appearance-menu').waitFor({state:'hidden'})
+ await checkExit()
  check(await page.evaluate(async()=>{
    const out=await Promise.race([window.trayExit,new Promise(resolve=>setTimeout(()=>resolve(null),500))])
    return out && out[0] && out[1]==='true' && out[2]==='0.12s' && document.activeElement?.dataset.testid==='bar-mark'
  }),'reduced-motion dismissal fades an inert tray and restores the mark')
- const reversal=await id('bar-mark').evaluate(async mark=>{
+ async function checkReversal(rise){
+ const reversal=await id('bar-mark').evaluate(async (mark,rise)=>{
    const frame=()=>new Promise(requestAnimationFrame)
+   const notice=!!document.querySelector('[data-testid=signedout-banner]')
    mark.click()
    await frame();await frame()
    const sheet=document.querySelector('[data-testid=appearance-menu]')
    const alpha=()=>Number(getComputedStyle(sheet).opacity)
    const motion=()=>sheet.getAnimations().find(a=>a.transitionProperty==='opacity')
    const enter=motion()
-   if(!enter||getComputedStyle(sheet).transitionDuration!=='0.16s'||getComputedStyle(sheet).transitionTimingFunction!=='ease-out')return false
-   enter.pause();enter.currentTime=60
+   if(!enter||getComputedStyle(sheet).transitionDuration!==(rise?'0.26s':'0.16s'))return false
+   enter.pause();enter.currentTime=rise?25:60
    const start=alpha()
    mark.click();await frame()
    const exit=motion()
-   if(!exit||getComputedStyle(sheet).transitionDuration!=='0.12s'||getComputedStyle(sheet).transitionTimingFunction!=='ease-in'||!sheet.inert||start<0.4||start>0.7)return false
+   if(!exit||getComputedStyle(sheet).transitionDuration!==(rise?'0.2s':'0.12s')||getComputedStyle(sheet).transitionTimingFunction!=='ease-in'||!sheet.inert||start<=0||start>=1||!document.querySelector('[data-testid=page-indicator]')||notice!==!!document.querySelector('[data-testid=signedout-banner]'))return false
    const from=Number(exit.effect.getKeyframes()[0].opacity)
    exit.pause();exit.currentTime=exit.effect.getTiming().duration/2
    const mid=alpha()
@@ -127,11 +167,13 @@ try {
    const back=motion()
    return !sheet.inert && back && mid>0 && mid<start && Math.abs(from-start)<0.01 &&
      Math.abs(Number(back.effect.getKeyframes()[0].opacity)-mid)<0.01
- })
- check(reversal,'interrupted fades reverse from the displayed opacity in both directions')
- await page.waitForTimeout(220)
+ },rise)
+ check(reversal,'interrupted '+(rise?'rise':'fade')+' reverses from displayed opacity and restores the bar immediately')
+ await page.waitForTimeout(320)
  await page.keyboard.press('Escape')
  await id('appearance-menu').waitFor({state:'hidden'})
+ }
+ await checkReversal(false)
  await id('bar-mark').click()
  await page.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-close')
  await id('launcher-page-2').press('Enter')
@@ -148,6 +190,7 @@ try {
  await page.keyboard.press('Escape')
  await id('appearance-menu').waitFor({state:'hidden'})
  await page.emulateMedia({reducedMotion:'no-preference'})
+ if(!await page.evaluate(()=>document.documentElement.hasAttribute('data-slow'))) await checkReversal(true)
  // Force layout in one turn before ResizeObserver can return a new contour.
  await page.waitForFunction(()=>document.querySelector('[data-testid=onair-field] [data-testid=field-strokes]'))
  check(await id('onair-field').evaluate(field=>{
@@ -503,14 +546,18 @@ try {
    const quiet=await drawing()
    await page.waitForTimeout(240)
    const resting=quiet.length>100 && quiet===await drawing()
+   await checkReversal(false)
    await id('bar-mark').click()
-   const entry=await id('appearance-menu').evaluate(el=>getComputedStyle(el).animationName)
+   const entry=await id('appearance-menu').evaluate(el=>getComputedStyle(el).transitionDuration)
    console.log('slow Simplex',resting,entry)
-   check(resting && entry==='tFadeIn','slow hosts keep the mark still and fade the tray')
+   check(resting && entry==='0.16s','slow hosts keep the mark still and fade the tray')
+   await page.waitForTimeout(220)
+   await observeExit()
    await page.keyboard.press('Escape')
    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='bar-mark')
-   check(await page.evaluate(()=>![...document.querySelectorAll('[data-testid=appearance-menu]')].some(el=>!el.closest('[data-exact-leaving]'))),'slow-only dismissal releases the tray immediately to the renderer')
+   check(await page.locator('[data-exact-leaving]').count()===0,'slow dismissal leaves no renderer copy')
    await id('appearance-menu').waitFor({state:'hidden'})
+   await checkExit()
    const coats=await id('onair-field').locator('path').evaluateAll(nodes=>nodes.map(el=>[getComputedStyle(el).opacity,getComputedStyle(el).fill]))
    check(coats.map(c=>+c[0]).every((v,i)=>Math.abs(v-[0.172,0.2692,0.8265736,1][i])<0.00001) && coats[3][1]==='rgb(86, 13, 19)' && await id('field-strokes').count()===0,'tier one keeps a solid Rothko body without washes')
  }

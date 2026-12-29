@@ -49,6 +49,9 @@ test('the tray receives Exact 2 rise and fade keyframes and timings at staging',
   const staged=fs.readFileSync(file,'utf8')
   const source=fs.readFileSync(path.join(import.meta.dir,'../AutoradioLab/transitions.contract'),'utf8')
   const tray=staged.split('\n').find((line:string)=>line.includes('testId="appearance-menu"'))
+  expect(tray).not.toContain('-exact-exit-animation')
+  expect(staged).toContain('every(frame, finishFade)')
+  expect(staged).toContain('trayFirstFrame + (reduced ? 120 : 200)')
   for(const name of ['tRiseIn','tRiseOut','tFadeIn','tFadeOut']){
    const frame=source.split('keyframes '+name+'\n')[1].split('\n')[0]
    expect(staged).toContain('keyframes '+name+':\n'+frame)
@@ -56,11 +59,11 @@ test('the tray receives Exact 2 rise and fade keyframes and timings at staging',
    if(name.startsWith('tFade')){
     const html=scopedHTML(minimal)
     const style=html.slice(0,html.indexOf('<script>'))
-    expect(style).toContain('@media(prefers-reduced-motion:reduce)')
+    expect(style).toContain('@media(prefers-reduced-motion:no-preference)')
     expect(style).toContain('@starting-style{[data-testid="appearance-menu"]{opacity:0')
     expect(style).toContain('transition:opacity '+timing.replace(' both',''))
     expect(style).toContain('[data-testid="appearance-menu"][inert]{opacity:0')
-    expect(tray).toContain('animation=(trayFading ? "tFadeOut')
+    expect(tray).toContain('animation=(trayFading ? (reduced ? "tFadeOut')
    }
    expect(tray).toContain('"'+name+' '+timing+'"')
   }

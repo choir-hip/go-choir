@@ -770,3 +770,23 @@ not change the browser's history or remove older stack entries.
 The campaign and mission previously pointed the next session back to Radio
 and reader checks. Both now require desktop windowed mode and the missing
 in-client workflows before M3 acceptance. This changes planning only.
+
+### Desktop Simplex dismissal
+
+Chromium on Paper retained a fully opaque departing launcher five seconds
+after dismissal, with its animation at zero and rectangular patches of
+paint. The old path gave a renderer copy responsibility for finishing the
+exit. Keep one inert tray mounted for the Exact 2 rise or fade duration
+and retire it through the existing cancellable Exact task. Leave the mark,
+brushes and field calculations unchanged. The browser test compares the
+same Paper region before opening and five seconds after closing, and
+checks for remaining copies. Live proof pending. Revert and restore the
+prior preview with scripts/deploy-exact-web --site exact3 --rollback.
+
+The three exit failures shared two independent owners of time and layout.
+A renderer clone could remain opaque. A keyframe swap could reset opacity.
+A timer started before style resolution could retire the last visible frame.
+The sheet now reverses a CSS transition from its displayed opacity, leaves
+the restored bar in flow, and stays mounted through the first completed
+frame. The regression checks transitionend at zero opacity, including slow
+and reduced motion, before checking the settled pixels.
