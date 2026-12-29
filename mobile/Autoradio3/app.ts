@@ -4,7 +4,7 @@ import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts'
 // resolved canonical render model is reduced to display blocks. No protocol
 // or domain model lives here; the source, revision and blocks stay Choir's.
 
-import { buildMine, parseList, sections } from '../AutoradioLab/paper-model.ts';
+import { buildMine, parseList, rankStories, sections } from '../AutoradioLab/paper-model.ts';
 
 type FrontRoute = { bare: string; permalink: string };
 type FrontStory = {
@@ -34,8 +34,10 @@ export function paperStories(feed: FrontFeed): Track[] {
 export function personalFront(feed: FrontFeed, topics: string[]): { state: string; rows: Track[] } {
   const stories = parseList(feed);
   const mine = buildMine(stories, topics, sections(paperSections(feed), stories));
-  const routes = new Set(mine.stories.map(s => s.route));
-  return { state: mine.state, rows: paperStories({...feed, stories: feed.stories.filter(s => routes.has(s.route.bare))}) };
+  const newest = stories.reduce((time, story) => Math.max(time, story.updated ?? 0), 0);
+  const byRoute = new Map(paperStories(feed).map(row => [row.route, row]));
+  const ranked = rankStories(mine.stories, newest, mine.priority);
+  return { state: mine.state, rows: ranked.flatMap(s => byRoute.get(s.route) ?? []) };
 }
 
 type ClipStory = { route: string; version: number; title: string };

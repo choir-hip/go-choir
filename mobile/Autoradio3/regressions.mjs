@@ -743,6 +743,7 @@ try {
     await page.getByTestId('radio-heard-play-0').click({timeout:4000})
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]').textContent!=='Later' && document.querySelector('audio')?.currentTime>0.05,null,{timeout:8000})
     check(priorTitle.includes(await page.getByTestId('radio-onair-title').innerText()),'Heard replays the named clip')
+    check(!await page.getByRole('button',{name:priorTitle,exact:true,includeHidden:true}).count() && await page.getByTestId('radio-heard-count').innerText()==='1','Heard retires the replayed clip and records its predecessor')
     // Fail if Paper substitutes the listing summary for a queued excerpt,
     // preloads media, or loses a headline-only row during a low-queue refresh.
     frontRows.push({...story,title:'Headline only',route:{bare:'/pub/texture/short',permalink:'/pub/texture/short/v1'}})

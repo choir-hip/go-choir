@@ -287,6 +287,7 @@ test('edition uses secondary sections, entities and synonyms without changing th
   const mine=personalFront(feed,['Science','Space'])
   expect(mine.rows.map(r=>r.title)).toEqual(['One','Two'])
   expect(mine.state).toBe('ready')
+  expect(personalFront(feed,['Science','Space','Two']).rows.map(r=>r.title)).toEqual(['Two','One'])
   expect(personalFront(feed,[]).state).toBe('nopicks')
   expect(personalFront(feed,['Chess']).state).toBe('nomatch')
   expect(feed.stories.length).toBe(3)

@@ -13,6 +13,12 @@ type FrontEntity = { id: string, label: string }
 type Edition = { state: string, rows: Track[] }
 
 type FrontStory = {
+  updated_at: string?,
+  version_count: number?,
+  prominence: number?,
+  source_count: number?,
+  words: number?,
+  promo: bool?,
   section: string?,
   sections: string[]?,
   entities: FrontEntity[]?,
@@ -1811,6 +1817,7 @@ component App:
     index = to
 
   action replayHeard(item: Track):
+    heard = heard.filter(old => old.id != item.id)
     if hasTrack && item.id == current.id:
       retryTrack()
     elif hasTrack:

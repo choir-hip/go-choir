@@ -1704,3 +1704,7 @@ paused 30-second clip reached 10.03 seconds without another media request.
 The transport stayed one row at 320 and 390 pixels and Heard replayed the
 named clip. Public Radio makes no promise of a personalized audio queue.
 Device and production checks remain open.
+
+Review found multi-topic matches lost their priority and replay left an
+active clip in Heard. Apply the shared front ranker to matched rows using
+the newest publication time and remove the replayed entry before advancing.
