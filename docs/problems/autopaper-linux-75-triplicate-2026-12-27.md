@@ -410,7 +410,15 @@ each result in Go. Excluding current-batch captures afterward may leave no
 prior capture. Test two pages in one request, one on either side of the
 configured sibling bound. Use the scoped overlay recipe above with
 recapture-window-20261228.go.txt and TestRecaptureBatchBoundary.
-Claim 20261228T1556Z-recapture-window is open. Do not infer that widening
+Claim 20261228T1556Z-recapture-window settled true on December 29.
+The overlay at d8a409890a passed against disposable PostgreSQL 17.
+At a bound of 20 the URL with 20 incoming captures returned zero prior
+IDs. The URL with 19 returned its one prior ID. At 21 both returned
+exactly the correct prior ID. All four results checked identity as well
+as count. Exclude current arrivals before selecting the newest eligible
+prior evidence in a scoped intake query. A larger fixed result limit
+would only move this boundary. The fixture does not establish what
+happened on the live Linux articles. Do not infer that widening
 a public related-story query makes a safe intake lookup.
 
 ### Cold story handles after both windows turn over
