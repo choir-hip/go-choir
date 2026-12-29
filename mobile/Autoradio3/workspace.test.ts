@@ -224,3 +224,22 @@ test('Takes hide yanked rows and refuse invalid or stale selections',async()=>{
  await expect(read('listen:b')).rejects.toThrow()
  await expect(fixture(routes,true).run('a','c','Takes','')).rejects.toThrow()
 })
+
+import {book} from '../AutoradioLab/test-epub.ts'
+test('EPUB chapters follow spine order and cannot escape the selected library',async()=>{
+ const key='file:/Imported documents/A.epub'
+ const open=(key:string,bytes=book(),changed=false)=>fixture({'/api/files/Imported%20documents/A.epub?disposition=inline':new Response(bytes)},changed).run('a','c','Imported documents',key)
+ const index=await open(key)
+ expect(index.rows.slice(0,2).map(x=>x.title)).toEqual(['First Chapter','Second Chapter'])
+ const chapter=await open(index.rows[1].key)
+ expect(chapter.preview.map(x=>x.text)).toContain('Quoted words here.')
+ await expect(open(index.rows[1].key,book(),true)).rejects.toThrow()
+ await expect(open('chapter:'+JSON.stringify(['/Other.epub','c1']))).rejects.toThrow()
+ await expect(open(index.rows[1].key,book({chapters:[]}))).rejects.toThrow()
+ expect((await open(key,new Uint8Array([0]))).rows.at(-1)?.key).toBe('extract')
+})
+import {originalBytes} from './workspace.ts'
+test('originals refuse declared and streamed excess bytes and partial files',async()=>{
+ for(const reply of [new Response('12',{headers:{'content-length':'4'}}),new Response('1234'),new Response('1',{status:206})])
+  await expect(originalBytes(reply,3)).rejects.toThrow()
+})

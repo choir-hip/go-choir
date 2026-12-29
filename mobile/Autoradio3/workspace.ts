@@ -1,3 +1,4 @@
+import {parseEpub,EpubError} from '../AutoradioLab/epub.ts'
 import {shelf} from './library.ts'
 import {takesOf,mineOf,blocksOf} from '../AutoradioLab/takes-model.ts'
 import {computerPage} from './computer.ts'
@@ -35,6 +36,28 @@ export function segment(id:string){
   if(!id||id==='.'||id==='..'||/[\\/\0]/.test(id))refusal()
   return encodeURIComponent(id)
 }
+export async function originalBytes(response:Response,limit:number){
+  const reader=response.body?.getReader()
+  if(!reader)return refusal()
+  try{
+    if(response.status!==200||Number(response.headers.get('content-length'))>limit)return refusal()
+    const chunks:Uint8Array[]=[]
+    let size=0
+    for(;;){
+      const {value,done}=await reader.read()
+      if(done)break
+      size+=value.byteLength
+      if(size>limit)return refusal()
+      chunks.push(value)
+    }
+    const bytes=new Uint8Array(size)
+    let offset=0
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+    return bytes
+  }catch(error){await reader.cancel().catch(()=>{});throw error}
+  finally{reader.releaseLock()}
+}
+
 async function readText(response:Response,limit:number){
   const reader=response.body?.getReader()
   if(!reader)return refusal()
@@ -282,15 +305,37 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       }
     }else if(area==='Files'||area==='Imported documents'){
       const root=area==='Files'?'/':'/Imported documents'
-      const file=key.startsWith('file:')
+      const selection=key.startsWith('chapter:')?JSON.parse(key.slice(8)):null
+      if(selection!==null&&(!Array.isArray(selection)||selection.length!==2||selection.some(v=>typeof v!=='string'||!v)))return refusal()
+      const file=key.startsWith('file:')||!!selection
       if(key&&!file&&!key.startsWith('folder:'))return refusal()
-      const path=key?key.slice(file?5:7):root
+      const path=selection?selection[0]:key?key.slice(file?5:7):root
       if(normalize(path)!==path||path.includes('\\')||root!=='/'&&path!==root&&!path.startsWith(root+'/'))return refusal()
       const endpoint='/api/files'+encodePath(path)
       if(file){
         result.title=nameOf(path)
         const kind=kindOf(result.title,false)
-        if(extractable(path)){
+        if(selection&&kind!=='epub')return refusal()
+        if(kind==='epub'){
+          try{
+            const bytes=await originalBytes(await get(endpoint+'?disposition=inline'),maxBytes(kind))
+            const book=await parseEpub(bytes)
+            if(selection){
+              const chapter=book.chapters.find(c=>c.href===selection[1])
+              if(!chapter)return refusal()
+              result.title=chapter.title||result.title
+              result.preview=chapter.blocks.map(b=>({kind:b.kind==='heading'?'h':b.kind,level:b.level,
+                text:(b.marker?b.marker+' ':'')+b.text,href:''}))
+            }else{
+              for(const [index,c] of book.chapters.entries())result.rows.push({key:'chapter:'+JSON.stringify([path,c.href]),title:c.title||'Chapter '+(index+1),detail:''})
+              if(!book.chapters.length)result.body='This book has no readable chapters.'
+            }
+          }catch(error){
+            if(selection)throw error
+            result.body=error instanceof EpubError?error.message:'Could not open this book. Check the file and connection.'
+          }
+          if(!selection)result.rows.push({key:'extract',title:'Open as Texture',detail:'Creates a copy if needed'})
+        }else if(extractable(path)){
           result.body='Open a Texture copy to read extracted text. An existing copy can differ from the file.'
           result.rows.push({key:'extract',title:'Open as Texture',detail:'Creates a copy if needed'})
         }else if(!['text','code','markdown','csv'].includes(kind))result.body='This file needs a document or media viewer.'

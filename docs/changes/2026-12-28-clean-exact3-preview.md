@@ -1443,3 +1443,11 @@ The focused proxy suite passed. With scripts off in a 390 × 844 Chromium
 fixture using the built shell and a sample article, the first heading moved
 from y=865 to y=21 and the article scrolled. The style is inside noscript
 only in the Exact 3 response. Actual deployed article HTML remains unproved.
+
+### EPUB originals in Files and Imports
+
+Orange. Replace the extraction-only path for EPUB with the shared bounded
+Exact 2 archive reader. Check the spine, selected chapter, folder return,
+unsafe paths, changed owner, bad ZIP and oversized stream. Opening a book
+must not create a Texture. Keep explicit extraction available. Revert this
+reader change to restore the extraction-only page.

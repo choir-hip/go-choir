@@ -2985,7 +2985,7 @@ component LibraryPane(launch: action(string), desktop: bool, playTake: action(st
               text "Finish your draft before editing another document." color=muted
           if listing.rows.length > 0 && listing.body == "":
             input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
-          if listing.preview.length > 0:
+          if listing.preview.length > 0 && !keyNow.startsWith("chapter:"):
             button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
           scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
             column width="100%" gap=8 padding-bottom=180:

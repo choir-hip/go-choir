@@ -1,5 +1,6 @@
 // Launch every private destination in the same tab. A new session must
 // not inherit a prior reader. Untrusted mail markup must remain inert.
+import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
@@ -17,7 +18,7 @@ export async function workspaceCheck(page,base){
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
   '/api/files/Notes':[{name:'One.md',type:'file',size:10}],
-  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'}],
+  '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'},{name:'Zoo.epub',type:'file'}],
   '/api/texture/documents/book':{doc_id:'book',title:'Zine',current_revision_id:'page'},
   '/api/texture/revisions/page':{doc_id:'book',revision_id:'page',content:'Extracted pages'},
   '/api/texture/edition':{found:true,doc_id:'n'},
@@ -103,6 +104,10 @@ export async function workspaceCheck(page,base){
      assert.equal(r.request().postDataJSON().move_to,'/Notes/One 2.md')
      responses['/api/files/Notes'].push({name:'One 2.md',type:'file'})
      return r.fulfill({json:{status:'moved'}})
+   }
+   if(p==='/api/files/Imported documents/Zoo.epub'){
+     const path=new URL('../AutoradioLab/test-epub.ts',import.meta.url).pathname
+     return r.fulfill({body:execFileSync('bun',['-e',`import {book} from ${JSON.stringify(path)}; process.stdout.write(book())`])})
    }
    if(p==='/api/texture/files/open-scoped'){
      assert.equal(r.request().postDataJSON().expected_owner,owner)
@@ -297,6 +302,13 @@ export async function workspaceCheck(page,base){
   await open('imported')
   await id('item-Imported documents-0').click()
   await id('body-Imported documents').filter({hasText:'Private text'}).waitFor()
+  await id('back-Imported documents').click()
+  await id('item-Imported documents-2').click()
+  await id('item-Imported documents-1').filter({hasText:'Second Chapter'}).click()
+  await id('body-Imported documents').filter({hasText:'Quoted words here.'}).waitFor()
+  assert.equal(copies,0)
+  await id('back-Imported documents').click()
+  await id('item-Imported documents-0').filter({hasText:'First Chapter'}).waitFor()
   await id('back-Imported documents').click()
   await id('item-Imported documents-1').click()
   await id('extract-copy').click()
