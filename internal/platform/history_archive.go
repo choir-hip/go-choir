@@ -684,19 +684,23 @@ func (h *Handler) HandleComputerEventHistory(w http.ResponseWriter, r *http.Requ
 	}
 	record, err := h.service.LookupHistoryRecord(r.Context(), computerID, handle)
 	if err != nil {
-		switch {
-		case errors.Is(err, historyarchive.ErrForbidden):
-			writeJSON(w, http.StatusForbidden, apiError{Error: "history handle refused"})
-		case errors.Is(err, historyarchive.ErrNotFound):
-			writeJSON(w, http.StatusNotFound, apiError{Error: "history handle not found"})
-		case errors.Is(err, historyarchive.ErrUnavailable):
-			writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "history record unavailable"})
-		case errors.Is(err, historyarchive.ErrCorrupt):
-			writeJSON(w, http.StatusInternalServerError, apiError{Error: "history record corrupt"})
-		default:
-			writeJSON(w, http.StatusInternalServerError, apiError{Error: "history record failed"})
-		}
+		writeHistoryLookupError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, record)
+}
+
+func writeHistoryLookupError(w http.ResponseWriter, err error) {
+	switch {
+	// Authorization has already succeeded. Only report whether the
+	// handle is available in this computer's own archive.
+	case errors.Is(err, historyarchive.ErrForbidden), errors.Is(err, historyarchive.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, apiError{Error: "history handle not found"})
+	case errors.Is(err, historyarchive.ErrUnavailable):
+		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "history record unavailable"})
+	case errors.Is(err, historyarchive.ErrCorrupt):
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "history record corrupt"})
+	default:
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "history record failed"})
+	}
 }

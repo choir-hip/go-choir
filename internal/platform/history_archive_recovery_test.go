@@ -40,10 +40,10 @@ import (
 //     archive can prove.
 
 type countingHistoryS3 struct {
-	inner *platformMockS3
+	inner  *platformMockS3
 	bucket string
-	mu    sync.Mutex
-	gets  map[string]int
+	mu     sync.Mutex
+	gets   map[string]int
 }
 
 func (c *countingHistoryS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -490,4 +490,23 @@ func tamperArchivedEventReceipt(t *testing.T, fx *historyReceiptArchiveFixture) 
 		t.Fatal(err)
 	}
 	return out.Bytes()
+}
+
+func TestHistoryLookupRefusalResponse(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code int
+	}{
+		{historyarchive.ErrForbidden, 404}, {historyarchive.ErrNotFound, 404},
+		{historyarchive.ErrCorrupt, 500}, {historyarchive.ErrUnavailable, 503},
+	} {
+		w := httptest.NewRecorder()
+		writeHistoryLookupError(w, errors.Join(tc.err, errors.New("internal detail")))
+		if w.Code != tc.code || strings.Contains(w.Body.String(), "internal detail") {
+			t.Fatalf("%v returned %d %s", tc.err, w.Code, w.Body.String())
+		}
+		if tc.code == 404 && strings.TrimSpace(w.Body.String()) != `{"error":"history handle not found"}` {
+			t.Fatalf("unexpected refusal %s", w.Body.String())
+		}
+	}
 }
