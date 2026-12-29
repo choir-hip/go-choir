@@ -825,9 +825,18 @@ func checkBatchCoverage(processed int, indexed uint64, ids iter.Seq[string], int
 	if processed < 0 {
 		return fmt.Errorf("durable newsroom: negative processed batch count")
 	}
+	// Receipts use the map key and recovery looks up the record ID.
+	// Equality with a canonical key also proves record IDs are distinct.
+	var retained uint64
+	for key, record := range interrupted {
+		if !canonicalBatchID(key) || record.ID != key {
+			return fmt.Errorf("durable newsroom: invalid interrupted batch key %q for record %q", key, record.ID)
+		}
+		retained++
+	}
 	if indexed != 0 {
-		if indexed < uint64(processed) || indexed < uint64(len(interrupted)) {
-			return fmt.Errorf("durable newsroom: batch_index_count %d insufficient for %d processed and %d interrupted batches", indexed, processed, len(interrupted))
+		if indexed < uint64(processed) || indexed < retained {
+			return fmt.Errorf("durable newsroom: batch_index_count %d insufficient for %d processed and %d interrupted batches", indexed, processed, retained)
 		}
 		return nil
 	}
@@ -839,9 +848,6 @@ func checkBatchCoverage(processed int, indexed uint64, ids iter.Seq[string], int
 		seen[id] = struct{}{}
 	}
 	for id := range interrupted {
-		if !canonicalBatchID(id) {
-			return fmt.Errorf("durable newsroom: invalid legacy batch ID %q", id)
-		}
 		seen[id] = struct{}{}
 	}
 	if len(seen) < processed {

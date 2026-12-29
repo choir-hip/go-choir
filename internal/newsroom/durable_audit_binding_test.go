@@ -928,3 +928,34 @@ func TestCheckpointBatchIdentityCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointInterruptionIdentity(t *testing.T) {
+	for _, format := range []struct {
+		name    string
+		indexed uint64
+	}{{"legacy", 0}, {"indexed", 2}} {
+		t.Run(format.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, key, id string
+				ok            bool
+			}{
+				{"distinct", "C", "C", true},
+				{"duplicate record", "C", "B", false},
+				{"mismatch", "C", "D", false},
+				{"padded key", " B ", "B", false},
+				{"padded pair", " C ", " C ", false},
+				{"padded record", "C", " C ", false},
+				{"blank record", "C", "", false},
+				{"blank pair", "", "", false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					interrupted := map[string]InterruptedBatchRecord{"B": {ID: "B"}, tc.key: {ID: tc.id}}
+					err := checkBatchCoverage(2, format.indexed, slices.Values([]string{}), interrupted)
+					if (err == nil) != tc.ok {
+						t.Fatalf("key %q record %q: want ok=%v, got %v", tc.key, tc.id, tc.ok, err)
+					}
+				})
+			}
+		})
+	}
+}

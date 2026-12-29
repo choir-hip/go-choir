@@ -266,3 +266,11 @@ inflated coverage. The cold-read fixture now measures uncommitted tail
 index visits separately from retained interruptions. Padded identities
 and a missing tail read reproduced locally before the correction.
 Same red recovery boundary, no new authority. Revert before activation.
+
+December 29 correction. Check each retained interruption against its
+canonical map key before counting indexed or legacy coverage. This replaces
+the indexed length shortcut and prevents receipts and recovery from naming
+different batches. Both formats accepted duplicate record aliases before
+the fix. Local focused race tests passed after it. No deployed proof.
+Red checkpoint read boundary. No change to stored bytes, authority or
+exceptions. Revert this commit before activation to undo the correction.

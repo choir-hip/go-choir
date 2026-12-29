@@ -429,3 +429,13 @@ The cold-read measurement also needs to walk the index for unseen tail
 intents before restart recovery. Exercise one committed ID and one pending
 intent. Expect one listed intent, one root leaf visited for absence, and
 zero retained-interruption lookups. Keep the cost categories separate.
+
+### December 29 — one identity per retained interruption
+
+Coverage, receipts and recovery must all name the same batch. The earlier
+fix counted distinct legacy keys but allowed an indexed map to bypass key
+validation. Recovery uses the record ID while receipt construction uses
+the key. Disagreement can therefore hide a missing interruption. Check the
+whole retained map before either counting path. Reject padded or empty
+identities, mismatched records and duplicate record aliases. Keep valid
+overlap with legacy processed IDs. No historical scan or format change.
