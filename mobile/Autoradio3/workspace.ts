@@ -1,3 +1,4 @@
+import {groupSkills,SLUG_RE,parseMacro} from '../AutoradioLab/skill-model.ts'
 import {validDesk} from './ask.ts'
 import {documentPanels,tablePanel,type Panel} from './desk.ts'
 import {canon} from '../AutoradioLab/texture-body.ts'
@@ -244,7 +245,17 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
     }else if(area==='Chat'){
       const scoped=/^before:([a-z][a-z0-9_.-]*):([a-zA-Z0-9_.-]+):(.+)$/.exec(key)
       const prior=scoped?.slice(1)??/^prior:([a-zA-Z0-9_.-]+):(.+)$/.exec(key)
-      if(key==='targets'){
+      if(key.startsWith('skills:')){
+        const desk=key.slice(7)
+        if(!validDesk(desk))return refusal()
+        const data=await json('/api/skills')
+        if(!Array.isArray(data?.skills))return refusal()
+        for(const skill of groupSkills(data.skills,'')){
+          const command=parseMacro('/'+skill.slug)
+          if(!SLUG_RE.test(skill.slug)||!command||command.local||command.picker||skill.source==='builtin'||skill.target&&skill.target!=='desk:'+desk)continue
+          result.rows.push({key:skill.slug,title:skill.name||skill.slug,detail:skill.description,stamp:skill.group})
+        }
+      }else if(key==='targets'){
         const data=await json('/api/chat/targets')
         if(!Array.isArray(data?.desks))return refusal()
         for(const entry of data.desks){

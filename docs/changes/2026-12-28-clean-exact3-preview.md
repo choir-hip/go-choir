@@ -2034,3 +2034,10 @@ desk change and bind follow-ups, prior turns and delivery checks to
 the same desk. New questions default to Autoradio. Orange. No changes
 to authority, turn storage or desk registration. Revert to undo.
 Use intercepted targets and threads. No live prompts sent.
+
+Ask treated computer skills as ordinary text. Reuse the Exact 2 slash
+parser and skill grouping, with an in-panel picker for the selected
+desk and no new persistent toolbar. Selection fills the draft only.
+Verify the skill and its target on the same computer before sending.
+Offer no client-only command as a server skill. No changes to the
+computer’s skill store. Orange. Revert to undo. Intercepted proof only.
