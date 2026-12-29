@@ -780,14 +780,15 @@ try {
      check(await id('radio-next-'+n).evaluate(async el=>{
        const css=getComputedStyle(el), pad=parseFloat(css.borderImageOutset)
        const canvas=document.createElement('canvas')
-       const w=canvas.width=el.offsetWidth,h=canvas.height=el.offsetHeight+2*pad
+       const side=parseFloat(css.borderImageOutset.split(' ')[1])
+       const w=canvas.width=el.offsetWidth+2*side,h=canvas.height=el.offsetHeight+2*pad
        const ctx=canvas.getContext('2d'), img=new Image()
        img.src=css.borderImageSource.slice(5,-2)
        await img.decode()
        ctx.drawImage(img,0,0,w,h)
        const alpha=(x,y)=>ctx.getImageData(x,y,1,1).data[3]
        const center=alpha(w/2,h/2)
-       return center>0 && alpha(0,h/2)===0 && alpha(w-1,h/2)===0 &&
+       return side>0 && center>0 && alpha(side+6,h/2)>0 && alpha(w-side-6,h/2)>0 && alpha(0,h/2)<center && alpha(w-1,h/2)<center &&
          [pad-2,h-pad+1].every(y=>alpha(w/2,y)>0 && alpha(w/2,y)<255)
      }), 'queue paint feathers at both sides and blends across both neighbors')
    }
@@ -804,6 +805,20 @@ try {
    const bare=await rim()
    await strip.evaluate(el=>el.remove())
    check(!painted.equals(bare)&&painted.equals(await rim()),'the shared stage paints a repeatable brush rim beyond its content')
+   await page.setViewportSize({width:320,height:844})
+   const axisX=()=>id('radio-axis').evaluate(el=>el.querySelector('svg').getBoundingClientRect().left)
+   const before=await axisX()
+   await id('radio-next-all').click()
+   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]').clientHeight===17*54+24)
+   await id('radio-next-16').scrollIntoViewIfNeeded()
+   check(await id('radio-next-16').evaluate(row=>{
+     const view=document.querySelector('[data-testid=radio-axis-view]').getBoundingClientRect()
+     return view.bottom-row.getBoundingClientRect().bottom>=11 && row.getBoundingClientRect().right<=innerWidth
+   }), 'expanded queue leaves room for the final wash')
+   await id('radio-axis-next').click()
+   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-next]').getAttribute('aria-pressed')==='true')
+   check(Math.abs(await axisX()-before)<1,'Heard keeps the queue ornament still')
+   await page.setViewportSize(priorSize)
    check(!errors.length,'populated queue settles without resize errors '+errors.join(', '))
    await page.unroute('**/api/**',populated)
    await page.addInitScript(()=>{Object.defineProperty(navigator,'deviceMemory',{value:4})})

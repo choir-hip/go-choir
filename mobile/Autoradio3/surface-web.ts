@@ -17,7 +17,7 @@ function listField(seed:string,w:number,h:number,gap:number){
   const {reach}=fieldBrush(w,h)
   const room=Math.ceil(reach)
   const ground=groundPaint(seed+'|'+w+'x'+h+'~'+room+'x'+room)
-  return {ground,feather:reach/2,outset:(ground.bleed+room+gap/2)+'px 0px'}
+  return {ground,feather:reach/2,outset:(ground.bleed+room+gap/2)+'px '+room+'px'}
 }
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){

@@ -2181,3 +2181,6 @@ the sides and across the join. Scope horizontal overscroll to Radio.
 The swipe viewport clipped the first and last washes. Give those edges
 room to fade, widen the rows inside the frame and keep All/Fewer on
 the Up next and Heard line. Verify compact and expanded geometry.
+Reserve the All button width while Heard is visible to keep the
+ornament steady. Fit captioned titles on the remaining line and
+carry the shared wash under the row controls, including account choices.

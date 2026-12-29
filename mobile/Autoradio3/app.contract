@@ -2856,8 +2856,10 @@ component App:
                           if heard.length > 0:
                             text "·" color=theme.muted
                           text `${heard.length}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 color=(showingHeard ? theme.fg : theme.muted) opacity=(heard.length > 0 ? 1 : 0) testId="radio-heard-count"
-                      if upcoming.length > 7 && !showingHeard:
-                        button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-width=54 padding=0 min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
+                      if upcoming.length > 7 && showingHeard:
+                        box width=54 flex-shrink=0
+                      elif upcoming.length > 7:
+                        button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll width=54 flex-shrink=0 padding=0 min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
                     scroll id="radio-panes" height=axisHeight transition=(!axisInteracted || reduced || returnFocus ? "none" : "height 200ms ease") scroll-behavior=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
                       row width="100%" align-items="flex-start" flex-shrink=0:
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
@@ -2873,7 +2875,9 @@ component App:
                                       column width="100%" gap=2 align-items="flex-start":
                                         if item.record != "":
                                           text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
-                                        text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=2
+                                          text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=1
+                                        else:
+                                          text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=2
                                     row flex-shrink=0 align-items="center":
                                       button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("youtube:") ? `Open YouTube in Shows for ${item.title}` : item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
                                         text "›" font-size=22 color=theme.muted aria-hidden=true
@@ -2891,7 +2895,7 @@ component App:
                             if heard.length > 0:
                               column width="100%" box-sizing="border-box" padding=(colorField ? "12px 0" : "4px 14px") gap=0:
                                 for item, n in heard key=item.id:
-                                  row width="100%" align-items="center" gap=8 min-height=52 box-sizing="border-box" testId=`radio-heard-${n}`:
+                                  row width="100%" align-items="center" gap=8 padding="0px 6px" min-height=52 box-sizing="border-box" testId=`radio-heard-${n}`:
                                     button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`${item.record.startsWith("youtube:") ? "YouTube" : item.record.startsWith("episode:") ? "Episode" : "Read story"}: ${item.title}${item.record == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
                                       row width="100%" min-height=52 align-items="center" gap=8 pointer-events="none":
                                         column flex=1 min-width=0 gap=2 align-items="flex-start":
@@ -3391,11 +3395,12 @@ component App:
                     if accountBusy:
                       text "Finish your current draft or request before changing accounts." color=theme.muted
                     if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
-                      for member, n in roster.rows key=member.id:
-                        if member.active:
-                          text member.email testId="current-member" color=theme.fg
-                        else:
-                          button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
+                      column width="100%" gap=0:
+                        for member, n in roster.rows key=member.id:
+                          if member.active:
+                            text member.email testId="current-member" color=theme.fg
+                          else:
+                            button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
                     button "Sign out" disabled=accountBusy testId="account-logout" appearance="none" press=accountRequest("logout") min-height=44 color=theme.accent
                     if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
                       for member in roster.rows.filter(m => m.active && m.id == currentOwner) key=member.id:
