@@ -42,7 +42,7 @@ export async function workspaceCheck(page,base){
   '/api/texture/revisions/r':{revision:{doc_id:'n',revision_id:'r',version_number:4,parent_revision_id:'v2',content:'# Notebook body\n\n[Read](https://example.invalid/story)'}},
   '/api/texture/revisions/v2':{doc_id:'n',revision_id:'v2',version_number:2,content:'Previous text'},
   '/api/email/aliases':{aliases:[{address:'me@example.invalid'}]},
-  '/api/email/messages':{messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
+  '/api/email/messages':{unread:5,messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
   '/api/email/messages/m':{message:{id:'m',subject:'A note',from_address:'sender@example.invalid'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
  }
  const freshText='Fresh document\n\n**With a body** and [link](https://example.invalid/hello)'
@@ -534,7 +534,15 @@ export async function workspaceCheck(page,base){
   await id('mail-inbox').waitFor()
   await id('item-Mail-0').waitFor()
   assert.ok((await id('item-Mail-0').boundingBox()).y<122,'inbox opens within two rows')
+  assert.match(await id('mail-inbox').innerText(),/5/)
+  await id('mail-find').click()
+  await page.waitForFunction(()=>document.activeElement?.dataset.testid==="mail-filter")
+  await id('mail-filter').fill('no matching phrase')
+  await page.getByText('No matches on this page.').waitFor()
+  await id('mail-filter').fill('SECOND NOTE')
+  await id('item-Mail-0').filter({hasText:'2 messages'}).waitFor()
   await id('mail-sent').click()
+  assert.equal(await id('mail-filter').count(),0)
   await page.waitForFunction(()=>document.querySelector('[data-testid=mail-sent]')?.getAttribute('aria-pressed')==='true')
   await id('mail-inbox').click()
   assert.equal(await id('item-Mail-0').evaluate(el=>getComputedStyle(el).textAlign),'left')

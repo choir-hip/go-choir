@@ -50,9 +50,12 @@ test('mail rejects a mismatched id and never presents raw HTML',async()=>{
 })
 test('thread membership follows Mail subject rules on the selected page and rejects a vanished thread',async()=>{
  const path='/api/email/messages?folder=inbox&limit=100&cursor=page%202'
- const messages=[{id:'a',subject:'Re: Hello'},{id:'b',subject:'Hello'},{id:'x',subject:''},{id:'y',subject:''}]
- const {run}=fixture({[path]:{messages}})
+ const messages=[{id:'a',subject:'Re: Hello'},{id:'b',subject:'Hello',snippet:'hidden reply',has_attachments:true},{id:'x',subject:''},{id:'y',subject:''}]
+ const {run}=fixture({[path]:{messages,unread:17}})
  const page=await run('a','c','Mail','cursor:page 2')
+ expect(page.unreadCount).toBe(17)
+ expect(page.rows[0].terms).toContain('hidden reply')
+ expect(page.rows[0].attached).toBe(true)
  expect(page.rows.length).toBe(3)
  expect(page.rows[0].detail).toContain('2 messages')
  const key=page.rows[0].key

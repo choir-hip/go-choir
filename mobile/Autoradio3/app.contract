@@ -253,7 +253,7 @@ type Viewport = {
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type Writing = { address: string, owner: string, computer: string, doc: string, base: string, words: string, synced: string, problem: string, leave: string }
 type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
-type LibraryItem = { key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
+type LibraryItem = { terms: string, attached: bool, key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
 type ProseRun = {text:string, href:string}
 type PolicyLine = { kind:string, runs:ProseRun[] }
 type LibraryBlock = { slot: string, runs:ProseRun[], kind: string, level: number, text: string, href: string }
@@ -282,7 +282,7 @@ type GridCell = { text: string, numeric: bool, date: string }
 type GridLine = { cells: GridCell[] }
 type DeskRow = { runs: DocumentRun[], grid: GridLine[], initial: Forecast, model: string, image: string, alt: string, block: string, section: string, kind: string, title: string, detail: string, items: PanelItem[], edges: PanelEdge[], bars: PanelBar[], lines: PanelLine[], dots: PanelDot[] }
 type DeskPage = { rows: DeskRow[], stale: bool, measured: string, generation: number }
-type LibraryPage = { structured: bool, panels: DeskRow[], envelope: string, slot: string, reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
+type LibraryPage = { unreadCount: number, structured: bool, panels: DeskRow[], envelope: string, slot: string, reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type MemberRow = { id: string, email: string, active: bool }
 type MemberList = { owner: string, tick: number, rows: MemberRow[] }
 type AccountResult = { state: string, owner: string, message: string }
@@ -3872,6 +3872,13 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
       send original = saveOriginal(owner, computer, area, keyNow)
   derive history = visit.trail
   state search = ""
+  state findingMail = false
+  action findMail:
+    findingMail = true
+    focus("mail-filter")
+  action endFind:
+    findingMail = false
+    search = ""
   derive keyNow = match history.at(-1) { case some(value) => value, case none => "" }
   derive bound = owner != "" && owner == visit.owner && computer != "" && computer == visit.computer && !checking
   derive ticket = `${owner}|${computer}|${area}|${visit.generation}|${keyNow}`
@@ -3892,29 +3899,29 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
   mutation scenarios as shape Projections
   derive projected = controlScope == ticket && !failed(scenarios) ? (scenarios?.rows ?? []) : []
   derive approvalState = match approvals.filter(v => v.owner == owner && keyNow == "draft:" + v.id && v.version == listing.approval).at(-1) { case some(value) => value.status, case none => "" }
-  derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()))
+  derive matches = listing.rows.filter(row => row.title.toLowerCase().includes(search.trim().toLowerCase()) || row.detail.toLowerCase().includes(search.trim().toLowerCase()) || row.terms.toLowerCase().includes(search.trim().toLowerCase()))
   derive folder = keyNow.startsWith("sent") ? "sent" : keyNow.startsWith("quarantine") ? "quarantine" : keyNow == "drafts" ? "drafts" : "inbox"
   derive mailbox = area == "Mail" && !keyNow.startsWith("message:") && !keyNow.startsWith("draft:") && !keyNow.startsWith("thread:")
   action selectFolder(name: string):
     if bound && listing.ticket == ticket:
       save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=(name == "inbox" ? history.slice(0,0) : [name])), false)
-      search = ""
+      endFind()
   action filterRows(value: string):
     search = value
   action openItem(key: string):
     if listing.ticket == ticket && !listing.error:
       save(LibraryVisit(slot=visit.slot, label=(area == "Textures" && key.startsWith("doc:") ? (match listing.rows.filter(item => item.key == key).at(0) { case some(item) => item.title, case none => "" }) : visit.label), address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])), true)
-    search = ""
+    endFind()
   action changeChapter(key: string):
     if bound && listing.ticket == ticket && keyNow.startsWith("chapter:"):
       save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1).concat([key])), false)
   action previousItem:
     save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)), false)
-    search = ""
+    endFind()
   action switchComputer:
     resetEdit()
     save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]), false)
-    search = ""
+    endFind()
   action loadAgain:
     save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history), false)
     check()
@@ -4015,7 +4022,11 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
           row width="100%" align-items="center":
             text area font-weight=600 font-size=21 color=ink flex=1
             button "Close" id=`kept-${visit.address}` focus=claim press=dismiss(visit.address) min-height=44 appearance="none" color=accent
-        if bound:
+        if bound && mailbox && findingMail:
+          row width="100%" align-items="center" gap=8:
+            input type="search" id="mail-filter" testId="mail-filter" aria-label="Filter mail on this page" input=filterRows value=search focus=claim placeholder="Filter mail on this page" flex=1 min-width=0 min-height=44 font-size=17 color=ink
+            button "Cancel" testId="mail-find-cancel" press=endFind appearance="none" min-height=44 color=accent
+        elif bound:
           row width="100%" align-items="center" gap=8:
             if !desktop && visit.address != area && history.length == 1:
               button "‹ Back" min-width=44 testId=`back-${area}` focus=claim press=launch(area) color=accent appearance="none" min-height=44
@@ -4029,6 +4040,8 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
               box flex=1
             if listing.ticket == ticket && !listing.error:
               if area == "Mail":
+                if mailbox:
+                  button "Find" testId="mail-find" press=findMail focus=claim min-width=44 min-height=44 color=accent appearance="none"
                 if keyNow.startsWith("message:") && listing.reply != "":
                   button "Reply" testId="reply-mail" focus=claim press=compose(listing.reply, listing.subject, keyNow.slice(8)) disabled=mailing color=accent min-height=44 appearance="none"
                 else:
@@ -4082,7 +4095,7 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
             scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
               row width="max-content" gap=16:
                 for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
-                  button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) min-width=44 aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
+                  button (name == "inbox" ? (listing.unreadCount > 0 ? `Inbox ${listing.unreadCount}` : "Inbox") : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) min-width=44 aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
           if area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" focus=claim input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
           if listing.slot != "":
@@ -4139,7 +4152,7 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
                 elif listing.body != "":
                   text listing.body class=readClass testId=`body-${area}` color=ink font-size=18 line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere"
                 elif matches.length == 0 && !showPdf:
-                  text (search == "" ? "No items here." : "No matches.") color=muted
+                  text (mailbox ? (search != "" ? "No matches on this page." : folder == "drafts" ? "No pending drafts." : "No messages here.") : search == "" ? "No items here." : "No matches.") color=muted
                 if area == "Takes" && listing.body != "":
                   for selection in [ticket] key=selection:
                     TakeDetail(owner=owner, item=keyNow, playTake=playTake, listening=(takePlaying == keyNow), unavailable=(takeFailed == keyNow), ink=ink, accent=accent)
@@ -4159,13 +4172,15 @@ component LibraryPane(coats: FieldLayer[], measure: action(number, number), seco
                       column width="100%" align-items="flex-start":
                         text row.title font-size=18 color=accent overflow-wrap="anywhere"
                         text row.detail font-size=13 color=muted
-                  elif (mailbox && keyNow != "drafts") || (area == "Mail" && keyNow.startsWith("thread:")):
+                  elif mailbox || (area == "Mail" && keyNow.startsWith("thread:")):
                     button testId=`item-Mail-${n}` press=openItem(row.key) width="100%" text-align="left" appearance="none":
                       row gap=10 padding="10px 0" align-items="flex-start" width="100%":
                         box width=3 height=18 margin-top=2 background-color=(row.unread ? accent : "transparent")
                         column flex=1 min-width=0 gap=3 align-items="flex-start":
                           row width="100%" gap=8 align-items="baseline":
                             text row.detail color=ink flex=1 min-width=0 line-clamp=1 font-weight=(row.unread ? 700 : 500) font-size=16 text-align="left"
+                            if row.attached:
+                              text "Attachment" color=muted font-size=12
                             text row.stamp color=muted font-size=13
                           text row.title class=readClass color=ink font-size=16 line-clamp=1 text-align="left" font-weight=(row.unread ? 600 : 400)
                           if row.snippet != "":

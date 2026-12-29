@@ -1981,3 +1981,10 @@ lost the publication image and credit, and a widened Paper remained a
 single narrow list. Exercise the shared artwork parser, one-column phone
 and wider editorial rows, and the existing queue refill regression.
 Orange. Revert to undo. Live imagery unproved.
+
+Mail grouped messages but hid the unread count and could not find a
+message by a sender or snippet behind a newer reply. Provide an optional
+filter in the existing header, match each loaded member without fetching
+bodies or sending search terms, and clear on folder change. Distinguish
+a page with no matches from an empty mailbox. Show the inbox count from
+maild and use the same alignment for drafts. Orange. Revert to undo.
