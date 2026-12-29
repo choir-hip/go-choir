@@ -149,3 +149,27 @@ The earlier beat-front overlay documents the old behavior only.
 This fixture does not implement live topic scheduling, research retrieval,
 authored Exact pages, or durable guest checkpoint migration. Recheck
 receipt and replay compatibility when combining with K23.
+
+### Recheck and receipt v3
+
+Supersedes the v2 output pin above. Repeated reporting can raise a new
+question against the original capture. Changed entity sets can route
+identical text across verticals without adding a publisher. Explicit feed
+IDs are opaque and case-sensitive. Missing IDs use a publisher label.
+Research cites earlier visible revisions. Corrections reconsider related
+reporting, including accounts sharing a research run across beats. The
+fixture records exact transclusion edges. It does not render an Exact page.
+
+The front validates pending nominations before draining them and freezes
+each accepted revision and score. Changing a score before acceptance
+changed the witnessed lead in edition 2. Changing the map afterward left
+the overlay intact. Predictions append before witnessing at the decision
+clock. The fixture no longer backdates them by a millisecond.
+
+Scenario and archive inputs remain v2. Replay emits v3 with stdout SHA-256
+`343679603a869fb9429a3113ec4e27e7ab6f7fd4c37d14b450fb1d5beb536c4e`.
+Compared with 9b0ae9630f all four control editions retained their story
+order. Citation, forecast, judgment and dependent digests changed.
+Uncached newsroom and CLI tests, focused race tests and vet passed locally.
+CI and live behavior remain unproved. Revert and regenerate disposable
+receipts to undo this change.
