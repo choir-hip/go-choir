@@ -173,3 +173,25 @@ order. Citation, forecast, judgment and dependent digests changed.
 Uncached newsroom and CLI tests, focused race tests and vet passed locally.
 CI and live behavior remain unproved. Revert and regenerate disposable
 receipts to undo this change.
+
+### Category inboxes and proposed sub-beats
+
+Supersedes the per-question inbox and intermediate v3 output pin. A
+question identifies one investigation within a topic inbox. The first
+accepted request chooses the responsible desk. Other desks retain their
+own casts and receive the same result. Each edition groups pinned
+nominations under top-level beats. Basketball reports through sports,
+with the origin, path and score retained. The fixture parent passes
+through the selected items. It does not write a new synthesis or train
+a desk. No live scheduling or promotion changes here.
+
+The replay receipt joins existing graph split proposals to distinct
+research starts, finishes and pending work for that cluster. Two complete
+seven-day windows with starts above finishes and outstanding work is a
+hypothesis to evaluate. No new threshold on inference or source polling.
+Tests cover sustained pressure, missing history, drained work, unrelated
+traffic, one repeated question and a shared cross-category investigation.
+Uncached newsroom and CLI suites, focused race tests and vet passed
+locally. The control receipt stdout SHA-256 is
+`4349fe559c18867af85f38465b3cd2673ab6d2f807613bc3ac3eb847f8e070f0`.
+CI and production benefit remain unproved. Revert and regenerate fixtures.
