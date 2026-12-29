@@ -1085,3 +1085,16 @@ readback text. Assert the actual saved state for cited and owner text,
 including CRLF and final line breaks. Preserve intentionally unused source
 IDs, reject missing entities, and never offer the same parent as a conflict
 resolution. A lifecycle refusal without a newer head needs a fresh check.
+
+### Uploading to Files and Imports
+
+Red. The clean views can read but cannot add an original. Use the Web
+picker only on an explicit Upload action because the pinned Web host
+refuses a Contract file input. Keep the file out of Contract state.
+Verify browser, account and selected computer after selection. The
+Files PUT can replace an existing path. Write a new temporary UUID in
+the selected directory, then use the server's no-replace move to install
+a free name. On a move conflict or a lost response, preserve the staged
+file and tell the person to check the folder. No automatic repeat, delete,
+new server grants or storage change. Test intercepted writes only. Revert
+to disable future uploads without altering files already added.
