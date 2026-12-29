@@ -2561,3 +2561,11 @@ Require a quiet open tray, unchanged blade coordinates, motion on close
 and continued idle movement. Replace the always-running open-tray task
 with a timer gated by the existing settling interval. Proof pending.
 Undo by reverting and rolling the Exact 3 preview back.
+
+The initial Chromium comparison measured 60 frame requests and 129 ms
+of script per quiet second before the change, zero for both afterwards.
+Both packaged engines passed reversal, retirement and idle wake checks.
+Also compare the held pose to the Exact 2 reference, require zero frame
+requests and sample blade movement during close. Run both engines in
+the preview release script. The shared contract also feeds native
+admission. Native devices and native frame timing remain unverified.
