@@ -39,6 +39,9 @@ func TestHandleOpenTextureFileOwnerLiteralAndStrictInProcess(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetTextureRevisionOG: %v", err)
 		}
+		if !revisionResponseFromRecord(rev).OwnerLiteral {
+			t.Fatal("missing literal edit response hint")
+		}
 		if rev.Content != literal {
 			t.Fatalf("stored content = %q, want %q", rev.Content, literal)
 		}

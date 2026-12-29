@@ -12,6 +12,7 @@ function setup(mode=''){
    expect(new Headers(init?.headers).get('X-Choir-Computer')).toBe('c')
    if(init?.method==='POST'){
      posts.push(JSON.parse(String(init.body)))
+     if(Number(mode))return Response.json({},{status:Number(mode)})
      if(path==='/api/texture/documents'){
        if(mode==='lost-create')throw Error()
        head=''
@@ -24,6 +25,8 @@ function setup(mode=''){
    }
    if(path==='/api/texture/documents/d')return Response.json({doc_id:'d',current_revision_id:head,trajectory_id:'t',title:'Title'})
    if(path==='/api/texture/lifecycle/t')return Response.json({trajectory:{lifecycle_version:6}})
+   if(path==='/api/texture/revisions/old'&&mode==='literal')return Response.json({doc_id:'d',revision_id:head,content:'[1]',owner_literal:true})
+   if(path==='/api/texture/revisions/old'&&['cited','typed'].includes(mode))return Response.json({doc_id:'d',revision_id:head,content:'Grounded[1]',source_entities:entities,body_doc:{schema:mode==='typed'?'choir.texture_doc.v4':'choir.texture_doc.v1',doc:{type:'doc',attrs:{id:'d'},content:[{type:'paragraph',attrs:{id:'p'},content:[{type:'text',text:'Grounded'},{type:'source_ref',attrs:{id:'ref',source_entity_id:'src',display_mode:'numbered_ref'}}]}]}}})
    if(path==='/api/texture/revisions/'+head)return Response.json({doc_id:'d',revision_id:head,content:head==='old'?'Before':mode==='wrong'?'Other':'After',parent_revision_id:head==='new'?'old':''})
    throw Error(path)
  },'https://choir.news')
@@ -74,4 +77,31 @@ test('an empty document uses the server first-writer precondition',async()=>{
  expect((await run('a','c','d','','Title','First')).state).toBe('conflict')
  expect(posted[0].expect_empty).toBe(true)
  expect(posted[0].parent_revision_id).toBeUndefined()
+})
+const entities=[{source_entity_id:'src',target:{kind:'web_url',uri:'https://example.com/story'}}]
+test('cited text keeps entities and refs, literal text uses plain edit, unknown schemas stay intact',async()=>{
+ for(const mode of ['cited','literal','typed']){
+  const {run,posts}=setup(mode)
+  const words=mode==='literal'?'Source: [1]':'Grounded[1]\n\nAfter'
+  const result=await run('a','c','d','old','Title',words)
+  if(mode==='typed'){expect(result.state).toBe('unsupported'); expect(posts).toHaveLength(0)}
+  if(mode==='literal'){expect(posts[0].content).toBe(words);expect(posts[0].body_doc).toBeUndefined()}
+  if(mode==='cited'){expect(posts[0].source_entities).toEqual(entities);expect(JSON.stringify(posts[0].body_doc)).toContain('source_ref');expect(posts[0].content).toBe(words)}
+ }
+})
+test('definitive create and edit refusals explain recovery',async()=>{
+ for(const [code,state] of Object.entries({400:'invalid',401:'auth',403:'auth',404:'gone',413:'large',429:'busy'})){
+  for(const id of ['','d']){
+   const {run,posts}=setup(code)
+   expect((await run('a','c',id,id?'old':'','Title','After')).state).toBe(state)
+   expect(posts).toHaveLength(1)
+  }
+ }
+})
+test('changing or removing the displayed reference refuses before dispatch',async()=>{
+ for(const words of ['Grounded','Grounded[2]','Grounded[1][1]']){
+  const {run,posts}=setup('cited')
+  expect((await run('a','c','d','old','Title',words)).state).toBe('unsupported')
+  expect(posts).toHaveLength(0)
+ }
 })

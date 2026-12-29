@@ -1029,3 +1029,18 @@ hidden and offer an explicit discard. On conflict show the current head
 beside the retained draft and require a deliberate choice of the new base.
 Advance the head during the fixture's 409 and require the next save to
 name the replacement parent.
+
+The editor review found that a source reference without its entity cannot
+pass strict validation, and imported literal text needs the owner's existing
+plain edit path. The response can name that distinction without granting
+write authority. Test missing source entities, unsupported schemas, literal
+brackets, definite refusals and uncertain delivery separately. The revision
+validator and parent checks remain authoritative. Revert the response hint
+and client together. No live signed-in proof yet.
+
+The first cited fixture duplicated a paragraph. Match blocks without generated
+numbers and submit their original entities only when the resulting projection
+matches the edited source. Refuse changed markers and unsupported schemas.
+The server identifies owner-literal parents from its stored record and
+still validates that condition on the write. Definite refusals explain how
+to retry. The 76 Exact 3 tests and the focused Go owner-literal test passed.

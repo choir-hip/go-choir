@@ -224,6 +224,7 @@ type textureCreateRevisionRequest struct {
 
 // textureRevisionResponse is the JSON response for revision-related endpoints.
 type textureRevisionResponse struct {
+	OwnerLiteral        bool                                `json:"owner_literal,omitempty"`
 	RevisionID          string                              `json:"revision_id"`
 	DocID               string                              `json:"doc_id"`
 	OwnerID             string                              `json:"owner_id"`
@@ -1313,6 +1314,7 @@ func (h *Handler) textureDocumentResponse(ctx context.Context, doc types.Documen
 
 func revisionResponseFromRecord(rev types.Revision) textureRevisionResponse {
 	return textureRevisionResponse{
+		OwnerLiteral:     store.IsOwnerLiteralRevision(rev),
 		RevisionID:       rev.RevisionID,
 		DocID:            rev.DocID,
 		OwnerID:          rev.OwnerID,
