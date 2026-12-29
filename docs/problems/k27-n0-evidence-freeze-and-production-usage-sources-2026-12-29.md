@@ -229,3 +229,147 @@ writing fixes:
   `GAP-N0-7`) remain open; no production exporter, runtime telemetry writer, or
   real seven-day holdout artifact exists yet.
 
+## Structural assessment after Gemini Helium SEND BACK and DeepSeek BLOCK/SEND BACK re-reviews of `98b2c5af64` (2026-12-29)
+
+Independent re-reviews of `98b2c5af649c013881b617eb2ab96065f5ee0e96` returned
+**SEND BACK** (Gemini Helium: 3 blockers + 1 dissent + CLI/version notes) and
+**BLOCK / SEND BACK** (DeepSeek: 5 blockers + dissent + remaining custody
+notes). Prior claim `20261229T1432Z-k27-n0-freeze-post-helium-review`
+(`p: 0.72`) is settled `false` (`brier: 0.5184`). Rather than applying local
+point patches, this assessment consolidates all eight blockers from both
+reviews into five structural invariant gaps across module boundaries:
+
+1. **Invariant Gap 1 — Self-attested blind key/label custody and missing packet-to-key/manifest binding (Helium #2, DeepSeek #1).**
+   `VerifyBlindPacketIsolation` verified self-hashes and `BlindItemID`
+   bijection, but never checked `packet.Items[i].EditionID == key.Entries[i].EditionID`,
+   nor did `AuditBlindLabels` (or `AccountUsage` via it) re-verify every
+   `BlindItem`'s `EditionID`, `EditionClock`, and `CitedCaptures` against the
+   reconstructed `Manifest`, nor was `UnblindKey`'s `KeySHA256` or the
+   pre-unblinding label submission committed outside the editable artifacts
+   themselves.
+   - **Structural fix:** Introduce external custody precommit records:
+     (a) `BlindCustodyCommitment` (`choir.k27-n0-blind-commitment.v1`), emitted
+     by `BuildBlindPacket` / `blind-pack --commitment-out` with ZERO secret
+     mappings and pinning `ManifestSHA256`, `RubricSHA256`, `PacketSHA256`, and
+     `KeySHA256` before labeling starts; and (b) `BlindLabelCustodyReceipt`
+     (`choir.k27-n0-label-custody.v1`), emitted by `SealBlindLabels` /
+     `seal-labels --receipt-out` (which NEVER takes `UnblindKey`) pinning
+     `SubmissionSHA256` (labels, resolutions, rubric, packet) and `SealedAt`
+     strictly before unblinding. Introduce `VerifyBlindPacketAgainstManifest`
+     and enforce the full chain (`canonicalIntake -> Manifest -> BlindPacket <->
+     UnblindKey -> BlindCustodyCommitment -> BlindLabelCustodyReceipt ->
+     BlindLabelSubmission`) in `BuildBlindPacket`, `AuditBlindLabels`, and
+     `AccountUsage`, with `itemEditionTime < resolvedAt < sealedAt < unblindedAt`,
+     case-folded `LabelerID` uniqueness, and independent adjudicator checks.
+   - **Custody boundary limitation (explicit):** Offline JSON files on one host
+     still depend on an external append-only custody log (e.g., git commit or
+     separate evaluator store) to bind `BlindCustodyCommitment` and
+     `BlindLabelCustodyReceipt` against a simultaneous all-file rewrite; this
+     package separates and enforces those exact commitment artifacts by
+     construction.
+
+2. **Invariant Gap 2 — Opening lineage, valid side angles, and incident cleanliness lacked exact algebraic invariants (Helium #1, Dissent #1).**
+   - Counting `invalidAngles` whenever `validAngles > 0` falsely penalized a
+     legitimate `(main story [separate_angle_valid=false], valid side angle
+     [separate_angle_valid=true])` pair as 1 redundant opening. Under K27,
+     every `separate_angle_valid == true` story is a justified separate angle
+     (0 redundancy), and among `separate_angle_valid == false` stories on the
+     same incident, at most 1 is the primary base opening; redundancy is
+     strictly `max(0, nonAngleCount - 1)`.
+   - Allowing duplicate `(arm_id, edition_id, story_id)` and using
+     `anyValidSeparateAngle` let an arm evade `RedundantOpenings` by repeating
+     one `story_id` in the same edition, reusing a `story_id` across unrelated
+     incidents, or poisoning a `story_id` history with one `true` appearance.
+     Fix: enforce unique `(arm_id, edition_id, story_id)` in both
+     `BuildBlindPacket` and `VerifyBlindPacketIsolation`; compute continuing
+     lineage runs per `(arm, story_id)` in canonical manifest edition order so
+     switching incidents breaks the lineage run; and require **all** observed
+     appearances in a lineage run to have `separate_angle_valid == true` to
+     exempt it from the non-angle opening count.
+   - Adopting Helium's Dissent #1 (Tel Aviv citation-drop / false-merge failure
+     mode): tighten `DistinctCorrectlyCoveredIncidents` to strict clean-only
+     (an incident is correctly covered only when the arm has >= 1 observed item
+     on it AND every observed item by that arm on that incident satisfies
+     `!false_merge && citation_supported && primary_section_matches`), while
+     also reporting `DistinctEverCleanIncidents` and factual `LeadChoicesCount`
+     / `LeadChoicesWorthyCount` / `LeadChoicesUnworthyCount` from
+     `UnblindKeyEntry.IsLead` (still zero synthetic importance scoring).
+
+3. **Invariant Gap 3 — Decision-stage usage records had optional identity fields and unbounded edition clocks (Helium #3, DeepSeek #4).**
+   Allowing empty `DecisionID` or `EditionID` on `beat_decision` /
+   `front_decision` records let untagged decision calls bypass reverse checking
+   and cross edition boundaries, while checking non-empty `DecisionID` on all
+   stages blocked downstream `research_work`/`writing`/`scoring` records from
+   recording decision lineage.
+   - **Structural fix:** Make `DecisionID` and `EditionID` mandatory (non-empty
+     and verified against `manifest.Editions` and edition window
+     `(prevEditionClock, editionClock]` for `editionIndex > 0` or
+     `[winStart, editionClock]` for `editionIndex == 0`) on EVERY
+     `beat_decision` and `front_decision` record in BOTH `AuditDecisions` and
+     `AccountUsage`. In `AuditDecisions`, require a strict 1-to-1 bijection
+     between decision `UsageIDs` and ALL `beat_decision`/`front_decision`
+     records in the ledger (including failed/retried attempts for that
+     decision), while permitting downstream stages (`research_work`, `writing`,
+     `scoring`, `capture_matching`, `embedding`, `overhead`) to carry optional
+     `DecisionID` (verified to exist in the decision transcript) and optional
+     `EditionID` (verified to exist in `manifest.Editions`, and not preceding
+     the referenced decision's edition).
+
+4. **Invariant Gap 4 — Silent catalog price omissions, wrong local embedder identity, and optional acceptance denominator (DeepSeek #3, #5).**
+   - `DefaultAuthorizedCostSchedule` silently skipped active catalog models
+     absent from `internal/llmcost` (including `opencode-go/step-5-preview-free`,
+     `opencode-go/glm-5.3-flash`, `opencode-go/muse-spark-1.3-contributor`,
+     `opencode-go/hy3`, `opencode-go/qwen3.7-max`,
+     `opencode-zen/muse-spark-1.3-contributor-free`) with no explicit
+     unresolved inventory, allowed a holdout to pin an unpriced model in
+     `model_versions`, and scheduled `local/embeddinggemma-300m` instead of the
+     actual `internal/embedder/embedder.go:28-30,166` served model
+     `"embeddinggemma-2"` (`embeddinggemma-2-Q8_0.gguf`, full
+     `embedder.ModelHash`).
+     - **Structural fix:** Record `UnresolvedActiveModels` explicitly on
+       `CostSchedule` (and expose `UnresolvedActiveCatalogModels()` plus
+       `GAP-N0-8-UNPRICED-ACTIVE-CATALOG-MODELS` in `KnownProductionSourceGaps()`)
+       with ZERO invented rates; require every `holdout_7d` `model_versions`
+       entry to name a `<provider>/<model>` present in `CostSchedule`; and
+       replace `embeddinggemma-300m` with actual `local/embeddinggemma-2`,
+       `local/embeddinggemma-2-q8_0.gguf`, and `local/<embedder.ModelHash>`
+       citing full `embedder.ModelHash`.
+   - `AccountUsage` and CLI `account-usage` previously succeeded with
+     `blindInputs == nil`, emitting a `UsageReportSchema` document with no
+     `per_correctly_covered_incident` denominator.
+     - **Structural fix:** Make `AccountUsage` **refuse** `blindInputs == nil`
+       and mark acceptance reports `acceptance_eligible: true` with chained
+       `label_audit_sha256`, `commitment_sha256`, and `label_receipt_sha256`.
+       Separate denominator-free diagnostics into `AccountUsageDiagnostic`
+       using distinct schema `choir.k27-n0-usage-diagnostic.v1`,
+       `acceptance_eligible: false`, and `non_acceptance_reason`, accessible
+       on the CLI ONLY via explicit `--diagnostic-without-labels`.
+
+5. **Invariant Gap 5 — CLI key custody/refusal on existing paths, version values, and explicit evidence limitations (Helium notes, DeepSeek #2).**
+   - **Reject existing `--key-out` outputs:** `blind-pack` checks `os.Lstat`
+     and opens `--key-out` strictly with `os.O_WRONLY|os.O_CREATE|os.O_EXCL` at
+     `0o600` (+ `f.Chmod(0o600)`), failing closed on any pre-existing file
+     (including `0644`), symlink (even dangling), or directory, and never
+     leaving `--packet-out` or `--commitment-out` behind if `--key-out` fails.
+     Added `--salt-file` to avoid CLI argv salt exposure, and made `cut
+     --edition` match exact `EditionID` before integer index fallback.
+   - **Version values:** Validate both keys AND values of `JudgeVersions` and
+     `ModelVersions` (plus all `FreezeScope` fields and `UncertaintyMethod`) in
+     `holdout_7d` to refuse `development_fixture`, `none`, `unknown`,
+     `unpinned`, `tbd`, `todo`, `placeholder`, and `development-wiring-only`.
+   - **Exhaustive arrival partitioning and evidence limitations:** Partition
+     every arrival delivery exhaustively into `VisibleArrivalCount`
+     (`eff <= lastEditionClock`), `AvailableAfterLastEdition`
+     (`lastEditionClock < eff < winEnd`), and `LateAvailableAfterWindowEnd`
+     (`eff >= winEnd`) so zero deliveries fall between counters. Switch
+     `percentileInt64` to nearest-rank `ceil(n*pct)-1` so tail p95 latency
+     never under-reports small samples. Document in `gaps.go` and docs that:
+     (a) `GAP-N0-3` future exporter must emit `provider: "typesafe"` for Jev
+     even though gateway transports Jev via OpenRouter; (b) unresolved active
+     catalog models (`GAP-N0-8`) intentionally fail closed until
+     `internal/llmcost` has approved list rates; (c) matured-horizon forecast
+     calibration vs neutral predictions and bootstrap uncertainty intervals are
+     downstream of N0 once real holdout runs and blind labels exist; and (d)
+     production telemetry gaps `GAP-N0-1`..`GAP-N0-8` remain open, so no real
+     seven-day holdout artifact exists yet.
+

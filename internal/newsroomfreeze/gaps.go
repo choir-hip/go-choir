@@ -1,9 +1,21 @@
 package newsroomfreeze
 
+import "strings"
+
 // KnownProductionSourceGaps enumerates the concrete missing production
-// telemetry and export seams audited on main (7233599a9e) that currently block
-// freezing a real seven-day K27 N0 holdout window without fabricating data.
+// telemetry, catalog-pricing, and export seams audited on main (7233599a9e)
+// that currently block freezing a real seven-day K27 N0 holdout window without
+// fabricating data or inventing prices.
 func KnownProductionSourceGaps() []ProductionSourceGap {
+	unresolved := UnresolvedActiveCatalogModels()
+	unresolvedNames := make([]string, 0, len(unresolved))
+	for _, u := range unresolved {
+		unresolvedNames = append(unresolvedNames, u.Provider+"/"+u.ModelID)
+	}
+	unresolvedList := "none"
+	if len(unresolvedNames) > 0 {
+		unresolvedList = strings.Join(unresolvedNames, ", ")
+	}
 	return []ProductionSourceGap{
 		{
 			ID:    "GAP-N0-1-CAPTURE-AVAILABILITY-TIMESTAMP",
@@ -44,7 +56,7 @@ func KnownProductionSourceGaps() []ProductionSourceGap {
 			},
 			MissingFact:   "jev-transport-receipts.jsonl is written only on HTTP 200; 429, 402, 5xx, timeouts, and limiter refusals are text-logged only; even 200 receipts omit queued_ms, upstream_ms, site, desk, run, and normalized token/cost fields.",
 			ImpactOnN0:    "Capture-matching and host-scoring Jev retries, failures, wait latency, and spend are missing from durable receipts.",
-			RequiredSeam:  "Write a durable Jev receipt for every admitted or refused call with status, site, desk, run, queued_ms, upstream_ms, error_class, and parsed usage tokens.",
+			RequiredSeam:  "Write a durable Jev receipt for every admitted or refused call with status, site, desk, run, queued_ms, upstream_ms, error_class, and parsed usage tokens. Exporter must emit provider=\"typesafe\" (not \"openrouter\") so records match internal/llmcost pricing even though gateway transports ~typesafe/jev-latest over OpenRouter.",
 			CoverageField: "jev_receipts_and_fails",
 		},
 		{
@@ -92,8 +104,20 @@ func KnownProductionSourceGaps() []ProductionSourceGap {
 			},
 			MissingFact:   "No read-only exporter joins Postgres public captures, attribution rows, readiness timestamps, guest arrivals, and gateway/corpusd usage ledgers into choir.k27-n0-intake.v1 / choir.k27-n0-usage-ledger.v1, and no blind labeling archive has been populated.",
 			ImpactOnN0:    "Development fixtures can verify offline wiring only; a real seven-day N0 holdout cannot be certified until gaps N0-1 through N0-7 are populated from production.",
-			RequiredSeam:  "Add a read-only production exporter after N0-1..N0-6 land, enforce privacy filtering (zero owner_private rows), freeze a prospective seven-day window, and collect independent blind labels with pre-unblinding dispute resolution.",
+			RequiredSeam:  "Add a read-only production exporter after N0-1..N0-6 land, enforce privacy filtering (zero owner_private rows), freeze a prospective seven-day window, and collect independent blind labels with pre-unblinding dispute resolution and external custody logging.",
 			CoverageField: "capture_availability",
+		},
+		{
+			ID:    "GAP-N0-8-UNPRICED-ACTIVE-CATALOG-MODELS",
+			Title: "Active modelcatalog models without approved internal/llmcost pricing rows",
+			CodeRefs: []string{
+				"internal/modelcatalog/catalog.go:120-260",
+				"internal/llmcost/pricing.go:73-204",
+			},
+			MissingFact:   "The following active catalog models have no approved rate in internal/llmcost and are listed in CostSchedule.UnresolvedActiveModels (no invented rates): " + unresolvedList + ".",
+			ImpactOnN0:    "Any holdout_7d pinning or usage ledger calling an unresolved catalog model intentionally fails closed until internal/llmcost adds an approved rate row.",
+			RequiredSeam:  "Add verified provider pricing rows (with primary-source evidence in docs/evidence) to internal/llmcost/pricing.go before evaluating any arm that routes to these models.",
+			CoverageField: "gateway_served_calls",
 		},
 	}
 }
