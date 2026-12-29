@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/yusefmosiah/go-choir/internal/apppackage"
+	"github.com/yusefmosiah/go-choir/internal/computertiers"
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/frontimportance"
 	"github.com/yusefmosiah/go-choir/internal/hostbuild"
@@ -172,11 +173,24 @@ func main() {
 	log.Printf("corpusd: receipt compaction: %s", receiptPolicy)
 	handler := platform.NewHandler(svc)
 	if cfg.VmctlURL != "" {
-		svc.SetComputerRegistry(platform.NewVmctlComputerRegistry(vmctl.NewClient(cfg.VmctlURL)))
+		vmClient := vmctl.NewClient(cfg.VmctlURL)
+		svc.SetComputerRegistry(platform.NewVmctlComputerRegistry(vmClient))
 		if err := handler.ConfigureGuestBinding(vmctl.NewClient(cfg.VmctlURL)); err != nil {
 			log.Fatalf("corpusd guest binding: %v", err)
 		}
+		if tiers, terr := computertiers.Load(); terr != nil {
+			log.Printf("corpusd: paper observations: computer tiers unavailable: %v", terr)
+		} else if ids := tiers.PlatformComputerIDs(); len(ids) > 0 {
+			svc.SetPaperObligationsReader(ids[0], platform.NewHostPaperObligationsReader(vmClient, ids[0]))
+		}
 	}
+	// Fixed-clock Paper publication availability, material-update timing, and
+	// backlog/queue-age observations (K27 N0 GAP-N0-6): always on, read-only,
+	// zero model calls, non-waking guest lookup, durable per-UTC-day JSONL.
+	paperObsCtx, cancelPaperObs := context.WithCancel(context.Background())
+	paperObsSched := platform.NewPaperObservationScheduler(svc, platform.PaperObservationSchedulerOptions{})
+	paperObsSched.Start(paperObsCtx)
+	defer cancelPaperObs()
 	// The destroyed-computer tape sweep on its own, daily, beside the hourly
 	// artifact collector (station S7). No setting: it follows
 	// PLATFORM_TAPE_SWEEP_MODE as the route does, never acknowledges
@@ -299,12 +313,17 @@ func main() {
 	}
 	platform.RegisterYouTubeRoutes(s, handler)
 	platform.RegisterVectorRoutes(s, handler)
+	platform.RegisterPaperObservationRoutes(s, handler)
 	handler.StartYouTubeSweep(context.Background())
 	// A scheduled tape sweep is stopped at a batch boundary and waited for
 	// up to the shutdown deadline, before the store closes (its tombstone
 	// counts are written per batch, so a wait that runs out leaves them
 	// truthful: an under-count, the rest re-listed by the next dry run).
 	s.AddShutdownHook(func(ctx context.Context) {
+		cancelPaperObs()
+		if err := paperObsSched.Wait(ctx); err != nil {
+			log.Printf("corpusd: paper observation schedule still running at the shutdown deadline")
+		}
 		cancelTapeSweep()
 		if err := tapeSweepSched.Wait(ctx); err != nil {
 			log.Printf("corpusd: tape sweep schedule still running at the shutdown deadline")
