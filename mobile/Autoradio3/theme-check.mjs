@@ -171,7 +171,7 @@ try {
    const bar=rect('bar-now'),mark=rect('bar-mark'),sheet=rect('menu-sheet')
    const near=(a,b)=>Math.abs(a-b)<1
    return near(bar.x,10)&&near(bar.width,innerWidth-20)&&near(bar.bottom,innerHeight-10)&&
-     near(bar.height,open?76:93)&&near(mark.x,24)&&near(mark.bottom,innerHeight-24)&&
+     near(bar.height,!open&&rect('bar-play')?93:76)&&near(mark.x,24)&&near(mark.bottom,innerHeight-24)&&
      (!open||(near(sheet.width,bar.width)&&near(sheet.left,bar.left)&&near(sheet.height,innerHeight*.62)&&near(sheet.bottom,bar.top-12)))
  },open)
  await lensGeometry(true)
