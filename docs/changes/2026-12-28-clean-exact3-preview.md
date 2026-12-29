@@ -2212,3 +2212,13 @@ action to take prose instead of the link. Share only the validated public
 version URL through Exact. Offer separate Copy link and Copy text buttons. Check a historical version,
 a mismatched response, cancelled sharing and scrolling. Browser fixtures
 cannot prove a physical share sheet. Orange UI, yellow checks. Undo by revert.
+
+### Published versions in Reader
+
+The clean Reader only linked to an older version in a new tab. The
+public resolve response already supplies published neighbors and the
+latest revision. Exact 2 enumerated integers, which can include gaps.
+Use the published neighbors in one Reader, preserving the source window
+and the explicit external links. Test skipped numbers, return to latest,
+revision identity and closing back to Paper. No private restore or writes.
+Orange navigation, yellow checks. Undo by reverting the change.

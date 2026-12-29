@@ -108,11 +108,11 @@ export async function revisionCheck(page,base){
   const match='**/api/platform/publications/resolve**'
   const resolve=r=>{
     const route=new URL(r.request().url()).searchParams.get('route')
-    const revision=route===bare+'/v2'?2:4
+    const revision=route===bare+'/v2'?2:route===bare+'/v1'?1:4
     return r.fulfill({json:{
       ...(revision===4?{image_url:'https://choir.news/test-art.png',image_alt:'Lock',image_provenance:{creator:'Harbour',license:'CC BY'}}:{}),
       route:{path:bare,state:'active',bare,permalink:bare+'/v'+revision},publication:{kind:'story',state:'published',id:'edition',title:'Edition '+revision,slug:'compare'},
-      version:{revision,id:'ver-'+revision,content_hash:'a',source_revision_hash:'b',projection_hash:'c',manifest_hash:'d',published_at:'2026-12-27T20:00:00Z'},nav:{revision,prev:revision===4?2:0},
+      version:{revision,id:'ver-'+revision,content_hash:'a',source_revision_hash:'b',projection_hash:'c',manifest_hash:'d',published_at:'2026-12-27T20:00:00Z'},nav:{revision,prev:revision===4?2:revision===2?1:0,next:revision===1?2:revision===2?4:0,latest:4},
       citations:[],artifact:{body_doc:{schema:'choir.texture_doc.v1'},manifest_id:'test',media_type:'text/plain',render_model:[],content:('Revision '+revision+' content. ').repeat(300)},references:[]
     }})
   }
@@ -157,6 +157,24 @@ export async function revisionCheck(page,base){
     assert.equal(await page.evaluate(()=>window.copied),'Revision 2 content. '.repeat(300))
     await id('reader-copy-link').click()
     assert.equal(await page.evaluate(()=>window.copied),'https://choir.news'+bare+'/v2')
+    await id('reader-versions').click()
+    await id('reader-step-1').click()
+    await id('reader-title').filter({hasText:'Edition 1'}).waitFor()
+    assert.equal(new URL(page.url()).searchParams.get('page'),bare+'/v1')
+    assert.equal(await id('reader-step-3').count(),0)
+    await id('reader-versions').click()
+    await id('reader-step-2').waitFor()
+    await id('reader-step-4').click()
+    await id('reader-title').filter({hasText:'Edition 4'}).waitFor()
+    assert.equal(await id('reader-step-3').count(),0)
+    await id('reader-versions').click()
+    await id('reader-step-2').click()
+    await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
+    await page.waitForFunction(()=>document.querySelector('[data-testid=reader-page]').scrollTop>400)
+    await id('reader-copy-link').click()
+    assert.equal(await page.evaluate(()=>window.copied),'https://choir.news'+bare+'/v2')
+    await page.reload()
+    await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
     await page.setViewportSize({width:1440,height:900})
     await page.goto(base+'read?page='+encodeURIComponent(bare+'/v4'))
     await id('reader-title').filter({hasText:'Edition 4'}).waitFor()
@@ -198,6 +216,13 @@ export async function revisionCheck(page,base){
     await id('paper-read-0').click()
     await id('reader-title').waitFor()
     await id('reader-art-credit').filter({hasText:'Harbour · CC BY'}).waitFor()
+    await id('reader-versions').click()
+    await id('reader-step-2').click()
+    await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
+    await id('close-reader').click()
+    await page.waitForURL(base+'paper')
+    await id('paper-read-0').click()
+    await id('reader-title').filter({hasText:'Edition 4'}).waitFor()
     const right=await id('raise-paper').boundingBox()
     await id('raise-paper').click({position:{x:right.width-10,y:10}})
     await id('close-paper').click()
