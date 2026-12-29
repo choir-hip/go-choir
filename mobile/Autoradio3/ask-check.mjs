@@ -78,6 +78,7 @@ export async function askCheck(page,base){
    await id('ask-send').click()
    await id('ask-answer').waitFor()
    assert.equal(body.thread_id,selected)
+   assert.deepEqual(body.history,[{role:'listener',text:'Second draft'},{role:'radio',text:'A verified answer'}])
    assert.equal(posts,3)
    console.log('ok Ask reconciles a lost reply, retains later typing and isolates owners')
  }finally{for(const pattern of routes)await page.unroute(pattern)}

@@ -125,7 +125,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         for(const row of thread.rows){
           if(row?.thread_id!==id||row.target?.kind!=='desk'||row.target.slug!==desk||!['user','desk'].includes(row.role)||typeof row.text!=='string')return refusal()
           const label=row.role==='user'?'You':desk
-          const state=row.status&&row.status!=='completed'?(' · '+row.status):''
+          const state=['failed','interrupted'].includes(row.status)?(' · '+row.status):''
           lines.push(label+state+'\n'+row.text)
           if(Array.isArray(row.attachments))for(const att of row.attachments)if(att?.title)lines.push('Attachment · '+att.title)
         }

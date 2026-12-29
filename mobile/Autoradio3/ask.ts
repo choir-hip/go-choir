@@ -1,4 +1,4 @@
-type Turn={owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
+type Turn={continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
 type Outcome={state:string,answer:string,computer:string,thread:string,id:string,owner:string}
 const origin='https://choir.news'
 const target={kind:'desk',slug:'autoradio'}
@@ -16,6 +16,22 @@ function readSettlement(data:unknown,t:Turn){
 }
 export function readAnswer(data:unknown,t:Turn){
   return readSettlement(data,t)?.answer??''
+}
+function historyFor(data:any,id:string){
+  if(data?.thread_id!==id||!desk(data.target)||!Array.isArray(data.rows)||!data.rows.length)throw Error('Thread changed')
+  const lines:{role:string,text:string}[]=[]
+  for(const row of data.rows){
+    if(row?.thread_id!==id||!desk(row.target)||!['user','desk'].includes(row.role)||typeof row.text!=='string')throw Error('Turn changed')
+    if(!row.text.trim()||row.role==='desk'&&row.status!=='completed')continue
+    let text='',size=0
+    for(const c of row.text.trim()){
+      size+=bytes(c)
+      if(size>1000)break
+      text+=c
+    }
+    lines.push({role:row.role==='user'?'listener':'radio',text})
+  }
+  return lines.slice(-8)
 }
 export function askClient(request:typeof fetch){
   return async (t:Turn,send:boolean):Promise<Outcome>=>{
@@ -42,11 +58,12 @@ export function askClient(request:typeof fetch){
       const selected=(list.find((c:{current?:boolean})=>c.current===true)??list[0])?.computer_id
       if(!selected||(!computer&&!send)||computer&&selected!==computer)return result(attempted?'uncertain-owner':'changed')
       computer=selected
+      const history=send&&t.continuing?historyFor(await read('/api/chat/threads/'+t.thread,true),t.thread):undefined
       if(!await sameOwner())return result(attempted?'uncertain-owner':'changed')
       if(send){
         attempted=true
         try{
-          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',signal:AbortSignal.timeout(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,page:{address:t.address,title:t.title}})})
+          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',signal:AbortSignal.timeout(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,history,page:{address:t.address,title:t.title}})})
           if([400,401,403,404,409,413,422,429].includes(response.status)){
             await response.body?.cancel().catch(()=>{})
             return result('refused')
@@ -65,5 +82,5 @@ export function askClient(request:typeof fetch){
 }
 export async function ask(t:Turn,send:boolean):Promise<Outcome>{
   if(typeof window==='undefined'||window.location.origin!==origin)throw Error('Browser session required')
-  return askClient(fetch)(send?{...t,thread:t.thread||crypto.randomUUID(),id:crypto.randomUUID()}:t,send)
+  return askClient(fetch)(send?{...t,continuing:!!t.thread,thread:t.thread||crypto.randomUUID(),id:crypto.randomUUID()}:t,send)
 }

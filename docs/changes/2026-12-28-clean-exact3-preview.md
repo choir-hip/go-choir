@@ -1072,3 +1072,9 @@ owner before reusing a thread. Opening history must never send a turn or
 replace a pending question or typed draft. Show failures and truncation,
 keep other desks read only. No server or grant changes. Test with intercepted
 turns, including a mismatched thread. Revert to remove the history entry.
+
+A thread ID alone groups turns but the desk reads prior context from
+history. On explicit continuation, re-read and validate the selected
+thread before dispatch and carry up to eight recent lines of 1,000 UTF-8
+bytes each, the handler limits. Do not include failed desk answers.
+Reject a changed identity before sending. Test the actual body and cursor.
