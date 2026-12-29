@@ -890,6 +890,8 @@ component App:
   derive dockPages = extraTiles.filter(a => a == frontWindow).concat(extraTiles.filter(a => a != frontWindow))
   derive dockLabels = dockPages.map(name => LauncherPage(address=name, title=(name == "shows" ? "Shows" : name == "reader" ? articleTitle : (match openApps.filter(p => p.address == name).at(0) { case some(p) => p.title, case none => name }))))
   action resumePage(address: string):
+    if address == "shows" && top(nav).name == "home":
+      nav = push(nav, path("shows"))
     closeMenu()
     raiseWindow(address)
   action openMatch(address: string):
