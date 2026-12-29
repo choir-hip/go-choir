@@ -31,6 +31,7 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 	setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, tPub)
 	setPublicationTimes(t, store, "paper-owner", "doc-http", tPub, tPub)
 
+	svc.paperObsClock = func() time.Time { return tSlot.Add(2 * time.Second) }
 	rec, err := svc.ObservePaperEditionCutoff(context.Background(), tSlot, tPub, "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +70,7 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 		PaperObservationsPath + "?from=2026-01-01T00:00:00Z&to=2026-12-29T00:00:00Z",
 		PaperObservationsPath + "?from=2026-12-29T11:00:00Z&to=2026-12-29T12:00:00Z&kind=bogus",
 		PaperObservationSnapshotPath + "?at=bad",
+		PaperObservationSnapshotPath + "?at=2026-12-29T12:00:00Z", // future relative to paperObsClock (11:00:02Z)
 	} {
 		req := httptest.NewRequest(http.MethodGet, bad, nil)
 		hostauth.MarkInternal(req)
@@ -95,7 +97,7 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 		t.Fatalf("GET observations mismatch: %+v", qres)
 	}
 
-	// 5. Valid internal GET on snapshot returns reproducible fixed-clock record with identical content_sha256.
+	// 5. Valid internal GET on live snapshot returns reproducible fixed-clock record with identical content_sha256.
 	snapReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at=2026-12-29T11:00:00Z&window_start=2026-12-29T10:00:00Z", nil)
 	hostauth.MarkInternal(snapReq)
 	wSnap := httptest.NewRecorder()
@@ -109,5 +111,39 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 	}
 	if snap.ContentSHA256 != rec.ContentSHA256 || snap.Backlog == nil || snap.Backlog.Status != PaperBacklogMissing {
 		t.Fatalf("snapshot mismatch: got sha=%q backlog=%+v want sha=%q", snap.ContentSHA256, snap.Backlog, rec.ContentSHA256)
+	}
+
+	// 6. Historical snapshot (hours later) returns verified ledger record when
+	// recorded, and explicit 409 unavailable when unrecorded (never reconstructs
+	// unversioned history).
+	svc.paperObsClock = func() time.Time { return tSlot.Add(3 * time.Hour) }
+	recordedHistReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at=2026-12-29T11:00:00Z", nil)
+	hostauth.MarkInternal(recordedHistReq)
+	wRecHist := httptest.NewRecorder()
+	srv.ServeHTTP(wRecHist, recordedHistReq)
+	if wRecHist.Code != http.StatusOK {
+		t.Fatalf("historical recorded snapshot status=%d body=%s", wRecHist.Code, wRecHist.Body.String())
+	}
+	var recHist PaperObservationRecord
+	if err := json.Unmarshal(wRecHist.Body.Bytes(), &recHist); err != nil {
+		t.Fatal(err)
+	}
+	if recHist.ContentSHA256 != rec.ContentSHA256 {
+		t.Fatalf("historical recorded snapshot sha=%q want %q", recHist.ContentSHA256, rec.ContentSHA256)
+	}
+
+	unrecHistReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at=2026-12-29T12:00:00Z", nil)
+	hostauth.MarkInternal(unrecHistReq)
+	wUnrec := httptest.NewRecorder()
+	srv.ServeHTTP(wUnrec, unrecHistReq)
+	if wUnrec.Code != http.StatusConflict {
+		t.Fatalf("historical unrecorded snapshot status=%d want 409 body=%s", wUnrec.Code, wUnrec.Body.String())
+	}
+	var unrec PaperObservationRecord
+	if err := json.Unmarshal(wUnrec.Body.Bytes(), &unrec); err != nil {
+		t.Fatal(err)
+	}
+	if unrec.Edition == nil || unrec.Edition.Status != PaperEditionUnavailable {
+		t.Fatalf("historical unrecorded snapshot must return explicit edition.status=unavailable, got %+v", unrec.Edition)
 	}
 }
