@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/historyarchive"
@@ -23,14 +24,21 @@ type HostLookup interface {
 	Lookup(ctx context.Context, computerID, token string) (*historyarchive.VerifiedRecord, error)
 }
 
+type readerLifecycle struct {
+	mu       sync.RWMutex
+	closed   bool
+	closeErr error
+}
+
 // RunHistoryReader serves the run-events reader from the guest catalog and
 // sealed tape. It does not read the hot store.
 type RunHistoryReader struct {
-	worker  *CatchUpWorker
-	catalog *historycatalog.Catalog
-	lookup  HostLookup
-	cipher  *computerevent.PrivateArtifactCipher
-	keys    computerevent.KeyResolver
+	worker    *CatchUpWorker
+	catalog   *historycatalog.Catalog
+	lookup    HostLookup
+	cipher    *computerevent.PrivateArtifactCipher
+	keys      computerevent.KeyResolver
+	lifecycle *readerLifecycle
 }
 
 // WithWorker returns a reader that also sees a refusal before the first
@@ -44,7 +52,39 @@ func NewRunHistoryReader(catalog *historycatalog.Catalog, lookup HostLookup, cip
 	if catalog == nil || lookup == nil || cipher == nil || keys == nil {
 		return nil, errors.New("history read: catalog, host lookup, cipher and key resolver are required")
 	}
-	return &RunHistoryReader{catalog: catalog, lookup: lookup, cipher: cipher, keys: keys}, nil
+	return &RunHistoryReader{catalog: catalog, lookup: lookup, cipher: cipher, keys: keys, lifecycle: &readerLifecycle{}}, nil
+}
+
+// Close quiesces any in-flight direct reads on this reader and rejects
+// subsequent reads without touching the underlying catalog. Callers must invoke
+// Close before closing or renaming the catalog database.
+func (r *RunHistoryReader) Close(reason error) {
+	if r == nil || r.lifecycle == nil {
+		return
+	}
+	if reason == nil {
+		reason = fmt.Errorf("%w: history reader closed", historycatalog.ErrUnavailable)
+	}
+	r.lifecycle.mu.Lock()
+	r.lifecycle.closed = true
+	r.lifecycle.closeErr = reason
+	r.lifecycle.mu.Unlock()
+}
+
+func (r *RunHistoryReader) beginRead() (func(), error) {
+	if r == nil || r.lifecycle == nil {
+		return func() {}, nil
+	}
+	r.lifecycle.mu.RLock()
+	if r.lifecycle.closed {
+		err := r.lifecycle.closeErr
+		r.lifecycle.mu.RUnlock()
+		if err == nil {
+			err = fmt.Errorf("%w: history reader closed", historycatalog.ErrUnavailable)
+		}
+		return nil, err
+	}
+	return r.lifecycle.mu.RUnlock, nil
 }
 
 // RunHistoryPage is the legacy run-events response shape. NextAfter is the
@@ -66,6 +106,11 @@ func (r *RunHistoryReader) ReadRunEvents(ctx context.Context, auth historycatalo
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
 		return RunHistoryPage{}, errors.New("history read: reader is not configured")
 	}
+	endRead, err := r.beginRead()
+	if err != nil {
+		return RunHistoryPage{}, err
+	}
+	defer endRead()
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return RunHistoryPage{}, err
@@ -246,6 +291,11 @@ func (r *RunHistoryReader) ReadRunEventsOfKind(ctx context.Context, auth history
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
 		return nil, errors.New("history read: reader is not configured")
 	}
+	endRead, err := r.beginRead()
+	if err != nil {
+		return nil, err
+	}
+	defer endRead()
 	if strings.TrimSpace(runID) == "" || strings.TrimSpace(kind) == "" {
 		return nil, fmt.Errorf("%w: run id and kind are required", historycatalog.ErrForbidden)
 	}
@@ -276,6 +326,11 @@ func (r *RunHistoryReader) ReadTrajectoryEvents(ctx context.Context, auth histor
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
 		return nil, errors.New("history read: reader is not configured")
 	}
+	endRead, err := r.beginRead()
+	if err != nil {
+		return nil, err
+	}
+	defer endRead()
 	if limit <= 0 {
 		limit = 500
 	}
@@ -317,6 +372,11 @@ func (r *RunHistoryReader) ReadOwnerEventsAfter(ctx context.Context, auth histor
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
 		return nil, errors.New("history read: reader is not configured")
 	}
+	endRead, err := r.beginRead()
+	if err != nil {
+		return nil, err
+	}
+	defer endRead()
 	ownerID = strings.TrimSpace(ownerID)
 	if ownerID == "" || ownerID != auth.OwnerID {
 		return nil, fmt.Errorf("%w: owner does not match caller", historycatalog.ErrForbidden)
@@ -353,6 +413,11 @@ func (r *RunHistoryReader) ReadOwnerEventsNewest(ctx context.Context, auth histo
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
 		return nil, errors.New("history read: reader is not configured")
 	}
+	endRead, err := r.beginRead()
+	if err != nil {
+		return nil, err
+	}
+	defer endRead()
 	ownerID = strings.TrimSpace(ownerID)
 	if ownerID == "" || ownerID != auth.OwnerID {
 		return nil, fmt.Errorf("%w: owner does not match caller", historycatalog.ErrForbidden)
@@ -397,6 +462,15 @@ func (r *RunHistoryReader) ReadRunMemoryEntries(ctx context.Context, auth histor
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
 		return nil, errors.New("history read: reader is not configured")
 	}
+	endRead, err := r.beginRead()
+	if err != nil {
+		return nil, err
+	}
+	defer endRead()
+	return r.readRunMemoryEntriesLocked(ctx, auth, ownerID, runID, throughHead, headDigest)
+}
+
+func (r *RunHistoryReader) readRunMemoryEntriesLocked(ctx context.Context, auth historycatalog.Authz, ownerID, runID string, throughHead uint64, headDigest string) ([]types.RunMemoryEntry, error) {
 	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
 	if ownerID == "" || runID == "" || ownerID != auth.OwnerID {
 		return nil, fmt.Errorf("%w: run memory run read scope", historycatalog.ErrForbidden)
@@ -425,6 +499,11 @@ func (r *RunHistoryReader) ReadRunMemoryEntriesForAgent(ctx context.Context, aut
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
 		return nil, errors.New("history read: reader is not configured")
 	}
+	endRead, err := r.beginRead()
+	if err != nil {
+		return nil, err
+	}
+	defer endRead()
 	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
 	if ownerID == "" || agentID == "" || ownerID != auth.OwnerID {
 		return nil, fmt.Errorf("%w: run memory agent read scope", historycatalog.ErrForbidden)
@@ -585,6 +664,11 @@ func (r *RunHistoryReader) ReadLatestActorRunMemoryEntries(ctx context.Context, 
 	if r == nil || r.catalog == nil || r.lookup == nil || r.cipher == nil || r.keys == nil {
 		return "", nil, errors.New("history read: reader is not configured")
 	}
+	endRead, err := r.beginRead()
+	if err != nil {
+		return "", nil, err
+	}
+	defer endRead()
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
 			return "", nil, err
@@ -623,7 +707,7 @@ func (r *RunHistoryReader) ReadLatestActorRunMemoryEntries(ctx context.Context, 
 			store.RunCarryFinishedAt(candidates[j]), candidates[j].RunID)
 	})
 	for _, candidate := range candidates {
-		entries, err := r.ReadRunMemoryEntries(ctx, auth, ownerID, candidate.RunID, throughHead, headDigest)
+		entries, err := r.readRunMemoryEntriesLocked(ctx, auth, ownerID, candidate.RunID, throughHead, headDigest)
 		if err != nil {
 			return "", nil, err
 		}

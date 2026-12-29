@@ -3,6 +3,8 @@ package agentcore
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
@@ -19,6 +21,42 @@ import (
 // archive data is a visible refusal, never an empty page.
 type RunHistoryReader interface {
 	ReadRunEvents(ctx context.Context, auth historycatalog.Authz, runID string, after int64, limit int, throughHead uint64, headDigest string) (historyread.RunHistoryPage, error)
+}
+
+// RunHistoryLifecycle coordinates quiescing, closing, rolling back, and
+// reopening the guest history archive across in-place store replacements
+// (Runtime.RematerializeFromTape) and process shutdown.
+type RunHistoryLifecycle interface {
+	CatalogPath() string
+	ComputerID() string
+	BindStartContext(ctx context.Context, computerID string)
+	PauseForRematerialize(computerID string) error
+	ResumeAfterRollback(computerID string) (RunHistoryReader, error)
+	ReopenAfterRematerialize(computerID string) (RunHistoryReader, error)
+	Close() error
+}
+
+// WithRunHistoryArchive installs both the archive-backed reader and its
+// lifecycle controller during runtime construction.
+func WithRunHistoryArchive(reader RunHistoryReader, lifecycle RunHistoryLifecycle) RuntimeOption {
+	return func(rt *Runtime) {
+		if rt == nil {
+			return
+		}
+		rt.SetRunHistoryArchive(reader, lifecycle)
+	}
+}
+
+// SetRunHistoryArchive installs (or replaces) the archive-backed reader and its
+// lifecycle controller atomically under runHistoryMu.
+func (rt *Runtime) SetRunHistoryArchive(reader RunHistoryReader, lifecycle RunHistoryLifecycle) {
+	if rt == nil {
+		return
+	}
+	rt.runHistoryMu.Lock()
+	rt.runHistory = reader
+	rt.runHistoryLifecycle = lifecycle
+	rt.runHistoryMu.Unlock()
 }
 
 // SetRunHistoryReader installs (or clears) the archive-backed run-events
@@ -42,7 +80,36 @@ func (rt *Runtime) SetRunHistoryReader(reader RunHistoryReader) {
 	}
 	rt.runHistoryMu.Lock()
 	rt.runHistory = reader
+	rt.runHistoryLifecycle = nil
 	rt.runHistoryMu.Unlock()
+}
+
+// BindHistoryArchiveStartContext records the process lifetime context on an
+// installed history archive lifecycle without starting a refused catalog.
+func (rt *Runtime) BindHistoryArchiveStartContext(ctx context.Context, computerID string) {
+	if rt == nil {
+		return
+	}
+	rt.runHistoryMu.RLock()
+	lifecycle := rt.runHistoryLifecycle
+	rt.runHistoryMu.RUnlock()
+	if lifecycle != nil {
+		lifecycle.BindStartContext(ctx, computerID)
+	}
+}
+
+// CloseHistoryArchive quiesces runtime archive reads and closes the installed
+// history archive lifecycle if present.
+func (rt *Runtime) CloseHistoryArchive() error {
+	if rt == nil {
+		return nil
+	}
+	rt.runHistoryMu.Lock()
+	defer rt.runHistoryMu.Unlock()
+	if rt.runHistoryLifecycle == nil {
+		return nil
+	}
+	return rt.runHistoryLifecycle.Close()
 }
 
 func (rt *Runtime) runHistoryReader() RunHistoryReader {
@@ -52,6 +119,32 @@ func (rt *Runtime) runHistoryReader() RunHistoryReader {
 	rt.runHistoryMu.RLock()
 	defer rt.runHistoryMu.RUnlock()
 	return rt.runHistory
+}
+
+// validateHistoryArchiveForRematerializeLocked verifies archive authority and
+// lifecycle ownership before any store mutation or file rename. The caller
+// must hold rt.runHistoryMu (read or write).
+func (rt *Runtime) validateHistoryArchiveForRematerializeLocked(computerID, originalCatalog string) (RunHistoryLifecycle, error) {
+	if rt == nil {
+		return nil, fmt.Errorf("%w: runtime unavailable", ErrRematerializeUnavailable)
+	}
+	if rt.runHistoryLifecycle != nil {
+		lifecycleComputer := strings.TrimSpace(rt.runHistoryLifecycle.ComputerID())
+		if lifecycleComputer == "" || lifecycleComputer != strings.TrimSpace(computerID) {
+			return nil, fmt.Errorf("%w: history archive computer binding does not match runtime", ErrRematerializeUnavailable)
+		}
+		lifecycleCatalog := strings.TrimSpace(rt.runHistoryLifecycle.CatalogPath())
+		if lifecycleCatalog == "" || filepath.Clean(lifecycleCatalog) != filepath.Clean(originalCatalog) {
+			return nil, fmt.Errorf("%w: history archive catalog path %q does not match store catalog %q", ErrRematerializeUnavailable, lifecycleCatalog, originalCatalog)
+		}
+		return rt.runHistoryLifecycle, nil
+	}
+	if rt.runHistory != nil {
+		if _, isRefusal := rt.runHistory.(*historyread.RefusingHistoryReader); !isRefusal {
+			return nil, fmt.Errorf("%w: active history archive reader has no lifecycle controller; refusing to rematerialize under a live handle", ErrRematerializeUnavailable)
+		}
+	}
+	return nil, nil
 }
 
 type runEventKindHistoryReader interface {
@@ -67,14 +160,53 @@ type ownerHistoryReader interface {
 	ReadOwnerEventsNewest(ctx context.Context, auth historycatalog.Authz, ownerID string, limit int, throughHead uint64, headDigest string) ([]types.EventRecord, error)
 }
 
-// A known startup failure takes precedence over head and scope checks.
-// Ordinary readers still require an exact head before they can be queried.
-func (rt *Runtime) historyReaderForRead() (RunHistoryReader, error) {
-	reader := rt.runHistoryReader()
-	if refused, ok := reader.(*historyread.RefusingHistoryReader); ok {
-		return nil, refused.Error()
+// withRunHistoryRead holds runHistoryMu.RLock across the startup-refusal
+// check, projection head lookup, and archive read so a concurrent
+// RematerializeFromTape quiesces in-flight reads before closing or renaming
+// history-catalog.db and no read mixes heads and catalogs across a flip.
+func (rt *Runtime) withRunHistoryRead(fn func(reader RunHistoryReader) error) error {
+	if rt == nil {
+		return errors.New("runtime: unavailable")
 	}
-	return reader, nil
+	rt.runHistoryMu.RLock()
+	defer rt.runHistoryMu.RUnlock()
+	reader := rt.runHistory
+	if refused, ok := reader.(*historyread.RefusingHistoryReader); ok {
+		return refused.Error()
+	}
+	return fn(reader)
+}
+
+// readArchiveRunEventsPage serves GET /api/runs/{id}/events from the verified
+// archive under runHistoryMu.RLock when covered through the exact projection
+// head. ok=false with err=nil signals ordinary incomplete coverage (or no
+// archive reader) so the handler may fall back to the complete hot store.
+func (rt *Runtime) readArchiveRunEventsPage(ctx context.Context, ownerID, runID string, after int64, limit int) (historyread.RunHistoryPage, bool, error) {
+	var (
+		page   historyread.RunHistoryPage
+		served bool
+	)
+	err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		if history == nil || strings.TrimSpace(rt.cfg.ComputerID) == "" {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		auth := historycatalog.Authz{ComputerID: rt.cfg.ComputerID, OwnerID: ownerID, Capability: historycatalog.CapabilityRead}
+		p, aerr := history.ReadRunEvents(ctx, auth, runID, after, limit, headSeq, headDigest)
+		if aerr == nil {
+			page = p
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(aerr) {
+			return nil
+		}
+		return aerr
+	})
+	return page, served, err
 }
 
 // historyReadHead returns the exact projection head (positive sequence and a
@@ -117,20 +249,34 @@ func (rt *Runtime) ListRunEventsOfKind(ctx context.Context, ownerID, runID strin
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
+	var (
+		events []types.EventRecord
+		served bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		reader, ok := history.(runEventKindHistoryReader)
+		if !ok {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		got, err := reader.ReadRunEventsOfKind(ctx, rt.historyAuth(ownerID), runID, string(kind), headSeq, headDigest)
+		if err == nil {
+			events = got
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	if reader, ok := history.(runEventKindHistoryReader); ok {
-		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-			events, err := reader.ReadRunEventsOfKind(ctx, rt.historyAuth(ownerID), runID, string(kind), headSeq, headDigest)
-			if err == nil {
-				return events, nil
-			}
-			if !historyIncompleteOnly(err) {
-				return nil, err
-			}
-		}
+	if served {
+		return events, nil
 	}
 	return rt.store.ListRunEventsOfKind(ctx, ownerID, runID, kind)
 }
@@ -141,20 +287,34 @@ func (rt *Runtime) ListTrajectoryEvents(ctx context.Context, ownerID, trajectory
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
+	var (
+		events []types.EventRecord
+		served bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		reader, ok := history.(trajectoryHistoryReader)
+		if !ok {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		got, err := reader.ReadTrajectoryEvents(ctx, rt.historyAuth(ownerID), trajectoryID, limit, headSeq, headDigest)
+		if err == nil {
+			events = got
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	if reader, ok := history.(trajectoryHistoryReader); ok {
-		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-			events, err := reader.ReadTrajectoryEvents(ctx, rt.historyAuth(ownerID), trajectoryID, limit, headSeq, headDigest)
-			if err == nil {
-				return events, nil
-			}
-			if !historyIncompleteOnly(err) {
-				return nil, err
-			}
-		}
+	if served {
+		return events, nil
 	}
 	return rt.store.ListEventsByTrajectory(ctx, ownerID, trajectoryID, limit)
 }
@@ -165,20 +325,34 @@ func (rt *Runtime) ListOwnerEventsAfter(ctx context.Context, ownerID string, aft
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
+	var (
+		events []types.EventRecord
+		served bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		reader, ok := history.(ownerHistoryReader)
+		if !ok {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		got, err := reader.ReadOwnerEventsAfter(ctx, rt.historyAuth(ownerID), ownerID, after, limit, headSeq, headDigest)
+		if err == nil {
+			events = got
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	if reader, ok := history.(ownerHistoryReader); ok {
-		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-			events, err := reader.ReadOwnerEventsAfter(ctx, rt.historyAuth(ownerID), ownerID, after, limit, headSeq, headDigest)
-			if err == nil {
-				return events, nil
-			}
-			if !historyIncompleteOnly(err) {
-				return nil, err
-			}
-		}
+	if served {
+		return events, nil
 	}
 	return rt.store.ListEventsByOwnerAfter(ctx, ownerID, after, limit)
 }
@@ -189,20 +363,34 @@ func (rt *Runtime) ListOwnerEventsNewest(ctx context.Context, ownerID string, li
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
+	var (
+		events []types.EventRecord
+		served bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		reader, ok := history.(ownerHistoryReader)
+		if !ok {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		got, err := reader.ReadOwnerEventsNewest(ctx, rt.historyAuth(ownerID), ownerID, limit, headSeq, headDigest)
+		if err == nil {
+			events = got
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	if reader, ok := history.(ownerHistoryReader); ok {
-		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-			events, err := reader.ReadOwnerEventsNewest(ctx, rt.historyAuth(ownerID), ownerID, limit, headSeq, headDigest)
-			if err == nil {
-				return events, nil
-			}
-			if !historyIncompleteOnly(err) {
-				return nil, err
-			}
-		}
+	if served {
+		return events, nil
 	}
 	return rt.store.ListEventsByOwner(ctx, ownerID, limit)
 }
@@ -224,21 +412,35 @@ func (rt *Runtime) ListRunMemoryEntries(ctx context.Context, ownerID, runID stri
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
+	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
+	var (
+		entries []types.RunMemoryEntry
+		served  bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		reader, ok := history.(runMemoryHistoryReader)
+		if !ok || ownerID == "" || runID == "" {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		got, err := reader.ReadRunMemoryEntries(ctx, rt.historyAuth(ownerID), ownerID, runID, headSeq, headDigest)
+		if err == nil {
+			entries = got
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
-	if reader, ok := history.(runMemoryHistoryReader); ok && ownerID != "" && runID != "" {
-		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-			entries, err := reader.ReadRunMemoryEntries(ctx, rt.historyAuth(ownerID), ownerID, runID, headSeq, headDigest)
-			if err == nil {
-				return entries, nil
-			}
-			if !historyIncompleteOnly(err) {
-				return nil, err
-			}
-		}
+	if served {
+		return entries, nil
 	}
 	return rt.store.ListRunMemoryEntries(ctx, ownerID, runID)
 }
@@ -250,21 +452,35 @@ func (rt *Runtime) ListRunMemoryEntriesForAgent(ctx context.Context, ownerID, ag
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
+	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
+	var (
+		entries []types.RunMemoryEntry
+		served  bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		reader, ok := history.(runMemoryHistoryReader)
+		if !ok || ownerID == "" || agentID == "" {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		got, err := reader.ReadRunMemoryEntriesForAgent(ctx, rt.historyAuth(ownerID), ownerID, agentID, kinds, headSeq, headDigest)
+		if err == nil {
+			entries = got
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
-	if reader, ok := history.(runMemoryHistoryReader); ok && ownerID != "" && agentID != "" {
-		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-			entries, err := reader.ReadRunMemoryEntriesForAgent(ctx, rt.historyAuth(ownerID), ownerID, agentID, kinds, headSeq, headDigest)
-			if err == nil {
-				return entries, nil
-			}
-			if !historyIncompleteOnly(err) {
-				return nil, err
-			}
-		}
+	if served {
+		return entries, nil
 	}
 	return rt.store.ListRunMemoryEntriesForAgent(ctx, ownerID, agentID, kinds)
 }
@@ -278,24 +494,41 @@ func (rt *Runtime) LatestActorRunMemoryEntries(ctx context.Context, ownerID, com
 	if rt == nil || rt.store == nil {
 		return "", nil, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
-		return "", nil, err
-	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	agentID, excludeRunID = strings.TrimSpace(agentID), strings.TrimSpace(excludeRunID)
-	if ownerID != "" && computerID != "" && agentID != "" {
-		if reader, ok := history.(runMemoryCarryHistoryReader); ok {
-			if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-				sourceRunID, entries, err := reader.ReadLatestActorRunMemoryEntries(ctx, rt.historyAuth(ownerID), ownerID, computerID, agentID, excludeRunID, headSeq, headDigest)
-				if err == nil {
-					return sourceRunID, entries, nil
-				}
-				if !historyIncompleteOnly(err) {
-					return "", nil, err
-				}
-			}
+	var (
+		sourceRunID string
+		entries     []types.RunMemoryEntry
+		served      bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		if ownerID == "" || computerID == "" || agentID == "" {
+			return nil
 		}
+		reader, ok := history.(runMemoryCarryHistoryReader)
+		if !ok {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		gotRun, gotEntries, err := reader.ReadLatestActorRunMemoryEntries(ctx, rt.historyAuth(ownerID), ownerID, computerID, agentID, excludeRunID, headSeq, headDigest)
+		if err == nil {
+			sourceRunID = gotRun
+			entries = gotEntries
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
+		return "", nil, err
+	}
+	if served {
+		return sourceRunID, entries, nil
 	}
 	return rt.store.LatestActorRunMemoryEntries(ctx, ownerID, computerID, agentID, excludeRunID)
 }
@@ -308,30 +541,43 @@ func (rt *Runtime) MaxInboxCursorForAgent(ctx context.Context, ownerID, agentID,
 	if rt == nil || rt.store == nil {
 		return 0, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
+	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
+	var (
+		cursor uint64
+		served bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		if agentID == "" {
+			served = true
+			return nil
+		}
+		reader, ok := history.(runMemoryHistoryReader)
+		if !ok || ownerID == "" {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		entries, err := reader.ReadRunMemoryEntriesForAgent(ctx, rt.historyAuth(ownerID), ownerID, agentID, []string{"rlm_inbox_cursor"}, headSeq, headDigest)
+		if err == nil {
+			for _, entry := range entries {
+				if v, ok := inboxCursorValue(entry, channelID); ok && v > cursor {
+					cursor = v
+				}
+			}
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
 		return 0, err
 	}
-	ownerID, agentID = strings.TrimSpace(ownerID), strings.TrimSpace(agentID)
-	if strings.TrimSpace(agentID) == "" {
-		return 0, nil
-	}
-	if reader, ok := history.(runMemoryHistoryReader); ok && ownerID != "" {
-		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-			entries, err := reader.ReadRunMemoryEntriesForAgent(ctx, rt.historyAuth(ownerID), ownerID, agentID, []string{"rlm_inbox_cursor"}, headSeq, headDigest)
-			if err == nil {
-				var cursor uint64
-				for _, entry := range entries {
-					if v, ok := inboxCursorValue(entry, channelID); ok && v > cursor {
-						cursor = v
-					}
-				}
-				return cursor, nil
-			}
-			if !historyIncompleteOnly(err) {
-				return 0, err
-			}
-		}
+	if served {
+		return cursor, nil
 	}
 	return rt.store.MaxInboxCursorForAgent(ctx, ownerID, agentID, channelID)
 }
@@ -343,21 +589,34 @@ func (rt *Runtime) ListRunEvents(ctx context.Context, ownerID, runID string, aft
 	if rt == nil || rt.store == nil {
 		return nil, errors.New("runtime: store unavailable")
 	}
-	history, err := rt.historyReaderForRead()
-	if err != nil {
+	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
+	var (
+		events []types.EventRecord
+		served bool
+	)
+	if err := rt.withRunHistoryRead(func(history RunHistoryReader) error {
+		if history == nil || ownerID == "" || runID == "" {
+			return nil
+		}
+		headSeq, headDigest, okHead := rt.historyReadHead(ctx)
+		if !okHead {
+			return nil
+		}
+		page, err := history.ReadRunEvents(ctx, rt.historyAuth(ownerID), runID, after, limit, headSeq, headDigest)
+		if err == nil {
+			events = page.Events
+			served = true
+			return nil
+		}
+		if historyIncompleteOnly(err) {
+			return nil
+		}
+		return err
+	}); err != nil {
 		return nil, err
 	}
-	ownerID, runID = strings.TrimSpace(ownerID), strings.TrimSpace(runID)
-	if reader := history; reader != nil && ownerID != "" && runID != "" {
-		if headSeq, headDigest, okHead := rt.historyReadHead(ctx); okHead {
-			page, err := reader.ReadRunEvents(ctx, rt.historyAuth(ownerID), runID, after, limit, headSeq, headDigest)
-			if err == nil {
-				return page.Events, nil
-			}
-			if !historyIncompleteOnly(err) {
-				return nil, err
-			}
-		}
+	if served {
+		return events, nil
 	}
 	return rt.store.ListEventsAfter(ctx, runID, after, limit)
 }

@@ -97,10 +97,15 @@ type Runtime struct {
 	// mailbox is the owner's mail as maild serves it to this computer; nil
 	// without RUNTIME_MAILD_URL (maildesk, drill P4).
 	mailbox maildesk.Mailbox
-	// runHistoryMu guards runHistory, the optional archive-backed run event
-	// reader (run_history.go). Nil keeps the existing hot-store reader.
-	runHistoryMu sync.RWMutex
-	runHistory   RunHistoryReader
+	// runHistoryMu guards runHistory and runHistoryLifecycle, the optional
+	// archive-backed run event reader and its rematerialize/shutdown lifecycle
+	// (run_history.go). Nil keeps the existing hot-store reader.
+	runHistoryMu        sync.RWMutex
+	runHistory          RunHistoryReader
+	runHistoryLifecycle RunHistoryLifecycle
+	// rematerializeBeforeReopenHook is a test-only seam invoked after flip
+	// renames succeed and before rt.store.Reopen runs. Always nil in production.
+	rematerializeBeforeReopenHook func() error
 	// leaseTrustMu serialises the lease policy's trust feed (leases.go,
 	// MA7.4); leaseTrustFed is when it last pushed a view, per owner.
 	leaseTrustMu  sync.Mutex

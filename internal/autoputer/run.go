@@ -560,7 +560,6 @@ func Run() {
 			} else {
 				historyArchive = archive
 				coreOpts = append(coreOpts, archiveOpt)
-				s.AddShutdownHook(func(context.Context) { _ = archive.Close() })
 				log.Printf("autoputer: guest history catalog and authorized opaque host transport wired (%s)", HistoryCatalogPath(rtCfg.StorePath))
 			}
 		}
@@ -703,6 +702,7 @@ func Run() {
 	// batching ruling allows. A no-op when batching was never enabled.
 	// A running store composition reading ends first (it reads the store).
 	s.AddShutdownHook(func(ctx context.Context) { rt.Runtime.StopStoreComposition() })
+	s.AddShutdownHook(func(context.Context) { _ = rt.Runtime.CloseHistoryArchive() })
 	s.AddShutdownHook(func(ctx context.Context) {
 		if err := db.DrainTelemetry(ctx); err != nil {
 			log.Printf("autoputer: shutdown telemetry drain: %v", err)
@@ -856,6 +856,8 @@ func Run() {
 				} else {
 					log.Printf("autoputer: history catalog catch-up worker started (durable cursor, asynchronous)")
 				}
+			} else {
+				rt.Runtime.BindHistoryArchiveStartContext(ctx, replayComputerID)
 			}
 			if fileSyncService != nil {
 				restored, err := fileSyncService.HydrateIfNeeded(ctx)
