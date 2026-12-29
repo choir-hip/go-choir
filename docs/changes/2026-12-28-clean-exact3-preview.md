@@ -2201,3 +2201,13 @@ The former 13px status line was too short as a button. Give the
 now-playing title 44px and keep the mark anchored. Verify uninterrupted
 audio via both titles and retain the scoped recording test separately
 from the retired app, using intercepted requests and synthetic audio.
+
+### Reader sharing
+
+The Exact 2 Reader offers Share. The clean Reader has only a permalink
+below the sources and its phone exit scrolls out of reach. Both gaps arise
+from keeping article actions inside long prose. Give the phone a fixed
+action row. Share only the validated public version link and title through
+Exact, with a write-only Copy link fallback. Check a historical version,
+a mismatched response, cancelled sharing and scrolling. Browser fixtures
+cannot prove a physical share sheet. Orange UI, yellow checks. Undo by revert.
