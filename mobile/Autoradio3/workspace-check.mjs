@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
- const printing=await page.context().newPage()
+ const printing=await page.context().browser().newPage()
  await printing.setContent('<h1>Original pages</h1>')
  const pdf=await printing.pdf()
  await printing.close()
