@@ -35,7 +35,7 @@ export function unpackDesktop(raw:string,owner:string):Desktop{
   }catch{return emptyDesktop()}
 }
 export function packDesktop(owner:string,computer:string,windows:Visit[],order:string[],minimized:string[],desk:boolean){
-  if(!owner&&windows.length)return ''
+  if(!owner&&windows.some(v=>v.owner!=="" || v.computer!==""))return ''
   const visits=windows.filter(v=>v.owner===owner&&v.computer===computer&&roots.includes(v.area))
     .map(v=>({area:v.area,slot:v.slot,doc:v.slot?v.trail[0]:''}))
   const clean=unpackDesktop(JSON.stringify({owner,computer,visits,order,minimized,desk}),owner)

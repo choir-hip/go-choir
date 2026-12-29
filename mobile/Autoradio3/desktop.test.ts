@@ -34,3 +34,11 @@ test('Desk and route layout need no private computer, including signed out',()=>
    expect(unpackDesktop(JSON.stringify({...route,visits:[{area:'Files',slot:0}]}),owner).visits).toEqual([])
  }
 })
+test('signed-out Mail does not erase public layout or reopen itself',()=>{
+ const gate=visit('Mail',0,'','','')
+ const saved=unpackDesktop(packDesktop('','',[gate],['home','Choir Desk','Mail'],['home'],true),'')
+ expect(saved.desk).toBe(true)
+ expect(saved.order).toEqual(['home','Choir Desk'])
+ expect(saved.minimized).toEqual(['home'])
+ expect(saved.visits).toEqual([])
+})

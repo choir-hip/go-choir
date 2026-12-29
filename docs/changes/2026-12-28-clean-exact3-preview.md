@@ -2277,3 +2277,9 @@ Verify wrong member, switched computer, malformed storage, closed windows,
 duplicate documents, no writes, direct links and phone loads. This is
 local restoration only. Cross-device sync and live private proof remain
 unverified. Orange client behavior, yellow checks. Revert to undo.
+
+A Chromium reload check on the deployed preview lost Choir Desk
+when signed-out Mail was open. The serializer discarded all layout data for
+a sign-in screen. Keep public layout while omitting that screen and continue
+to refuse visits from a previous owner. Check by reloading with both open.
+Revert the signed-out layout change to undo it.

@@ -253,7 +253,7 @@ export async function workspaceCheck(page,base){
   await id('size-Choir Desk').waitFor()
   await id('close-Choir Desk').click()
   await id('minimize-home').click()
-  await page.waitForFunction(k=>JSON.parse(sessionStorage.getItem(k))?.minimized.includes('home'),layoutKey)
+  await page.waitForFunction(k=>JSON.parse(sessionStorage.getItem(k))?.minimized?.includes('home'),layoutKey)
   await page.reload()
   await page.waitForFunction(()=>document.querySelector('[data-testid="frame-home"]')?.inert)
   await open('radio')
@@ -289,6 +289,15 @@ export async function workspaceCheck(page,base){
     await id('launcher-dock').waitFor()
     for(const name of ['Mail','Files','Textures','document-1'])assert.equal(await id('frame-'+name).count(),0)
   }
+  // A signed-out Mail gate must neither persist nor displace public windows.
+  await page.goto(base)
+  await open('choir-desk')
+  await id('size-Choir Desk').waitFor()
+  await open('mail')
+  await id('size-Mail').waitFor()
+  await page.reload()
+  await id('size-Choir Desk').waitFor()
+  assert.equal(await id('frame-Mail').count(),0)
   assert.equal(writes,before)
   owner='first'
   computer='c'
