@@ -43,14 +43,66 @@ try {
  page.on('pageerror',e=>errors.push(e.message.slice(0,100)))
  page.on('request',r=>{if(/^\/(assets\/|exact-(app-)?modules[./])/.test(new URL(r.url()).pathname)) errors.push('escaped asset')})
  page.on('response',r=>{if(new URL(r.url()).pathname.startsWith(prefix) && r.status()>=400)errors.push('missing preview resource')})
- if(root) await page.route('**/*',r=>{
+ const intercept=r=>{
    const p=new URL(r.request().url()).pathname
    if(p==='/auth/session')return r.fulfill({json:{authenticated:false}})
    if(p.startsWith('/api/'))return r.fulfill({json:p.includes('resolve')?{route:{bare:'/pub/test',permalink:'/pub/test/v1'},title:'Test',artifact:{render_model:[]}}:p.includes('clips')?{clips:[]}:{stories:[]}})
    if(!p.startsWith(prefix)) return r.abort()
    const file=path.resolve(root,p.slice(prefix.length)||'index.html')
    return file.startsWith(root+'/') && fs.existsSync(file) && fs.statSync(file).isFile()?r.fulfill({path:file}):r.fulfill({path:path.join(root,'shell.html')})
- })
+ }
+ if(root){
+   await page.route('**/*',intercept)
+   const leadPage=await browser.newPage({viewport:{width:1440,height:900}})
+   try{
+    leadPage.on('pageerror',e=>errors.push(e.message.slice(0,100)))
+    await leadPage.route('**/*',intercept)
+    const bare='/pub/texture/estuary'
+    const title='The estuary restoration project reaches a new milestone after the council approves the final funding plan'
+    await leadPage.route('**/api/platform/publications/front**',r=>r.fulfill({json:{stories:[{
+      title,dek:'Report',latest_revision:1,route:{bare,permalink:bare+'/v1'}
+    }]}}))
+    // A lead width read must not change headline type in the same
+    // observer delivery. WebKit defers the resulting height notification.
+    await leadPage.addInitScript(()=>{
+      if(!location.pathname.endsWith('/paper'))return
+      window.leadReads=0
+      window.leadReflows=0
+      window.ResizeObserver=class extends ResizeObserver{
+        constructor(callback){
+          super((entries,observer)=>{
+            const lead=entries.find(e=>e.target.dataset.testid==='paper-field-0')
+            const title=lead && document.querySelector('[data-testid=story-layout-0]')?.firstElementChild
+            const before=title && getComputedStyle(title).fontSize
+            callback(entries,observer)
+            if(title && title.isConnected){
+              window.leadReads++
+              if(getComputedStyle(title).fontSize!==before)window.leadReflows++
+            }
+          })
+        }
+      }
+    })
+    const settled=async size=>{
+      await leadPage.waitForFunction(px=>{
+        const title=document.querySelector('[data-testid=story-layout-0]')?.firstElementChild
+        return window.leadReads>0 && title && title.offsetHeight>px*2 && getComputedStyle(title).fontSize===px+'px'
+      },size)
+      await leadPage.getByTestId('paper-field-0').getByTestId('field-contour').waitFor()
+      check(await leadPage.evaluate(()=>window.leadReflows===0),'lead type settles outside resize delivery at '+size+'px')
+    }
+    await leadPage.goto(base+'paper')
+    await settled(30)
+    for(let n=0;n<2;n++){
+      await leadPage.reload()
+      await settled(30)
+    }
+    await leadPage.getByTestId('zoom-paper').click()
+    await settled(36)
+    await leadPage.setViewportSize({width:390,height:844})
+    await settled(25)
+   }finally{await leadPage.close()}
+ }
  // A hidden accessibility node can leave a fully painted exit clone.
  // Compare the same Paper pixels, excluding the moving player at the foot.
  if(browser.browserType().name()==='chromium'){

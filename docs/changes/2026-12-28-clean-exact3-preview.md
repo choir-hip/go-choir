@@ -2365,3 +2365,13 @@ measured 100 story fields. As with the queue, a child measurement changes
 its own parent's layout. Lead width selects the headline size, changing
 line breaks and field height. Test a multiline lead across repeated loads
 and resize. Orange client change and yellow browser check. Revert to undo.
+
+A WebKit trace caught a lead growing from 164 to 176px while the callback
+changed type from 25 to 30px. Replace direct writes to the layout dimensions
+with a one-shot task after measurement. The old package changed type twice
+inside the callback on initial display and maximize. The new one changed it
+zero times. WebKit passed three wrapped loads at 30px and transitions to
+36px and 25px on the packaged build. A concurrent regression run failed
+the combined Paper return check once. An instrumented rerun saw one pane,
+zero offset and the same audio element on both returns. All 214 checks
+passed on rerun. Cause of the first failure is unknown.
