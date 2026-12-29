@@ -856,8 +856,8 @@ func Run() {
 				} else {
 					log.Printf("autoputer: history catalog catch-up worker started (durable cursor, asynchronous)")
 				}
-			} else {
-				rt.Runtime.BindHistoryArchiveStartContext(ctx, replayComputerID)
+			} else if startErr := rt.Runtime.BindHistoryArchiveStartContext(ctx, replayComputerID); startErr != nil {
+				log.Printf("autoputer: history catalog catch-up worker start after rematerialize refused: %v", startErr)
 			}
 			if fileSyncService != nil {
 				restored, err := fileSyncService.HydrateIfNeeded(ctx)

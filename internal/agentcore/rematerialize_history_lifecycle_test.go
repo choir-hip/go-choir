@@ -31,7 +31,12 @@ type fakeRunHistoryLifecycle struct {
 	pauseCalls  int
 	resumeCalls int
 	reopenCalls int
+	failCalls   int
 	closeCalls  int
+	bindCalls   int
+
+	bindErr    error
+	bindReader RunHistoryReader
 
 	resumeReader RunHistoryReader
 	reopenReader RunHistoryReader
@@ -39,7 +44,17 @@ type fakeRunHistoryLifecycle struct {
 
 func (f *fakeRunHistoryLifecycle) CatalogPath() string { return f.catalogPath }
 func (f *fakeRunHistoryLifecycle) ComputerID() string  { return f.computerID }
-func (f *fakeRunHistoryLifecycle) BindStartContext(context.Context, string) {
+func (f *fakeRunHistoryLifecycle) BindStartContext(context.Context, string) (RunHistoryReader, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bindCalls++
+	return f.bindReader, f.bindErr
+}
+func (f *fakeRunHistoryLifecycle) FailRematerialize(_ string, cause error) RunHistoryReader {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failCalls++
+	return historyread.NewRefusingHistoryReader(cause)
 }
 
 func (f *fakeRunHistoryLifecycle) PauseForRematerialize(computerID string) error {
@@ -510,5 +525,62 @@ func TestRematerializeFromTapeQuiescesInFlightRuntimeArchiveReads(t *testing.T) 
 	oldReader.mu.Unlock()
 	if oldCalls != 1 {
 		t.Fatalf("old reader called %d times, want 1", oldCalls)
+	}
+}
+
+func TestBindHistoryArchiveStartContextInstallsRefusalOnStartFailure(t *testing.T) {
+	const computerID = "computer-remat-bind-fail"
+	rt, _, _, _ := setupRematerializeLifecycleFixture(t, computerID)
+	startErr := errors.New("worker start refused")
+	lc := &fakeRunHistoryLifecycle{
+		computerID:  computerID,
+		catalogPath: choirstore.HistoryCatalogPath(rt.store.StatePath()),
+		bindErr:     startErr,
+		bindReader:  historyread.NewRefusingHistoryReader(startErr),
+	}
+	rt.SetRunHistoryArchive(&allShapeFakeHistory{err: historycatalog.ErrIncomplete}, lc)
+
+	if err := rt.BindHistoryArchiveStartContext(context.Background(), computerID); !errors.Is(err, startErr) {
+		t.Fatalf("BindHistoryArchiveStartContext = %v, want %v", err, startErr)
+	}
+	if _, err := rt.ListRunEvents(context.Background(), "owner-1", "run-1", 0, 10); !errors.Is(err, historycatalog.ErrCorrupt) {
+		t.Fatalf("ListRunEvents after BindStartContext start failure = %v, want ErrCorrupt refusal", err)
+	}
+}
+
+func TestRematerializeFromTapeCallsFailRematerializeWhenUndoFails(t *testing.T) {
+	const computerID = "computer-remat-undo-fail"
+	rt, _, _, checkpoint := setupRematerializeLifecycleFixture(t, computerID)
+	writeFakeCatalogSidecars(t, rt.store.StatePath())
+
+	lc := &fakeRunHistoryLifecycle{
+		computerID:  computerID,
+		catalogPath: choirstore.HistoryCatalogPath(rt.store.StatePath()),
+	}
+	rt.SetRunHistoryArchive(&allShapeFakeHistory{err: historycatalog.ErrIncomplete}, lc)
+
+	origRename := rematerializeRename
+	t.Cleanup(func() { rematerializeRename = origRename })
+	targetState := rt.store.StatePath()
+	rematerializeRename = func(oldpath, newpath string) error {
+		// Fail installing staged state, AND fail undoing the quarantined state rename.
+		if newpath == targetState && strings.Contains(oldpath, "rematerialize-staging-") {
+			return errors.New("injected flip failure")
+		}
+		if newpath == targetState && strings.Contains(oldpath, "rematerialize-quarantine-") {
+			return errors.New("injected undo failure")
+		}
+		return origRename(oldpath, newpath)
+	}
+
+	_, err := rt.RematerializeFromTape(context.Background(), computerID, checkpoint)
+	if err == nil || !strings.Contains(err.Error(), "injected undo failure") {
+		t.Fatalf("expected undo failure, got %v", err)
+	}
+	if lc.failCalls != 1 {
+		t.Fatalf("FailRematerialize called %d times, want 1", lc.failCalls)
+	}
+	if _, rerr := rt.ListRunEvents(context.Background(), "owner-1", "run-1", 0, 10); !errors.Is(rerr, historycatalog.ErrCorrupt) {
+		t.Fatalf("ListRunEvents after undo failure = %v, want ErrCorrupt refusal", rerr)
 	}
 }

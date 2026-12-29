@@ -280,6 +280,16 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 			return report, fmt.Errorf("rematerialize: pause history archive: %w", err)
 		}
 	}
+	failHistoryAfterPause := func(cause error) {
+		if lifecycle == nil {
+			return
+		}
+		if refusal := lifecycle.FailRematerialize(computerID, cause); refusal != nil {
+			rt.runHistory = refusal
+			return
+		}
+		rt.runHistory = historyread.NewRefusingHistoryReader(cause)
+	}
 	resumeHistoryAfterRollback := func() error {
 		if lifecycle == nil {
 			return nil
@@ -309,16 +319,12 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 		errs := []error{cause}
 		if reopenErr := rt.store.Reopen(originalMarker); reopenErr != nil {
 			errs = append(errs, fmt.Errorf("rematerialize: reopen original realization after rollback: %w", reopenErr))
-			if lifecycle != nil {
-				rt.runHistory = historyread.NewRefusingHistoryReader(reopenErr)
-			}
+			failHistoryAfterPause(reopenErr)
 			return report, errors.Join(errs...)
 		}
 		if rebindErr := rt.eventAppender.RebindProjection(rt.store); rebindErr != nil {
 			errs = append(errs, fmt.Errorf("rematerialize: rebind original event projection after rollback: %w", rebindErr))
-			if lifecycle != nil {
-				rt.runHistory = historyread.NewRefusingHistoryReader(rebindErr)
-			}
+			failHistoryAfterPause(rebindErr)
 			return report, errors.Join(errs...)
 		}
 		if rbErr := resumeHistoryAfterRollback(); rbErr != nil {
@@ -349,9 +355,7 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 	doneRenames, flipErr, undoErr := applyRenamesRecorded(flip)
 	if flipErr != nil {
 		if undoErr != nil {
-			if lifecycle != nil {
-				rt.runHistory = historyread.NewRefusingHistoryReader(undoErr)
-			}
+			failHistoryAfterPause(undoErr)
 			return report, errors.Join(
 				fmt.Errorf("rematerialize: flip staged realization: %w", flipErr),
 				fmt.Errorf("rematerialize: undo realization flip: %w", undoErr),
@@ -372,9 +376,7 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 	if reopenErr != nil {
 		undoErr := undoRenames(doneRenames)
 		if undoErr != nil {
-			if lifecycle != nil {
-				rt.runHistory = historyread.NewRefusingHistoryReader(undoErr)
-			}
+			failHistoryAfterPause(undoErr)
 			return report, errors.Join(
 				fmt.Errorf("rematerialize: reopen flipped realization: %w", reopenErr),
 				fmt.Errorf("rematerialize: undo realization flip: %w", undoErr),
@@ -387,9 +389,7 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 	_ = os.RemoveAll(stagingRoot)
 
 	if err := rt.eventAppender.RebindProjection(rt.store); err != nil {
-		if lifecycle != nil {
-			rt.runHistory = historyread.NewRefusingHistoryReader(err)
-		}
+		failHistoryAfterPause(err)
 		return report, fmt.Errorf("rematerialize: rebind event projection: %w", err)
 	}
 	// The restored store is open and bound: keep the restaged SPA aligned with
@@ -407,19 +407,6 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 			operations.BindProjectionSink(rt.store)
 		}
 	}
-	if lifecycle != nil {
-		freshReader, reopenArchiveErr := lifecycle.ReopenAfterRematerialize(computerID)
-		if reopenArchiveErr != nil {
-			if freshReader != nil {
-				rt.runHistory = freshReader
-			} else {
-				rt.runHistory = historyread.NewRefusingHistoryReader(reopenArchiveErr)
-			}
-			return report, fmt.Errorf("rematerialize: reopen history archive: %w", reopenArchiveErr)
-		}
-		rt.runHistory = freshReader
-	}
-
 	report.ComputerID = computerID
 	report.CheckpointDigest = checkpoint.Digest
 	report.QuarantineDir = quarantineDir
@@ -437,6 +424,19 @@ func (rt *Runtime) RematerializeFromTape(ctx context.Context, computerID string,
 	report.StoreClosed = false
 	report.PinCheckoutUsed = false
 	report.ExecChanged = rt.restoreExecChanged(checkpoint.Request.ReleaseDigest)
+
+	if lifecycle != nil {
+		freshReader, reopenArchiveErr := lifecycle.ReopenAfterRematerialize(computerID)
+		if reopenArchiveErr != nil {
+			if freshReader != nil {
+				rt.runHistory = freshReader
+			} else {
+				rt.runHistory = historyread.NewRefusingHistoryReader(reopenArchiveErr)
+			}
+			return report, fmt.Errorf("rematerialize: reopen history archive: %w", reopenArchiveErr)
+		}
+		rt.runHistory = freshReader
+	}
 	return report, nil
 }
 
