@@ -85,3 +85,29 @@ the deploy script's `600s` wait.
 3. Expose the in-flight refresh VM URL in `vmctl` diagnostics (and align the
    deploy probe with `replaying` status) so a long replay is reported clearly
    instead of probing the dead VM's IP.
+
+## Running Paper, 2026-12-29 23:53 UTC
+
+A bounded guest data_volume=detail walk completed in 732 ms without
+truncation. The main file occupied 96,672,661,504 allocated bytes and
+state.db-wal occupied 9,792,073,728 allocated bytes (9,792,065,832
+apparent). Guest available space was 16,595,324,928 bytes. The log
+therefore consumes real guest space. Its length grew by 72,483,160 bytes
+since 23:50:02. This does not measure unique host image blocks.
+See [the header readings](paper-disk-growth-and-broken-wm-feedback-loops-2026-12-22.md#live-sqlite-header-and-log-2026-12-29-utc).
+
+Two goroutine samples with one active read connection each caught
+SnapshotCache.runLoad → loadSnapshot → LoadScope →
+ReadObjectSnapshotFiltered, one in attachBodies. This is the World
+Machine graph reader, distinct from the snapshot capture producer.
+The former takes one read transaction through headers and body reads.
+The producer reported no capture in flight in the preceding status sample.
+The graph load has a 90 s timeout. Neither sample proves a continuous
+pin. The zero checkpoint counter covers only explicit CheckpointAfterLongRead
+calls. A chain of overlapping short readers may also prevent WAL reset.
+
+Test on disposable writer and reader pools. Compare backfilled frames,
+file length after the next commit, and allocated bytes with one reader,
+overlapping readers, and a gap after release. Require writer progress and
+surviving data after reopen. Do not assume that PASSIVE alone shrinks
+the log or that another deploy will safely clear it.
