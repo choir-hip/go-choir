@@ -183,6 +183,7 @@ export function scopedHTML(input) {
 [data-testid="typed-prose"]>*,[data-testid="file-prose"] *,[data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}
 /* Full ground, including the projection outside the content box. A
    zero-width fill paints beneath native inputs as well as Exact rows. */
+[data-testid="video-slot"]{aspect-ratio:16/9;flex-shrink:0}
 [data-testid="launcher-dock"],[data-testid="shows-tabs"]{mask-image:linear-gradient(to right,transparent,#000 12px,#000 calc(100% - 22px),transparent);scroll-padding-inline:18px}
 [data-testid="shows-tabs"]>div{padding-inline:12px 22px}
 [data-testid="launcher-dock"]>div>div{scroll-snap-align:start}

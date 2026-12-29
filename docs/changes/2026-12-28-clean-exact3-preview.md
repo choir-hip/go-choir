@@ -2124,3 +2124,8 @@ the queue change above.
 
 Restoring Shows after Radio updates the home URL to Shows. The playback
 test caught a reload returning to Radio after the window switch.
+
+Keep the player at 16 by 9 inside its own window. Label YouTube details
+as video navigation, put actions inside the row paint, and show the actual
+default palette and fixed scheme in Appearance. Covered by the Shows and
+theme checks. Revert these presentation changes to undo.
