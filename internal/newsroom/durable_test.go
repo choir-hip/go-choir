@@ -217,6 +217,9 @@ func TestDurableGuestStorageTrajectoriesResearchAndRevisionIdentity(t *testing.T
 		t.Fatalf("durable research reuse not persisted: reuses=%d requests=%d", len(run.Reuses), len(run.Requests))
 	}
 	cast := run.Casts[0]
+	if !strings.HasPrefix(run.ID, inquiryKind+":") || cast.Provenance.AgentID != fixtureResearchActor || cast.RecordID != inquiryKind+":cast:"+run.ID || strings.Contains(string(mustJSON(run)), "desk:research") {
+		t.Fatal("durable receipt attributed an offline inquiry to the registered desk")
+	}
 	if cast.Kind != types.CommitmentKindPrecommit || cast.Precommit == nil {
 		t.Fatalf("durable research cast is not a precommitment record: %+v", cast)
 	}
@@ -402,7 +405,7 @@ func TestDurableInterruptedObligationClosesWithoutRestoreOrRepeat(t *testing.T) 
 		t.Fatalf("expected a persisted open obligation before interruption")
 	}
 	// The deduped research precommitment is durable before the answer exists.
-	precommit, err := eng1.guest.GetCommitmentRecord(ctx, sc.OwnerID, sc.ComputerID, "research:cast:research:unmatched-obligation-question")
+	precommit, err := eng1.guest.GetCommitmentRecord(ctx, sc.OwnerID, sc.ComputerID, "inquiry:cast:inquiry:unmatched-obligation-question")
 	if err != nil || precommit == nil || precommit.Precommit == nil {
 		t.Fatalf("pending research precommit not persisted before answer: rec=%v err=%v", precommit, err)
 	}

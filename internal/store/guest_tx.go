@@ -160,6 +160,15 @@ func (tx *GuestTx) AppendCommitmentRecord(ctx context.Context, ownerID, computer
 	return obj.CanonicalID, nil
 }
 
+// inboxStageKey is confined to one synchronous planning call. Reads of
+// command receipts, heads, records and cursors must use the same overlay.
+type inboxStageKey struct{}
+
+func inboxStage(ctx context.Context) *objectgraph.StagedStore {
+	stage, _ := ctx.Value(inboxStageKey{}).(*objectgraph.StagedStore)
+	return stage
+}
+
 // CommitInboxRecords stages one idempotent inbox command using the store's
 // existing planner (planInboxCommand) and replays a previously committed
 // command receipt with the same digest. The planned record/wake/head objects
@@ -174,6 +183,7 @@ func (tx *GuestTx) CommitInboxRecords(ctx context.Context, req types.CommitInbox
 	if err := tx.checkScope(req.OwnerID, req.ComputerID); err != nil {
 		return types.InboxCommitReceipt{}, err
 	}
+	ctx = context.WithValue(ctx, inboxStageKey{}, tx.staged)
 	req.OwnerID, req.ComputerID = tx.ownerID, tx.computerID
 	req, err := normalizeInboxCommand(req)
 	if err != nil {

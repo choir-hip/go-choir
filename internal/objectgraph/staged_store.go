@@ -487,8 +487,29 @@ func (s *StagedStore) PutBatchConditional(ctx context.Context, conditions []Obje
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Validate in a scratch overlay proportional to this batch. Earlier
+	// staged objects and first observations remain authoritative. Nothing
+	// mutates the caller's stage until every read and condition succeeds.
+	pending := NewStagedStore(s.baseRead, s.baseWrite)
+	pending.objects = s.objects
+	inherit := func(id string) {
+		if first, ok := s.observed[id]; ok {
+			pending.observed[id] = first
+		}
+	}
+	for _, cond := range conditions {
+		inherit(strings.TrimSpace(cond.CanonicalID))
+	}
+	for _, obj := range batch.Objects {
+		inherit(obj.CanonicalID)
+	}
 	for _, edge := range batch.Edges {
-		if err := s.rememberEdge(ctx, edge.EdgeID); err != nil {
+		if first, ok := s.edgeBase[edge.EdgeID]; ok {
+			pending.edgeBase[edge.EdgeID] = first
+		}
+	}
+	for _, edge := range batch.Edges {
+		if err := pending.rememberEdge(ctx, edge.EdgeID); err != nil {
 			return err
 		}
 	}
@@ -502,19 +523,33 @@ func (s *StagedStore) PutBatchConditional(ctx context.Context, conditions []Obje
 			return fmt.Errorf("objectgraph staged: duplicate condition %s", id)
 		}
 		seen[id] = true
-		if err := s.checkCondition(ctx, cond); err != nil {
+		if err := pending.checkCondition(ctx, cond); err != nil {
 			return err
 		}
-		if err := s.rememberCondition(ctx, cond); err != nil {
+		if err := pending.rememberCondition(ctx, cond); err != nil {
 			return err
 		}
 	}
 	for _, obj := range batch.Objects {
 		if _, ok := s.conditions[obj.CanonicalID]; !ok {
-			if err := s.rememberCondition(ctx, ObjectCondition{CanonicalID: obj.CanonicalID}); err != nil {
+			if err := pending.rememberCondition(ctx, ObjectCondition{CanonicalID: obj.CanonicalID}); err != nil {
 				return err
 			}
 		}
+	}
+	for id, first := range pending.observed {
+		s.observed[id] = first
+	}
+	for id, first := range pending.edgeBase {
+		s.edgeBase[id] = first
+	}
+	for _, id := range pending.conditionOrder {
+		if _, ok := s.conditions[id]; !ok {
+			s.conditions[id] = pending.conditions[id]
+			s.conditionOrder = append(s.conditionOrder, id)
+		}
+	}
+	for _, obj := range batch.Objects {
 		s.stageObject(obj.CanonicalID, obj)
 	}
 	for _, edge := range batch.Edges {
@@ -578,3 +613,16 @@ func (s *StagedStore) Commit(ctx context.Context, target ConditionalBatchStore) 
 
 // Close is a no-op; the staged store owns no resources.
 func (s *StagedStore) Close() error { return nil }
+
+// PendingObjects returns staged writes of one kind without scanning base history.
+func (s *StagedStore) PendingObjects(kind ObjectKind) []Object {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Object
+	for _, id := range s.objectOrder {
+		if obj := s.objects[id]; obj.ObjectKind == kind {
+			out = append(out, obj)
+		}
+	}
+	return out
+}

@@ -1865,21 +1865,22 @@ func Rebuild(ctx context.Context, path string, verifier ReceiptVerifier, records
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	tmp := path + ".rebuild.tmp"
-	_ = os.Remove(tmp)
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		if _, err := os.Lstat(path + suffix); !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("history catalog: cannot establish absence of destination sidecar %s", suffix)
+		}
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(path), ".history-rebuild-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	tmp := filepath.Join(dir, "catalog.db")
 	cat, err := Open(tmp)
 	if err != nil {
 		return nil, err
 	}
-	ok := false
-	defer func() {
-		if !ok {
-			_ = cat.Close()
-			_ = os.Remove(tmp)
-			_ = os.Remove(tmp + "-wal")
-			_ = os.Remove(tmp + "-shm")
-		}
-	}()
+	defer cat.Close()
 	rebuildAuth := func(i LogicalIdentity) Authz {
 		return Authz{ComputerID: i.ComputerID, OwnerID: i.OwnerID, Capability: CapabilityRead}
 	}
@@ -1899,15 +1900,25 @@ func Rebuild(ctx context.Context, path string, verifier ReceiptVerifier, records
 			return nil, fmt.Errorf("history catalog: rebuild coverage: %w", err)
 		}
 	}
+	// Schema markers describe the empty typed tables. Only verified tape
+	// steps (never logical coverage rows) authorize historical memory reads.
+	var busy, frames, checkpointed int
+	if err := cat.db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &frames, &checkpointed); err != nil {
+		return nil, fmt.Errorf("history catalog: checkpoint rebuild: %w", err)
+	}
+	if busy != 0 || frames != 0 || checkpointed != 0 {
+		return nil, fmt.Errorf("history catalog: incomplete rebuild checkpoint (%d %d %d)", busy, frames, checkpointed)
+	}
 	if err := cat.Close(); err != nil {
 		return nil, err
 	}
-	_ = os.Remove(tmp + "-wal")
-	_ = os.Remove(tmp + "-shm")
-	if err := os.Rename(tmp, path); err != nil {
+	if info, err := os.Stat(tmp + "-wal"); !errors.Is(err, os.ErrNotExist) && (err != nil || info.Size() != 0) {
+		return nil, errors.New("history catalog: unverified WAL after rebuild")
+	}
+	// A concurrent creator must win. Never replace its database by rename.
+	if err := os.Link(tmp, path); err != nil {
 		return nil, fmt.Errorf("history catalog: install rebuilt catalog: %w", err)
 	}
-	ok = true
 	return Open(path)
 }
 

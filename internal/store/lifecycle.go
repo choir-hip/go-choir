@@ -1239,6 +1239,9 @@ func (s *Store) lifecycleGraph() objectgraph.Store {
 
 func (s *Store) lifecycleGetObject(ctx context.Context, kind objectgraph.ObjectKind, ownerID, computerID, key string) (objectgraph.Object, error) {
 	graph := s.lifecycleGraph()
+	if stage := inboxStage(ctx); stage != nil {
+		graph = stage
+	}
 	if graph == nil {
 		return objectgraph.Object{}, fmt.Errorf("store: object graph not initialized")
 	}

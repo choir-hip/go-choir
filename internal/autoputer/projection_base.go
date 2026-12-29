@@ -108,15 +108,14 @@ func materializeProjectionBaseIfNeeded(ctx context.Context, storePath, computerI
 	// inspects or opens the store. An uncommitted swap restores the exact
 	// original state, partitions and floor; a committed one keeps the complete
 	// restored files and only drops the backups.
-	if handled, recoverErr := choirstore.RecoverRestoreSwap(storePath); recoverErr != nil {
+	if live != nil {
+		// Run recovers before opening SQLite. A new pending swap here
+		// requires another closed-store boot, never renames under a handle.
+		if choirstore.RestoreSwapPending(storePath) {
+			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: restore recovery requires a closed store")
+		}
+	} else if _, recoverErr := choirstore.RecoverRestoreSwap(storePath); recoverErr != nil {
 		return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: recover interrupted restore swap: %w", recoverErr)
-	} else if handled && live != nil {
-		if err := live.Close(); err != nil {
-			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: close store for restore swap recovery: %w", err)
-		}
-		if err := live.Reopen(storePath); err != nil {
-			return recoveryplan.RecoveryPlan{}, false, fmt.Errorf("autoputer: reopen store after restore swap recovery: %w", err)
-		}
 	}
 	sweepStagingArtifacts(storeDir)
 

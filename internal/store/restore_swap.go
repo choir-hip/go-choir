@@ -174,24 +174,68 @@ func finishCommittedRestoreSwap(j restoreSwapJournal) error {
 			return fmt.Errorf("restore swap: committed floor missing or below %d: %+v found=%v err=%v", j.RequiredFloor, floor, found, err)
 		}
 	}
-	cleanupRestoreSwapBackups(j)
+	return cleanupRestoreSwapBackups(j)
+}
+
+// HistoryCatalogPath names the disposable index for this boot lineage.
+func HistoryCatalogPath(storePath string) string {
+	return filepath.Join(filepath.Dir(StateDBPath(storePath)), "history-catalog.db")
+}
+
+// The catalog is closed during boot replacement. Preserve the old lineage
+// for inspection and start with no cursor. Only committed swaps reach here.
+// Derive the destination from the installed inode, never a journal string.
+func quarantineRestoreCatalog(state string) error {
+	base := HistoryCatalogPath(state)
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		src := base + suffix
+		exists, err := fileExistsLstat(src)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		id := fileIdentity(state)
+		if id == "" {
+			return errors.New("restore swap: cannot identify installed state")
+		}
+		dst := base + ".before-restore-" + id + suffix
+		if exists, err := fileExistsLstat(dst); err != nil {
+			return err
+		} else if exists {
+			return fmt.Errorf("restore swap: prior catalog already exists at %s", dst)
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return fmt.Errorf("restore swap: preserve catalog: %w", err)
+		}
+	}
 	return nil
 }
 
-func cleanupRestoreSwapBackups(j restoreSwapJournal) {
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Remove(j.StateBackup + suffix)
+func cleanupRestoreSwapBackups(j restoreSwapJournal) error {
+	if err := quarantineRestoreCatalog(j.StatePath); err != nil {
+		return err
 	}
-	_ = os.RemoveAll(j.PartitionsBackup)
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Remove(j.StagingState + suffix)
+	for _, base := range []string{j.StateBackup, j.StagingState} {
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			if err := os.Remove(base + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("restore swap: cleanup: %w", err)
+			}
+		}
 	}
-	_ = os.RemoveAll(j.StagingPartitions)
+	for _, dir := range []string{j.PartitionsBackup, j.StagingPartitions} {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("restore swap: cleanup partitions: %w", err)
+		}
+	}
 	syncDir(filepath.Dir(j.StatePath))
 	syncDir(filepath.Dir(j.PartitionsPath))
-	// The journal goes last: while it exists, recovery knows the swap.
-	_ = os.Remove(j.StatePath + restoreSwapJournalSuffix)
+	if err := os.Remove(j.StatePath + restoreSwapJournalSuffix); err != nil {
+		return fmt.Errorf("restore swap: cleanup journal: %w", err)
+	}
 	syncDir(filepath.Dir(j.StatePath))
+	return nil
 }
 
 func fileExistsLstat(path string) (bool, error) {
@@ -383,33 +427,18 @@ func SwapRestoredStore(cfg RestoreSwapConfig) error {
 			return fmt.Errorf("restore swap: staged partitions %s is not a directory", cfg.StagingPartitions)
 		}
 	}
-	// A previous legacy crash may have left stale backups without a journal
-	// beside a live state; clear those now. With no live state, leave them for
-	// an operator rather than guessing.
+	// Journal-less backups are ambiguous even when a live state exists.
 	stateExists, err := fileExistsLstat(statePath)
 	if err != nil {
 		return err
 	}
-	if stateExists {
-		for _, suffix := range []string{"", "-wal", "-shm"} {
-			if err := os.Remove(statePath + restoreSwapStateBackupSuffix + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-		}
-		if err := os.RemoveAll(partitionsPath + restoreSwapPartitionsBackupSuffix); err != nil {
-			return err
-		}
-	}
-
 	stateBackup := statePath + restoreSwapStateBackupSuffix
 	partitionsBackup := partitionsPath + restoreSwapPartitionsBackupSuffix
-	if !stateExists {
-		for _, path := range []string{stateBackup, stateBackup + "-wal", stateBackup + "-shm", partitionsBackup} {
-			if exists, err := fileExistsLstat(path); err != nil {
-				return err
-			} else if exists {
-				return fmt.Errorf("restore swap: orphan backup %s requires recovery", path)
-			}
+	for _, path := range []string{stateBackup, stateBackup + "-wal", stateBackup + "-shm", partitionsBackup} {
+		if exists, err := fileExistsLstat(path); err != nil {
+			return err
+		} else if exists {
+			return fmt.Errorf("restore swap: orphan backup %s requires recovery", path)
 		}
 	}
 	originalWal, err := fileExistsLstat(statePath + "-wal")
@@ -575,6 +604,5 @@ func SwapRestoredStore(cfg RestoreSwapConfig) error {
 	}
 	// Only after Reopen and the committed journal are the backups discarded.
 	log.Printf("store: restore swap committed (state=%s partitions=%v floor=%d)", filepath.Base(statePath), stagedPartitions, cfg.RequiredFloor)
-	cleanupRestoreSwapBackups(j)
-	return nil
+	return cleanupRestoreSwapBackups(j)
 }

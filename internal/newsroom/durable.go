@@ -185,6 +185,7 @@ func (e *Engine) scenarioCoreDigest() string {
 		questions[fixture.QuestionKey] = fixture.Question
 	}
 	core := struct {
+		Schema                 string                          `json:"schema"`
 		OwnerID                string                          `json:"owner_id"`
 		ComputerID             string                          `json:"computer_id"`
 		Epoch                  string                          `json:"epoch"`
@@ -195,7 +196,7 @@ func (e *Engine) scenarioCoreDigest() string {
 		Policies               []BeatPolicy                    `json:"policies,omitempty"`
 		Questions              map[string]string               `json:"questions,omitempty"`
 	}{
-		e.sc.OwnerID, e.sc.ComputerID, e.sc.Epoch, e.sc.Name, e.sc.Start,
+		e.sc.Schema, e.sc.OwnerID, e.sc.ComputerID, e.sc.Epoch, e.sc.Name, e.sc.Start,
 		e.sc.ProminenceGraceSeconds, e.sc.Beats, e.sc.Policies, questions,
 	}
 	return shaHex(mustJSON(core))
@@ -324,6 +325,9 @@ func OpenDurable(ctx context.Context, sc Scenario, opts DurableOptions) (*Engine
 	saved, journal, err := loadEngineCheckpointChain(ctx, guest, sc.OwnerID, sc.ComputerID, engineRecID)
 	if err != nil {
 		return closeProj(err)
+	}
+	if saved.ScenarioCoreDigest != e.scenarioCoreDigest() {
+		return closeProj(fmt.Errorf("durable newsroom checkpoint scope mismatch: %w", editorial.ErrScopeMismatch))
 	}
 	cur, journal, err = reconcileEditorialJournal(ctx, proj, sc.Epoch, journal, saved.ProjectionCursor)
 	if err != nil {
@@ -460,7 +464,7 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 				continue
 			}
 			delete(e.openObligations, id)
-			if ob.Kind == "research" {
+			if ob.Kind == inquiryKind {
 				if run := e.latestDurableRun(ob.QuestionKey); run != nil && run.ID == ob.ResearchRunID && run.Status == "pending" {
 					run.Status = "interrupted_by_restart"
 					run.ClosedReason = "interrupted by a restart"
@@ -552,7 +556,10 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 				qk = strings.ToLower(strings.TrimSpace(cast.Precommit.Question))
 			}
 			desks := parseCastDesks(cast)
-			runID := strings.TrimPrefix(cast.RecordID, "research:cast:")
+			runID, ok := strings.CutPrefix(cast.RecordID, inquiryKind+":cast:")
+			if !ok || runID == "" || cast.Provenance.AgentID != fixtureResearchActor {
+				return fmt.Errorf("unexpected durable inquiry cast %q", cast.RecordID)
+			}
 			reports := reportsByParent[cast.RecordID]
 			run := e.latestDurableRun(qk)
 			if run == nil || run.ID != runID {
@@ -584,7 +591,7 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 					deskID = desks[0]
 				}
 				restart.ClosedObligations = append(restart.ClosedObligations, ClosedObligation{
-					ID: obID, Kind: "research", DeskID: deskID, QuestionKey: qk,
+					ID: obID, Kind: inquiryKind, DeskID: deskID, QuestionKey: qk,
 					Reason: "interrupted by a restart", Resumed: false, ClosedAt: batchClosedAt,
 				})
 				closedSet[obID] = true
@@ -668,7 +675,7 @@ func (e *Engine) bootstrapDurableWorld(ctx context.Context) error {
 		return fmt.Errorf("ensure corpus entity: %w", err)
 	}
 	if err := e.wm.PutEntity(ctx, worldmachine.Entity{
-		ID: "desk:research", Kind: worldmachine.EntityDesk, Label: "Research", CreatedAt: e.sc.Start,
+		ID: fixtureResearchActor, Kind: worldmachine.EntityDesk, Label: "Research", CreatedAt: e.sc.Start,
 	}); err != nil {
 		return fmt.Errorf("register research desk: %w", err)
 	}
@@ -766,9 +773,9 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 		// Only material deliveries enter bs.questions. A later batch is a
 		// new investigation, never an amendment to an already committed cast.
 		previous := run
-		id := walkID("research", key)
+		id := walkID(inquiryKind, key)
 		if previous != nil {
-			id = "research-attempt:" + string(mustJSON([2]string{key, bs.batch.ID}))
+			id = inquiryKind + "-attempt:" + string(mustJSON([2]string{key, bs.batch.ID}))
 		}
 		run = &ResearchRun{ID: id, QuestionKey: key, Question: question, Status: "pending", StartedAt: bs.at}
 		if previous != nil && previous.Status != "interrupted_by_restart" {
@@ -784,7 +791,7 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 			// Carry interested desks forward without overwriting earlier
 			// reports (their canonical IDs are derived from request IDs).
 			for _, req := range previous.Requests {
-				req.ID = "research-request-attempt:" + string(mustJSON([4]string{id, req.DeskEntityID, req.IncidentID, req.CaptureID}))
+				req.ID = inquiryKind + "-request-attempt:" + string(mustJSON([4]string{id, req.DeskEntityID, req.IncidentID, req.CaptureID}))
 				run.Requests = append(run.Requests, req)
 			}
 		}
@@ -829,7 +836,7 @@ func (e *Engine) processDurableResearchRequests(ctx context.Context, bs *batchSt
 		if result.Pending {
 			obID := walkID("obligation", run.ID)
 			ob := Obligation{
-				ID: obID, Kind: "research", DeskID: run.RequestedBy[0], QuestionKey: key,
+				ID: obID, Kind: inquiryKind, DeskID: run.RequestedBy[0], QuestionKey: key,
 				ResearchRunID: run.ID, OpenedAt: bs.at,
 			}
 			e.openObligations[obID] = ob
@@ -913,7 +920,7 @@ func newDurableResearchCast(run *ResearchRun, _ []pendingQuestion, at time.Time,
 	}
 	return types.CommitmentRecord{
 		SchemaID: types.CommitmentRecordSchemaV1,
-		RecordID: "research:cast:" + run.ID,
+		RecordID: inquiryKind + ":cast:" + run.ID,
 		Kind:     types.CommitmentKindPrecommit,
 		Prediction: types.CommitmentPrediction{
 			Hypothesis: run.Question, CommittedAt: atStr,
@@ -923,15 +930,15 @@ func newDurableResearchCast(run *ResearchRun, _ []pendingQuestion, at time.Time,
 		},
 		Scores: []types.CommitmentScore{}, Discrepancy: types.DiscrepancyUnresolved,
 		Provenance: types.CommitmentProvenance{
-			AgentID: "desk:research", ModelID: "offline-newsroom-policy",
-			CommittedAt: atStr, Desk: "desk:research",
+			AgentID: fixtureResearchActor, ModelID: "offline-newsroom-policy",
+			CommittedAt: atStr, Desk: fixtureResearchActor,
 		},
 		Precommit: &types.CommitmentPrecommit{
 			Question:     run.Question,
 			Distribution: map[string]float64{"answer": 0.7, "unknown": 0.3},
-			Resolver:     "desk:research", ForecastKind: "research_question",
+			Resolver:     fixtureResearchActor, ForecastKind: "research_question",
 		},
-		EmitterKind: types.CommitmentEmitterAgent, Addressee: "desk:research",
+		EmitterKind: types.CommitmentEmitterAgent, Addressee: fixtureResearchActor,
 		EvidenceRefs: captures, SubjectRefs: subjectRefs, PSuccess: &p,
 	}
 }
@@ -1009,7 +1016,7 @@ func newDurableResearchReport(req ResearchRequest, run *ResearchRun, result Rese
 	}
 	return types.CommitmentRecord{
 		SchemaID: types.CommitmentRecordSchemaV1,
-		RecordID: "research:report:" + req.ID,
+		RecordID: inquiryKind + ":report:" + req.ID,
 		Kind:     types.CommitmentKindReport,
 		Prediction: types.CommitmentPrediction{
 			Hypothesis: result.Answer, CommittedAt: atStr,
@@ -1019,8 +1026,8 @@ func newDurableResearchReport(req ResearchRequest, run *ResearchRun, result Rese
 		},
 		Scores: []types.CommitmentScore{}, Discrepancy: types.DiscrepancyAnswered,
 		Provenance: types.CommitmentProvenance{
-			AgentID: "desk:research", ModelID: "offline-evidence-research",
-			ContextRef: run.ID, CommittedAt: atStr, ResolvedAt: atStr, Desk: "desk:research",
+			AgentID: fixtureResearchActor, ModelID: "offline-evidence-research",
+			ContextRef: run.ID, CommittedAt: atStr, ResolvedAt: atStr, Desk: fixtureResearchActor,
 		},
 		Report: &types.CommitmentReport{
 			Summary: result.Answer,
@@ -1084,7 +1091,7 @@ func recoverResearchReceipt(run *ResearchRun, cast types.CommitmentRecord, repor
 			return fmt.Errorf("missing requests")
 		}
 		desks, firstIncident, captures := researchRequestScope(run.Requests)
-		if cast.RecordID != "research:cast:"+run.ID || cast.SubjectRefs["question_key"] != run.QuestionKey ||
+		if cast.RecordID != inquiryKind+":cast:"+run.ID || cast.SubjectRefs["question_key"] != run.QuestionKey ||
 			cast.SubjectRefs["desk_ids"] != strings.Join(desks, ",") || cast.SubjectRefs["incident_id"] != firstIncident ||
 			!slices.Equal(captures, cast.EvidenceRefs) || cast.Observation.SourceRef != strings.Join(captures, ",") {
 			return fmt.Errorf("research cast does not match request scope")
@@ -1100,11 +1107,14 @@ func recoverResearchReceipt(run *ResearchRun, cast types.CommitmentRecord, repor
 		return fmt.Errorf("unknown research request format")
 	}
 	for i, rep := range reports {
-		reqID := strings.TrimPrefix(rep.RecordID, "research:report:")
+		reqID, ok := strings.CutPrefix(rep.RecordID, inquiryKind+":report:")
+		if !ok || reqID == "" || rep.Provenance.AgentID != fixtureResearchActor || rep.ParentID != cast.RecordID {
+			return fmt.Errorf("unexpected durable inquiry report %q", rep.RecordID)
+		}
 		refs := rep.SubjectRefs
 		if len(run.Requests) > 0 {
 			req, ok := requests[reqID]
-			if !ok || rep.ParentID != cast.RecordID || rep.RecordID != "research:report:"+reqID ||
+			if !ok || rep.ParentID != cast.RecordID || rep.RecordID != inquiryKind+":report:"+reqID ||
 				refs["batch_id"] != cast.SubjectRefs["batch_id"] || rep.Provenance.ContextRef != run.ID ||
 				req.DeskEntityID != rep.Addressee || req.IncidentID != refs["incident_id"] || req.CaptureID != refs["capture_id"] || refs["question_key"] != run.QuestionKey {
 				return fmt.Errorf("mismatched report %q", rep.RecordID)

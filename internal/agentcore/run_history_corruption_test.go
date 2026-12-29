@@ -167,3 +167,22 @@ func TestRuntimeHistoryReadersRefuseKnownCorruptionWithoutHotFallback(t *testing
 		t.Fatalf("incomplete ListRunMemoryEntriesForAgent = %v; want hot fallback", err)
 	}
 }
+
+func TestStartupRefusalWithoutHead(t *testing.T) {
+	rt, h := testAPISetup(t)
+	ctx := context.Background()
+	run, err := rt.createRunWithMetadata(ctx, "startup refusal", "user-alice", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.SetRunHistoryReader(historyread.NewRefusingHistoryReader(errors.New("tampered")))
+	if _, err := rt.ListRunEvents(ctx, "", run.RunID, 0, 10); !errors.Is(err, historycatalog.ErrCorrupt) {
+		t.Errorf("missing scope: %v", err)
+	}
+	if _, err := rt.ListRunMemoryEntries(ctx, run.OwnerID, run.RunID); !errors.Is(err, historycatalog.ErrCorrupt) {
+		t.Errorf("missing head: %v", err)
+	}
+	if code, _, _ := getRunEventsPage(t, h, fmt.Sprintf("/api/runs/%s/events", run.RunID), "user-alice"); code != 500 {
+		t.Errorf("HTTP %d", code)
+	}
+}

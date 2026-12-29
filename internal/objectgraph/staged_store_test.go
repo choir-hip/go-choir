@@ -269,3 +269,36 @@ func TestStagedSkippedEdgeConflictOrder(t *testing.T) {
 		t.Fatalf("first conflict = %v, want edge a", err)
 	}
 }
+
+func TestStagedRejectedBatchLeavesNoPredicates(t *testing.T) {
+	ctx := WithWriter(context.Background(), WriterKernel)
+	base := NewSQLStore(openTestDB(t))
+	if err := base.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStagedStore(base, base)
+	edge := Edge{EdgeID: "e", FromID: "from", ToID: "to", Kind: "run_agent", Metadata: []byte("{}"), CreatedAt: time.Now().UTC()}
+	err := s.PutBatchConditional(ctx, []ObjectCondition{{CanonicalID: "a"}, {CanonicalID: "b", Exists: true}}, Batch{Edges: []Edge{edge}})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	if len(s.conditions)+len(s.conditionOrder)+len(s.edgeBase)+len(s.observed) != 0 {
+		t.Fatal("rejected batch leaked observations")
+	}
+}
+
+func TestStagedProjectionRefusesEdgeChecks(t *testing.T) {
+	ctx := WithWriter(context.Background(), WriterKernel)
+	base := NewSQLStore(openTestDB(t))
+	if err := base.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStagedStore(base, base)
+	if err := s.PutEdge(ctx, Edge{EdgeID: "e", FromID: "from", ToID: "to", Kind: "run_agent", Metadata: []byte("{}"), CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	base.SetMutationInterceptor(func(context.Context, []Object, []Edge) error { t.Fatal("forwarded unchecked edge"); return nil })
+	if err := s.Commit(ctx, base); err == nil {
+		t.Fatal("accepted unsupported edge check")
+	}
+}

@@ -125,7 +125,7 @@ func TestAdapterLateWithoutTick(t *testing.T) {
 func TestDurableRefusesDeskCollision(t *testing.T) {
 	sc := mustScenario(t)
 	ctx := context.Background()
-	for _, id := range []string{"desk:capture", "desk:research"} {
+	for _, id := range []string{"desk:capture", fixtureResearchActor} {
 		wm := worldmachine.NewStore(objectgraph.NewMemoryStore(), worldmachine.Scope{OwnerID: sc.OwnerID, ComputerID: sc.ComputerID})
 		if err := wm.PutEntity(ctx, worldmachine.Entity{ID: id, Kind: worldmachine.EntityDesk, Label: "Other", CreatedAt: sc.Start}); err != nil {
 			t.Fatal(err)

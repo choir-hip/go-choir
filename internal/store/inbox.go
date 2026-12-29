@@ -1074,6 +1074,19 @@ func (s *Store) ListInboxRecords(ctx context.Context, ownerID, computerID, inbox
 	if err != nil {
 		return nil, err
 	}
+	// Commitment records are append-only. Newly staged records are absent
+	// from the SQL sequence index until the guest transaction commits.
+	if stage := inboxStage(ctx); stage != nil {
+		more, err := inboxRecordsOf(stage.PendingObjects(ogKindCommitmentRecord), ownerID, computerID)
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range more {
+			if rec.Inbox == inbox {
+				records = append(records, rec)
+			}
+		}
+	}
 	out := records[:0]
 	for _, rec := range records {
 		if rec.InboxSeq > afterSeq && (throughSeq <= 0 || rec.InboxSeq <= throughSeq) {
