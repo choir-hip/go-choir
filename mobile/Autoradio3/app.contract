@@ -789,13 +789,18 @@ component App:
       if trayFading:
         resetLauncher()
       trayFading = false
+      searchChosen = false
       trayVisit = trayVisit + 1
       trayOpen = true
 
+  state searchChosen = false
+  action claimSearch:
+    searchChosen = true
   action focusTray:
-    focus("menu-done")
+    if !searchChosen:
+      focus("menu-done")
 
-  task focusLauncher when trayOpen:
+  task focusLauncher when trayOpen && !searchChosen:
     after(1, focusTray)
 
   action resetLauncher:
@@ -1604,7 +1609,7 @@ component App:
                       svg viewBox="0 0 24 24" width=16 height=16 fill="none" stroke=theme.muted stroke-width=1.7:
                         circle cx=10 cy=10 r=6
                         path d="M14 14L21 21"
-                      input type="search" value=launcherQuery input=searchLauncher placeholder="Search this paper" aria-label="Search listed headlines" testId="launcher-search" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 class=theme.read
+                      input type="search" focus=claimSearch value=launcherQuery input=searchLauncher placeholder="Search this paper" aria-label="Search listed headlines" testId="launcher-search" flex=1 min-width=0 min-height=44 border-width=0 background-color="transparent" color=theme.fg font-size=17 class=theme.read
                     if queryText == "" && trayVisible:
                       column width="100%" testId="launcher-grid" padding="8px 20px 4px" box-sizing="border-box" position="relative" z-index=0 gap=6:
                         if theme.id == "rothko" || theme.id == "rothko-daylight":

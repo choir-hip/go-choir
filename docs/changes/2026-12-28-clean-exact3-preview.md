@@ -830,3 +830,9 @@ Enter to Browse Paper at 1892 ms and focused Paper at 1900 ms. The new
 window was still inert. Raise it with the navigation change and let an
 immediate queue action supersede deferred page focus. Assert the first
 mounted queue control is interactive and receives the key itself.
+
+The search-clear timeout was another delayed focus transfer. Input arrived
+at 6104 ms, Close took focus at 6112 ms and the deletion key went to Close.
+Cancel the initial focus task once the listener chooses the search input.
+Check that the search field still owns focus when no matches appear and
+that clearing restores Settings. Revert this focus change to undo.

@@ -51,6 +51,11 @@ try {
    await page.goto(base+'paper')
    await id('paper-radio').waitFor({timeout:15000})
    if(!root) await id('paper-read-0').or(page.getByText('There are no stories here right now.')).or(id('paper-older')).first().waitFor({timeout:20000})
+   // The headline feed can paint seconds before the queue inserts a row
+   // of actions under each story. Compare identical content on both sides.
+   if(!root && await id('paper-read-0').count()){
+     await page.waitForFunction(()=>document.querySelector('[data-testid^="paper-queue-"],[data-testid="radio-empty"],[data-testid="radio-retry"]'),null,{timeout:20000})
+   }
    await page.evaluate(()=>document.fonts.ready)
    await page.waitForTimeout(800)
    const capture=()=>page.screenshot({clip:{x:0,y:200,width:1440,height:530}})
@@ -431,6 +436,7 @@ try {
  check(await id('launcher-icon-pages').evaluate(el=>el.scrollLeft===0),'reopening shows the first physical page')
  await id('launcher-search').fill('zzzz-unmatched-28')
  await id('launcher-nohits').waitFor()
+ check(await id('launcher-search').evaluate(el=>el===document.activeElement),'typing into a newly opened launcher keeps search focus')
  await id('launcher-search').fill('')
  await id('menu-settings').click()
  await id('theme-rothko-daylight').click()
