@@ -2041,3 +2041,7 @@ desk and no new persistent toolbar. Selection fills the draft only.
 Verify the skill and its target on the same computer before sending.
 Offer no client-only command as a server skill. No changes to the
 computer’s skill store. Orange. Revert to undo. Intercepted proof only.
+The Management fixture previously invented a completed reply. Management
+queues a prompt and the document desk acknowledges a submission. Distinguish
+these receipts from answers and missing replies. Replacement skills keep
+the arguments only, and switching desks removes the selected command.
