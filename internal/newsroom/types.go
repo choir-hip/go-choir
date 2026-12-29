@@ -68,6 +68,9 @@ type EditionRequest struct {
 }
 
 type Delivery struct {
+	// SourceID is the scheduled feed, independent of publisher and topic.
+	// Legacy fixtures without feed IDs use the publisher as the source.
+	SourceID    string    `json:"source_id,omitempty"`
 	DeliveryID  string    `json:"delivery_id"`
 	CaptureID   string    `json:"capture_id"`
 	Publisher   string    `json:"publisher"`
@@ -294,6 +297,7 @@ type NoOpRecord struct {
 }
 
 type ResearchRequest struct {
+	SourceID      string    `json:"source_id"`
 	ID            string    `json:"id"`
 	DeskID        string    `json:"desk_id"`
 	DeskEntityID  string    `json:"desk_entity_id"`
