@@ -293,8 +293,15 @@ export async function workspaceCheck(page,base){
   await page.goto(base)
   await open('choir-desk')
   await id('size-Choir Desk').waitFor()
+  // Clear the settled Desk snapshot so only the gate write can pass.
+  await page.waitForFunction(k=>JSON.parse(sessionStorage.getItem(k))?.desk,layoutKey)
+  await page.evaluate(k=>sessionStorage.removeItem(k),layoutKey)
   await open('mail')
   await id('size-Mail').waitFor()
+  await page.waitForFunction(k=>{
+    const saved=JSON.parse(sessionStorage.getItem(k))
+    return saved?.desk && saved.visits?.length===0
+  },layoutKey)
   await page.reload()
   await id('size-Choir Desk').waitFor()
   assert.equal(await id('frame-Mail').count(),0)
