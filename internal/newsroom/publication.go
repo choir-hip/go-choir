@@ -266,14 +266,14 @@ func (e *Engine) publishRevision(
 		}
 	}
 	transcluded := []string{}
-	for _, targetRev := range e.priorReporting(inc, "", at) {
+	for _, targetRev := range e.priorReporting(inc, nil, at) {
 		// The previous revision already has a supersession edge.
 		if prev != nil && targetRev.RevisionID == prev.RevisionID {
 			continue
 		}
 		cite := worldmachine.Citation{
 			FromEventID: revEventID, ToEventID: targetRev.RevisionEventID,
-			Kind: worldmachine.CiteTranscludes, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
+			Kind: worldmachine.CiteContext, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 		}
 		if err := e.evidence.Cite(ctx, cite); err != nil {
 			return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)

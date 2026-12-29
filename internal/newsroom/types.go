@@ -17,9 +17,9 @@ import (
 
 const (
 	ScenarioSchema = "choir.newsroom-offline-scenario.v2"
-	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v3"
-	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v2"
-	ReceiptVersion = 3
+	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v4"
+	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v3"
+	ReceiptVersion = 4
 )
 
 // Scenario is the sealed offline input: seeded beats, desk policies, fixture
@@ -333,7 +333,8 @@ type ResearchReuse struct {
 }
 
 type ResearchRun struct {
-	TopicDeskID        string                   `json:"topic_desk_id"`
+	DeskID             string                   `json:"desk_id"`
+	BeatSlug           string                   `json:"beat_slug"`
 	ID                 string                   `json:"id"`
 	QuestionKey        string                   `json:"question_key"`
 	Question           string                   `json:"question"`
@@ -424,7 +425,7 @@ type NominationRecord struct {
 type ReconciliationRecord struct {
 	NominationID   string    `json:"nomination_id,omitempty"`
 	RevisionNumber int       `json:"revision_number,omitempty"`
-	Significance   float64   `json:"significance,omitempty"`
+	Significance   float64   `json:"significance"`
 	At             time.Time `json:"at"`
 	IncidentID     string    `json:"incident_id"`
 	Action         string    `json:"action"`

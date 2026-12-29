@@ -53,7 +53,7 @@ func TestDeskRouting(t *testing.T) {
 	})
 	t.Run("reports answer exact casts", func(t *testing.T) {
 		r := findResearch(t, mustReceipt(t), "arena-closure-cause")
-		if len(r.Casts) != 2 || len(r.Reports) != 2 {
+		if len(r.Casts) != 3 || len(r.Reports) != 3 {
 			t.Fatal("missing cross-source investigation")
 		}
 		for i, c := range r.Casts {
@@ -85,8 +85,8 @@ func TestDeskRouting(t *testing.T) {
 		}
 	})
 	t.Run("version", func(t *testing.T) {
-		if ReceiptVersion != 3 || ReceiptSchema != "choir.newsroom-offline-replay-receipt.v3" {
-			t.Fatal("changed receipt needs v3")
+		if ReceiptVersion != 4 || ReceiptSchema != "choir.newsroom-offline-replay-receipt.v4" {
+			t.Fatal("changed receipt needs v4")
 		}
 	})
 	t.Run("accepted beat judgment is immutable", func(t *testing.T) {
@@ -256,4 +256,61 @@ func TestDeskDecisionClock(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestReplayIdentityBoundaries(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	ds := sc.Batches[1].Deliveries
+	ds[0].SourceID = "wire"
+	ds[1].Questions = nil
+	follow := ds[0]
+	follow.DeliveryID = "follow"
+	follow.SourceID = "metro"
+	follow.Questions = []string{"new-question"}
+	sc.Batches[1].Deliveries = append(ds, follow)
+	e, err := Open(ctx, sc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	for i := 0; i <= 9; i++ {
+		if err := e.ProcessBatch(ctx, i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("feed provenance", func(t *testing.T) {
+		r := e.research["new-question"]
+		if len(e.conflicts) > 0 || r == nil || r.Requests[0].SourceID != "metro" || e.captures[follow.CaptureID].delivery.SourceID != "wire" {
+			t.Fatal("feed redelivery lost provenance or changed content")
+		}
+	})
+	t.Run("late requester", func(t *testing.T) {
+		r := e.research["arena-closure-cause"]
+		if len(r.RequestedBy) != 2 || len(r.Reuses) != 1 || len(r.Casts) != 2 || len(r.Reports) != 2 || len(r.Attributions) != 2 || r.Reports[1].ParentID != r.Casts[1].RecordID || r.Reports[1].Inbox != r.Requests[1].DeskID || r.Attributions[1].ResultID != r.ResultID {
+			t.Fatal("second desk missing reply to reused question")
+		}
+	})
+	t.Run("legacy archive", func(t *testing.T) {
+		arc := e.Archive()
+		arc.Schema = "choir.newsroom-offline-replay-archive.v2"
+		arc.Digest = ""
+		arc.Digest = shaHex(mustJSON(arc))
+		fresh, err := Resume(ctx, arc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "resumed")})
+		if fresh != nil {
+			fresh.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "archive schema") {
+			t.Fatalf("legacy resume: %v", err)
+		}
+	})
+	t.Run("missing history", func(t *testing.T) {
+		if _, err := e.editionCandidates(sc.Batches[9].At); err != nil {
+			t.Fatal(err)
+		}
+		e.front.reconciliations = nil
+		if _, err := e.editionCandidates(sc.Batches[9].At); err == nil {
+			t.Fatal("selected from missing history")
+		}
+	})
 }

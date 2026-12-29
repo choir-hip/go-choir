@@ -20,7 +20,7 @@ func TestFixtureReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != "4349fe559c18867af85f38465b3cd2673ab6d2f807613bc3ac3eb847f8e070f0" {
+	if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != "092768b77be959aeb40d7b625abb1737107e7bb1b8235ea6303574fa7e813419" {
 		t.Fatalf("unexpected fixture receipt %s", got)
 	}
 }

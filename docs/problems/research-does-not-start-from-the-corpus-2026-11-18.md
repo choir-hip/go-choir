@@ -487,3 +487,36 @@ The graph already detects clusters from external arrivals. Require
 evidence of research pressure before proposing a throughput split.
 Negative controls include one repeated question, a drained queue,
 incomplete observation and a busy unrelated topic.
+
+### Replay identity after routing changes
+
+An archive authenticates scenario bytes and its processed prefix but
+reconstructs decisions with today's code. Refuse even a correctly sealed
+v2 archive under changed rules. Preserve standalone v2 scenario inputs.
+Feed identity describes delivery. It cannot change content identity or
+independent corroboration. Test the same capture from two feeds with a
+new question. Keep the requesting feed distinct from the original source.
+A later desk reusing an answer needs an addressed reply and attribution
+without a second investigation. A truncated reconciliation history must
+withhold a missing selection without panicking. Sort competing incidents
+before recording overlaps so repeated replay has one order.
+
+### Distinguish responsibility, subject and evidence
+
+The replay uses a desk ID as its subject and counts retagged copies
+towards topic density. Separate the investigator from the beat path
+and the question. Verify that a single desk can own independent work
+across subjects and multiple requests can share a subject. Aggregate
+research workload independently of split proposals. Require independent
+cluster evidence in both windows. Do not let a repeated URL with changed
+tags create an extra arrival. Insufficient answers remain outstanding.
+The world machine traverses CiteTranscludes to corroborate an account.
+An editorial context pin must not propagate unrelated backing or earn
+an additional source attribution. Check the actual outlet traversal.
+
+A shared investigation is work once for compute accounting, but a
+dependency for each interested vertical. Count it at most once per
+vertical, from the first matching request in that vertical, excluding
+later lookups of a completed answer. Build the participant set before
+retrieving context for the first cast. Test two established incidents
+sharing a question for the first time and a busy subscribed vertical.

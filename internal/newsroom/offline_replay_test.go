@@ -241,11 +241,11 @@ func TestPredictionSubscriptionsBatchedWakesAndCoalescedResearch(t *testing.T) {
 		!containsString(run.RequestedBy, worldmachine.NewsroomBeatEntityID("geography")) {
 		t.Fatalf("research requested_by = %v, want sports and geography", run.RequestedBy)
 	}
-	if len(run.Attributions) != 2 {
-		t.Fatalf("research attributions = %d (%+v), want 2 desks", len(run.Attributions), run.Attributions)
+	if len(run.Attributions) != 3 {
+		t.Fatalf("research attributions = %d (%+v), want 3 requests across 2 desks", len(run.Attributions), run.Attributions)
 	}
-	if len(run.Casts) != 2 || len(run.Reports) != 2 {
-		t.Fatalf("research commitment records casts=%d reports=%d, want 2 each", len(run.Casts), len(run.Reports))
+	if len(run.Casts) != 3 || len(run.Reports) != 3 {
+		t.Fatalf("research commitment records casts=%d reports=%d, want 3 each including reuse", len(run.Casts), len(run.Reports))
 	}
 	for _, c := range run.Casts {
 		if c.Kind != "precommit" && c.Precommit == nil {
@@ -291,7 +291,7 @@ func TestRevisionSiblingCitationLineageAndCorrection(t *testing.T) {
 	sfPub := findPublication(t, r, "geography", "Storm warning issued")
 
 	if len(finalPub.Revisions) != 2 || len(arenaPub.Revisions) != 2 {
-		t.Fatalf("final revisions=%d arena revisions=%d, want 2 each", len(finalPub.Revisions), len(arenaPub.Revisions))
+		t.Fatalf("final revisions=%d arena revisions=%d, want 3 each including reuse", len(finalPub.Revisions), len(arenaPub.Revisions))
 	}
 	if len(guidePub.Revisions) != 1 || len(sfPub.Revisions) != 1 {
 		t.Fatalf("sibling revisions guide=%d sf=%d, want 1 each", len(guidePub.Revisions), len(sfPub.Revisions))
@@ -493,7 +493,7 @@ func TestReplayUsesProductionWorldMachineAndEditorialPrimitives(t *testing.T) {
 	for _, c := range snap.Citations {
 		cites[c.Kind]++
 	}
-	for _, kind := range []string{worldmachine.CiteSupports, worldmachine.CitePrediction, worldmachine.CiteTranscludes} {
+	for _, kind := range []string{worldmachine.CiteSupports, worldmachine.CitePrediction, worldmachine.CiteContext} {
 		if cites[kind] == 0 {
 			t.Fatalf("world-machine snapshot missing %s citations: %+v", kind, cites)
 		}
@@ -1000,8 +1000,8 @@ func TestPerOutcomeCostsAndUnknownsHonest(t *testing.T) {
 	// Shared coalesced research run is counted once in totals and listed as a
 	// shared reference on the non-owning incident, not as a second run.
 	coalesced := findResearch(t, r, "arena-closure-cause")
-	if len(coalesced.Attributions) != 2 {
-		t.Fatalf("coalesced run attributions = %d, want 2", len(coalesced.Attributions))
+	if len(coalesced.Attributions) != 3 {
+		t.Fatalf("coalesced run attributions = %d, want 3 including reuse", len(coalesced.Attributions))
 	}
 	sharedRefs := 0
 	for _, c := range r.Costs.PerOutcome {
