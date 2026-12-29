@@ -488,3 +488,12 @@ Rechecking the live canonical URL rejected a stale match. This bounds
 each fetch only. A long cursor still occupies a connection and snapshot,
 and changing permissions require revalidation before use. There is no
 new production reader or matching rule.
+
+### Does shallow coverage extend beyond duplicate openings?
+
+The owner reports many two-version stories citing just two sources.
+Check current displayed supply before attributing a cause. The feed can
+show current revisions and cited-source counts. To distinguish premature
+closure, missed follow-up, parallel openings and genuinely quiet stories,
+we need the later evidence that was available and the decisions taken on
+it. A high revision count can also reflect empty rewrites.
