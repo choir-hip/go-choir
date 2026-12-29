@@ -74,7 +74,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       rules.set(el,rule)
       el.dataset.rothkoId=String(serial)
     }
-    rule.style.setProperty('--control-outset',(el.matches(queueSelector)?0:row?Math.min(g.bleed,8):g.bleed)+'px')
+    rule.style.setProperty('--control-outset',(el.matches(queueSelector)?0:row||tag.startsWith('shelf-entry-')?Math.min(g.bleed,8):g.bleed)+'px')
     if(row){
       rule.style.setProperty('box-sizing','border-box','important')
       rule.style.setProperty('padding-inline','14px','important')

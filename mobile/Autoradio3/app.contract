@@ -2742,7 +2742,7 @@ component App:
                         if isVideo:
                           text current.title class=theme.read font-size=22 font-weight=700 color=theme.fg
                           if visibleVideo:
-                            box testId="video-slot" width="100%" height=min(390, (viewport.width - 68) * 0.5625)
+                            box testId="video-slot" width="100%" max-width=696 align-self="center"
                             button "Started" testId="youtube-started" display="none" press=videoStarted
                             button "Paused" testId="youtube-paused" display="none" press=videoPaused
                             button "Ended" testId="youtube-ended" display="none" press=videoEnded
@@ -2861,7 +2861,7 @@ component App:
                                         text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
                                       text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=2
                                   row flex-shrink=0 align-items="center":
-                                    button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
+                                    button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("youtube:") ? `Open YouTube in Shows for ${item.title}` : item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
                                       text "›" font-size=22 color=theme.muted aria-hidden=true
                                     button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
                                       row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
@@ -2878,7 +2878,7 @@ component App:
                               column width="100%" box-sizing="border-box" padding=(colorField ? "4px 6px" : "4px 14px") gap=0:
                                 for item, n in heard key=item.id:
                                   row width="100%" align-items="center" gap=8 min-height=52 box-sizing="border-box" testId=`radio-heard-${n}`:
-                                    button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`${item.record.startsWith("episode:") ? "Episode" : "Read story"}: ${item.title}${item.record == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
+                                    button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`${item.record.startsWith("youtube:") ? "YouTube" : item.record.startsWith("episode:") ? "Episode" : "Read story"}: ${item.title}${item.record == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
                                       row width="100%" min-height=52 align-items="center" gap=8 pointer-events="none":
                                         column flex=1 min-width=0 gap=2 align-items="flex-start":
                                           if item.record != "" && item.show != "":
@@ -2980,7 +2980,7 @@ component App:
                               if videos.stale:
                                 button "Older results · Refresh" press=reloadVideos min-height=44 appearance="none" color=theme.accent
                               for entry, i in videos.rows key=i:
-                                row width="100%" align-items="center" gap=8 testId=`shelf-entry-${i}`:
+                                row width="100%" align-items="center" gap=8 padding="4px 14px" margin="6px 0" box-sizing="border-box" testId=`shelf-entry-${i}`:
                                   button appearance="none" press=chooseVideo(entry) testId=`video-row-${i}` flex=1 min-width=0 min-height=48 disabled=(entry.id == "" && entry.video == ""):
                                     column align-items="start" width="100%" gap=5 padding="8px 0":
                                       text entry.title class=theme.read font-size=19 font-weight=600 color=theme.fg text-align="left"
@@ -3414,7 +3414,7 @@ component App:
                     button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none":
                       text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg)
             elif appearanceOpen:
-              text theme.name color=theme.muted testId="theme-name" padding="6px 16px"
+              text (theme.fixed ? theme.name + " · Always " + theme.scheme : theme.name) color=theme.muted testId="theme-name" padding="6px 16px"
               row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
                 for mode in ["system", "light", "dark"] key=mode:
                   button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none":
@@ -3422,8 +3422,8 @@ component App:
               scroll width="100%" flex=1 min-height=0:
                 column width="100%" gap=20 padding="0 24px 28px" box-sizing="border-box":
 
-                  button press=chooseTheme("default") testId="theme-default" aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
-                    text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=theme.fg
+                  button press=chooseTheme("default") testId="theme-default" --sample-paper=default_paper --sample-inks=default_previewInks aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
+                    text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=default_fg
                   for card in palettes key=card.id:
                     button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none" --sample-inks=card.previewInks --sample-paper=card.paper:
                       row width="100%" min-height=64 align-items="center" padding="8px 12px" gap=8 box-sizing="border-box":
