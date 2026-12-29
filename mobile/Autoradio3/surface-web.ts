@@ -8,9 +8,12 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 // without a Contract PaintedField need their own host drawing.
 // A selectable row is one field, including any accessory controls.
 const lists=['item-','latest-episode-','show-','subscription-','followed-','transcript-line','skill-','notebook-line-','switch-member-','launcher-hit','theme-','voice-','computer-','chapter-']
-const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="voice-menu"]):not([data-testid="computer-refresh"])').join(',')+',button[data-testid^="package-"]:not([data-testid="package-confirm"]),button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
+// Settings uses ordinary projected grounds. Keep the shared contour's
+// undercoat and halo distinct even when two rows have identical paper.
+const settingsRow='[data-testid="settings-page"] button:not([data-testid="settings-back"],[data-testid="launcher-back"],[data-testid="menu-close"])'
+const rowSelector=settingsRow+','+lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="computer-refresh"])').join(',')+',button[data-testid^="package-"]:not([data-testid="package-confirm"])'
 const queueSelector='[data-testid^="radio-next-"]:has(>button[data-testid^="radio-next-play-"]),[data-testid^="radio-heard-"]:has(>button)'
-const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="file-actions"],[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
+const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="file-actions"],[data-testid="mail-fields"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
 // Keep the whole projection inside the column. Only paint extends past
 // the row vertically. Veil contours carry the same ink from edge to core.
 function listField(seed:string,w:number,h:number,gap:number){
@@ -89,7 +92,9 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
   // ResizeObserver changes row height during its own delivery.
   stylesheet.textContent=`
     :is(${rowSelector}){box-sizing:border-box!important;padding-inline:14px!important;margin-block:0!important}
-    :is(${rowSelector}):not([data-testid^="chapter-"]){text-align:left!important}
+    :is(${rowSelector}):not([data-testid^="chapter-"],[data-testid^="mode-"]){text-align:left!important}
+    ${settingsRow}[data-testid^="mode-"]{padding-inline:3px!important}
+    ${settingsRow}{padding-block:8px!important}
   `
   document.head.append(stylesheet)
   const rules=new Map<HTMLElement,CSSStyleRule>()
@@ -108,7 +113,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const queue=el.matches(queueSelector)
     // Reuse a small set of contours across the virtual list.
     const row=el.matches(rowSelector)
-    const list=queue||row||tag.startsWith('shelf-entry-')
+    const list=queue||(row&&!el.matches(settingsRow))||tag.startsWith('shelf-entry-')
     const seed=list?tag.replace(/\d+$/,n=>String(Number(n)%7)):tag.replace(/-\d+$/, '')
     const sample=tag.startsWith('theme-')?getComputedStyle(el):null
     const swatch=(key:string,fallback:string)=>sample?.getPropertyValue('--sample-'+key).trim()||fallback
