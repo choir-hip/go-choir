@@ -852,7 +852,7 @@ component App:
   derive dockLabels = dockPages.map(name => LauncherPage(address=name, title=(name == "shows" ? "Shows" : name == "reader" ? articleTitle : (match openApps.filter(p => p.address == name).at(0) { case some(p) => p.title, case none => name }))))
   action resumePage(address: string):
     if address == "reader" && !readerOpen && readerPage != "":
-      openReader(readerPage, readerClipVersion)
+      routeReader(readerPage, readerClipVersion)
     elif address == "shows" && top(nav).name != "shows":
       let prior = match stack(nav).at(-2) { case some(entry) => entry.name, case none => "" }
       if top(nav).name == "home" && prior == "shows":
@@ -2497,16 +2497,19 @@ component App:
     if page != "":
       restoreWindow("reader")
       order = recency.filter(name => name != "reader").concat(["reader"])
-      returnFocus = true
-      readerFocus = true
-      readerClipVersion = clipVersion
-      readerScrollTop = savedTop(readerPlaces, page)
-      readerRestoreTop = savedTop(readerPlaces, page)
-      readerRestorePending = savedTop(readerPlaces, page) > 0
-      if readerOpen:
-        nav = replace(nav, path("reader") + "?page=" + encodeURIComponent(page))
-      else:
-        nav = push(nav, path("reader") + "?page=" + encodeURIComponent(page))
+      routeReader(page, clipVersion)
+
+  action routeReader(page: string, clipVersion: number):
+    returnFocus = true
+    readerFocus = true
+    readerClipVersion = clipVersion
+    readerScrollTop = savedTop(readerPlaces, page)
+    readerRestoreTop = savedTop(readerPlaces, page)
+    readerRestorePending = savedTop(readerPlaces, page) > 0
+    if readerOpen:
+      nav = replace(nav, path("reader") + "?page=" + encodeURIComponent(page))
+    else:
+      nav = push(nav, path("reader") + "?page=" + encodeURIComponent(page))
 
   action focusReaderNow:
     focus(desktop ? "move-reader" : "reader-close")
