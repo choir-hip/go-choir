@@ -66,12 +66,17 @@ function opacity(values){
  const boundary=(values[mid-1]+values[mid])/2
  return '(coat.alpha < '+literal(boundary)+' ? '+opacity(values.slice(0,mid))+' : '+opacity(values.slice(mid))+')'
 }
+function anyOf(tests){
+ if(tests.length===1)return tests[0]
+ const mid=Math.floor(tests.length/2)
+ return '('+anyOf(tests.slice(0,mid))+' || '+anyOf(tests.slice(mid))+')'
+}
 function finite(name,values,fallback){
  // Keep the generated Exact expression below the compiler's depth limit.
  if(values.size>12){
    const list=[...values]
    const mid=Math.floor(list.length/2)
-   const member=list.slice(0,mid).map(v=>name+' == '+literal(v)).join(' || ')
+   const member=anyOf(list.slice(0,mid).map(v=>name+' == '+literal(v)))
    return '(('+member+') ? '+finite(name,new Set(list.slice(0,mid)),fallback)+' : '+finite(name,new Set(list.slice(mid)),fallback)+')'
  }
  return [...values].reduceRight((rest,v)=>'('+name+' == '+literal(v)+' ? '+literal(v)+' : '+rest+')',fallback)
