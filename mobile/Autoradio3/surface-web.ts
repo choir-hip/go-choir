@@ -1,7 +1,7 @@
 // A native HTML input cannot hold a Contract child. Use the same ground
 // geometry and brush tiles as PaintedField for its background and those of
 // dynamically mounted controls. Never insert children into an Exact node.
-import {groundPaint,groundTones} from '../AutoradioLab/rothko-field.ts'
+import {fieldBrush,groundPaint,groundTones} from '../AutoradioLab/rothko-field.ts'
 import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 
 // Exact 2 groups actions on a shared Ground. Only independent surfaces
@@ -11,6 +11,14 @@ const lists=['item-','latest-episode-','show-','subscription-','followed-','tran
 const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="voice-menu"]):not([data-testid="computer-refresh"])').join(',')+',button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
 const queueSelector='[data-testid^="radio-next-"]:has(>button[data-testid^="radio-next-play-"]),[data-testid^="radio-heard-"]:has(>button)'
 const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="file-actions"],[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
+// Keep the whole projection inside the column. Only paint extends past
+// the row vertically. Veil contours carry the same ink from edge to core.
+function listField(seed:string,w:number,h:number,gap:number){
+  const {reach}=fieldBrush(w,h)
+  const room=Math.ceil(reach)
+  const ground=groundPaint(seed+'|'+w+'x'+h+'~'+room+'x'+room)
+  return {ground,outset:(ground.bleed+room+gap/2)+'px 0px'}
+}
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
@@ -44,32 +52,27 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const swatch=(key:string,fallback:string)=>sample?.getPropertyValue('--sample-'+key).trim()||fallback
     const sampleInks=swatch('inks',inks).replaceAll('|',';')
     const [face,quiet,primary,secondary,onPrimary,positive,negative]=sampleInks.split(';')
-    const palette=sample?{...theme,id:tag.slice(6),paper:swatch('paper',paper),paper2:swatch('paper',paper2),fg:face,muted:quiet,accent:primary,accent2:secondary,onAccent:onPrimary,success:positive,danger:negative}:theme
+    const palette=sample?{...theme,id:tag.slice(6),paper:swatch('paper',paper),paper2:swatch('paper2',paper2),fg:face,muted:quiet,accent:primary,accent2:secondary,onAccent:onPrimary,success:positive,danger:negative}:theme
     const tint=sample?groundTones(palette):tones
-    const key=seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
+    const gap=list&&el.parentElement?parseFloat(getComputedStyle(el.parentElement).rowGap)||0:0
+    const key=gap+'|'+seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
     const card=row||tag.startsWith('shelf-entry-')||queue||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
-    const g=groundPaint(seed+'|'+w+'x'+h)
+    const field=list?listField(seed,w,h,gap):null
+    const g=field?.ground??groundPaint(seed+'|'+w+'x'+h)
     const body=card?palette.paper2:paper
     const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
     const halo=(tint.halo||body)
-    // Crop the broad outer halo on list items. Spread the softer interior
-    // past the neighboring row without enlarging any hit boxes.
-    const box=list?[g.bleed-4,g.bleed-3,w+8,h+6].join(' '):'0 0 '+g.fullWidth+' '+g.fullHeight
-    let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
-    // Fade the top and bottom over the adjoining paint. Swatches keep
-    // their opaque sampled palette for contrast against unrelated themes.
-    const blend=list&&!sample
-    if(blend)svg+='<linearGradient id="wash" x1="0" y1="0" x2="0" y2="1"><stop stop-color="white" stop-opacity="0"/><stop offset=".16" stop-color="white"/><stop offset=".84" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient><mask id="blend"><rect width="100%" height="100%" x="'+(g.bleed-4)+'" y="'+(g.bleed-3)+'" fill="url(#wash)"/></mask><g mask="url(#blend)">'
+    let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+g.fullWidth+' '+g.fullHeight+'" preserveAspectRatio="none">'
+    // Tint the entire stack once. A darker undercoat on just the outer
+    // paths would draw a rim on top of the adjoining field.
+    if(list)svg+='<g opacity="'+(sample?1:0.84)+'">'
     for(const c of g.coats){
-      const color=c.role==='body'?body:c.role==='halo'?halo:under
-      // A queue item sits on another field. Carry its pigment through
-      // the body and soften the rim so it doesn't read as a border.
-      if(list && c.role==='undercoat')continue
+      const color=list?body:c.role==='body'?body:c.role==='halo'?halo:under
       svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'
     }
-    if(blend){
-      const face=g.coats.filter(c=>c.opacity===1).at(-1)!
+    if(list&&!sample){
+      const face=g.coats.at(-1)!
       svg+='<path fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
     }
     if(masks&&!reduced&&g.hasTiles&&tint.brushed){
@@ -82,7 +85,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       }
       svg+='</g>'
     }
-    if(blend)svg+='</g>'
+    if(list)svg+='</g>'
     let rule=rules.get(el)
     if(!rule){
       const sheet=stylesheet.sheet!
@@ -91,8 +94,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       rules.set(el,rule)
       el.dataset.rothkoId=String(serial)
     }
-    const gap=list&&el.parentElement?parseFloat(getComputedStyle(el.parentElement).rowGap)||0:0
-    rule.style.setProperty('--control-outset',list?(8+gap/2)+'px 4px':g.bleed+'px')
+    rule.style.setProperty('--control-outset',field?.outset??g.bleed+'px')
     if(row){
       rule.style.setProperty('box-sizing','border-box','important')
       rule.style.setProperty('padding-inline','14px','important')

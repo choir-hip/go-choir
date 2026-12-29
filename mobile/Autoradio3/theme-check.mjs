@@ -746,7 +746,7 @@ try {
    await page.route('**/api/**',populated)
    await page.goto(base)
    await id('radio-next-6').waitFor()
-   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]')?.clientHeight===492)
+   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]')?.clientHeight===422)
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
    for(const tag of ['radio-play','radio-next','radio-speed','radio-next-play-0','radio-next-remove-0','bar-play']){
      check(await id(tag).evaluate(el=>{
@@ -767,12 +767,27 @@ try {
    await page.setViewportSize(priorSize)
    await page.waitForFunction(()=>[0,1].every(i=>document.querySelector('[data-testid=radio-next-'+i+']')?.hasAttribute('data-rothko')))
    const fields=await Promise.all([0,1].map(i=>id('radio-next-'+i).evaluate(el=>decodeURIComponent(getComputedStyle(el).borderImageSource))))
-   check(fields[0]!==fields[1] && fields.every(svg=>svg.includes('mask="url(#blend)"') && svg.includes('opacity="0.32"')), 'queue stories have individual pigmented fields')
+   check(fields[0]!==fields[1], 'queue stories have distinct paint')
+   for(const n of [0,1]){
+     check(await id('radio-next-'+n).evaluate(async el=>{
+       const css=getComputedStyle(el), pad=parseFloat(css.borderImageOutset)
+       const canvas=document.createElement('canvas')
+       const w=canvas.width=el.offsetWidth,h=canvas.height=el.offsetHeight+2*pad
+       const ctx=canvas.getContext('2d'), img=new Image()
+       img.src=css.borderImageSource.slice(5,-2)
+       await img.decode()
+       ctx.drawImage(img,0,0,w,h)
+       const alpha=(x,y)=>ctx.getImageData(x,y,1,1).data[3]
+       const center=alpha(w/2,h/2)
+       return center>0 && alpha(0,h/2)===0 && alpha(w-1,h/2)===0 &&
+         [pad-2,h-pad+1].every(y=>alpha(w/2,y)>0 && alpha(w/2,y)<255)
+     }), 'queue paint feathers at both sides and blends across both neighbors')
+   }
    check(await id('radio-next-0').evaluate(first=>{
      const next=document.querySelector('[data-testid=radio-next-1]')
      const a=first.getBoundingClientRect(), b=next.getBoundingClientRect()
-     return b.top-a.top===64 && a.bottom+parseFloat(getComputedStyle(first).borderImageOutset)>b.top
-   }), 'queue paint overlaps without changing the drag pitch')
+     return b.top-a.top===54 && a.bottom+parseFloat(getComputedStyle(first).borderImageOutset)>b.top
+   }), 'queue paint overlaps at the compact drag pitch')
    const stage=id('onair-field')
    const rect=await stage.boundingBox()
    const rim=()=>page.screenshot({clip:{x:Math.ceil(rect.x)+14,y:Math.floor(rect.y)-6,width:Math.floor(rect.width)-28,height:6}})

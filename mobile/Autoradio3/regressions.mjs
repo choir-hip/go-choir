@@ -21,7 +21,7 @@ async function dragQueue(page,from,to){
   const x=a.x+a.width/2,y=a.y+a.height/2
   await page.mouse.move(x,y)
   await page.mouse.down()
-  await page.mouse.move(x,y+(to-from)*64,{steps:12})
+  await page.mouse.move(x,y+(to-from)*(await page.getByTestId('radio-next-'+from).boundingBox()).height,{steps:12})
   await page.mouse.up()
 }
 
@@ -146,12 +146,12 @@ try {
           if(index.textAlign!=='center'||index.fontVariantNumeric!=='tabular-nums'||
             kind || /Summary|Headline/.test(row.innerText)) return false
           let edge=r.left
-          return r.height===64 && r.right<=innerWidth && buttons.length===3 && row.querySelector('[data-testid^=radio-next-grip-]')?.getBoundingClientRect().width>=44 && buttons.every(b=>{
+          return r.height===54 && r.right<=innerWidth && buttons.length===3 && row.querySelector('[data-testid^=radio-next-grip-]')?.getBoundingClientRect().width>=44 && buttons.every(b=>{
             const t=b.getBoundingClientRect(), left=edge
             edge=t.right
             return t.width>=44 && t.height>=44 && t.left>=left-0.1 && t.right<=r.right+0.1 && t.top>=r.top && t.bottom<=r.bottom && b.getAttribute('aria-label')?.includes('Report '+(n+1))
           })
-        },n),'64px queue row '+n+' with separate named touch targets at '+width)
+        },n),'54px queue row '+n+' with separate named touch targets at '+width)
       }
     }
     await page.getByTestId('radio-next-remove-6').press('Enter')

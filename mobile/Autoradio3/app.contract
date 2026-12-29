@@ -2865,9 +2865,9 @@ component App:
                             if upcoming.length > 7:
                               row width="100%" justify-content="flex-end":
                                 button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
-                            list id="radio-next" testId="radio-next-list" listStyle="none" virtualized=true estimated-item-height=64 reorderdrop=radioDrop width="100%" height=(shownRows.length * 64) overflow-x="hidden":
+                            list id="radio-next" testId="radio-next-list" listStyle="none" virtualized=true estimated-item-height=54 reorderdrop=radioDrop width="100%" height=(shownRows.length * 54) overflow-x="hidden":
                               for item, n in shownRows key=item.id:
-                                row width="100%" align-items="center" height=64 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
+                                row width="100%" align-items="center" height=54 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
                                   text `${n + 1}` width="1.25rem" flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
                                   button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
                                     column width="100%" gap=2 align-items="flex-start":
@@ -2909,7 +2909,7 @@ component App:
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
                   column width="100%" align-items="center" padding="6px 18px 164px" box-sizing="border-box":
-                    column width="100%" max-width=720 gap=8:
+                    column width="100%" max-width=720 gap=0:
                       if !desktop || feed != "":
                         row align-items="center" width="100%" gap=12:
                           if feed == "":
@@ -3025,7 +3025,7 @@ component App:
                           else:
                             for show, i in directory key=show.feed:
                               button press=selectShow(show.feed, show.title) testId=`show-${i}` width="100%" min-height=48 appearance="none":
-                                column width="100%" align-items="start" gap=5 padding="12px 0":
+                                column width="100%" align-items="start" gap=5 padding="7px 0":
                                   text show.title class=theme.read font-size=21 font-weight=600 text-align="left" color=theme.fg
                                   if show.author != "":
                                     text show.author font-size=15 color=theme.muted
@@ -3522,7 +3522,7 @@ component App:
                   button "Reload conversations" appearance="none" press=showThreads color=theme.accent min-height=44
               else:
                 scroll width="100%" height=(min(560, (viewport.height - viewport.keyboardHeight) * 0.55)) min-height=0 flex-shrink=1:
-                  column width="100%" gap=12:
+                  column width="100%" gap=0:
                     if skillMenu:
                       if skillHits.length == 0:
                         text "No matching skills for this desk." color=theme.muted
@@ -4469,7 +4469,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                 box testId=listing.slot inert=(listing.slot.startsWith("media-slot-") && (!fileActive || radioPlaying)) width="100%" flex=1 min-height=0
           else:
             scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
-              column width="100%" gap=8 padding-bottom=18 max-width=720 margin="0px auto":
+              column width="100%" gap=0 padding-bottom=18 max-width=720 margin="0px auto":
                 if directory && listing.crumbs.length > 1:
                   scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                     row width="max-content" align-items="center" gap=8:
