@@ -171,6 +171,10 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read paper observation ledger"})
 		return
 	}
+	if len(qres.Anomalies) != 0 {
+		writeJSON(w, http.StatusInternalServerError, apiError{Error: "paper observation ledger integrity failure"})
+		return
+	}
 	for _, rec := range qres.Records {
 		recSlot, perr := parsePaperTimestamp(rec.SlotClock)
 		if perr != nil || !recSlot.Equal(at) || rec.Edition == nil {
