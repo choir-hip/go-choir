@@ -998,3 +998,9 @@ that specific return entry across the two tasks and consume it once. Test
 that Radio retains focus through paint, then explicitly raise Reader before
 closing it. Browser history navigation must still activate routes. Revert
 this change to undo the focus rule.
+
+The Reader's own Back and close controls bypassed frame dismissal, and
+a direct URL has no prior stack entry. Route all desktop close controls
+through the frame action. Consume the next route activation only for a
+close that changes navigation, including reset and skipped closed entries.
+Check a direct Reader with a kept revision and an in-content close.

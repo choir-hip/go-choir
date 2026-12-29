@@ -771,11 +771,11 @@ component App:
       checkBrowser()
     order = order.filter(name => name != address).concat([address])
     focusRequested = true
-  state closeReturnId = -1
+  state closingRoute = false
   action routeWindow:
-    if top(nav).id != closeReturnId && !focusRequested:
+    if !closingRoute && !focusRequested:
       order = recency.filter(name => name != top(nav).name).concat([top(nav).name])
-    closeReturnId = -1
+    closingRoute = false
   task routeChanged when true key=top(nav).id:
     after(1, routeWindow)
   action keepRevision:
@@ -785,8 +785,12 @@ component App:
         kept = kept.concat([KeptRevision(address=address, title=articleTitle, revision=resolved.version.revision, content=resolved.artifact.content, blocks=blocks, sources=sources)])
       raiseWindow(address)
   action dismissWindow(address: string):
-    if desktop && address == top(nav).name && depth(nav) > 1:
-      closeReturnId = match stack(nav).at(-2) { case some(previous) => previous.id, case none => -1 }
+    if desktop && (address == "reader" || address == "paper" || address == "shows"):
+      if address == top(nav).name:
+        closingRoute = true
+      returnFocus = false
+      readerFocus = false
+      fromPaper = false
     order = recency.filter(name => name != address)
     focusRequested = true
     if privateWindows.filter(v => v.area == address).length > 0:
@@ -800,7 +804,7 @@ component App:
     elif address == "shows":
       closedShows = showsEntryId
     elif address == "reader":
-      closeReader()
+      leaveReader()
     elif address == "paper":
       closedPaper = paperEntryId
       if paperOpen:
@@ -824,6 +828,9 @@ component App:
     after(1, popShows)
   action popShows:
     if top(nav).name == "shows" && !showsOpen:
+      if desktop:
+        closingRoute = true
+        focusRequested = true
       if depth(nav) > 1:
         nav = back(nav)
       else:
@@ -1332,12 +1339,20 @@ component App:
     after(1, skipVisit)
   action skipVisit:
     if (readerOpen && readerEntryId == closedReader) || (paperOpen && paperEntryId == closedPaper):
+      if desktop:
+        closingRoute = true
+        focusRequested = true
       if depth(nav) > 1:
         nav = back(nav)
       else:
         returnToRadio()
 
   action closeReader:
+    if desktop:
+      dismissWindow("reader")
+    else:
+      leaveReader()
+  action leaveReader:
     if !readerOpen:
       closedReader = readerEntryId
       focusRequested = true
