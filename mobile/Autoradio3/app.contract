@@ -1145,8 +1145,9 @@ component App:
       if desktop || existing != "":
         let target = existing == "" ? `document-${documentSerial + 1}` : existing
         if existing == "":
-          documentSerial = documentSerial + 1
-          privateWindows = privateWindows.concat([LibraryVisit(slot=documentSerial, label=next.label, address=target, generation=0, area="Textures", owner=next.owner, computer=next.computer, trail=next.trail)])
+          let serial = documentSerial + 1
+          documentSerial = serial
+          privateWindows = privateWindows.concat([LibraryVisit(slot=serial, label=next.label, address=target, generation=0, area="Textures", owner=next.owner, computer=next.computer, trail=next.trail)])
         order = order.filter(name => name != target).concat([target])
         focusRequested = true
       else:
