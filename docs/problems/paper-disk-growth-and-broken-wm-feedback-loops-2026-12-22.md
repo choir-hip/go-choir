@@ -35,3 +35,38 @@ Status: open; audited live on Node B (`a8a9dd8f1`) at 2026-12-22T07:02Z. Fixes s
 - Non-event `og_objects` / `og_bodies` composition (~`48 GiB` growth since Nov 23) is still unmeasured until P0 clears and `?store_composition=start` runs safely on a healthy Paper VM.
 - Whether any reader still inspects `actor_updates.content` after `7` days must be audited in code before blanking old processed content.
 - Whether `scores.json` prominence reaches `>= 50%` coverage within one news cycle after the label fix must be proved live on staging.
+
+## Live SQLite header and log, 2026-12-29 UTC
+
+At 23:41 the health gate warned at 87.6% used. One subsequent check
+timed out on public HTTP and SSH. A repeat with a 30 second timeout
+passed, HTTP 200 ready, RSS 3.08 GiB and 4.08 GiB available.
+
+The existing authorized guest GET
+`/api/runtime/observability?store_tables=detail&store_tables_seconds=1&store_tables_only=store_meta`
+reads the header before walking the named tree. No full scan, new guest
+release or host decryption required. The first SSH attempt timed out.
+Two subsequent responses were HTTP 200, restricted to store_meta, with
+no header error. The PRAGMAs are separate reads, not an atomic snapshot.
+
+| UTC | Page bytes | Pages | Free pages | Auto vacuum | Database bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 23:49:16 | 4096 | 23601303 | 0 | 2 | 96670937088 |
+| 23:50:02 | 4096 | 23601349 | 0 | 2 | 96671125504 |
+
+At 23:50:02 the WAL was 9,719,582,672 bytes. Guest statfs showed
+16,670,244,864 available of 134,951,424,000 bytes. Five incremental
+vacuum runs had returned 26,334 pages. Mode 2 already supports incremental
+vacuum, with no remaining whole free pages in these samples. The current
+1.2x copy preflight would need about 116 GB. Intra-page waste and the
+amount of live history safe to retire are unknown. Log file length alone
+cannot establish how much is pinned, or by which reader. Compare the
+producer's pin, checkpoint and WAL counters with volume availability after
+the reader releases. Never remove the log file manually.
+
+A follow-up plain GET showed WAL 9,726,570,192 bytes and zero explicit
+post-read checkpoints or errors. The producer reported no capture in
+flight, zero last pin seconds and its newest snapshot at 2026-12-28
+14:03:10 UTC. Its 23:44:22 evaluation was floor limited at 207,127 tail
+events. These counters do not count automatic SQLite checkpoints. No
+active capture was observed to explain the high water mark.
