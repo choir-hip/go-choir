@@ -17,9 +17,9 @@ import (
 
 const (
 	ScenarioSchema = "choir.newsroom-offline-scenario.v2"
-	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v5"
-	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v4"
-	ReceiptVersion = 5
+	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v6"
+	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v5"
+	ReceiptVersion = 6
 )
 
 // Scenario is the sealed offline input: seeded beats, desk policies, fixture
@@ -299,6 +299,7 @@ type NoOpRecord struct {
 }
 
 type ResearchRequest struct {
+	DeliveryID       string    `json:"delivery_id"`
 	PriorRevisionIDs []string  `json:"prior_revision_ids,omitempty"`
 	SourceID         string    `json:"source_id"`
 	ID               string    `json:"id"`
