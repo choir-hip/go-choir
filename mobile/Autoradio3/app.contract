@@ -227,6 +227,7 @@ type Writing = { address: string, owner: string, computer: string, doc: string, 
 type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
 type ProseRun = {text:string, href:string}
+type PolicyLine = { kind:string, runs:ProseRun[] }
 type LibraryBlock = { runs:ProseRun[], kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
 type RecordingView = { key: string, state: string, url: string }
@@ -279,6 +280,9 @@ routes nav:
     shows "/shows"
     paper "/paper" ?section: string = "" & cursor: string = "" identity
     recover "/recover"
+    privacy "/privacy"
+    terms "/terms"
+    support "/support"
     reader "/read" ?page: string = ""
 
 fn clock(seconds: number) -> string:
@@ -574,7 +578,17 @@ component App:
   action checkBrowser:
     if (account?.state ?? "") != "deleting":
       accountRequest("check")
-  task initialAccount when page.platform == "web" && page.visibilityState != "hidden":
+  derive policyOpen = top(nav).name == "privacy" || top(nav).name == "terms" || top(nav).name == "support"
+  resource policyLines = publicPolicy(top(nav).name) when policyOpen as shape PolicyLine[] else empty()
+  action readPolicy(name:string):
+    if name != top(nav).name:
+      if name == "privacy":
+        nav = push(nav, path("privacy"))
+      elif name == "terms":
+        nav = push(nav, path("terms"))
+      elif name == "support":
+        nav = push(nav, path("support"))
+  task initialAccount when !policyOpen && page.platform == "web" && page.visibilityState != "hidden":
     after(1, checkBrowser)
   state linkPresented = false
   action finishLinkRoute:
@@ -841,8 +855,8 @@ component App:
 
   resource page = exactPage() as shape PageInfo
   resource viewport = exactViewport() as shape Viewport
-  resource front = publicFront() as shape FrontFeed else empty()
-  resource clips = publicClips() as shape ClipFeed else empty()
+  resource front = publicFront() when !policyOpen as shape FrontFeed else empty()
+  resource clips = publicClips() when !policyOpen as shape ClipFeed else empty()
   resource prepared = prepareQueue(front, clips) as shape Track[] else empty()
 
   state closedReader = 0
@@ -2016,7 +2030,25 @@ component App:
         for load in [audioKey] key=load:
           audio cut.url id="radio-audio" playbackRate=speed paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-label="Current programme audio"
 
-      main inert=trayOpen z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
+      if policyOpen:
+        scroll testId="policy-page" navigationKey=`${top(nav).id}` position="absolute" inset=0 width="100%" height="100%":
+          column width="100%" max-width=720 margin="0px auto" padding="10px 20px 70px" gap=16 box-sizing="border-box":
+            row width="100%" align-items="center" gap=14 flex-wrap="wrap":
+              button "Choir" press=finishLinkRoute testId="policy-home" appearance="none" min-height=44 color=theme.accent font-weight=700
+              for keyName in ["privacy", "terms", "support"] key=keyName:
+                button (keyName == "privacy" ? "Privacy" : keyName == "terms" ? "Terms" : "Support") testId=`policy-${keyName}` press=readPolicy(keyName) min-height=44 appearance="none" color=(keyName == top(nav).name ? theme.accent : theme.fg) font-weight=(keyName == top(nav).name ? 700 : 400)
+            column width="100%" gap=14 testId="policy-body":
+              for line, n in policyLines key=n:
+                if line.kind.startsWith("h"):
+                  text (line.runs.at(0)?.text ?? "") class=theme.read role="heading" aria-level=(line.kind == "h1" ? 1 : line.kind == "h2" ? 2 : 3) color=theme.fg font-size=(line.kind == "h1" ? 30 : 22) font-weight=700 line-height=1.25 margin-top=12 overflow-wrap="anywhere"
+                else:
+                  box testId="file-prose" display="block" width="100%" class=theme.read font-size=18 line-height=1.55 color=theme.fg padding-left=(line.kind == "li" ? 18 : 0) box-sizing="border-box" overflow-wrap="anywhere":
+                    for fragment, j in line.runs key=j:
+                      if fragment.href == "":
+                        text fragment.text
+                      else:
+                        link fragment.text href=fragment.href target="_blank" rel="noopener noreferrer" color=theme.accent
+      main display=(policyOpen ? "none" : "block") inert=(trayOpen || policyOpen) z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         if homeId >= 0:
           DeskWindow(slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             scroll navigationKey=`${homeId}` id="radio-scroll" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
@@ -2192,7 +2224,7 @@ component App:
                                         svg viewBox="0 0 16 16" width=16 height=16 aria-hidden=true pointer-events="none":
                                           path d="M5 2 L11 8 L5 14 L4 13 L9 8 L4 3 Z" fill=theme.muted
 
-        for e in stack(nav).filter(entry => entry.name != "home" && entry.name != "recover") key=e.id:
+        for e in stack(nav).filter(entry => entry.name == "reader" || entry.name == "shows" || entry.name == "paper") key=e.id:
           if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
             DeskWindow(slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : "Autopaper")), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
@@ -2584,7 +2616,7 @@ component App:
                     button "Activity" press=launchPrivate("Activity") testId="menu-activity" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
                     button "Choir Desk" press=launchDesk testId="menu-choir-desk" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
                     button "Takes" press=launchPrivate("Takes") testId="menu-takes" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
-      column inert=(settingsOpen && trayOpen) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
+      column display=(policyOpen ? "none" : "flex") inert=(policyOpen || (settingsOpen && trayOpen)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
         box position="absolute" left=0 right=0 bottom=0 height="max(16px, env(safe-area-inset-bottom))" background-color=theme.paper z-index=-1
         if noticeOpen && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
           row testId="signedout-banner" position="relative" width="100%" flex-shrink=0 pointer-events="auto" z-index=2 align-items="center" gap=10 padding="10px 18px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius):

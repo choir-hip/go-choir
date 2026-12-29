@@ -54,6 +54,32 @@ try {
  // A hidden accessibility node can leave a fully painted exit clone.
  // Compare the same Paper pixels, excluding the moving player at the foot.
  if(browser.browserType().name()==='chromium'){
+   if(root){
+     const {parseLegalMarkdown}=await import('../../frontend/src/lib/legal-markdown.js')
+     const sensitive=[]
+     const watch=r=>{if(/^\/(auth|api\/compute)\//.test(new URL(r.url()).pathname))sensitive.push(new URL(r.url()).pathname)}
+     page.on('request',watch)
+     for(const [route,file] of [['privacy','privacy-policy'],['terms','terms-of-service'],['support','support']]){
+       const blocks=parseLegalMarkdown(fs.readFileSync(new URL('../../frontend/public/legal/'+file+'.md',import.meta.url),'utf8'))
+       for(const suffix of ['','/']){
+         await page.goto(base+route+suffix)
+         const body=id('policy-body')
+         await body.getByRole('heading').first().waitFor()
+         assert.deepEqual(await body.locator(':scope > *').allTextContents(),blocks.map(b=>b.text))
+         assert.equal(await id('bar-now').isVisible(),false)
+         assert.ok(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+       }
+     }
+     page.off('request',watch)
+     assert.deepEqual(sensitive,[])
+     await id('policy-privacy').click()
+     await id('policy-body').getByRole('heading').first().filter({hasText:'Privacy Policy'}).waitFor()
+     await page.goBack()
+     await id('policy-body').getByRole('heading').first().filter({hasText:'Support'}).waitFor()
+     await id('policy-home').click()
+     await id('bar-now').waitFor()
+     console.log('ok direct public documents match every published paragraph without an account')
+   }
    if(root) await desktopCheck(page,base)
    if(root) await revisionCheck(page,base)
    if(root) await showsCheck(page,base)

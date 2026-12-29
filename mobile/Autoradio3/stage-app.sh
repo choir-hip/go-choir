@@ -21,3 +21,4 @@ cp "$here/account-${2:-host}.ts" "$stage/account-host.ts"
 if [[ ${2:-host} == web ]]; then mv "$stage/surface-web.ts" "$stage/surface-host.ts"; fi
 cp "$here/upload-${2:-host}.ts" "$stage/upload-host.ts"
 sed -E "s#(from ['\"])\\.\\./AutoradioLab/([a-z-]+)\\.ts(['\"])#\\1./\\2\\3#g" "$here/record-${2:-host}.ts" >"$stage/record-host.ts"
+bun "$here/policy-data.mjs" "$stage/app.ts"

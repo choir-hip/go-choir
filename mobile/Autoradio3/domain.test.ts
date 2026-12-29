@@ -195,6 +195,10 @@ test('release stage resolves the real clip and narration imports within its root
       expect(readFileSync(join(root, name), 'utf8')).not.toMatch(/['"]\.{1,2}\/[^'"\n]+\.ts['"]/);
     }
     const staged = await import(join(root, 'app.ts'));
+    for(const key of ['privacy','terms','support']){
+      expect(staged.publicPolicy(key)[0].kind).toBe('h1')
+    }
+    expect(staged.publicPolicy('home')).toEqual([])
     const route = '/pub/texture/staging';
     expect(staged.prepareQueue(front(2, route), clips(1, route)))
       .toEqual(prepareQueue(front(2, route), clips(1, route)));

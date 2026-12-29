@@ -1676,3 +1676,10 @@ The document reader still charged for the player twice, and a Markdown
 link appeared once in the paragraph and again below it. Reserve the measured
 space once, render validated HTTPS links inline and keep unsafe labels
 inert. Test a mixed bullet with one real link and one unsafe destination.
+
+Public links still depended on Svelte. Stage the existing Privacy, Terms
+and Support documents through their current parser into the shared Exact
+build. Open them without sign-in or computer resources, with a reading
+column and links to the other documents. Compare all visible paragraphs
+with the current public sources and test both trailing-slash forms. Orange
+preview routes only. Revert this change to undo. Root cutover remains open.
