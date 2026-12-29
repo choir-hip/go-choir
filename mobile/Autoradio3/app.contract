@@ -1645,7 +1645,13 @@ component App:
   derive isVideo = current.record.startsWith("youtube:")
   derive videoBound = videoOwner != "" && videoOwner == currentOwner && !pending(account)
   derive visibleVideo = isVideo && playSeq > 0 && videoBound && !radioHidden && page.visibilityState != "hidden" && status != "Finished" && status != "Failed" && !policyOpen
-  resource watchLink = presentVideo(visibleVideo ? current.record.slice(8) : "", current.start, playing, playSeq) as shape string else empty()
+  resource watchLink = presentVideo(isVideo ? current.record.slice(8) : "", current.start, playing, playSeq, visibleVideo) as shape string else empty()
+  action suspendVideo:
+    if isVideo && playing && (page.visibilityState == "hidden" || policyOpen):
+      playing = false
+      status = "Paused"
+  task suspendPlayer when isVideo && playing && (page.visibilityState == "hidden" || policyOpen):
+    after(1, suspendVideo)
   action videoStarted:
     if visibleVideo:
       playing = true
@@ -1660,11 +1666,14 @@ component App:
   action revealPlayer:
     radioHidden = false
     raiseWindow("home")
-    scrollBy("radio-scroll", 0, -100000)
+
   task revealPlayingVideo when isVideo && playing && videoBound key=audioKey:
     after(1, revealPlayer)
   action forgetVideos:
     if !pending(account) && videoOwner != currentOwner:
+      clearVideoQueue()
+  action clearVideoQueue:
+    if videoOwner != "":
       let before = tracks.slice(0, index).filter(t => !t.record.startsWith("youtube:"))
       let remainingTracks = tracks.filter(t => !t.record.startsWith("youtube:"))
       if isVideo:
@@ -1684,6 +1693,7 @@ component App:
   state channelStep = ""
   state channelReturn = ""
   state changingChannel = false
+  state disconnecting = false
   state channelTick = -1
   state channelOwner = ""
   action holdReturn(value: string):
@@ -1698,6 +1708,7 @@ component App:
     channelStep = "remove"
   action submitChannel(op: string):
     if !changingChannel && videoActive && showsTab == "YouTube" && currentOwner != "":
+      disconnecting = op == "disconnect"
       channelTick = videoTick
       channelOwner = currentOwner
       changingChannel = true
@@ -1712,6 +1723,8 @@ component App:
     elif (channelReply?.owner ?? "") == currentOwner && (channelReply?.tick ?? -1) == videoTick:
       channelStep = (channelReply?.step ?? "")
       if (channelReply?.step ?? "") == "done":
+        if disconnecting:
+          clearVideoQueue()
         dismissChannel()
   action selectShelf(tab: string):
     dismissChannel()
@@ -1734,6 +1747,7 @@ component App:
         stopSample()
         if current.id == key:
           retryTrack()
+          tracks = tracks.slice(0, index).concat([item]).concat(upcoming)
         else:
           addEpisode(item, true)
         revealPlayer()
@@ -1743,14 +1757,18 @@ component App:
         addEpisode(item, false)
   mutation submission as shape VideoInput
   state submitting = false
+  state submitOwner = ""
+  state submitTick = 0
   action submitVideo:
     submitting = true
+    submitOwner = currentOwner
+    submitTick = videoTick
     send submission = videoChoice(videoText)
   task finishVideoInput when submitting && !pending(submission):
     after(1, acceptVideo)
   action acceptVideo:
     submitting = false
-    if videoActive && showsTab == "YouTube" && !failed(submission):
+    if videoActive && submitOwner == currentOwner && submitTick == videoTick && showsTab == "YouTube" && !failed(submission):
       if (submission?.id ?? "") != "":
         watchVideo((submission?.id ?? ""), "YouTube video", (submission?.start ?? 0), true)
       elif (submission?.query ?? "") != "":
@@ -2522,6 +2540,8 @@ component App:
 
   action details(story: Track):
     if story.record.startsWith("youtube:"):
+      selectShow("", "")
+      selectShelf("YouTube")
       launchShows()
     elif story.record.startsWith("episode:"):
       selectShow(story.route, story.show)
