@@ -8,8 +8,9 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 // without a Contract PaintedField need their own host drawing.
 // A selectable row is one field, including any accessory controls.
 const lists=['item-','latest-episode-','show-','subscription-','followed-','video-row-','transcript-line','skill-','notebook-line-','launcher-hit','theme-','voice-','computer-','chapter-']
-const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]').join(',')+',button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
-const selector=rowSelector+','+'[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
+const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="voice-menu"])').join(',')+',button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
+const queueSelector='[data-testid^="radio-next-"]:has(>button[data-testid^="radio-next-play-"]),[data-testid^="radio-heard-"]:has(>button)'
+const selector=queueSelector+','+rowSelector+','+'[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
@@ -42,7 +43,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const tint=sample?groundTones(palette):tones
     const key=seed+'|'+w+'x'+h+'|'+palette.paper
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
-    const card=row||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
+    const card=row||el.matches(queueSelector)||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
     const g=groundPaint(seed+'|'+w+'x'+h)
     const body=card?palette.paper2:paper
     const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
@@ -71,7 +72,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       rules.set(el,rule)
       el.dataset.rothkoId=String(serial)
     }
-    rule.style.setProperty('--control-outset',(row?Math.min(g.bleed,8):g.bleed)+'px')
+    rule.style.setProperty('--control-outset',(el.matches(queueSelector)?0:row?Math.min(g.bleed,8):g.bleed)+'px')
     if(row){
       rule.style.setProperty('box-sizing','border-box','important')
       rule.style.setProperty('padding-inline','14px','important')
@@ -90,10 +91,16 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       paint(el,size?.inlineSize??el.offsetWidth,size?.blockSize??el.offsetHeight)
     }
   })
+  const paletteChanges=new MutationObserver(changes=>{
+    for(const el of new Set(changes.map(c=>c.target as HTMLElement))){
+      if(el.isConnected&&known.has(el))paint(el,el.offsetWidth,el.offsetHeight)
+    }
+  })
   const watch=(el:HTMLElement)=>{
     if(el.dataset.testid==='page-field'||el.parentElement?.dataset.testid==='theme-root')return
     if(!known.has(el)){
       known.set(el,'')
+      if(el.dataset.testid?.startsWith('theme-'))paletteChanges.observe(el,{attributes:true,attributeFilter:['style']})
       sizes.observe(el,{box:'border-box'})
     }
   }
@@ -120,7 +127,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
   discover(document.documentElement)
   dispose=()=>{
     observer.disconnect()
-    sizes.disconnect()
+    paletteChanges.disconnect();sizes.disconnect()
     stylesheet.remove()
     for(const el of known.keys()){el.removeAttribute('data-rothko');rules.get(el)?.style.removeProperty('--control-image')}
   }
