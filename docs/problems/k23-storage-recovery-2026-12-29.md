@@ -69,3 +69,17 @@ Check inline bytes against stored size, bind expansion to measured revision
 counts and the sharing marker, and reject contradictory summaries. Do not
 compute a share from reconstructed revisions and a stored-column denominator.
 A comparable attribution for shared stores remains open.
+
+### Inherited lookup and replay contracts
+
+Review of c70f8173eb identified three identity mismatches. A valid opaque
+record token can contain the text seg- by coincidence. Identical event bodies
+can mask conflicting proof ordinals. The editorial reducer can also select
+an obsolete manifest before the first live edge by creation time. Exercise
+round trips, exact duplicate bindings and both manifest selection failures
+before changing the offline readers. Creation-time ties are unspecified on
+the host. Retain deterministic replay order on ties.
+
+The isolated projection migration had a separate full-log decoder and could
+certify a truncated log even after normal Apply refused it. A caller could
+also commit a failed batch unless it explicitly rolled back. Test both paths.

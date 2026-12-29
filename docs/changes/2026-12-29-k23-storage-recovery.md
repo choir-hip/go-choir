@@ -179,3 +179,19 @@ including an out-of-order insert. The editorial package passed uncached.
 This checks event identities and stored hashes. Explicit full reads also
 validate payloads. The ordered write scan remains linear. Red projection
 boundary, no new authority or history deletion. Discard before activation.
+
+### Archive identity and editorial replay
+
+Red. Versioned archive handles can contain incidental path vocabulary in the
+encoded digest. Validate their binary shape and keep the legacy filter for
+other names. Duplicate migration proofs must agree on the tape ordinal as
+well as the event. Replay selects the earliest created live manifest edge,
+using sequence, operation and ID for equal timestamps. Rebuild verifies the
+retained events against the cursor before replacing derived state. A failed
+batch apply rolls back the open transaction. No new authority or deletion.
+
+Local regression evidence covers the reported handle, conflicting proofs,
+edge replacement, truncated migration and failed batch rollback. The
+pre-inbox writer at 291ddb94dc omitted Inbox. The writer at 90c8c3a03b
+already used CommitInboxRecords, so tagged zero sequences remain invalid.
+No staging proof. Revert before activation to undo.

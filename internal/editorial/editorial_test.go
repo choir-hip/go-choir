@@ -1094,4 +1094,52 @@ func TestCursorCannotEndorseMissingPrefix(t *testing.T) {
 	if err != nil || got.HeadDigest != cur.HeadDigest {
 		t.Fatal("cursor advanced after failed write", err)
 	}
+	if err := p.BeginBatch(ctx, cur.Epoch, cur.Expectation()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Apply(ctx, []Event{event(4)}); err == nil {
+		t.Fatal("batch accepted missing prefix")
+	}
+	if err := p.CommitBatch(ctx); err == nil {
+		t.Error("failed batch committed")
+	}
+	if err := MigrateRebuildDerived(ctx, path); err == nil {
+		t.Error("migration endorsed missing prefix")
+	}
+
+}
+
+func TestReplaySelectsEarliestLiveManifest(t *testing.T) {
+	for _, deleted := range []bool{true, false} {
+		p, err := Open(filepath.Join(t.TempDir(), "editorial.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.Close()
+		v, m, bundle := versionAndManifest(t, "pub", "p", "d", 1, "Live", nil, nil, testClock(2), "body")
+		good := decodeCombinedEdges(t, bundle)[1]
+		bad := good
+		bad.EdgeID = "obsolete"
+		bad.ToID = "absent"
+		bad.Tombstone = deleted
+		bad.CreatedAt = testClock(3)
+		if deleted {
+			bad.CreatedAt = testClock(1)
+		}
+		_, err = p.Apply(t.Context(), []Event{makeEvent(t, 1, "edges", testClock(4), m, combineEdges(bad, good))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := p.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		vs := versionState{CanonicalID: v.CanonicalID}
+		var max uint64
+		err = attachManifestTx(t.Context(), tx, &vs, &max)
+		tx.Rollback()
+		if err != nil || !vs.ManifestOK || vs.Manifest.Title != "Live" {
+			t.Errorf("failed live manifest selection deleted=%v err=%v", deleted, err)
+		}
+	}
 }

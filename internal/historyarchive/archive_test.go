@@ -397,3 +397,14 @@ func TestOpaqueHandleSurvivesSealingRotationAndLostIndexRebuild(t *testing.T) {
 		t.Fatal("token leaks host vocabulary")
 	}
 }
+
+func TestRecordHandleWithIncidentalSegmentText(t *testing.T) {
+	const digest = "cfae45b07b37d6660818441b17ebaff00f8218ba3799b0b1e83e102ad1534987"
+	token, err := RecordHandle(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := RecordDigestFromHandle(token); !ok || got != digest {
+		t.Fatal("record did not round trip")
+	}
+}

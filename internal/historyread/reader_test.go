@@ -194,7 +194,7 @@ func buildRunFixture(t *testing.T) *runFixture {
 	insertChoir(events[2], 3, 0)
 	insertChoir(events[3], 3, 1)
 	insertChoir(events[4], 4, 0)
-	insertChoir(events[1], 9, 0) // duplicate of ev-2
+	insertChoir(events[1], 2, 0) // Same tape ordinal as the legacy copy of ev-2.
 	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
 		db.Close()
 		t.Fatal(err)
@@ -612,6 +612,13 @@ func TestRunEventMigrationRefusesConflictingDuplicatesAndMissingBindings(t *test
 	}
 	if len(plan.Events) != 1 || plan.Duplicates != 1 || plan.KeptBySource[SourceObjectGraph] != 1 {
 		t.Fatalf("plan = %+v", plan)
+	}
+	for _, otherOrd := range []historycatalog.OpOrdinal{{TapeSeq: 2}, {TapeSeq: 1, OpIndex: 1}} {
+		dup := rows[0]
+		dup.Ordinal = otherOrd
+		if _, err := PlanRunEventMigration("computer-x", "owner-x", "run-x", append(rows, dup)); !errors.Is(err, ErrMigrationConflict) {
+			t.Errorf("accepted contradictory ordinal %+v", otherOrd)
+		}
 	}
 	// Conflicting duplicate body is refused, never dropped or rewritten.
 	other := ev

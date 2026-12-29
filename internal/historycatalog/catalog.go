@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -178,10 +179,17 @@ func (e Entry) Validate() error {
 }
 
 // ValidOpaqueHandle enforces the opaque token shape: base64url-ish, bounded
-// and free of any host path/segment vocabulary.
+// with path vocabulary excluded for unstructured legacy identifiers.
 func ValidOpaqueHandle(h string) bool {
 	if len(h) < 16 || len(h) > maxHandleLength || !handleRE.MatchString(h) {
 		return false
+	}
+	// A versioned record token carries arbitrary binary data. Incidental
+	// letter sequences in its encoded digest have no path semantics.
+	if len(h) == 44 {
+		if raw, err := base64.RawURLEncoding.DecodeString(h); err == nil && len(raw) == 33 && raw[0] == 1 {
+			return true
+		}
 	}
 	lower := strings.ToLower(h)
 	for _, bad := range forbiddenHandle {

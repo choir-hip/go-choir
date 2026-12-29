@@ -130,7 +130,7 @@ func PlanRunEventMigration(computerID, ownerID, runID string, rows []StoreEventR
 	seenOrdinal := map[historycatalog.OpOrdinal]string{}
 	for _, c := range cands {
 		if prev, dup := seenCanonical[c.row.CanonicalID]; dup {
-			if prev.ContentSHA256 != c.hash || !sameRecord(prev.Event, c.row.Event) {
+			if prev.Ordinal != c.row.Ordinal || prev.ContentSHA256 != c.hash || !sameRecord(prev.Event, c.row.Event) {
 				return RunMigrationPlan{}, fmt.Errorf("%w: duplicate %s differs between %q and %q", ErrMigrationConflict, c.row.CanonicalID, prev.Source, c.row.Source)
 			}
 			plan.Duplicates++
