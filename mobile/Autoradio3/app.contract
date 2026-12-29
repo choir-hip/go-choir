@@ -2994,7 +2994,7 @@ component App:
                               if videos.stale:
                                 button "Older results · Refresh" press=reloadVideos min-height=44 appearance="none" color=theme.accent
                               for entry, i in videos.rows key=i:
-                                row width="100%" align-items="center" gap=8 padding="4px 14px" margin="6px 0" box-sizing="border-box" testId=`shelf-entry-${i}`:
+                                row width="100%" align-items="center" gap=8 padding="4px 14px" box-sizing="border-box" testId=`shelf-entry-${i}`:
                                   button appearance="none" press=chooseVideo(entry) testId=`video-row-${i}` flex=1 min-width=0 min-height=48 disabled=(entry.id == "" && entry.video == ""):
                                     column align-items="start" width="100%" gap=5 padding="8px 0":
                                       text entry.title class=theme.read font-size=19 font-weight=600 color=theme.fg text-align="left"
@@ -3434,7 +3434,7 @@ component App:
                   button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none":
                     text ((appearanceMode == mode ? "✓ " : "") + (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark")) font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg)
               scroll width="100%" flex=1 min-height=0:
-                column width="100%" gap=20 padding="0 24px 28px" box-sizing="border-box":
+                column width="100%" gap=0 padding="0 24px 28px" box-sizing="border-box":
 
                   button press=chooseTheme("default") testId="theme-default" --sample-paper=default_paper --sample-paper2=default_paper2 --sample-inks=default_previewInks aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
                     text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=default_fg

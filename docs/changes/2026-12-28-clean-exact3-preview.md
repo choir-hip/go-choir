@@ -2172,3 +2172,7 @@ repeated the parent paper2 and one contour, leaving visible box rims.
 Check direct horizontal movement, deliberate queue paging, and tinted,
 distinct queue bodies at mobile sizes. Orange presentation, yellow tests.
 Revert this change to undo. No playback or queue ordering change.
+The owner also found that isolated rims made each row look boxed. Share
+the vertical paint bleed across neighboring list rows without moving
+their controls. Verify the painted extent crosses the next row and the
+queue retains its 64px drag pitch.

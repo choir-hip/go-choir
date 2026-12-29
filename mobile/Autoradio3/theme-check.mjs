@@ -767,7 +767,12 @@ try {
    await page.setViewportSize(priorSize)
    await page.waitForFunction(()=>[0,1].every(i=>document.querySelector('[data-testid=radio-next-'+i+']')?.hasAttribute('data-rothko')))
    const fields=await Promise.all([0,1].map(i=>id('radio-next-'+i).evaluate(el=>decodeURIComponent(getComputedStyle(el).borderImageSource))))
-   check(fields[0]!==fields[1] && fields.every(svg=>svg.includes('data-queue-wash')), 'queue stories have individual pigmented fields')
+   check(fields[0]!==fields[1] && fields.every(svg=>svg.includes('data-list-wash')), 'queue stories have individual pigmented fields')
+   check(await id('radio-next-0').evaluate(first=>{
+     const next=document.querySelector('[data-testid=radio-next-1]')
+     const a=first.getBoundingClientRect(), b=next.getBoundingClientRect()
+     return b.top-a.top===64 && a.bottom+parseFloat(getComputedStyle(first).borderImageOutset)>b.top
+   }), 'queue paint overlaps without changing the drag pitch')
    const stage=id('onair-field')
    const rect=await stage.boundingBox()
    const rim=()=>page.screenshot({clip:{x:Math.ceil(rect.x)+14,y:Math.floor(rect.y)-6,width:Math.floor(rect.width)-28,height:6}})
