@@ -15,8 +15,13 @@ func makeValid7DayIntake(t *testing.T) IntakeStream {
 	end := start.Add(7 * 24 * time.Hour)
 	var arrivals []ArrivalRecord
 	var editions []EditionCutoff
+	var monitoring []DayMonitoringStatus
 	for day := 0; day < 7; day++ {
 		dayStart := start.Add(time.Duration(day) * 24 * time.Hour)
+		monitoring = append(monitoring, DayMonitoringStatus{
+			Day:    dayStart.Format("2006-01-02"),
+			Status: MonitoringObserved,
+		})
 		arrived := dayStart.Add(2 * time.Hour)
 		available := arrived.Add(5 * time.Minute)
 		arrivals = append(arrivals, ArrivalRecord{
@@ -66,16 +71,22 @@ func makeValid7DayIntake(t *testing.T) IntakeStream {
 			{Slug: "sports", Label: "Sports"},
 			{Slug: "world", Label: "World"},
 		},
-		CostSchedule: DefaultAuthorizedCostSchedule(),
-		Arrivals:     arrivals,
-		Editions:     editions,
+		CostSchedule:  DefaultAuthorizedCostSchedule(),
+		Rubric: LabelRubric{
+			RubricVersion:        "k27-holdout-rubric-v1",
+			MinInformativeSample: 1,
+			MinLabelersPerItem:   2,
+			AllowedSections:      []string{"world", "sports", "europe"},
+			UncertaintyMethod:    "bootstrap-1000-cluster-by-incident",
+		},
+		DayMonitoring: monitoring,
+		Arrivals:      arrivals,
+		Editions:      editions,
 	}
 }
 
 func TestFreeze7DayManifestAndCutIsolation(t *testing.T) {
 	stream := makeValid7DayIntake(t)
-	// Add a delayed capture whose published_at and arrived_at are before edition 0 (12:00Z),
-	// but available_at is AFTER edition 0 (12:05Z), plus a redelivery on day 2.
 	delayed := ArrivalRecord{
 		DeliveryID:            "del-delayed-1",
 		CaptureID:             "cap-delayed-1",
@@ -99,7 +110,6 @@ func TestFreeze7DayManifestAndCutIsolation(t *testing.T) {
 	redelivery.ArrivedAt = "2026-12-21T03:00:00Z"
 	redelivery.AvailableAt = "2026-12-21T03:00:00Z"
 
-	// Insert in monotonic arrived_at order.
 	stream.Arrivals = append([]ArrivalRecord{stream.Arrivals[0], delayed, stream.Arrivals[1], redelivery}, stream.Arrivals[2:]...)
 
 	manifest1, canon1, err := FreezeIntake(stream)
@@ -116,7 +126,7 @@ func TestFreeze7DayManifestAndCutIsolation(t *testing.T) {
 	if err := VerifyManifest(manifest1, canon1); err != nil {
 		t.Fatalf("VerifyManifest failed: %v", err)
 	}
-	if err := CertifyHoldoutManifest(manifest1); err != nil {
+	if err := CertifyHoldoutManifest(manifest1, canon1); err != nil {
 		t.Fatalf("CertifyHoldoutManifest failed: %v", err)
 	}
 	if len(manifest1.DayCoverage) != 7 {
@@ -138,7 +148,6 @@ func TestFreeze7DayManifestAndCutIsolation(t *testing.T) {
 		}
 	}
 
-	// Edition 0 (2026-12-20T12:00:00Z) must NOT see cap-delayed-1 even though published_at is 10:00Z.
 	cut0, err := ProjectCut(manifest1, canon1, 0)
 	if err != nil {
 		t.Fatalf("ProjectCut(0) failed: %v", err)
@@ -154,7 +163,6 @@ func TestFreeze7DayManifestAndCutIsolation(t *testing.T) {
 		t.Fatalf("cut0 leaked future capture: %s", string(rawCut0))
 	}
 
-	// Edition 1 (2026-12-21T12:00:00Z) sees cap-d1-a, cap-delayed-1 (once!), cap-d2-a, and counts 1 redelivery.
 	cut1, err := ProjectCut(manifest1, canon1, 1)
 	if err != nil {
 		t.Fatalf("ProjectCut(1) failed: %v", err)
@@ -185,14 +193,170 @@ func TestFreeze7DayManifestAndCutIsolation(t *testing.T) {
 	}
 }
 
+func TestFreezeQuietDayVsMissingMonitoringAndLateAvailableEvidence(t *testing.T) {
+	// 1. Quiet day with explicit monitoring observed (0 arrivals on day 4) is ALLOWED,
+	//    while missing monitoring on day 4 is REFUSED.
+	quiet := makeValid7DayIntake(t)
+	quiet.Arrivals = append(quiet.Arrivals[:3], quiet.Arrivals[4:]...) // day 4 has 0 arrivals, edition still exists, monitoring observed
+	mQuiet, canonQuiet, err := FreezeIntake(quiet)
+	if err != nil {
+		t.Fatalf("expected observed quiet day to succeed, got: %v", err)
+	}
+	if err := CertifyHoldoutManifest(mQuiet, canonQuiet); err != nil {
+		t.Fatalf("expected observed quiet day holdout to certify, got: %v", err)
+	}
+	if !mQuiet.DayCoverage[3].QuietDay || mQuiet.DayCoverage[3].MonitoringStatus != MonitoringObserved || mQuiet.DayCoverage[3].ArrivalCount != 0 {
+		t.Fatalf("unexpected day 4 quiet metadata: %+v", mQuiet.DayCoverage[3])
+	}
+
+	// Missing monitoring on day 4 MUST be refused.
+	unmonitored := makeValid7DayIntake(t)
+	unmonitored.DayMonitoring[3].Status = MonitoringMissing
+	if _, _, err := FreezeIntake(unmonitored); err == nil {
+		t.Fatal("FreezeIntake accepted day with monitoring status missing")
+	}
+
+	// 2. Late-available arrival on day 7 (arrived 23:55Z, available day 8 00:05Z) stays in
+	//    arrival log (never excluded!) and is invisible at all day 1-7 cutoffs.
+	withLate := makeValid7DayIntake(t)
+	lateRec := ArrivalRecord{
+		DeliveryID:            "del-d7-late",
+		CaptureID:             "cap-d7-late",
+		SourceID:              "rss:wire-alpha",
+		PublisherKey:          "alpha.example",
+		URL:                   "https://alpha.example/late-vector",
+		Title:                 "Late day-7 arrival",
+		Body:                  "Arrived 23:55Z day 7, vector finished 00:05Z day 8.",
+		Labels:                []string{"world_untrusted"},
+		EvidenceVerified:      true,
+		AttributionStatus:     "resolved",
+		RelayKind:             "original",
+		SourceStatus:          "registered",
+		SearchProvenanceKnown: true,
+		ArrivedAt:             "2026-12-26T23:55:00Z",
+		AvailableAt:           "2026-12-27T00:05:00Z",
+	}
+	withLate.Arrivals = append(withLate.Arrivals, lateRec)
+	mLate, canonLate, err := FreezeIntake(withLate)
+	if err != nil {
+		t.Fatalf("expected late-available arrival to stay in arrival log, got: %v", err)
+	}
+	if mLate.LateAvailableAfterWindowEnd != 1 {
+		t.Fatalf("LateAvailableAfterWindowEnd = %d, want 1", mLate.LateAvailableAfterWindowEnd)
+	}
+	if err := CertifyHoldoutManifest(mLate, canonLate); err != nil {
+		t.Fatalf("expected holdout with 7 visible captures + 1 late-available to certify, got: %v", err)
+	}
+	lastCut, err := ProjectCut(mLate, canonLate, len(mLate.Editions)-1)
+	if err != nil {
+		t.Fatalf("ProjectCut(last) failed: %v", err)
+	}
+	for _, c := range lastCut.Captures {
+		if c.CaptureID == "cap-d7-late" {
+			t.Fatal("late-available capture leaked into day-7 cutoff")
+		}
+	}
+
+	// 3. Blocker #9 regression: if EVERY arrival has available_at > window_end (0 visible captures
+	//    across ALL editions), CertifyHoldoutManifest MUST REFUSE!
+	allInvisible := makeValid7DayIntake(t)
+	for i := range allInvisible.Arrivals {
+		allInvisible.Arrivals[i].AvailableAt = "2026-12-29T00:00:00Z"
+	}
+	mInv, canonInv, err := FreezeIntake(allInvisible)
+	if err != nil {
+		t.Fatalf("FreezeIntake(allInvisible) failed unexpectedly: %v", err)
+	}
+	if mInv.TotalVisibleCaptures != 0 {
+		t.Fatalf("TotalVisibleCaptures = %d, want 0", mInv.TotalVisibleCaptures)
+	}
+	if err := CertifyHoldoutManifest(mInv, canonInv); err == nil {
+		t.Fatal("CertifyHoldoutManifest accepted 7-day holdout with 0 visible captures across all editions")
+	}
+}
+
+func TestHoldoutAllowsValidSourcegraphEmptyRelayKind(t *testing.T) {
+	// Secondary #3: internal/sourcegraph/attribution.go legitimately emits empty
+	// relay_kind for owner_claimed, read, and registered rows with unknown attribution.
+	s := makeValid7DayIntake(t)
+	s.Arrivals[0].SourceStatus = "owner_claimed"
+	s.Arrivals[0].RelayKind = ""
+	s.Arrivals[1].SourceStatus = "read"
+	s.Arrivals[1].RelayKind = ""
+	s.Arrivals[2].SourceStatus = "registered"
+	s.Arrivals[2].RelayKind = ""
+	s.Arrivals[2].AttributionStatus = "unknown"
+
+	m, canon, err := FreezeIntake(s)
+	if err != nil {
+		t.Fatalf("FreezeIntake refused valid sourcegraph empty relay_kind: %v", err)
+	}
+	if err := CertifyHoldoutManifest(m, canon); err != nil {
+		t.Fatalf("CertifyHoldoutManifest refused valid sourcegraph empty relay_kind: %v", err)
+	}
+
+	// Invalid relay_kind value must still fail closed.
+	bad := makeValid7DayIntake(t)
+	bad.Arrivals[0].RelayKind = "invented_kind"
+	if _, _, err := FreezeIntake(bad); err == nil {
+		t.Fatal("FreezeIntake accepted invalid relay_kind")
+	}
+}
+
+func TestCertifyHoldoutRefusesForgedSelfHashedManifest(t *testing.T) {
+	// Blocker #1: forged self-hashed manifest with development_fixture markers, empty editions,
+	// or mismatched canonicalIntake MUST be refused.
+	stream := makeValid7DayIntake(t)
+	m, canon, err := FreezeIntake(stream)
+	if err != nil {
+		t.Fatalf("FreezeIntake failed: %v", err)
+	}
+
+	// 1a. Refuses tampered canonical intake even if manifest self-hash is valid.
+	if err := CertifyHoldoutManifest(m, append(append([]byte(nil), canon...), ' ')); err == nil {
+		t.Fatal("CertifyHoldoutManifest accepted mismatched canonicalIntake")
+	}
+
+	// 1b. Refuses self-hashed manifest with development_fixture scope or version marker.
+	devEnv := makeValid7DayIntake(t)
+	devEnv.Scope.Environment = "development_fixture"
+	mDevEnv, canonDevEnv, err := FreezeIntake(devEnv)
+	if err != nil {
+		t.Fatalf("FreezeIntake(devEnv) failed: %v", err)
+	}
+	if err := CertifyHoldoutManifest(mDevEnv, canonDevEnv); err == nil {
+		t.Fatal("CertifyHoldoutManifest accepted development_fixture scope environment")
+	}
+
+	devJudge := makeValid7DayIntake(t)
+	devJudge.JudgeVersions["development_fixture"] = "none"
+	mDevJudge, canonDevJudge, err := FreezeIntake(devJudge)
+	if err != nil {
+		t.Fatalf("FreezeIntake(devJudge) failed: %v", err)
+	}
+	if err := CertifyHoldoutManifest(mDevJudge, canonDevJudge); err == nil {
+		t.Fatal("CertifyHoldoutManifest accepted development_fixture judge version")
+	}
+
+	// 1c. Refuses forged manifest with empty editions even if self-hashed.
+	forged := m
+	forged.Editions = nil
+	forged.TotalDeliveries = 0
+	forged.ManifestSHA256 = ""
+	rawForged, _ := json.Marshal(forged)
+	forged.ManifestSHA256 = sha256Hex(rawForged)
+	if err := CertifyHoldoutManifest(forged, canon); err == nil {
+		t.Fatal("CertifyHoldoutManifest accepted forged self-hashed manifest with empty editions")
+	}
+}
+
 func TestFreezePreservesOriginalClockAndScopeInOfflineHashes(t *testing.T) {
 	base := makeValid7DayIntake(t)
-	mBase, canonBase, err := FreezeIntake(base)
+	mBase, _, err := FreezeIntake(base)
 	if err != nil {
 		t.Fatalf("FreezeIntake(base) failed: %v", err)
 	}
 
-	// Preserve original RFC3339 offset clock string (same UTC instant 12:00Z, written as 07:00-05:00).
 	withOffset := makeValid7DayIntake(t)
 	withOffset.Editions[0].Clock = "2026-12-20T07:00:00-05:00"
 	mOffset, canonOffset, err := FreezeIntake(withOffset)
@@ -212,9 +376,7 @@ func TestFreezePreservesOriginalClockAndScopeInOfflineHashes(t *testing.T) {
 	if mOffset.ManifestSHA256 == mBase.ManifestSHA256 || mOffset.Editions[0].CutSHA256 == mBase.Editions[0].CutSHA256 {
 		t.Fatal("changing original clock representation must change offline hashes")
 	}
-	_ = canonBase
 
-	// Changing Scope must change InputSHA256, CutSHA256, NewVisibleCaptureDigests, and ManifestSHA256.
 	otherScope := makeValid7DayIntake(t)
 	otherScope.Scope.ComputerID = "computer-other"
 	mScope, _, err := FreezeIntake(otherScope)
@@ -234,179 +396,62 @@ func TestFreezeRefusesIncompleteAndTamperedEvidence(t *testing.T) {
 		name   string
 		mutate func(*IntakeStream)
 	}{
-		{
-			name: "missing_scope",
-			mutate: func(s *IntakeStream) {
-				s.Scope.ComputerID = ""
-			},
-		},
-		{
-			name: "published_at_never_replaces_missing_available_at",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].PublishedAt = "2026-12-20T01:00:00Z"
-				s.Arrivals[0].AvailableAt = ""
-			},
-		},
-		{
-			name: "published_at_never_replaces_missing_arrived_at",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].PublishedAt = "2026-12-20T01:00:00Z"
-				s.Arrivals[0].ArrivedAt = ""
-			},
-		},
-		{
-			name: "malformed_published_at_fails_closed",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].PublishedAt = "2026-12-20 01:00:00"
-			},
-		},
-		{
-			name: "unverified_evidence_flag_refused",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].EvidenceVerified = false
-			},
-		},
-		{
-			name: "unverified_label_refused",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].Labels = []string{"unverified"}
-			},
-		},
-		{
-			name: "not_attributed_refused_in_holdout",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].AttributionStatus = "not_attributed"
-			},
-		},
-		{
-			name: "malformed_source_status_refused_in_holdout",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].SourceStatus = "malformed"
-			},
-		},
-		{
-			name: "file_url_refused",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].URL = "file:///var/lib/private/doc.txt"
-			},
-		},
-		{
-			name: "credentialed_url_refused",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].URL = "https://user:secret@alpha.example/story-1"
-			},
-		},
-		{
-			name: "short_6_day_window_for_holdout",
-			mutate: func(s *IntakeStream) {
-				s.WindowEnd = "2026-12-26T00:00:00Z"
-				s.Arrivals = s.Arrivals[:6]
-				s.Editions = s.Editions[:6]
-			},
-		},
-		{
-			name: "missing_day_gap_in_7d_holdout",
-			mutate: func(s *IntakeStream) {
-				// Remove day 4 arrival and edition so day 4 has zero coverage.
-				s.Arrivals = append(s.Arrivals[:3], s.Arrivals[4:]...)
-				s.Editions = append(s.Editions[:3], s.Editions[4:]...)
-			},
-		},
-		{
-			name: "out_of_order_arrivals",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[1], s.Arrivals[2] = s.Arrivals[2], s.Arrivals[1]
-			},
-		},
-		{
-			name: "naive_timestamp_without_timezone",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].ArrivedAt = "2026-12-20T02:00:00"
-			},
-		},
-		{
-			name: "duplicate_delivery_id",
-			mutate: func(s *IntakeStream) {
-				dup := s.Arrivals[0]
-				dup.ArrivedAt = s.Arrivals[0].ArrivedAt
-				s.Arrivals = append([]ArrivalRecord{s.Arrivals[0], dup}, s.Arrivals[1:]...)
-			},
-		},
-		{
-			name: "conflicting_redelivery_content",
-			mutate: func(s *IntakeStream) {
-				bad := s.Arrivals[0]
-				bad.DeliveryID = "del-conflict"
-				bad.Title = "Altered headline"
-				s.Arrivals = append([]ArrivalRecord{s.Arrivals[0], bad}, s.Arrivals[1:]...)
-			},
-		},
-		{
-			name: "missing_provenance_publisher",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].PublisherKey = ""
-			},
-		},
-		{
-			name: "nil_labels_fail_closed",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].Labels = nil
-			},
-		},
-		{
-			name: "owner_private_label_refused",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].Labels = []string{"owner_private"}
-			},
-		},
-		{
-			name: "unknown_search_provenance_refused",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].SearchProvenanceKnown = false
-			},
-		},
-		{
-			name: "missing_baseline_sha_in_holdout",
-			mutate: func(s *IntakeStream) {
-				s.BaselineSHA = ""
-			},
-		},
-		{
-			name: "missing_judge_versions_in_holdout",
-			mutate: func(s *IntakeStream) {
-				s.JudgeVersions = nil
-			},
-		},
-		{
-			name: "missing_model_versions_in_holdout",
-			mutate: func(s *IntakeStream) {
-				s.ModelVersions = map[string]string{}
-			},
-		},
-		{
-			name: "missing_cost_schedule_in_holdout",
-			mutate: func(s *IntakeStream) {
-				s.CostSchedule.Entries = nil
-			},
-		},
-		{
-			name: "non_increasing_edition_clocks",
-			mutate: func(s *IntakeStream) {
-				s.Editions[2].Clock = s.Editions[1].Clock
-			},
-		},
-		{
-			name: "edition_outside_window",
-			mutate: func(s *IntakeStream) {
-				s.Editions[6].Clock = "2026-12-27T00:00:01Z"
-			},
-		},
-		{
-			name: "arrival_before_window_start",
-			mutate: func(s *IntakeStream) {
-				s.Arrivals[0].ArrivedAt = "2026-12-19T23:59:59Z"
-			},
-		},
+		{name: "missing_scope", mutate: func(s *IntakeStream) { s.Scope.ComputerID = "" }},
+		{name: "published_at_never_replaces_missing_available_at", mutate: func(s *IntakeStream) {
+			s.Arrivals[0].PublishedAt = "2026-12-20T01:00:00Z"
+			s.Arrivals[0].AvailableAt = ""
+		}},
+		{name: "published_at_never_replaces_missing_arrived_at", mutate: func(s *IntakeStream) {
+			s.Arrivals[0].PublishedAt = "2026-12-20T01:00:00Z"
+			s.Arrivals[0].ArrivedAt = ""
+		}},
+		{name: "malformed_published_at_fails_closed", mutate: func(s *IntakeStream) {
+			s.Arrivals[0].PublishedAt = "2026-12-20 01:00:00"
+		}},
+		{name: "unverified_evidence_flag_refused", mutate: func(s *IntakeStream) { s.Arrivals[0].EvidenceVerified = false }},
+		{name: "unverified_label_refused", mutate: func(s *IntakeStream) { s.Arrivals[0].Labels = []string{"unverified"} }},
+		{name: "not_attributed_refused_in_holdout", mutate: func(s *IntakeStream) { s.Arrivals[0].AttributionStatus = "not_attributed" }},
+		{name: "malformed_source_status_refused_in_holdout", mutate: func(s *IntakeStream) { s.Arrivals[0].SourceStatus = "malformed" }},
+		{name: "file_url_refused", mutate: func(s *IntakeStream) { s.Arrivals[0].URL = "file:///var/lib/private/doc.txt" }},
+		{name: "credentialed_url_refused", mutate: func(s *IntakeStream) { s.Arrivals[0].URL = "https://user:secret@alpha.example/story-1" }},
+		{name: "short_6_day_window_for_holdout", mutate: func(s *IntakeStream) {
+			s.WindowEnd = "2026-12-26T00:00:00Z"
+			s.Arrivals = s.Arrivals[:6]
+			s.Editions = s.Editions[:6]
+			s.DayMonitoring = s.DayMonitoring[:6]
+		}},
+		{name: "missing_day_edition_in_7d_holdout", mutate: func(s *IntakeStream) {
+			s.Editions = append(s.Editions[:3], s.Editions[4:]...)
+		}},
+		{name: "missing_day_monitoring_entry", mutate: func(s *IntakeStream) {
+			s.DayMonitoring = s.DayMonitoring[:6]
+		}},
+		{name: "out_of_order_arrivals", mutate: func(s *IntakeStream) { s.Arrivals[1], s.Arrivals[2] = s.Arrivals[2], s.Arrivals[1] }},
+		{name: "naive_timestamp_without_timezone", mutate: func(s *IntakeStream) { s.Arrivals[0].ArrivedAt = "2026-12-20T02:00:00" }},
+		{name: "duplicate_delivery_id", mutate: func(s *IntakeStream) {
+			dup := s.Arrivals[0]
+			s.Arrivals = append([]ArrivalRecord{s.Arrivals[0], dup}, s.Arrivals[1:]...)
+		}},
+		{name: "conflicting_redelivery_content", mutate: func(s *IntakeStream) {
+			bad := s.Arrivals[0]
+			bad.DeliveryID = "del-conflict"
+			bad.Title = "Altered headline"
+			s.Arrivals = append([]ArrivalRecord{s.Arrivals[0], bad}, s.Arrivals[1:]...)
+		}},
+		{name: "missing_provenance_publisher", mutate: func(s *IntakeStream) { s.Arrivals[0].PublisherKey = "" }},
+		{name: "nil_labels_fail_closed", mutate: func(s *IntakeStream) { s.Arrivals[0].Labels = nil }},
+		{name: "owner_private_label_refused", mutate: func(s *IntakeStream) { s.Arrivals[0].Labels = []string{"owner_private"} }},
+		{name: "unknown_search_provenance_refused", mutate: func(s *IntakeStream) { s.Arrivals[0].SearchProvenanceKnown = false }},
+		{name: "missing_baseline_sha_in_holdout", mutate: func(s *IntakeStream) { s.BaselineSHA = "" }},
+		{name: "missing_judge_versions_in_holdout", mutate: func(s *IntakeStream) { s.JudgeVersions = nil }},
+		{name: "missing_model_versions_in_holdout", mutate: func(s *IntakeStream) { s.ModelVersions = map[string]string{} }},
+		{name: "missing_cost_schedule_in_holdout", mutate: func(s *IntakeStream) { s.CostSchedule.Entries = nil }},
+		{name: "missing_frozen_rubric_in_holdout", mutate: func(s *IntakeStream) { s.Rubric.RubricVersion = "" }},
+		{name: "holdout_rubric_min_labelers_under_2_refused", mutate: func(s *IntakeStream) { s.Rubric.MinLabelersPerItem = 1 }},
+		{name: "holdout_rubric_missing_uncertainty_method_refused", mutate: func(s *IntakeStream) { s.Rubric.UncertaintyMethod = "" }},
+		{name: "non_increasing_edition_clocks", mutate: func(s *IntakeStream) { s.Editions[2].Clock = s.Editions[1].Clock }},
+		{name: "edition_outside_window", mutate: func(s *IntakeStream) { s.Editions[6].Clock = "2026-12-27T00:00:01Z" }},
+		{name: "arrival_before_window_start", mutate: func(s *IntakeStream) { s.Arrivals[0].ArrivedAt = "2026-12-19T23:59:59Z" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -418,7 +463,6 @@ func TestFreezeRefusesIncompleteAndTamperedEvidence(t *testing.T) {
 		})
 	}
 
-	// Tampered intake bytes or manifest hash must be refused.
 	s := makeValid7DayIntake(t)
 	m, canon, err := FreezeIntake(s)
 	if err != nil {
@@ -432,7 +476,7 @@ func TestFreezeRefusesIncompleteAndTamperedEvidence(t *testing.T) {
 	if err := VerifyManifest(badM, canon); err == nil {
 		t.Fatal("VerifyManifest accepted tampered manifest")
 	}
-	if err := CertifyHoldoutManifest(badM); err == nil {
+	if err := CertifyHoldoutManifest(badM, canon); err == nil {
 		t.Fatal("CertifyHoldoutManifest accepted tampered manifest digest")
 	}
 	if _, err := ProjectCut(m, canon, -1); err == nil {
@@ -460,12 +504,10 @@ func TestDevelopmentFixtureWiringOnlyRefusedAsHoldout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FreezeIntake(dev fixture) failed: %v", err)
 	}
-	// Must NEVER certify a development fixture as a 7-day holdout!
-	if err := CertifyHoldoutManifest(manifest); err == nil {
+	if err := CertifyHoldoutManifest(manifest, canon); err == nil {
 		t.Fatal("CertifyHoldoutManifest accepted development fixture")
 	}
 
-	// Verify exact capture counts matching bbdb07118 reference: 5, 8, 10, 11.
 	wantCounts := []int{5, 8, 10, 11}
 	if len(manifest.Editions) != len(wantCounts) {
 		t.Fatalf("editions = %d, want %d", len(manifest.Editions), len(wantCounts))
