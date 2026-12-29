@@ -1514,3 +1514,14 @@ and theme checks, including simulated keyboard height and focus. At
 Mobile WebKit at 390px confirmed the Paper width after containing the
 brush overhang. Actual iOS keyboard appearance and live private mail
 remain unproved. The presentation work changes no mail writes or grants.
+
+### Conversation and keyboard
+
+The phone screenshot shows the prompt shifted above the keyboard. History
+also opened a second window over the original conversation. These, the
+empty player marker and the gap below the player share a layout problem.
+Keep one composer mounted, fit it and Settings to the visible viewport,
+and browse history inside the conversation. Check for draft loss, extra
+posts, stale scope, keyboard occlusion and empty player chrome. Local
+fixtures cannot prove iPhone keyboard behavior. Orange UI change, revert
+to restore the window. Session, message writes and approval stay unchanged.

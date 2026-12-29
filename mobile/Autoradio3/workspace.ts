@@ -294,7 +294,8 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         const location=thread?thread.folder||'inbox':key.split(':')[0]
         const folder=location==='sent'||location==='quarantine'?location:'inbox'
         const page=thread?thread.cursor:key.includes(':')?key.slice(key.indexOf(':')+1):''
-        const data=await json('/api/email/messages?folder='+folder+'&limit=100'+(page?'&cursor='+encodeURIComponent(page):''))
+        const messages=await get('/api/email/messages?folder='+folder+'&limit=100'+(page?'&cursor='+encodeURIComponent(page):''))
+        const data=await messages.json()
         if(!Array.isArray(data?.messages))return refusal()
         const inbox=parseList(data)
         const rows=inbox.rows.filter(r=>r.id)
@@ -304,7 +305,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
           result.title=selected.subject
           result.rows=threadOf(selected,rows).map(m=>({key:'message:'+m.id,title:from(m)||m.subject,detail:m.snippet||m.at}))
         }else{
-          result.rows=threadRows(rows,0).map(r=>({
+          result.rows=threadRows(rows,Date.parse(messages.headers.get("date")||"")||0).map(r=>({
             key:r.count>1?'thread:'+JSON.stringify({id:r.id,cursor:page,folder}):'message:'+r.id,
             title:r.subject,snippet:r.snippet,stamp:r.stamp,unread:r.unread,detail:r.sender+(r.count>1?' · '+r.count+' messages':'')
           }))

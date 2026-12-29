@@ -33,7 +33,7 @@ export async function askCheck(page,base){
    assert.equal(await id('ask-open').count(),0)
    await id('ask-draft').click()
    // Simulate the visual viewport shrinking without resizing the layout viewport.
-   assert.ok(await id('ask-draft').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=16))
+   assert.ok(await id('ask-draft').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=17))
    await page.evaluate(()=>{
      Object.defineProperty(visualViewport,'height',{configurable:true,value:innerHeight-278})
      visualViewport.dispatchEvent(new Event('resize'))
@@ -59,7 +59,12 @@ export async function askCheck(page,base){
    assert.equal(await id('ask-draft').inputValue(),'Second draft')
    assert.equal(posts,1)
    assert.equal(body.words,'https://example.invalid')
+   const original=await id('ask-draft').elementHandle()
    await id('ask-history').click()
+   await id('ask-panel').getByTestId('item-Chat-0').waitFor()
+   assert.equal(await id('frame-Chat').count(),0)
+   assert.ok(await original.evaluate(el=>el.isConnected && el.value==='Second draft'))
+   assert.equal(await id('ask-send').count(),0)
    await id('item-Chat-0').click()
    await id('body-Chat').filter({hasText:'A verified answer'}).waitFor()
    assert.equal(posts,1)
