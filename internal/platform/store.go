@@ -227,6 +227,7 @@ func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	s.closeEmbeddingUsageWriter()
 	if s.corpusDB != nil && s.corpusDB != s.db {
 		_ = s.corpusDB.Close()
 	}

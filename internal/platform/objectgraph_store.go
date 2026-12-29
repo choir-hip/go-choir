@@ -152,8 +152,13 @@ func (o *ObjectGraphStore) PutObject(ctx context.Context, obj objectgraph.Object
 	if bodyRef != "" {
 		inlineBody = nil
 	}
+	isWebCapture := obj.ObjectKind == objectgraph.WebCaptureObjectKind
+	if isWebCapture {
+		o.store.ensureCaptureReadinessTableBestEffort(ctx)
+	}
+	needTx := isWebCapture && o.store.retrievalState.captureReadinessReady.Load()
 	var inserted bool
-	_, err = o.execObjectWrite(ctx, obj, func(x sqlExecer) (bool, error) {
+	_, err = o.execObjectWriteWithHook(ctx, obj, needTx, func(x sqlExecer) (bool, error) {
 		err := x.QueryRowContext(ctx, `INSERT INTO og_objects
 		(canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -176,6 +181,15 @@ func (o *ObjectGraphStore) PutObject(ctx context.Context, obj objectgraph.Object
 			objectTime(obj.CreatedAt), objectTime(obj.UpdatedAt), obj.Tombstone,
 			obj.SupersededBy).Scan(&inserted)
 		return err == nil, err
+	}, func(tx *sql.Tx, _ bool) {
+		if !isWebCapture {
+			return
+		}
+		if inserted {
+			o.store.recordCaptureIngestedTxSavepoint(ctx, tx, CaptureIngestSourcePut, obj)
+		} else {
+			o.store.recordCaptureObjectUpdatedTxSavepoint(ctx, tx, obj)
+		}
 	})
 	if err != nil {
 		return fmt.Errorf("platform objectgraph: put object: %w", err)
@@ -203,7 +217,12 @@ func (o *ObjectGraphStore) InsertObjectIfAbsent(ctx context.Context, obj objectg
 	if bodyRef != "" {
 		inlineBody = nil
 	}
-	inserted, err := o.execObjectWrite(ctx, obj, func(x sqlExecer) (bool, error) {
+	isWebCapture := obj.ObjectKind == objectgraph.WebCaptureObjectKind
+	if isWebCapture {
+		o.store.ensureCaptureReadinessTableBestEffort(ctx)
+	}
+	needTx := isWebCapture && o.store.retrievalState.captureReadinessReady.Load()
+	inserted, err := o.execObjectWriteWithHook(ctx, obj, needTx, func(x sqlExecer) (bool, error) {
 		res, err := x.ExecContext(ctx, `INSERT INTO og_objects
 		(canonical_id, object_kind, owner_id, computer_id, version_id, content_hash, body, body_ref, body_size, metadata, created_at, updated_at, tombstone, superseded_by)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -217,6 +236,10 @@ func (o *ObjectGraphStore) InsertObjectIfAbsent(ctx context.Context, obj objectg
 		}
 		n, err := res.RowsAffected()
 		return n > 0, err
+	}, func(tx *sql.Tx, wrote bool) {
+		if isWebCapture && wrote {
+			o.store.recordCaptureIngestedTxSavepoint(ctx, tx, CaptureIngestSourceWrite, obj)
+		}
 	})
 	if err != nil {
 		return false, fmt.Errorf("platform objectgraph: insert object: %w", err)
@@ -349,7 +372,13 @@ func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {
 // lookup key (retrieval_schema.go) the write and the key row share one
 // transaction; write reports whether it changed the row.
 func (o *ObjectGraphStore) execObjectWrite(ctx context.Context, obj objectgraph.Object, write func(x sqlExecer) (bool, error)) (bool, error) {
-	if _, keyed := lookupKeyField(string(obj.ObjectKind)); !keyed || !o.store.retrievalState.lookupKeysReady.Load() {
+	return o.execObjectWriteWithHook(ctx, obj, false, write, nil)
+}
+
+func (o *ObjectGraphStore) execObjectWriteWithHook(ctx context.Context, obj objectgraph.Object, needTx bool, write func(x sqlExecer) (bool, error), afterTx func(tx *sql.Tx, wrote bool)) (bool, error) {
+	_, keyed := lookupKeyField(string(obj.ObjectKind))
+	writeLookup := keyed && o.store.retrievalState.lookupKeysReady.Load()
+	if !needTx && !writeLookup {
 		return write(o.store.corpus())
 	}
 	tx, err := o.store.corpus().BeginTx(ctx, nil)
@@ -361,10 +390,13 @@ func (o *ObjectGraphStore) execObjectWrite(ctx context.Context, obj objectgraph.
 	if err != nil {
 		return false, err
 	}
-	if wrote {
+	if wrote && writeLookup {
 		if err := o.store.writeLookupKey(ctx, tx, obj); err != nil {
 			return false, err
 		}
+	}
+	if afterTx != nil {
+		afterTx(tx, wrote)
 	}
 	return wrote, tx.Commit()
 }
@@ -1096,6 +1128,12 @@ func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch
 	if err := objectgraph.CheckWriteAs(corpusdWriter(ctx), batch.Objects, batch.Edges); err != nil {
 		return err
 	}
+	for _, obj := range batch.Objects {
+		if obj.ObjectKind == objectgraph.WebCaptureObjectKind {
+			o.store.ensureCaptureReadinessTableBestEffort(ctx)
+			break
+		}
+	}
 	tx, err := o.store.corpus().BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("platform objectgraph: begin batch tx: %w", err)
@@ -1165,6 +1203,14 @@ func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch
 		}
 	}
 
+	if o.store.retrievalState.captureReadinessReady.Load() {
+		if len(insertedCaptures) > 0 {
+			o.store.recordCaptureIngestedTxSavepoint(ctx, tx, CaptureIngestSourcePut, insertedCaptures...)
+		}
+		if len(updatedCaptures) > 0 {
+			o.store.recordCaptureObjectUpdatedTxSavepoint(ctx, tx, updatedCaptures...)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("platform objectgraph: batch commit: %w", err)
 	}
