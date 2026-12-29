@@ -556,8 +556,19 @@ try {
  check(await id('launcher-grid').locator('button').count()===9,'one launcher grid')
  await page.keyboard.press('Escape')
  await id('bar-mark').click()
+ // The live archive ranks even nonsense queries. Test the empty result
+ // with the offline fixture and compare live search to its actual response.
+ const archiveReply=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/platform/retrieval/search'&&new URL(r.url()).searchParams.get('q')==='zzzz-unmatched-28',{timeout:15000})
  await id('launcher-search').fill('zzzz-unmatched-28')
- await id('launcher-nohits').waitFor()
+ const searchResponse=await archiveReply
+ assert.equal(searchResponse.status(),200)
+ const results=(await searchResponse.json()).results||[]
+ if(root || !results.length)await id('launcher-nohits').waitFor()
+ else {
+   const title=results.find(row=>row.route_path?.startsWith('/pub/texture/')&&row.title)?.title
+   assert.ok(title)
+   await id('launcher-hit').filter({hasText:title.replace(/\s+/g,' ').trim()}).first().waitFor()
+ }
  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
  check(await id('launcher-search').evaluate(el=>el===document.activeElement),'typing into a newly opened launcher keeps search focus')
  await id('launcher-search').fill('')
