@@ -257,11 +257,16 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         if(key&&!/^before:[1-9][0-9]*$/.test(key))return refusal()
         const before=key?Number(key.slice(7)):0
         if(!Number.isSafeInteger(before))return refusal()
-        const feed=await json('/api/changelog?minor=1&limit=50'+(before?'&before='+before:''))
+        const reply=await get('/api/changelog?minor=1&limit=50'+(before?'&before='+before:''))
+        const now=Date.parse(reply.headers.get('date')||'')
+        const feed=await reply.json()
         if(!Array.isArray(feed?.events))return refusal()
         const events=activityItems(feed)
         if(events.length!==feed.events.length)return refusal()
-        result.rows=events.map((item,n)=>{
+        result.unreadCount=events.filter(item=>item.unseen).length
+        const groups=['computer','desk','paper']
+        const labels=['Your computer','The desk','The paper and you']
+        result.rows=groups.flatMap(group=>events.filter(item=>item.group===group)).map((item,n)=>{
           let key='note:'+n
           if(item.target.startsWith('texture:')){
             const id=item.target.slice(8)
@@ -269,7 +274,10 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
           }else if(item.target.startsWith('pub:')&&(publicationRoute.test('/'+item.target.slice(4))||publicationRoute.test('/'+item.target.slice(4).replace(/\/v[1-9]\d*$/,'')))){
             key='story:'+n+':/'+item.target.slice(4)
           }
-          return {key,title:item.detail||item.label,detail:[item.title,item.stamp&&item.stamp+' UTC'].filter(Boolean).join(' · ')}
+          const mins=Math.floor((now-item.at)/60000)
+          const age=item.at>0&&mins>=0&&mins<60?(mins===0?'Just now':mins+' min ago'):item.stamp&&item.stamp+' UTC'
+          return {key,title:item.detail||item.label,snippet:labels[groups.indexOf(item.group)],unread:item.unseen,
+            detail:[item.detail?item.label:'',item.title,age].filter(Boolean).join(' · ')}
         })
         const next=feed.next_before
         if(Number.isSafeInteger(next)&&next>0&&(!before||next<before))result.more='before:'+next

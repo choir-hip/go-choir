@@ -352,3 +352,15 @@ test('Behind this line keeps the filter through pagination, rejects unrelated ro
  subset.rows[0].caused_by='try:T2'
  await expect(read(page.rows[0].key)).rejects.toThrow()
 })
+
+test('Activity groups interleaved events, ages by response date, marks only unseen major events',async()=>{
+ const path='/api/changelog?minor=1&limit=50'
+ const events=['parent_used','update_progress','revision_committed','update_started'].map((kind,n)=>({
+   level:n===1?'minor':'major',inbox_seq:5-n,changelog:{kind,occurred_at:'2026-12-28T15:10:00Z'}}))
+ const {run}=fixture({[path]:Response.json({events,seen_seq:2},{headers:{Date:'Mon, 28 Dec 2026 15:15:00 GMT'}})})
+ const view=await run('a','c','Activity','')
+ expect(view.unreadCount).toBe(2)
+ expect(view.rows.map(r=>r.snippet)).toEqual(['Your computer','Your computer','The desk','The paper and you'])
+ expect(view.rows.map(r=>r.unread)).toEqual([false,false,true,true])
+ expect(view.rows[0].detail).toContain('5 min ago')
+})

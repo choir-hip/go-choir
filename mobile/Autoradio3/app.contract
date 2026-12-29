@@ -894,6 +894,8 @@ component App:
       let prior = match stack(nav).at(-2) { case some(entry) => entry.name, case none => "" }
       if prior == "shows":
         nav = back(nav)
+      elif homeId != top(nav).id:
+        nav = replace(nav, path("shows"))
     closeMenu()
     raiseWindow(address)
   action openMatch(address: string):
@@ -1613,7 +1615,7 @@ component App:
   derive current = trackAt(tracks, index)
   state closedShows = 0
   derive showsEntryId = match stack(nav).filter(e => e.name == "shows").at(-1) { case some(e) => e.id, case none => 0 }
-  derive showsOpen = showsEntryId != 0 && showsEntryId != closedShows
+  derive showsOpen = showsEntryId != 0 && closedShows == 0
   task skipClosedShows when top(nav).name == "shows" && !showsOpen:
     after(1, popShows)
   action popShows:
@@ -4204,6 +4206,11 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
       endFind()
   action filterRows(value: string):
     search = value
+  action openEvent(key: string, n: number):
+    if key.startsWith("story:"):
+      readStory(key.slice(key.indexOf("/")), `activity-story-${n}`)
+    elif key.startsWith("event:"):
+      openItem(key)
   action openItem(key: string):
     if listing.ticket == ticket && !listing.error:
       save(LibraryVisit(slot=visit.slot, label=(area == "Textures" && key.startsWith("doc:") ? (match listing.rows.filter(item => item.key == key).at(0) { case some(item) => item.title, case none => "" }) : visit.label), address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])), true)
@@ -4494,7 +4501,15 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                     TakeDetail(owner=owner, item=keyNow, playTake=playTake, listening=(takePlaying == keyNow), unavailable=(takeFailed == keyNow), ink=ink, accent=accent)
                 if area == "Computers" && requestKey == ticket:
                   text (controlling ? "Requesting…" : resultState == "requested" ? "Action requested. Refresh to check progress." : resultState == "busy" ? "Your computer is busy. Refresh after it becomes idle." : resultState == "current" ? "Already up to date." : resultState == "refused" ? "Could not start. Refresh and check your account." : "Could not confirm the request. Refresh to check your computer.") testId="computer-result" color=muted role="status"
+                if area == "Activity" && (keyNow == "" || keyNow.startsWith("before:")):
+                  row width="100%" align-items="center" gap=8 testId="activity-status":
+                    text (listing.unreadCount > 0 ? `${listing.unreadCount} new on this page` : "Recent activity") color=muted font-size=14
+                    box flex=1
+                    if radioPlaying:
+                      text "Radio on air" color=accent font-size=14
                 for row, n in matches key=row.key:
+                  if area == "Activity" && row.snippet != "" && (n == 0 || (match matches.at(n - 1) { case some(prior) => prior.snippet, case none => "" }) != row.snippet):
+                    text row.snippet font-size=16 font-weight=600 color=muted padding="12px 0 0"
                   if area == "My notebook" && row.key.startsWith("score:"):
                     button testId=`notebook-line-${n}` focus=claim press=openItem(row.key) width="100%" min-height=50 appearance="none" text-align="left":
                       row width="100%" align-items="center" gap=12:
@@ -4512,13 +4527,17 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                   elif area == "Computers":
                     button row.title testId=`computer-${row.key}` press=control(row.key, ticket) disabled=(controlling || requestKey == ticket) min-height=44 appearance="none" color=accent
                   elif area == "Activity" && row.key.startsWith("note:"):
-                    text row.title font-size=18 color=ink overflow-wrap="anywhere"
-                    text row.detail font-size=13 color=muted
-                  elif area == "Activity" && row.key.startsWith("story:"):
-                    button testId=`item-Activity-${n}` id=`activity-story-${n}` press=readStory(row.key.slice(row.key.indexOf("/")), `activity-story-${n}`) appearance="none" width="100%" min-height=54:
-                      column width="100%" align-items="flex-start":
-                        text row.title font-size=18 color=accent overflow-wrap="anywhere"
-                        text row.detail font-size=13 color=muted
+                    column width="100%" gap=4 padding="8px 0":
+                      text row.title class=readClass font-size=18 color=ink overflow-wrap="anywhere"
+                      text ((row.unread ? "New · " : "") + row.detail) font-size=13 color=muted
+                  elif area == "Activity" && (row.key.startsWith("story:") || row.key.startsWith("event:")):
+                    button testId=`item-Activity-${n}` id=`activity-story-${n}` press=openEvent(row.key, n) appearance="none" width="100%" min-height=54:
+                      row width="100%" gap=10 padding="9px 0" align-items="center":
+                        box width=3 height=18 background-color=(row.unread ? accent : "transparent")
+                        column flex=1 min-width=0 align-items="flex-start" gap=4:
+                          text row.title class=readClass font-size=18 color=ink font-weight=(row.unread ? 600 : 400) text-align="left" overflow-wrap="anywhere"
+                          text ((row.unread ? "New · " : "") + row.detail) font-size=13 color=muted text-align="left"
+                        text "›" color=accent font-size=20
                   elif mailbox || (area == "Mail" && keyNow.startsWith("thread:")):
                     button testId=`item-Mail-${n}` press=openItem(row.key) width="100%" text-align="left" appearance="none":
                       row gap=10 padding="10px 0" align-items="flex-start" width="100%":
