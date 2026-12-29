@@ -761,11 +761,15 @@ func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCall
 		baseOpts.Unit = EmbedderUnitBulk
 	}
 	emb := s.store.embedder()
+	allOwners := collectEmbedOwners(baseOpts.OwnerID, baseOpts.ItemScopes)
+	parentInFlight := s.store.beginEmbedUsageInFlight(s.store.clockNow(), allOwners, baseOpts.parentInFlight)
+	defer s.store.finishEmbedUsageInFlight(parentInFlight)
+
 	if emb == nil {
 		unconfOpts := baseOpts
 		unconfOpts.BatchID = newEmbedLedgerID("eb", s.store.clockNow())
 		unconfOpts.Attempt = 1
-		unconfOpts.OwnerID, unconfOpts.ComputerID = homogeneousScope(baseOpts.ItemScopes, baseOpts.OwnerID, baseOpts.ComputerID)
+		unconfOpts.parentInFlight = parentInFlight
 		_, uerr := s.store.embedWithUsage(ctx, nil, unconfOpts, inputs)
 		return nil, nil, nil, uerr
 	}
@@ -775,8 +779,11 @@ func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCall
 		batchOpts := baseOpts
 		batchOpts.BatchID = newEmbedLedgerID("eb", s.store.clockNow())
 		batchOpts.Attempt = 1
+		batchOpts.parentInFlight = parentInFlight
 		if len(baseOpts.ItemScopes) == len(inputs) {
-			batchOpts.OwnerID, batchOpts.ComputerID = homogeneousScope(baseOpts.ItemScopes[start:end], "", "")
+			batchOpts.OwnerID = ""
+			batchOpts.ComputerID = ""
+			batchOpts.ItemScopes = baseOpts.ItemScopes[start:end]
 		}
 		done := s.store.retrievalTimer(retrievalVectorEmbed)
 		vecs, err := s.store.embedWithUsage(ctx, emb, batchOpts, inputs[start:end])
@@ -799,6 +806,8 @@ func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCall
 		for i := start; i < end; i++ {
 			retryOpts := batchOpts
 			retryOpts.Attempt = 2
+			retryOpts.ItemScopes = nil
+			retryOpts.parentInFlight = parentInFlight
 			if len(baseOpts.ItemScopes) == len(inputs) {
 				retryOpts.OwnerID = baseOpts.ItemScopes[i].OwnerID
 				retryOpts.ComputerID = baseOpts.ItemScopes[i].ComputerID
@@ -1528,50 +1537,20 @@ func (s *Service) embedCaptureBatchWithSource(ctx context.Context, rows []captur
 		}
 		return 0, skipped, len(norow), nil
 	}
-	// Partition pending captures by (owner_id, computer_id) before calling the
-	// embedder so multi-owner batches never produce unattributed embedding_usage
-	// rows that account purge cannot scrub. Single-owner batches stay one call.
-	type scopeKey struct {
-		owner, computer string
-	}
-	var scopeOrder []scopeKey
-	grouped := map[scopeKey][]int{}
+	// Preserve original single batched dispatch (even across mixed owners) so
+	// accounting never multiplies upstream embedder calls. Per-scope attribution
+	// is detached into embedding_usage_scopes while the shared cost is recorded once.
+	inputs := make([]string, len(items))
+	scopes := make([]embedItemScope, len(items))
 	for i, it := range items {
-		k := scopeKey{owner: strings.TrimSpace(it.obj.OwnerID), computer: strings.TrimSpace(it.obj.ComputerID)}
-		if _, ok := grouped[k]; !ok {
-			scopeOrder = append(scopeOrder, k)
-		}
-		grouped[k] = append(grouped[k], i)
+		inputs[i] = it.input
+		scopes[i] = embedItemScope{OwnerID: it.obj.OwnerID, ComputerID: it.obj.ComputerID}
 	}
-	vecs := make([][]float32, len(items))
-	refusals := map[int]string{}
-	failed := map[int]error{}
-	for _, k := range scopeOrder {
-		idxs := grouped[k]
-		gInputs := make([]string, len(idxs))
-		gScopes := make([]embedItemScope, len(idxs))
-		for j, idx := range idxs {
-			gInputs[j] = items[idx].input
-			gScopes[j] = embedItemScope{OwnerID: k.owner, ComputerID: k.computer}
-		}
-		gVecs, gRefusals, gFailed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{
-			Shape: "capture", Caller: readySource, Unit: EmbedderUnitBulk,
-			OwnerID: k.owner, ComputerID: k.computer, ItemScopes: gScopes,
-		}, gInputs, nil)
-		if err != nil {
-			return 0, skipped, 0, err
-		}
-		for j, idx := range idxs {
-			if j < len(gVecs) {
-				vecs[idx] = gVecs[j]
-			}
-			if r, ok := gRefusals[j]; ok {
-				refusals[idx] = r
-			}
-			if fe, ok := gFailed[j]; ok {
-				failed[idx] = fe
-			}
-		}
+	vecs, refusals, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{
+		Shape: "capture", Caller: readySource, Unit: EmbedderUnitBulk, ItemScopes: scopes,
+	}, inputs, nil)
+	if err != nil {
+		return 0, skipped, 0, err
 	}
 	out := norow
 	refused = len(norow)
@@ -1633,6 +1612,24 @@ func (s *Store) writeCaptureVectorsWithSource(ctx context.Context, rows []captur
 	defer func() { _ = tx.Rollback() }()
 	var readyEvents []captureVectorReadyEvent
 	for _, r := range rows {
+		// Transactionally verify and key-share-lock the live non-private source
+		// capture in og_objects so an in-flight vector batch can never resurrect
+		// a purged, tombstoned, superseded, or newly privatized capture in
+		// vec_captures or capture_readiness.
+		var rawMeta string
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(metadata, '') FROM og_objects
+			WHERE canonical_id = ? AND object_kind = ? AND owner_id = ?
+			  AND NOT tombstone AND COALESCE(superseded_by, '') = ''
+			FOR KEY SHARE`,
+			r.ID, string(objectgraph.WebCaptureObjectKind), r.Owner).Scan(&rawMeta); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return err
+		}
+		if captureMetadataIsOwnerPrivate([]byte(rawMeta)) {
+			continue
+		}
 		var inserted bool
 		if err := tx.QueryRowContext(ctx, `INSERT INTO vec_captures (capture_id, owner_id, computer_id, text_sha, day, model, embedding, refused, embedded_on)
 			VALUES (?, ?, ?, ?, ?::date, ?, NULLIF(?, '')::halfvec(256), ?, (now() AT TIME ZONE 'UTC')::date)
