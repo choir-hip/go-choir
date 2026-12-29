@@ -225,3 +225,43 @@ test('email sign-in needs an explicit request, signed-out preflight and matching
   expect(posts).toBe(mode==='signed'||mode==='bad'?0:1)
  }
 })
+
+test('deletion needs the same active member before and after a fresh assertion and never replays',async()=>{
+ for(const mode of ['ok','initial','options','assertion','cancel','lost','reviewer','unknown','email','refusal']){
+  let reads=0,starts=0,proofs=0,finishes=0
+  const client=browserAccount('https://choir.news',async(url,init)=>{
+   const path=new URL(String(url)).pathname
+   if(path==='/auth/session'){
+    reads++
+    if(mode==='unknown'&&reads===3)return new Response(null,{status:503})
+    if(finishes&&mode==='ok')return Response.json(out)
+    const other=mode==='initial'||mode==='options'&&reads===2||mode==='assertion'&&reads===3
+    return Response.json({authenticated:true,user:{...signed.user,id:other?'away':'person',reviewer:mode==='reviewer'}})
+   }
+   if(path.endsWith('/delete/begin')){
+    starts++
+    return Response.json({publicKey:{challenge:'test'}})
+   }
+   if(path.endsWith('/delete/finish')){
+    finishes++
+    expect(JSON.parse(String(init?.body))).toEqual({type:'public-key',id:'test',rawId:'test',response:{}})
+    if(mode==='lost')throw Error('lost')
+    if(mode==='refusal')return new Response(null,{status:403})
+    return Response.json({ok:true,job_id:'one',purge_after:'2027-01-02T12:00:00Z'})
+   }
+   throw Error(path)
+  },async()=>{
+   proofs++
+   if(mode==='cancel')throw new DOMException('Cancelled','NotAllowedError')
+   return {type:'public-key',id:'test',rawId:'test',response:{},clientExtensionResults:{}}
+  })
+  const reply=await client('delete',mode==='email'?'other@example.invalid':signed.user.email,'person')
+  expect(starts).toBe(['initial','reviewer','email'].includes(mode)?0:1)
+  expect(proofs).toBe(['initial','options','reviewer','email'].includes(mode)?0:1)
+  expect(finishes).toBe(['ok','lost','refusal'].includes(mode)?1:0)
+  if(mode==='ok')expect(reply.message).toContain('2027-01-02')
+  if(mode==='lost')expect(reply.state).toBe('unavailable')
+  await client('check','','')
+  expect(finishes).toBeLessThanOrEqual(1)
+ }
+})

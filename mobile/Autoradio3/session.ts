@@ -38,7 +38,7 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
       const body=await response.json()
       if(body?.authenticated===false)return {state:'out'} as const
       if(body?.authenticated!==true||typeof body.user?.id!=='string'||!body.user.id.trim()||typeof body.user.email!=='string')return null
-      return {state:'signed',owner:body.user.id,email:body.user.email} as const
+      return {state:'signed',owner:body.user.id,email:body.user.email,reviewer:body.user.reviewer===true} as const
     }catch{return null}
   }
   return async function account(op:string,email:string,owner:string):Promise<AccountResult>{
@@ -146,6 +146,36 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
       const after=await session()
       if(!after)return unknown()
       return after.state==='signed'&&after.owner===id?result('signed','Signed in to Choir',id):changed()
+    }
+    if(op==='delete'){
+      if(!owner||!email||before.state!=='signed'||before.owner!==owner||before.email!==email)return changed()
+      if(before.reviewer)return result('signed','The App Review account cannot be deleted. Use a personal account to try deletion.',owner)
+      const uncertain=()=>result('unavailable','Deletion could not be confirmed. Check the account. If signed out, sign in with your passkey to check for a scheduled deletion.')
+      const same=(s:Awaited<ReturnType<typeof session>>)=>s?.state==='signed'&&!s.reviewer&&s.owner===owner&&s.email===email
+      let credential:unknown
+      try{
+        const begin=await postPublic(env,'/auth/account/delete/begin',{})
+        const options=(begin.body as {publicKey?:unknown}|null)?.publicKey
+        if(begin.status!==200||!options||typeof options!=='object')return result('unavailable','Could not start deletion. Check your account and passkey.')
+        const challenged=await session()
+        if(!challenged)return unknown()
+        if(!same(challenged))return changed()
+        credential=await assertion(options)
+      }catch{
+        return result('unavailable','Passkey confirmation did not complete. No deletion was submitted.')
+      }
+      const confirmed=await session()
+      if(!confirmed)return unknown()
+      if(!same(confirmed))return changed()
+      const {id,rawId,type,response}=(credential||{}) as Record<string,unknown>
+      if(!id||!rawId||type!=='public-key'||!response)return unknown()
+      try{
+        const finish=await postPublic(env,'/auth/account/delete/finish',{id,rawId,type,response})
+        const receipt=finish.body as {ok?:unknown,job_id?:unknown,purge_after?:unknown}|null
+        if(finish.status!==200||receipt?.ok!==true||typeof receipt.job_id!=='string'||!receipt.job_id||typeof receipt.purge_after!=='string'||!Number.isFinite(Date.parse(receipt.purge_after)))return uncertain()
+        if((await session())?.state!=='out')return uncertain()
+        return result('out','Deletion scheduled. Removal starts no earlier than '+new Date(receipt.purge_after).toISOString().slice(0,16).replace('T',' ')+' UTC. Sign in with your passkey before removal begins to cancel.')
+      }catch{return uncertain()}
     }
     if(op==='switch'){
       if(!owner||before.state!=='signed'||before.owner!==owner)return changed()

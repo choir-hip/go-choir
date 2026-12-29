@@ -600,6 +600,7 @@ component App:
     appearanceOpen = false
     voicesOpen = false
     accountOpen = false
+    deletionOwner = ""
     addressInput = ""
 
   state settingsOpen = false
@@ -608,15 +609,28 @@ component App:
   mutation account as shape AccountResult
   derive accountBusy = composing || outstanding.length > 0 || savingAddress != "" || draft != "" || uncertainAsk || pending(response) || pending(approvalReply) || pending(receipt) || pending(stagedMail) || pending(extracted) || pending(uploaded) || pending(commandResult) || pending(computerReceipt)
   resource roster = signedMembers(currentOwner, scopeGeneration) when trayOpen && settingsOpen && accountOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" as shape MemberList else empty()
+  state deletionOwner = ""
+  action cancelRemoval:
+    deletionOwner = ""
+  action explainRemoval:
+    if !accountBusy && !pending(account):
+      deletionOwner = currentOwner
+  action requestRemoval(address: string):
+    if !accountBusy && !pending(account) && currentOwner != "" && currentOwner == deletionOwner && roster.owner == currentOwner && roster.tick == scopeGeneration && !pending(roster) && !failed(roster):
+      send account = accountAction("delete", address, currentOwner)
+      scopeGeneration = scopeGeneration + 1
+      deletionOwner = ""
   action switchMember(id: string):
     if !accountBusy && !pending(account) && roster.owner == currentOwner && roster.tick == scopeGeneration && !pending(roster) && !failed(roster):
       scopeGeneration = scopeGeneration + 1
+      deletionOwner = ""
       send account = accountAction("switch", id, currentOwner)
   action editAddress(value: string):
     addressInput = value
   action accountRequest(op: string):
     if !pending(account):
       scopeGeneration = scopeGeneration + 1
+      deletionOwner = ""
       send account = accountAction(op, addressInput, op == "logout" ? (account?.owner ?? "") : "")
       addressInput = ""
   action checkBrowser:
@@ -1752,6 +1766,7 @@ component App:
     stopSample()
     settingsOpen = false
     accountOpen = false
+    deletionOwner = ""
     addressInput = ""
     voicesOpen = false
     focus("menu-done")
@@ -1816,6 +1831,7 @@ component App:
     appearanceOpen = false
     settingsOpen = false
     accountOpen = false
+    deletionOwner = ""
     addressInput = ""
     launcherQuery = ""
     voicesOpen = false
@@ -3031,6 +3047,18 @@ component App:
                         else:
                           button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
                     button "Sign out" disabled=accountBusy testId="account-logout" appearance="none" press=accountRequest("logout") min-height=44 color=theme.accent
+                    if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
+                      for member in roster.rows.filter(m => m.active && m.id == currentOwner) key=member.id:
+                        if deletionOwner == currentOwner:
+                          column width="100%" gap=12:
+                            text ("Delete " + member.email + "?") font-weight=600 font-size=19 color=theme.fg overflow-wrap="anywhere"
+                            text "You lose access on every device immediately. Your account, passkeys, computer, history, files, documents, mail and published takes will be removed." class=theme.read font-size=17 line-height=1.45 color=theme.fg
+                            text "Published stories remain without your name. Other people keep their mail. A deletion receipt and limited server logs remain." class=theme.read font-size=17 line-height=1.45 color=theme.fg
+                            text "Removal waits at least 72 hours. Until it starts, sign in with your passkey and choose Cancel deletion. After removal starts, it cannot be undone." class=theme.read font-size=17 line-height=1.45 color=theme.fg
+                            button "Keep account" press=cancelRemoval testId="keep-account" appearance="none" color=theme.accent min-height=44
+                            button "Confirm deletion with passkey" disabled=accountBusy press=requestRemoval(member.email) testId="confirm-delete" appearance="none" color=theme.fg min-height=44
+                        else:
+                          button "Delete account" disabled=accountBusy press=explainRemoval testId="account-delete" appearance="none" color=theme.muted min-height=44
                   else:
                     text (account?.message ?? "") role="status" color=theme.fg
                     input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2

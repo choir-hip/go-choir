@@ -1917,3 +1917,12 @@ to close a retained window. Test pointer access, focus into Ask and
 closing a parked Desk from the dock. Keep the bar live above Settings,
 reclaim its space for the account keyboard, and route dock dismissal
 through the existing draft-aware window action. Revert to undo.
+
+Exact 3 allowed cancellation on sign-in but had no way to request account
+deletion. Conjecture (red): the existing owner-bound passkey challenge can
+restore the Settings flow without extending authority. Protect the active
+member, pending work, cancellation, revocation and retained public stories.
+No new server route, key storage or replay. Prove with intercepted WebAuthn,
+owner changes on both sides of the challenge, reviewer refusal and a lost
+finish reply. No real deletion as a test. Revert UI/client to roll back;
+reversion does not cancel a deletion someone has already scheduled.

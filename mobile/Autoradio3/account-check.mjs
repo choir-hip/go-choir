@@ -8,11 +8,12 @@ export async function accountCheck(page,base){
  const {authenticatorId}=await cdp.send('WebAuthn.addVirtualAuthenticator',{options:{protocol:'ctap2',transport:'internal',hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true}})
  const rpId=new URL(base).hostname
  const pattern='**/auth/**'
+ let deleteStarts=0,deleteFinishes=0
  let redemptions=0,recoveries=0,signed=false,finishes=0,current='fixture',switches=0
  await page.route(pattern,async r=>{
   const path=new URL(r.request().url()).pathname
   if(path==='/auth/session')return r.fulfill({json:signed?{authenticated:true,user:{id:current,email:'listener@example.invalid'}}:{authenticated:false}})
-  if(path==='/auth/accounts')return r.fulfill({json:['fixture','second'].map(user_id=>({user_id,email:user_id+'@example.invalid',active:user_id===current,signed_in:true}))})
+  if(path==='/auth/accounts')return r.fulfill({json:['fixture','second'].map(user_id=>({user_id,email:(user_id==='fixture'?'listener':user_id)+'@example.invalid',active:user_id===current,signed_in:true}))})
   if(path==='/auth/accounts/switch'){
    current=r.request().postDataJSON().user_id
    switches++
@@ -39,6 +40,18 @@ export async function accountCheck(page,base){
    assert.equal(data.clientExtensionResults,undefined)
    signed=true;current='fixture'
    return r.fulfill({json:{ok:true}})
+  }
+  if(path==='/auth/account/delete/begin'){
+   deleteStarts++
+   return r.fulfill({json:{publicKey:{challenge:Buffer.alloc(32,7).toString('base64url'),rpId,userVerification:'required'}}})
+  }
+  if(path==='/auth/account/delete/finish'){
+   const body=r.request().postDataJSON()
+   assert.ok(body.response.signature)
+   assert.deepEqual(Object.keys(body).sort(),['id','rawId','response','type'])
+   deleteFinishes++
+   signed=false
+   return r.fulfill({json:{ok:true,job_id:'fixture',purge_after:'2027-01-02T12:00:00Z'}})
   }
   if(path==='/auth/login/begin')return r.fulfill({json:{publicKey:{challenge:Buffer.alloc(32,1).toString('base64url'),rpId,userVerification:'required'}}})
   if(path==='/auth/login/finish'){
@@ -116,6 +129,14 @@ export async function accountCheck(page,base){
   await id('email-link').click()
   await id('account-logout').waitFor()
   assert.equal(redemptions,1)
+  await id('account-delete').click()
+  await id('keep-account').click()
+  assert.equal(deleteStarts,0)
+  await id('account-delete').click()
+  await id('confirm-delete').click()
+  await id('account-field').getByText(/2027-01-02/).waitFor()
+  assert.equal(deleteStarts,1)
+  assert.equal(deleteFinishes,1)
   signed=false
   await page.goto(base+'signin/email#token=choir_rt_'+'x'.repeat(43))
   await id('account-login').waitFor()
