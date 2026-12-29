@@ -31,12 +31,33 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 	setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, tPub)
 	setPublicationTimes(t, store, "paper-owner", "doc-http", tPub, tPub)
 
-	svc.paperObsClock = func() time.Time { return tSlot.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return tSlot }
 	rec, err := svc.ObservePaperEditionCutoff(context.Background(), tSlot, tPub, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RecordPaperObservation(rec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Advance clock by only 5 seconds (inside the old 60s loophole) and mutate
+	// live state by merging doc-http! The verified ledger record at tSlot MUST
+	// win over live state, and an unrecorded slot 3s earlier MUST fail closed 409.
+	svc.paperObsClock = func() time.Time { return tSlot.Add(5 * time.Second) }
+	identHTTP, err := publicationIdentityFor("paper-owner", "doc-http")
+	if err != nil {
+		t.Fatal(err)
+	}
+	og := NewObjectGraphStore(store)
+	httpObj, err := og.GetObject(context.Background(), identHTTP.CanonicalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var httpMeta map[string]any
+	_ = json.Unmarshal(httpObj.Metadata, &httpMeta)
+	httpMeta["state"] = "merged"
+	rawMerged, _ := json.Marshal(httpMeta)
+	if _, err := store.corpus().Exec(`UPDATE og_objects SET metadata = ? WHERE canonical_id = ?`, string(rawMerged), identHTTP.CanonicalID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -97,7 +118,9 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 		t.Fatalf("GET observations mismatch: %+v", qres)
 	}
 
-	// 5. Valid internal GET on live snapshot returns reproducible fixed-clock record with identical content_sha256.
+	// 5. Valid internal GET on snapshot at tSlot (now is only 5s later AND
+	// doc-http was merged in live Store B!) MUST prefer the verified recorded
+	// ledger cutoff over mutable live state, returning 200 with doc-http intact.
 	snapReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at=2026-12-29T11:00:00Z&window_start=2026-12-29T10:00:00Z", nil)
 	hostauth.MarkInternal(snapReq)
 	wSnap := httptest.NewRecorder()
@@ -109,8 +132,41 @@ func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 	if err := json.Unmarshal(wSnap.Body.Bytes(), &snap); err != nil {
 		t.Fatal(err)
 	}
-	if snap.ContentSHA256 != rec.ContentSHA256 || snap.Backlog == nil || snap.Backlog.Status != PaperBacklogMissing {
-		t.Fatalf("snapshot mismatch: got sha=%q backlog=%+v want sha=%q", snap.ContentSHA256, snap.Backlog, rec.ContentSHA256)
+	if snap.ContentSHA256 != rec.ContentSHA256 || snap.Edition == nil || len(snap.Edition.Stories) != 1 || snap.Backlog == nil || snap.Backlog.Status != PaperBacklogMissing {
+		t.Fatalf("snapshot failed ledger-first isolation: got sha=%q stories=%d backlog=%+v want sha=%q", snap.ContentSHA256, len(snap.Edition.Stories), snap.Backlog, rec.ContentSHA256)
+	}
+
+	// 5b. Unrecorded slot only 2s before now (inside the old 60s loophole!)
+	// MUST fail closed 409 Conflict unavailable — never reconstruct mutable live state.
+	recentUnrecReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at=2026-12-29T11:00:03Z", nil)
+	hostauth.MarkInternal(recentUnrecReq)
+	wRecentUnrec := httptest.NewRecorder()
+	srv.ServeHTTP(wRecentUnrec, recentUnrecReq)
+	if wRecentUnrec.Code != http.StatusConflict {
+		t.Fatalf("recent unrecorded snapshot (2s ago) status=%d want 409 body=%s", wRecentUnrec.Code, wRecentUnrec.Body.String())
+	}
+	var recentUnrec PaperObservationRecord
+	if err := json.Unmarshal(wRecentUnrec.Body.Bytes(), &recentUnrec); err != nil {
+		t.Fatal(err)
+	}
+	if recentUnrec.Edition == nil || recentUnrec.Edition.Status != PaperEditionUnavailable {
+		t.Fatalf("recent unrecorded snapshot must be unavailable, got %+v", recentUnrec.Edition)
+	}
+
+	// 5c. Live snapshot with omitted ?at takes a live consistent snapshot at now (200 OK, exact_as_of_slot=true, merged doc-http absent).
+	liveNowReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath, nil)
+	hostauth.MarkInternal(liveNowReq)
+	wLiveNow := httptest.NewRecorder()
+	srv.ServeHTTP(wLiveNow, liveNowReq)
+	if wLiveNow.Code != http.StatusOK {
+		t.Fatalf("live-now snapshot status=%d body=%s", wLiveNow.Code, wLiveNow.Body.String())
+	}
+	var liveNow PaperObservationRecord
+	if err := json.Unmarshal(wLiveNow.Body.Bytes(), &liveNow); err != nil {
+		t.Fatal(err)
+	}
+	if liveNow.Edition == nil || liveNow.Edition.Status != PaperEditionObserved || !liveNow.Edition.ExactAsOfSlot || len(liveNow.Edition.Stories) != 0 {
+		t.Fatalf("live-now snapshot after merge = %+v, want exact observed with 0 stories", liveNow.Edition)
 	}
 
 	// 6. Historical snapshot (hours later) returns verified ledger record when

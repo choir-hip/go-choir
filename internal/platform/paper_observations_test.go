@@ -50,6 +50,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/frontrank"
+	"github.com/yusefmosiah/go-choir/internal/server"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
@@ -171,17 +173,17 @@ func TestPaperObservationNoFutureLeakageAndMaterialUpdateTimings(t *testing.T) {
 	setVersionPublishedAt(t, store, "paper-owner", s2.PublicationVersionID, tS2)
 	setPublicationTimes(t, store, "paper-owner", "doc-rail", tS2, tS2)
 
-	// Observe at 10:15Z (live at 10:15Z, after v1, before v2/v3/s2) — zero HTTP front requests made!
-	// Even when v2/v3/s2 exist slightly after slotClock (within live jitter window),
-	// strict <= slotClock version filtering guarantees zero future leakage.
+	// Observe at 10:15Z (exact slot clock == sample clock, zero drift, zero HTTP front requests!).
+	// Even if future-dated versions exist in Store B due to clock skew, strict <= sampleClock
+	// version filtering guarantees zero future leakage.
 	cEarly := t0.Add(15 * time.Minute)
-	svc.paperObsClock = func() time.Time { return cEarly.Add(5 * time.Second) }
+	svc.paperObsClock = func() time.Time { return cEarly }
 	recEarly, err := svc.ObservePaperEditionCutoff(ctx, cEarly, t0, "", false)
 	if err != nil {
 		t.Fatalf("observe 10:15Z: %v", err)
 	}
-	if recEarly.Edition == nil || recEarly.Edition.Status != PaperEditionObserved || len(recEarly.Edition.Stories) != 1 {
-		t.Fatalf("10:15Z stories = %+v, want observed with exactly 1 (no future s2 or other-owner)", recEarly.Edition)
+	if recEarly.Edition == nil || recEarly.Edition.Status != PaperEditionObserved || !recEarly.Edition.ExactAsOfSlot || len(recEarly.Edition.Stories) != 1 {
+		t.Fatalf("10:15Z stories = %+v, want exact observed with 1 story (no future s2 or other-owner)", recEarly.Edition)
 	}
 	st := recEarly.Edition.Stories[0]
 	if st.PublicationID != v1.PublicationID || st.PublicationVersionID != v1.PublicationVersionID || st.LatestRevision != 1 || st.SourceRevisionID != "doc-harbor-rev-1" {
@@ -197,8 +199,8 @@ func TestPaperObservationNoFutureLeakageAndMaterialUpdateTimings(t *testing.T) {
 		t.Fatalf("historical cutoff must preserve missing backlog, got %+v", recEarly.Backlog)
 	}
 
-	// Observe at 11:00Z (live at 11:00Z, after v1 + minor v2, before material v3 and s2).
-	svc.paperObsClock = func() time.Time { return tC1.Add(3 * time.Second) }
+	// Observe at 11:00Z (exact slot clock == sample clock, after v1 + minor v2, before material v3 and s2).
+	svc.paperObsClock = func() time.Time { return tC1 }
 	recC1, err := svc.ObservePaperEditionCutoff(ctx, tC1, t0, "", false)
 	if err != nil {
 		t.Fatalf("observe 11:00Z: %v", err)
@@ -227,8 +229,8 @@ func TestPaperObservationNoFutureLeakageAndMaterialUpdateTimings(t *testing.T) {
 		t.Fatalf("11:00Z minor event = %+v", evMinor)
 	}
 
-	// Observe at 12:00Z (live at 12:00Z, after v3 material update and s2 first publish).
-	svc.paperObsClock = func() time.Time { return tC2.Add(3 * time.Second) }
+	// Observe at 12:00Z (exact slot clock == sample clock, after v3 material update and s2 first publish).
+	svc.paperObsClock = func() time.Time { return tC2 }
 	recC2, err := svc.ObservePaperEditionCutoff(ctx, tC2, tC1, recC1.Edition.CanonicalDigest, false)
 	if err != nil {
 		t.Fatalf("observe 12:00Z: %v", err)
@@ -259,19 +261,25 @@ func TestPaperObservationNoFutureLeakageAndMaterialUpdateTimings(t *testing.T) {
 		t.Fatalf("v3 since_previous_version_ms = %v, want %d", evMat.SincePreviousVersionMS, (50 * time.Minute).Milliseconds())
 	}
 
-	// F8: Reproducibility across distinct wall-clock recorded_at times.
-	svc.paperObsClock = func() time.Time { return tC2.Add(2 * time.Second) }
+	// F8: Reproducibility at the same exact sample clock (two observations at
+	// slot_clock == sample_clock == tC2 yield identical content_sha256 and
+	// canonical_digest; recorded_at differences do not alter content_sha256).
+	svc.paperObsClock = func() time.Time { return tC2 }
 	recA, err := svc.ObservePaperEditionCutoff(ctx, tC2, tC1, recC1.Edition.CanonicalDigest, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.paperObsClock = func() time.Time { return tC2.Add(37 * time.Second) }
 	recB, err := svc.ObservePaperEditionCutoff(ctx, tC2, tC1, recC1.Edition.CanonicalDigest, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if recA.ContentSHA256 == "" || recA.ContentSHA256 != recB.ContentSHA256 {
-		t.Fatalf("reproducibility failed: sha A=%q B=%q", recA.ContentSHA256, recB.ContentSHA256)
+	recB.RecordedAt = tC2.Add(37 * time.Second).Format(time.RFC3339Nano)
+	recomputedB, err := computePaperObservationSHA256(recB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recA.ContentSHA256 == "" || recA.ContentSHA256 != recB.ContentSHA256 || recomputedB != recA.ContentSHA256 {
+		t.Fatalf("reproducibility failed: sha A=%q B=%q recomputedB=%q", recA.ContentSHA256, recB.ContentSHA256, recomputedB)
 	}
 	if recA.Edition.CanonicalDigest != recB.Edition.CanonicalDigest {
 		t.Fatalf("canonical digest drifted: A=%q B=%q", recA.Edition.CanonicalDigest, recB.Edition.CanonicalDigest)
@@ -330,7 +338,7 @@ func TestPaperObservationHistoricalUnrecordedAndMergedFailClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc.paperObsClock = func() time.Time { return tAfterMerge.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return tAfterMerge }
 	after, err := svc.ObservePaperEditionCutoff(ctx, tAfterMerge, tBeforeMerge, "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -359,7 +367,7 @@ func TestPaperObservationScoresOverlayNoFutureLeakage(t *testing.T) {
 
 	scoresPath := filepath.Join(t.TempDir(), "scores.json")
 	svc.SetFrontImportancePath(scoresPath)
-	svc.paperObsClock = func() time.Time { return tC1.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return tC1 }
 
 	// 1) Missing file -> status "missing".
 	recMiss, err := svc.ObservePaperEditionCutoff(ctx, tC1, tV1.Add(-time.Hour), "", false)
@@ -431,7 +439,7 @@ func TestPaperObservationQuietIntervalsMissingBacklogAndUTCDayLedger(t *testing.
 
 	// Configure a quiet guest obligations reader for 23:00Z.
 	slot1 := time.Date(2026, 12, 28, 23, 0, 0, 0, time.UTC)
-	svc.paperObsClock = func() time.Time { return slot1.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return slot1 }
 	svc.SetPaperObligationsReader("computer-paper", func(context.Context) (PaperGuestObligations, error) {
 		return PaperGuestObligations{
 			ComputerID:    "computer-paper",
@@ -457,7 +465,7 @@ func TestPaperObservationQuietIntervalsMissingBacklogAndUTCDayLedger(t *testing.
 	// Next UTC day 00:00Z: QUIET INTERVAL (zero new publications/updates) +
 	// actor due wait masked by 20 older deferred samples!
 	slot2 := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
-	svc.paperObsClock = func() time.Time { return slot2.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return slot2 }
 	deferredSamples := make([]PaperGuestActorSample, 20)
 	for i := range deferredSamples {
 		deferredSamples[i] = PaperGuestActorSample{
@@ -505,7 +513,7 @@ func TestPaperObservationQuietIntervalsMissingBacklogAndUTCDayLedger(t *testing.
 
 	// Skip 01:00Z (simulated downtime!) and record 02:00Z with active exact due wait.
 	slot4 := time.Date(2026, 12, 29, 2, 0, 0, 0, time.UTC)
-	svc.paperObsClock = func() time.Time { return slot4.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return slot4 }
 	svc.SetPaperObligationsReader("computer-paper", func(context.Context) (PaperGuestObligations, error) {
 		return PaperGuestObligations{
 			ComputerID:    "computer-paper",
@@ -778,7 +786,7 @@ func TestPaperObservationActiveHostReaderPrivacyStaleScoresAndAnomalies(t *testi
 
 	svc.SetPaperObligationsReader("computer-1355b83bced1613eb048ee28d66688a8",
 		NewHostPaperObligationsReader(vmctl.NewClient(vmSrv.URL), "computer-1355b83bced1613eb048ee28d66688a8"))
-	svc.paperObsClock = func() time.Time { return slot.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return slot }
 
 	rec, err := svc.ObservePaperEditionCutoff(ctx, slot, slot.Add(-time.Hour), "", true)
 	if err != nil {
@@ -1153,7 +1161,7 @@ func TestPaperObservationIntervalEventsIncludeOffTop60MinorAndOver60Publishes(t 
 		setPublicationTimes(t, store, "paper-owner", docID, at, at)
 	}
 
-	svc.paperObsClock = func() time.Time { return slot.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return slot }
 	rec, err := svc.ObservePaperEditionCutoff(ctx, slot, windowStart, "", false)
 	if err != nil {
 		t.Fatalf("observe off-top-60 minor: %v", err)
@@ -1277,7 +1285,7 @@ func TestPaperObservationUnmergeIsolationAndLegacyFrontUpdatedAtParity(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.paperObsClock = func() time.Time { return t3.Add(2 * time.Second) }
+	svc.paperObsClock = func() time.Time { return t3 }
 	obs, err := svc.ObservePaperEditionCutoff(ctx, t3, t1.Add(-time.Hour), "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -1398,5 +1406,535 @@ func TestPaperObservationConcurrentAppendAndRead(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Structural Fix 1: Eliminate the 60s mutable-state loophole. Any unrecorded
+// slot strictly before now (even 5s ago) MUST fail closed unavailable, while
+// scheduled RunSlot honestly separates planned slot_clock from actual
+// sample_clock (exact_as_of_slot=false when drift > 0, and unavailable when
+// drift exceeds the live window).
+func TestPaperObservationHonestSampleClockAndNo60sMutableLeakage(t *testing.T) {
+	svc, store, _ := newPaperObsFixture(t)
+	ctx := context.Background()
+
+	tPub := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	slot := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+	v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-drift", 1, "Harbor clock", "", structuredBody(t, "doc-drift", "Harbor clock", "Body."))
+	setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, tPub)
+	setPublicationTimes(t, store, "paper-owner", "doc-drift", tPub, tPub)
+
+	// 1. Even 5 seconds after slot, direct ObservePaperEditionCutoff MUST fail closed
+	// unavailable (mutable choir.publication state could have merged/unmerged/tombstoned).
+	svc.paperObsClock = func() time.Time { return slot.Add(5 * time.Second) }
+	past5s, err := svc.ObservePaperEditionCutoff(ctx, slot, slot.Add(-time.Hour), "", false)
+	if err != nil {
+		t.Fatalf("5s past cutoff err: %v", err)
+	}
+	if past5s.Edition == nil || past5s.Edition.Status != PaperEditionUnavailable || past5s.Edition.UnavailableReason != "historical_unversioned_history_unavailable" {
+		t.Fatalf("5s past cutoff must fail closed unavailable, got %+v", past5s.Edition)
+	}
+	if past5s.Edition.ExactAsOfSlot {
+		t.Fatalf("unavailable edition must not claim exact_as_of_slot: %+v", past5s.Edition)
+	}
+
+	// 2. Scheduled RunSlot firing 3s after planned UTC boundary records BOTH
+	// planned slot_clock and honest actual sample_clock (exact_as_of_slot=false,
+	// backlog.observed_at=sample_clock, slot_drift_ms=3000).
+	sampleAt := slot.Add(3 * time.Second)
+	svc.paperObsClock = func() time.Time { return sampleAt }
+	svc.SetPaperObligationsReader("computer-paper", func(context.Context) (PaperGuestObligations, error) {
+		return PaperGuestObligations{
+			ComputerID:    "computer-paper",
+			ComputerState: "active",
+			// Intentionally zero GeneratedAt to verify fallback refTime uses sampleAt, NOT slot!
+			Actors: &PaperGuestActorObligations{
+				Due: 1,
+				Samples: []PaperGuestActorSample{
+					{UpdateID: "u1", CreatedAt: slot.Add(-10 * time.Second)},
+				},
+			},
+			Runs: map[string]int{"pending": 0},
+		}, nil
+	})
+	sched := NewPaperObservationScheduler(svc, PaperObservationSchedulerOptions{})
+	if err := sched.RunSlot(ctx, slot); err != nil {
+		t.Fatalf("RunSlot drifted: %v", err)
+	}
+	qres, err := svc.ReadPaperObservations(slot, slot.Add(time.Hour), "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var edRec, blRec *PaperObservationRecord
+	for i := range qres.Records {
+		r := &qres.Records[i]
+		if r.Kind == PaperObservationKindEditionCutoff {
+			edRec = r
+		} else if r.Kind == PaperObservationKindBacklogSample {
+			blRec = r
+		}
+	}
+	if edRec == nil || blRec == nil {
+		t.Fatalf("missing scheduled edition/backlog records: %+v", qres.Records)
+	}
+	if edRec.SlotClock != slot.Format(time.RFC3339) || edRec.SampleClock != sampleAt.Format(time.RFC3339Nano) || edRec.SlotDriftMS != 3000 {
+		t.Fatalf("edition clock fields dishonest: slot=%s sample=%s drift=%d", edRec.SlotClock, edRec.SampleClock, edRec.SlotDriftMS)
+	}
+	if edRec.Edition == nil || edRec.Edition.Status != PaperEditionObserved || edRec.Edition.ExactAsOfSlot || edRec.Edition.SampleClock != sampleAt.Format(time.RFC3339Nano) || edRec.Edition.ClockNote != PaperEditionClockNoteLiveSample {
+		t.Fatalf("drifted scheduled edition must honestly mark live sample clock and exact_as_of_slot=false: %+v", edRec.Edition)
+	}
+	// Backlog age relative to sampleAt (11:00:03 - 10:59:50 = 13000ms), NOT slot (10000ms)!
+	if blRec.SampleClock != sampleAt.Format(time.RFC3339Nano) || blRec.Backlog.ObservedAt != sampleAt.Format(time.RFC3339Nano) {
+		t.Fatalf("backlog sample clock dishonest: rec.SampleClock=%s backlog.ObservedAt=%s", blRec.SampleClock, blRec.Backlog.ObservedAt)
+	}
+	if blRec.Backlog.QueueWaitMS == nil || *blRec.Backlog.QueueWaitMS != 13000 {
+		t.Fatalf("backlog wait computed against slot instead of sample_clock: got %v want 13000", blRec.Backlog.QueueWaitMS)
+	}
+
+	// 3. Scheduled RunSlot delayed >60s records unavailable edition (slot_drift_exceeds_live_window).
+	lateSlot := slot.Add(time.Hour)
+	svc.paperObsClock = func() time.Time { return lateSlot.Add(2 * time.Minute) }
+	if err := sched.RunSlot(ctx, lateSlot); err != nil {
+		t.Fatalf("RunSlot late: %v", err)
+	}
+	qLate, err := svc.ReadPaperObservations(lateSlot, lateSlot.Add(time.Hour), PaperObservationKindEditionCutoff, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(qLate.Records) != 1 || qLate.Records[0].Edition == nil || qLate.Records[0].Edition.Status != PaperEditionUnavailable || qLate.Records[0].Edition.UnavailableReason != "slot_drift_exceeds_live_window" {
+		t.Fatalf("excessive drift must emit unavailable/slot_drift_exceeds_live_window, got %+v", qLate.Records)
+	}
+}
+
+// Structural Fix 2: collectPaperAvailabilityEvents must NEVER silently skip
+// corrupt version metadata, missing manifests, or corrupt parent publications
+// and falsely mark an interval observed + quiet_interval=true.
+func TestPaperObservationIntervalEventsNeverSilentlySkipCorruptOrMissing(t *testing.T) {
+	ctx := context.Background()
+	slot := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	windowStart := slot.Add(-time.Hour)
+
+	// Subcase A: Corrupt JSON in choir.publication_version metadata inside interval.
+	t.Run("corrupt_version_metadata", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-corrupt-ver", 1, "Good title", "", structuredBody(t, "doc-corrupt-ver", "Good title", "Body."))
+		pubAt := slot.Add(-20 * time.Minute)
+		setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, pubAt)
+		setPublicationTimes(t, store, "paper-owner", "doc-corrupt-ver", pubAt, pubAt)
+
+		vcid, err := publicationVersionCanonicalID("paper-owner", v1.PublicationVersionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.corpus().Exec(`UPDATE og_objects SET metadata = '{corrupt-json' WHERE canonical_id = ?`, vcid); err != nil {
+			t.Fatal(err)
+		}
+
+		svc.paperObsClock = func() time.Time { return slot }
+		rec, err := svc.ObservePaperEditionCutoff(ctx, slot, windowStart, "", false)
+		if err == nil && (rec.Edition == nil || rec.Edition.Status != PaperEditionUnavailable || rec.Edition.QuietInterval) {
+			t.Fatalf("corrupt version metadata must fail closed (error or unavailable, never quiet observed), got err=%v edition=%+v", err, rec.Edition)
+		}
+	})
+
+	// Subcase B: Missing manifest on an interval version of an off-top-60 or live Autopaper story.
+	t.Run("missing_manifest_on_interval_version", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-no-manifest", 1, "Initial", "", structuredBody(t, "doc-no-manifest", "Initial", "Body text one."))
+		v2 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-no-manifest", 2, "Initial", "", structuredBody(t, "doc-no-manifest", "Initial", "Body text two."))
+		setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, slot.Add(-3*time.Hour))
+		setVersionPublishedAt(t, store, "paper-owner", v2.PublicationVersionID, slot.Add(-15*time.Minute))
+		setPublicationTimes(t, store, "paper-owner", "doc-no-manifest", slot.Add(-3*time.Hour), slot.Add(-3*time.Hour))
+
+		// Delete the has_manifest edge for v2 so interval event collection hits a missing manifest.
+		v2cid, err := publicationVersionCanonicalID("paper-owner", v2.PublicationVersionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.corpus().Exec(`DELETE FROM og_edges WHERE from_id = ? AND kind = 'has_manifest'`, v2cid); err != nil {
+			t.Fatal(err)
+		}
+
+		svc.paperObsClock = func() time.Time { return slot }
+		rec, err := svc.ObservePaperEditionCutoff(ctx, slot, windowStart, "", false)
+		if err == nil && (rec.Edition == nil || rec.Edition.Status != PaperEditionUnavailable || rec.Edition.QuietInterval) {
+			t.Fatalf("missing manifest must fail closed (error or unavailable, never quiet observed), got err=%v edition=%+v", err, rec.Edition)
+		}
+	})
+
+	// Subcase C: Corrupt choir.publication metadata on parent of an interval version.
+	t.Run("corrupt_parent_publication_metadata", func(t *testing.T) {
+		svc, store, _ := newPaperObsFixture(t)
+		v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-corrupt-pub", 1, "Pub title", "", structuredBody(t, "doc-corrupt-pub", "Pub title", "Body."))
+		pubAt := slot.Add(-10 * time.Minute)
+		setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, pubAt)
+		setPublicationTimes(t, store, "paper-owner", "doc-corrupt-pub", pubAt, pubAt)
+
+		ident, err := publicationIdentityFor("paper-owner", "doc-corrupt-pub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.corpus().Exec(`UPDATE og_objects SET metadata = '{not-json' WHERE canonical_id = ?`, ident.CanonicalID); err != nil {
+			t.Fatal(err)
+		}
+
+		svc.paperObsClock = func() time.Time { return slot }
+		rec, err := svc.ObservePaperEditionCutoff(ctx, slot, windowStart, "", false)
+		if err != nil {
+			t.Fatalf("corrupt parent metadata returned unexpected err: %v", err)
+		}
+		if rec.Edition == nil || rec.Edition.Status != PaperEditionUnavailable || rec.Edition.QuietInterval {
+			t.Fatalf("corrupt parent metadata must return unavailable (never quiet observed), got %+v", rec.Edition)
+		}
+	})
+}
+
+// Structural Fix 3: Truncated actors MUST null ALL actor counts and ages
+// INCLUDING when due > 0; sample truncation (< due+deferred) must null due
+// wait; and guest obligationsScanCap (1000) on runs and open_work_items must
+// withhold exactness and null capped counts/ages.
+func TestPaperObservationBacklogTruncatedActorsDueGTZeroAndGuestCap1000(t *testing.T) {
+	slot := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	// 1. actors.truncated == true WITH due > 0 and valid due samples:
+	// MUST null ActorDue, ActorDeferred, ActorOldestDueWaitMS, QueueDepth, QueueWaitMS!
+	obsTruncDuePos := derivePaperBacklogObservation(slot, "computer-paper", PaperGuestObligations{
+		ComputerID:    "computer-paper",
+		ComputerState: "active",
+		GeneratedAt:   slot,
+		Actors: &PaperGuestActorObligations{
+			Due:       5,
+			Deferred:  995,
+			Truncated: true,
+			Samples: []PaperGuestActorSample{
+				{UpdateID: "u1", CreatedAt: slot.Add(-2 * time.Minute)},
+			},
+			InFlight: []PaperGuestInFlight{
+				{AgentID: "texture:a", StartedAt: slot.Add(-10 * time.Second)},
+			},
+		},
+		Wakes: PaperGuestWakeObligations{Unprojected: 0},
+		Runs:  map[string]int{"pending": 0},
+	})
+	if obsTruncDuePos.Status != PaperBacklogPartial || !obsTruncDuePos.ActorTruncated || obsTruncDuePos.QueueWaitExact {
+		t.Fatalf("truncated actors with due>0 must be partial/inexact: %+v", obsTruncDuePos)
+	}
+	if obsTruncDuePos.ActorDue != nil || obsTruncDuePos.ActorDeferred != nil || obsTruncDuePos.ActorOldestDueWaitMS != nil {
+		t.Fatalf("truncated actors with due>0 must null ActorDue/ActorDeferred/ActorOldestDueWaitMS: %+v", obsTruncDuePos)
+	}
+	if obsTruncDuePos.QueueDepth != nil || obsTruncDuePos.QueueWaitMS != nil {
+		t.Fatalf("truncated actors with due>0 must null QueueDepth/QueueWaitMS: %+v", obsTruncDuePos)
+	}
+
+	// 2. actors.truncated == false, due=2, deferred=25, only 20 samples returned
+	// (even though sample #1 is due, sample #21 could have an earlier effective due time!):
+	obsSampleCap := derivePaperBacklogObservation(slot, "computer-paper", PaperGuestObligations{
+		ComputerID:    "computer-paper",
+		ComputerState: "active",
+		GeneratedAt:   slot,
+		Actors: &PaperGuestActorObligations{
+			Due:       2,
+			Deferred:  25,
+			Truncated: false,
+			Samples: []PaperGuestActorSample{
+				{UpdateID: "u1", CreatedAt: slot.Add(-5 * time.Minute), NotBefore: slot.Add(-1 * time.Minute)},
+			},
+		},
+		Wakes: PaperGuestWakeObligations{Unprojected: 0},
+		Runs:  map[string]int{"pending": 0},
+	})
+	if obsSampleCap.Status != PaperBacklogPartial || !obsSampleCap.ActorSamplesTruncated || obsSampleCap.QueueWaitExact {
+		t.Fatalf("truncated samples must be partial/inexact: %+v", obsSampleCap)
+	}
+	if obsSampleCap.ActorOldestDueWaitMS != nil || obsSampleCap.QueueWaitMS != nil {
+		t.Fatalf("truncated samples must null ActorOldestDueWaitMS and QueueWaitMS: %+v", obsSampleCap)
+	}
+	if obsSampleCap.ActorDue == nil || *obsSampleCap.ActorDue != 2 || obsSampleCap.QueueDepth == nil || *obsSampleCap.QueueDepth != 2 {
+		t.Fatalf("exact non-truncated counts should remain preserved when only samples are capped: %+v", obsSampleCap)
+	}
+
+	// 3. Guest runs cap (1000): 999 is exact; 1000 withholds exactness and nulls runs/depth/wait.
+	obsRuns999 := derivePaperBacklogObservation(slot, "computer-paper", PaperGuestObligations{
+		ComputerID:    "computer-paper",
+		ComputerState: "active",
+		GeneratedAt:   slot,
+		Actors:        &PaperGuestActorObligations{Due: 0},
+		Wakes:         PaperGuestWakeObligations{Unprojected: 0},
+		Runs:          map[string]int{"pending": 10, "running": 989},
+		OldestRun:     map[string]time.Time{"pending": slot.Add(-30 * time.Second)},
+	})
+	if obsRuns999.Status != PaperBacklogObserved || obsRuns999.RunsTruncated || !obsRuns999.QueueWaitExact || obsRuns999.QueueDepth == nil || *obsRuns999.QueueDepth != 10 {
+		t.Fatalf("runs=999 should remain exact observed: %+v", obsRuns999)
+	}
+	obsRuns1000 := derivePaperBacklogObservation(slot, "computer-paper", PaperGuestObligations{
+		ComputerID:    "computer-paper",
+		ComputerState: "active",
+		GeneratedAt:   slot,
+		Actors:        &PaperGuestActorObligations{Due: 0},
+		Wakes:         PaperGuestWakeObligations{Unprojected: 0},
+		Runs:          map[string]int{"pending": 10, "running": 990},
+		OldestRun:     map[string]time.Time{"pending": slot.Add(-30 * time.Second)},
+	})
+	if obsRuns1000.Status != PaperBacklogPartial || !obsRuns1000.RunsTruncated || obsRuns1000.QueueWaitExact {
+		t.Fatalf("runs=1000 must withhold exactness: %+v", obsRuns1000)
+	}
+	if obsRuns1000.RunsPending != nil || obsRuns1000.RunsRunning != nil || obsRuns1000.RunsPassivated != nil || obsRuns1000.RunsOldestPendingAgeMS != nil || obsRuns1000.QueueDepth != nil || obsRuns1000.QueueWaitMS != nil {
+		t.Fatalf("runs=1000 must null runs counts/ages and aggregate depth/wait: %+v", obsRuns1000)
+	}
+
+	// 4. Guest open_work_items cap (1000): 999 is exact; 1000 withholds exactness and nulls open work.
+	obsWork999 := derivePaperBacklogObservation(slot, "computer-paper", PaperGuestObligations{
+		ComputerID:     "computer-paper",
+		ComputerState:  "active",
+		GeneratedAt:    slot,
+		Actors:         &PaperGuestActorObligations{Due: 0},
+		Wakes:          PaperGuestWakeObligations{Unprojected: 0},
+		Runs:           map[string]int{"pending": 0},
+		OpenWorkItems:  999,
+		OldestWorkItem: slot.Add(-45 * time.Second),
+	})
+	if obsWork999.Status != PaperBacklogObserved || obsWork999.OpenWorkItemsTruncated || !obsWork999.QueueWaitExact {
+		t.Fatalf("open_work_items=999 should remain exact observed: %+v", obsWork999)
+	}
+	obsWork1000 := derivePaperBacklogObservation(slot, "computer-paper", PaperGuestObligations{
+		ComputerID:     "computer-paper",
+		ComputerState:  "active",
+		GeneratedAt:    slot,
+		Actors:         &PaperGuestActorObligations{Due: 0},
+		Wakes:          PaperGuestWakeObligations{Unprojected: 0},
+		Runs:           map[string]int{"pending": 0},
+		OpenWorkItems:  1000,
+		OldestWorkItem: slot.Add(-45 * time.Second),
+	})
+	if obsWork1000.Status != PaperBacklogPartial || !obsWork1000.OpenWorkItemsTruncated || obsWork1000.QueueWaitExact {
+		t.Fatalf("open_work_items=1000 must withhold exactness: %+v", obsWork1000)
+	}
+	if obsWork1000.OpenWorkItems != nil || obsWork1000.OpenWorkOldestAgeMS != nil {
+		t.Fatalf("open_work_items=1000 must null open work count and age: %+v", obsWork1000)
+	}
+}
+
+// Structural Fix 4: Prove exact selector parity against real
+// ListFrontStories + frontRowOf + frontrank.RankScored (modern, minor, legacy,
+// custom front_updated_at, scores overlay, private/owner/opinion/merged
+// exclusions) AND exact wire/auth parity against server.AuthenticatedOwner +
+// agentcore.obligationsResponse JSON + vmctl lookup.
+func TestPaperObservationSelectorParityAndWireContract(t *testing.T) {
+	svc, store, artifacts := newPaperObsFixture(t)
+	ctx := context.Background()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	prose := strings.Repeat("Detailed reporting on coastal transit capacity and regional budgets across cities. ", 12)
+
+	// 1. Modern story with minor update (holds front_updated_at).
+	mV1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-par-mod", 1, "Modern transit", "", structuredBody(t, "doc-par-mod", "Modern transit", prose))
+	mV2 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-par-mod", 2, "Modern transit", "", structuredBody(t, "doc-par-mod", "Modern transit", prose+"Minor note."))
+	setVersionPublishedAt(t, store, "paper-owner", mV1.PublicationVersionID, now.Add(-90*time.Minute))
+	setVersionPublishedAt(t, store, "paper-owner", mV2.PublicationVersionID, now.Add(-10*time.Minute))
+	setPublicationTimes(t, store, "paper-owner", "doc-par-mod", now.Add(-90*time.Minute), now.Add(-90*time.Minute))
+
+	// 2. Legacy story without front_updated_at (falls back to latest version published_at).
+	lV1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-par-leg", 1, "Legacy ferry", "", structuredBody(t, "doc-par-leg", "Legacy ferry", prose))
+	lV2 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-par-leg", 2, "Legacy ferry", "", structuredBody(t, "doc-par-leg", "Legacy ferry", prose+"Typo fix."))
+	setVersionPublishedAt(t, store, "paper-owner", lV1.PublicationVersionID, now.Add(-120*time.Minute))
+	setVersionPublishedAt(t, store, "paper-owner", lV2.PublicationVersionID, now.Add(-20*time.Minute))
+	identLeg, _ := publicationIdentityFor("paper-owner", "doc-par-leg")
+	og := NewObjectGraphStore(store)
+	legObj, _ := og.GetObject(ctx, identLeg.CanonicalID)
+	var legMeta map[string]any
+	_ = json.Unmarshal(legObj.Metadata, &legMeta)
+	delete(legMeta, "front_updated_at")
+	rawLeg, _ := json.Marshal(legMeta)
+	_, _ = store.corpus().Exec(`UPDATE og_objects SET metadata = ?, created_at = ?, updated_at = ? WHERE canonical_id = ?`,
+		string(rawLeg), now.Add(-120*time.Minute), now.Add(-20*time.Minute), identLeg.CanonicalID)
+
+	// 3. Story with explicit meta.FrontUpdatedAt distinct from v1 published_at.
+	cV1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-par-custom", 1, "Custom manifest title", "", structuredBody(t, "doc-par-custom", "Custom manifest title", prose))
+	setVersionPublishedAt(t, store, "paper-owner", cV1.PublicationVersionID, now.Add(-80*time.Minute))
+	customFrontAt := now.Add(-30 * time.Minute)
+	setPublicationTimes(t, store, "paper-owner", "doc-par-custom", customFrontAt, customFrontAt)
+
+	// 4. Exclusions that ListFrontStories drops: owner-mode, opinion-mode, private, merged, other owner.
+	_ = publishAs(t, svc, "paper-owner", PublishModeOwner, "doc-par-owner", 1, "Owner note", "", structuredBody(t, "doc-par-owner", "Owner note", prose))
+	if _, err := svc.PublishTexture(ctx, PublishTextureRequest{
+		OwnerID:          "paper-owner",
+		SourceDocID:      "doc-par-opinion",
+		SourceRevisionID: "doc-par-opinion-rev-1",
+		RevisionNumber:   1,
+		Title:            "Op-ed piece",
+		BodyDoc:          structuredBody(t, "doc-par-opinion", "Op-ed piece", prose),
+		RequestedBy:      "paper-owner",
+		PublishMode:      PublishModeOpinion,
+		AuthorLabel:      "columnist",
+	}); err != nil {
+		t.Fatalf("publish opinion piece: %v", err)
+	}
+	_ = publishAs(t, svc, "other-owner", PublishModeAuto, "doc-par-other", 1, "Other owner", "", structuredBody(t, "doc-par-other", "Other owner", prose))
+	priv, err := svc.PublishTexture(ctx, PublishTextureRequest{
+		OwnerID:          "paper-owner",
+		SourceDocID:      "doc-par-priv",
+		SourceRevisionID: "doc-par-priv-rev-1",
+		RevisionNumber:   1,
+		Title:            "Private story",
+		BodyDoc:          structuredBody(t, "doc-par-priv", "Private story", prose),
+		RequestedBy:      "paper-owner",
+		PublishMode:      PublishModeAuto,
+		AccessPolicy:     json.RawMessage(`{"visibility":"private"}`),
+	})
+	if err != nil {
+		t.Fatalf("publish private story: %v", err)
+	}
+	setVersionPublishedAt(t, store, "paper-owner", priv.PublicationVersionID, now.Add(-40*time.Minute))
+	setPublicationTimes(t, store, "paper-owner", "doc-par-priv", now.Add(-40*time.Minute), now.Add(-40*time.Minute))
+	mergedPub := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-par-merged", 1, "Merged dup", "", structuredBody(t, "doc-par-merged", "Merged dup", prose))
+	setVersionPublishedAt(t, store, "paper-owner", mergedPub.PublicationVersionID, now.Add(-50*time.Minute))
+	setPublicationTimes(t, store, "paper-owner", "doc-par-merged", now.Add(-50*time.Minute), now.Add(-50*time.Minute))
+	identMerged, _ := publicationIdentityFor("paper-owner", "doc-par-merged")
+	mObjPub, _ := og.GetObject(ctx, identMerged.CanonicalID)
+	var mPubMeta map[string]any
+	_ = json.Unmarshal(mObjPub.Metadata, &mPubMeta)
+	mPubMeta["state"] = "merged"
+	rawMP, _ := json.Marshal(mPubMeta)
+	_, _ = store.corpus().Exec(`UPDATE og_objects SET metadata = ? WHERE canonical_id = ?`, string(rawMP), identMerged.CanonicalID)
+
+	// Attach a live scores.json overlay (scored_at == now - 5m, valid under ListFrontStories and snapshotAt).
+	scoresPath := filepath.Join(artifacts, "scores-parity.json")
+	scoresPayload := map[string]any{
+		"version":   1,
+		"scored_at": now.Add(-5 * time.Minute).Format(time.RFC3339),
+		"scores": map[string]any{
+			mV1.PublicationID: map[string]any{"revision": 2, "prominence": 0.90, "section": "world", "scored_at": now.Add(-5 * time.Minute).Format(time.RFC3339)},
+			lV1.PublicationID: map[string]any{"revision": 2, "prominence": 0.40, "section": "business", "scored_at": now.Add(-5 * time.Minute).Format(time.RFC3339)},
+			cV1.PublicationID: map[string]any{"revision": 1, "prominence": 0.75, "promo": true, "section": "tech_ai", "scored_at": now.Add(-5 * time.Minute).Format(time.RFC3339)},
+		},
+	}
+	rawScores, _ := json.Marshal(scoresPayload)
+	if err := os.WriteFile(scoresPath, rawScores, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetFrontImportancePath(scoresPath)
+
+	// Run real ListFrontStories + frontRowOf + frontrank.RankScored (exact production selector!).
+	frontPage, err := svc.ListFrontStories(ctx, frontRenderCanonicalLimit, "")
+	if err != nil {
+		t.Fatalf("ListFrontStories: %v", err)
+	}
+	realRows := make([]frontrank.Row, 0, len(frontPage.Stories))
+	frontByID := map[string]FrontStory{}
+	for _, st := range frontPage.Stories {
+		realRows = append(realRows, frontRowOf(st))
+		frontByID[st.PublicationID] = st
+	}
+	realScored := frontrank.RankScored(realRows)
+
+	// Run our fixed-clock observation at exact now.
+	svc.paperObsClock = func() time.Time { return now }
+	obs, err := svc.ObservePaperEditionCutoff(ctx, now, now.Add(-time.Hour), "", false)
+	if err != nil {
+		t.Fatalf("ObservePaperEditionCutoff: %v", err)
+	}
+	if obs.Edition == nil || obs.Edition.Status != PaperEditionObserved || !obs.Edition.ExactAsOfSlot {
+		t.Fatalf("edition = %+v, want exact observed", obs.Edition)
+	}
+	if len(obs.Edition.Stories) != len(realScored) || len(realScored) != 3 {
+		t.Fatalf("selector parity count mismatch: obs=%d real=%d (want 3)", len(obs.Edition.Stories), len(realScored))
+	}
+	for i, want := range realScored {
+		got := obs.Edition.Stories[i]
+		fs := frontByID[want.Row.PublicationID]
+		if got.PublicationID != want.Row.PublicationID || got.Rank != i+1 || got.Demoted != want.Demoted {
+			t.Fatalf("rank %d mismatch: got=%+v want=%+v", i+1, got, want)
+		}
+		if got.FrontUpdatedAt != fs.UpdatedAt.UTC().Format(time.RFC3339Nano) {
+			t.Fatalf("rank %d FrontUpdatedAt=%s != FrontStory.UpdatedAt=%s", i+1, got.FrontUpdatedAt, fs.UpdatedAt.UTC().Format(time.RFC3339Nano))
+		}
+		if got.Title != fs.Title || got.RouteBare != fs.Route.Bare || got.RoutePermalink != fs.Route.Permalink || got.VersionCount != fs.VersionCount || got.LatestRevision != fs.LatestRevision || got.Section != fs.Section || got.Promo != fs.Promo {
+			t.Fatalf("rank %d field parity mismatch: got=%+v front=%+v", i+1, got, fs)
+		}
+	}
+
+	// Wire contract proof: NewHostPaperObligationsReader against vmctl lookup
+	// + real server.AuthenticatedOwner + exact agentcore.obligationsResponse JSON.
+	t.Setenv(server.EnvGuestTrustLoopback, "1")
+	var vmPath string
+	var vmInternal bool
+	var guestAuthUser string
+	guestSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/runtime/obligations" || r.Method != http.MethodGet {
+			t.Errorf("unexpected guest call: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		owner, aerr := server.AuthenticatedOwner(r)
+		if aerr != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		guestAuthUser = owner
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"computer_id":  "computer-wire-1",
+			"generated_at": now.Format(time.RFC3339),
+			"restart":      map[string]any{"kind": "planned", "reason": "deploy_refresh"},
+			"wakes": map[string]any{
+				"unprojected":           2,
+				"retrying":              1,
+				"oldest_unprojected_at": now.Add(-40 * time.Second).Format(time.RFC3339),
+				"exhausted":             0,
+			},
+			"runs":          map[string]int{"pending": 3, "running": 1, "passivated": 0},
+			"oldest_run_at": map[string]string{"pending": now.Add(-25 * time.Second).Format(time.RFC3339)},
+			"open_work_items": map[string]any{
+				"count":     1000, // exact guest obligationsScanCap -> must withhold exactness!
+				"oldest_at": now.Add(-90 * time.Second).Format(time.RFC3339),
+			},
+			"actors": map[string]any{
+				"due":                   1,
+				"deferred":              0,
+				"max_defer_count":       0,
+				"oldest_unprocessed_at": now.Add(-15 * time.Second).Format(time.RFC3339),
+				"truncated":             false,
+				"samples": []map[string]any{
+					{"update_id": "u1", "to_agent_id": "texture:1", "kind": "source_update", "created_at": now.Add(-15 * time.Second).Format(time.RFC3339), "defer_count": 0, "attempts": 1},
+				},
+				"in_flight": []map[string]any{
+					{"agent_id": "texture:1", "started_at": now.Add(-12 * time.Second).Format(time.RFC3339), "age_seconds": 12},
+				},
+			},
+			"selfdev":        map[string]any{"open": 0, "busy": 0, "stalled": 0},
+			"provider_waits": []any{},
+		})
+	}))
+	defer guestSrv.Close()
+
+	vmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		vmPath = r.URL.Path + "?" + r.URL.RawQuery
+		vmInternal = trustedInternalCaller(r)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"computer_id":  "computer-wire-1",
+			"user_id":      "paper-owner",
+			"vm_id":        "vm-wire-1",
+			"state":        "active",
+			"computer_url": guestSrv.URL,
+		})
+	}))
+	defer vmSrv.Close()
+
+	reader := NewHostPaperObligationsReader(vmctl.NewClient(vmSrv.URL), "computer-wire-1")
+	gotWire, err := reader(ctx)
+	if err != nil {
+		t.Fatalf("wire reader err: %v", err)
+	}
+	if !strings.HasPrefix(vmPath, "/internal/vmctl/lookup?") || !strings.Contains(vmPath, "computer_id=computer-wire-1") || !vmInternal {
+		t.Fatalf("unexpected vmctl lookup wire call: path=%q internal=%v", vmPath, vmInternal)
+	}
+	if guestAuthUser != "paper-owner" {
+		t.Fatalf("guest AuthenticatedOwner = %q, want paper-owner", guestAuthUser)
+	}
+	bl := derivePaperBacklogObservation(now, "computer-wire-1", gotWire)
+	if bl.Status != PaperBacklogPartial || !bl.OpenWorkItemsTruncated || bl.OpenWorkItems != nil || bl.QueueWaitExact {
+		t.Fatalf("wire cap-1000 open_work_items must withhold exactness: %+v", bl)
+	}
+	if bl.QueueDepth == nil || *bl.QueueDepth != 6 || bl.QueueWaitMS == nil || *bl.QueueWaitMS != 40000 {
+		t.Fatalf("wire wakes+runs+actors depth/wait wrong: depth=%v wait=%v (%+v)", bl.QueueDepth, bl.QueueWaitMS, bl)
 	}
 }

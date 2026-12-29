@@ -41,6 +41,8 @@ type PaperObservationCoverage struct {
 type PaperEditionCutoffView struct {
 	EditionID          string `json:"edition_id"`
 	Clock              string `json:"clock"`
+	SampleClock        string `json:"sample_clock,omitempty"`
+	ExactAsOfSlot      bool   `json:"exact_as_of_slot"`
 	Status             string `json:"status"`
 	UnavailableReason  string `json:"unavailable_reason,omitempty"`
 	CanonicalDigest    string `json:"canonical_digest,omitempty"`
@@ -54,6 +56,7 @@ type PaperEditionCutoffView struct {
 // consumption (newsroomfreeze.BacklogSample + explicit missingness fields).
 type PaperBacklogSampleView struct {
 	At             string `json:"at"`
+	SampleClock    string `json:"sample_clock,omitempty"`
 	Status         string `json:"status"`
 	MissingReason  string `json:"missing_reason,omitempty"`
 	QueueDepth     *int   `json:"queue_depth,omitempty"`
@@ -376,10 +379,12 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 			view := PaperEditionCutoffView{
 				EditionID:     rec.EditionID,
 				Clock:         rec.SlotClock,
+				SampleClock:   rec.SampleClock,
 				ContentSHA256: rec.ContentSHA256,
 			}
 			if rec.Edition != nil {
 				view.Status = rec.Edition.Status
+				view.ExactAsOfSlot = rec.Edition.ExactAsOfSlot
 				view.UnavailableReason = rec.Edition.UnavailableReason
 				view.CanonicalDigest = rec.Edition.CanonicalDigest
 				view.QuietInterval = rec.Edition.QuietInterval
@@ -390,6 +395,7 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 		case PaperObservationKindBacklogSample:
 			view := PaperBacklogSampleView{
 				At:            rec.SlotClock,
+				SampleClock:   rec.SampleClock,
 				Status:        PaperBacklogMissing,
 				ContentSHA256: rec.ContentSHA256,
 			}
