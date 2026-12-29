@@ -3,7 +3,7 @@ import {workspaceCheck} from "./workspace-check.mjs"
 import {askCheck} from "./ask-check.mjs"
 import {accountCheck} from './account-check.mjs'
 import {showsCheck} from './shows-check.mjs'
-import {desktopCheck,revisionCheck} from './desktop-check.mjs'
+import {desktopCheck,revisionCheck,backgroundScrollCheck} from './desktop-check.mjs'
 // Failures: delayed menu, static swatches, lost choices, OS scheme ignored,
 // lost font fallbacks, card subtitle inheriting the surrounding family, empty feed mistaken for a broken theme, wrong card font, root-relative modules, and a deep link escaping the preview.
 import fs from 'node:fs'
@@ -111,6 +111,20 @@ try {
     check(await leadPage.evaluate(()=>window.firstShowPadding==='14px'),'show rows have final padding before first paint measurement')
    }finally{await leadPage.close()}
  }
+ const wheelPage=await browser.newPage()
+ try{
+   wheelPage.setDefaultTimeout(9000)
+   wheelPage.on('pageerror',e=>errors.push(e.message.slice(0,100)))
+   if(root){
+     await wheelPage.route('**/*',intercept)
+     const stories=Array.from({length:20},(_,n)=>{
+       const bare='/pub/texture/estuary-'+n
+       return {title:'Estuary report '+n,dek:'Field notes',latest_revision:1,route:{bare,permalink:bare+'/v1'}}
+     })
+     await wheelPage.route('**/api/platform/publications/front**',r=>r.fulfill({json:{stories}}))
+   }
+   await backgroundScrollCheck(wheelPage,base)
+ }finally{await wheelPage.close()}
  // A hidden accessibility node can leave a fully painted exit clone.
  // Compare the same Paper pixels, excluding the moving player at the foot.
  if(browser.browserType().name()==='chromium'){

@@ -19,6 +19,52 @@ function listField(seed:string,w:number,h:number,gap:number){
   const ground=groundPaint(seed+'|'+w+'x'+h+'~'+room+'x'+room)
   return {ground,feather:reach/2,outset:(ground.bleed+room+gap/2)+'px '+room+'px'}
 }
+// Inert content is absent from browser hit testing. Keep the first-click
+// shield and scroll real panes, so Exact still receives their scroll events.
+// Listeners live only on visible desktop shields, never on the document.
+const wiredShields=new WeakSet<HTMLElement>()
+function scrollBehind(shield:HTMLElement){
+  if(wiredShields.has(shield))return
+  wiredShields.add(shield)
+  function move(x:number,y:number,dx:number,dy:number,mode:number){
+    const frame=shield.parentElement
+    if(!frame||shield.closest('[inert]'))return false
+    // Exact emits overflow on scroll containers. Try nested panes first,
+    // then their parent when a pane has reached the end of its range.
+    const panes=frame.querySelectorAll<HTMLElement>('[style*="overflow"],textarea')
+    for(let i=panes.length-1;i>=0;i--){
+      const pane=panes[i]
+      const vertical=Math.abs(dy)>=Math.abs(dx)
+      const axis=vertical?pane.style.overflowY:pane.style.overflowX
+      if(axis!=='auto'&&axis!=='scroll'&&pane.tagName!=='TEXTAREA')continue
+      const rect=pane.getBoundingClientRect()
+      if(x<rect.left||x>=rect.right||y<rect.top||y>=rect.bottom)continue
+      const style=getComputedStyle(pane)
+      if(!['auto','scroll'].includes(vertical?style.overflowY:style.overflowX))continue
+      const scale=mode===1?(parseFloat(style.lineHeight)||16):mode===2?(vertical?pane.clientHeight:pane.clientWidth):1
+      const before=vertical?pane.scrollTop:pane.scrollLeft
+      if(vertical)pane.scrollTop+=dy*scale
+      else pane.scrollLeft+=dx*scale
+      if((vertical?pane.scrollTop:pane.scrollLeft)!==before)return true
+    }
+    return false
+  }
+  shield.addEventListener('wheel',event=>{
+    if(event.ctrlKey||event.metaKey||event.defaultPrevented)return
+    if(move(event.clientX,event.clientY,event.deltaX,event.deltaY,event.deltaMode))event.preventDefault()
+  },{passive:false})
+  let finger:Touch|undefined
+  shield.addEventListener('touchstart',event=>{
+    finger=event.touches.length===1?event.touches[0]:undefined
+  },{passive:true})
+  shield.addEventListener('touchmove',event=>{
+    const prior=finger
+    finger=event.touches.length===1?event.touches[0]:undefined
+    if(!prior||!finger||prior.identifier!==finger.identifier)return
+    if(move(prior.clientX,prior.clientY,prior.clientX-finger.clientX,prior.clientY-finger.clientY,0))event.preventDefault()
+  },{passive:false})
+}
+
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
@@ -130,6 +176,9 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     }
   }
   const discover=(node:Element)=>{
+    const shields='button[data-testid^="raise-"]'
+    if(node instanceof HTMLElement&&node.matches(shields))scrollBehind(node)
+    node.querySelectorAll<HTMLElement>(shields).forEach(scrollBehind)
     if(node instanceof HTMLElement&&node.matches(selector))watch(node)
     node.querySelectorAll<HTMLElement>(selector).forEach(watch)
   }

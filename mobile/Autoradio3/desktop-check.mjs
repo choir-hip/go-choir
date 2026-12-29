@@ -356,3 +356,34 @@ export async function revisionCheck(page,base){
     console.log('ok revision identity, clean story header and independent Paper close')
   }finally{await page.unroute(match,resolve)}
 }
+
+// Scrolling and activating a background window are distinct operations.
+export async function backgroundScrollCheck(page,base){
+ const id=name=>page.getByTestId(name)
+ await page.setViewportSize({width:1440,height:900})
+ await page.goto(base+'paper')
+ await id('paper-read-0').waitFor()
+ await id('raise-home').click({position:{x:8,y:8}})
+ await id('raise-paper').waitFor()
+ await page.waitForFunction(()=>document.activeElement?.closest('[data-testid=frame-home]'))
+ const active=await page.evaluateHandle(()=>document.activeElement)
+ const top=locator=>locator.evaluate(el=>el.scrollTop)
+ const address=page.url(),radio=await top(id('radio-page'))
+ const rect=await id('paper-page').boundingBox()
+ const x=rect.x+rect.width/2,y=rect.y+160
+ assert.ok(await id('paper-page').evaluate(el=>el.scrollHeight>el.clientHeight+400))
+ await page.mouse.move(x,y)
+ await page.mouse.wheel(0,360)
+ await page.waitForFunction(()=>document.querySelector('[data-testid=paper-page]').scrollTop>200)
+ const after=await top(id('paper-page'))
+ await page.mouse.wheel(0,-150)
+ await page.waitForFunction(pos=>document.querySelector('[data-testid=paper-page]').scrollTop<pos,after)
+ assert.equal(await top(id('radio-page')),radio)
+ assert.equal(await active.evaluate(el=>el===document.activeElement),true)
+ assert.equal(page.url(),address)
+ assert.ok(await id('paper-page').evaluate(el=>!!el.closest('[inert]')))
+ await id('raise-paper').click({position:{x:8,y:8}})
+ await id('raise-home').waitFor()
+ assert.ok(await top(id('paper-page'))>0)
+ console.log('ok inactive window scroll preserves focus, order, route and active pane')
+}

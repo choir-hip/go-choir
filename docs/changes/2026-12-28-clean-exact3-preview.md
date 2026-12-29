@@ -2431,3 +2431,15 @@ also passed the journey in a fresh context. Fail on unhandled requests,
 including platform roster writes, and check the browser sharing notice.
 A real signed-in computer was not exercised. Orange client, yellow tests.
 Revert to undo.
+
+### Scroll the desktop window under the pointer
+
+WebKit and Chromium both left an inactive Paper at zero after a wheel
+delta of 380px over a 664px pane with more than 11,000px of content.
+The same activation layer that protects first clicks and keeps the
+inactive controls out of the tab order intercepted scrolling as well.
+Keep activation separate from scrolling. Route deltas over visible
+content to the scrollable pane under the cursor inside that frame.
+Check both directions, focus, stacking, route, active pane position and
+subsequent first click. Proof pending. Orange Web client, yellow tests.
+Revert to undo.
