@@ -2309,3 +2309,15 @@ app. Clear zoom when a window leaves the desktop or its private scope changes.
 Chromium and WebKit checks on the packaged build preserved the Science
 section's full frame on reload, restored its original size, and reopened
 Paper and a different listener's Mail at normal size. Mail used fixtures.
+
+### Reader address on dock return
+
+On the deployed 7750bf3483 shell with a historical article fixture, Chromium
+and WebKit retained the 650px reading position when returning from Paper
+and Shows but left the address on the other app. A copied address opened
+the wrong app. As in the Shows and Paper return cases, window order and
+route history can disagree. Exact go would discard the intervening windows.
+Use Reader navigation for a dock return, preserve the clip and reading place,
+and dismiss older retained visits together when closing the single Reader.
+Verify address, Back, reload, window retention and close. Browser proof pending.
+Orange client change, yellow checks. Revert to undo.

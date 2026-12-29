@@ -851,7 +851,9 @@ component App:
   derive dockPages = extraTiles.filter(a => a == frontWindow).concat(extraTiles.filter(a => a != frontWindow))
   derive dockLabels = dockPages.map(name => LauncherPage(address=name, title=(name == "shows" ? "Shows" : name == "reader" ? articleTitle : (match openApps.filter(p => p.address == name).at(0) { case some(p) => p.title, case none => name }))))
   action resumePage(address: string):
-    if address == "shows" && top(nav).name != "shows":
+    if address == "reader" && !readerOpen && readerPage != "":
+      openReader(readerPage, readerClipVersion)
+    elif address == "shows" && top(nav).name != "shows":
       let prior = match stack(nav).at(-2) { case some(entry) => entry.name, case none => "" }
       if top(nav).name == "home" && prior == "shows":
         nav = back(nav)
@@ -1028,10 +1030,10 @@ component App:
   resource clips = publicClips() when !policyOpen as shape ClipFeed else empty()
   resource prepared = prepareQueue(front, clips) as shape Track[] else empty()
 
-  state closedReader = 0
+  state closedReaders: number[] = []
   derive readerEntry = stack(nav).filter(e => e.name == "reader").at(-1)
   derive readerEntryId = match readerEntry { case some(e) => e.id, case none => 0 }
-  derive readerPage = match readerEntry { case some(e) => e.id != closedReader ? searchParam(e, "page") : "", case none => "" }
+  derive readerPage = match readerEntry { case some(e) => closedReaders.indexOf(e.id) < 0 ? searchParam(e, "page") : "", case none => "" }
   derive paperUrl = match paperEntry { case some(e) => e.url, case none => path("paper") }
   derive paperOpen = top(nav).name == "paper"
   derive paperEntry = stack(nav).filter(e => e.name == "paper").at(-1)
@@ -1440,7 +1442,7 @@ component App:
   state focusRequested = false
   derive homeId = match stack(nav).filter(entry => entry.name == "home").at(0) { case some(home) => home.id, case none => -1 }
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden && e.id == homeId) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
+  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && closedReaders.indexOf(e.id) < 0) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden && e.id == homeId) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   state minimized: string[] = []
   state maximized: string[] = []
@@ -2513,10 +2515,10 @@ component App:
   task focusReader when readerOpen && readerFocus:
     after(1, focusReaderNow)
 
-  task skipClosedVisit when (readerOpen && readerEntryId == closedReader) || (paperOpen && paperEntryId == closedPaper) key=top(nav).id:
+  task skipClosedVisit when (readerOpen && closedReaders.indexOf(readerEntryId) >= 0) || (paperOpen && paperEntryId == closedPaper) key=top(nav).id:
     after(1, skipVisit)
   action skipVisit:
-    if (readerOpen && readerEntryId == closedReader) || (paperOpen && paperEntryId == closedPaper):
+    if (readerOpen && closedReaders.indexOf(readerEntryId) >= 0) || (paperOpen && paperEntryId == closedPaper):
       if desktop:
         closingRoute = true
         focusRequested = true
@@ -2566,8 +2568,10 @@ component App:
     else:
       leaveReader()
   action leaveReader:
+    // The top visit is popped. Retire all underlying copies of the
+    // single window without discarding unrelated apps between them.
+    closedReaders = stack(nav).filter(e => e.name == "reader" && e.id != top(nav).id).map(e => e.id)
     if !readerOpen:
-      closedReader = readerEntryId
       focusRequested = true
     elif depth(nav) > 1:
       nav = back(nav)
@@ -2926,7 +2930,7 @@ component App:
                                       image "symbol:play-fill" alt="" width=18 height=18 color=theme.accent
 
         for e in stack(nav).filter(entry => entry.name == "reader" || entry.name == "shows" || entry.name == "paper") key=e.id:
-          if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
+          if (e.name != "reader" || e.id == readerEntryId && closedReaders.indexOf(e.id) < 0) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
             DeskWindow(maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle == "" ? "Story" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
