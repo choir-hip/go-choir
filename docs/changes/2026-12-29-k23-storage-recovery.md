@@ -168,3 +168,14 @@ the head but left sequenced records now exercises the refusal on a separate
 copy. The valid mixed upgrade and the malformed range and receipt tests passed
 locally. Red offline recovery boundary. No history deletion, new authority or
 live changes. Discard the candidate before activation to undo.
+
+### Preserve the previous event cursor across writes
+
+With a deleted first event, a later insert used to replace the cursor with
+a digest of the shortened history. The existing ordered scan now excludes
+only newly inserted IDs when checking the prior count, head and digest.
+The regression reproduced the loss after reopen and passed with the fix,
+including an out-of-order insert. The editorial package passed uncached.
+This checks event identities and stored hashes. Explicit full reads also
+validate payloads. The ordered write scan remains linear. Red projection
+boundary, no new authority or history deletion. Discard before activation.

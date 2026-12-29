@@ -604,7 +604,7 @@ func (p *Projection) applyEventsTx(ctx context.Context, tx *sql.Tx, cur Cursor, 
 			return Cursor{}, fmt.Errorf("%w: cursor epoch %q, this batch epoch %q", ErrEpochMismatch, cur.Epoch, epoch)
 		}
 	}
-	added := 0
+	inserted := make(map[string]bool)
 	scope := newApplyScope()
 	for i := range events {
 		ev := events[i]
@@ -634,9 +634,9 @@ func (p *Projection) applyEventsTx(ctx context.Context, tx *sql.Tx, cur Cursor, 
 		if err := applyEventObjectsTx(ctx, tx, ev, scope); err != nil {
 			return Cursor{}, fmt.Errorf("event %s: %w", ev.EventID, err)
 		}
-		added++
+		inserted[ev.EventID] = true
 	}
-	if added > 0 {
+	if len(inserted) > 0 {
 		if scope.all {
 			ids, err := allPublicationIDsTx(ctx, tx)
 			if err != nil {
@@ -666,7 +666,7 @@ func (p *Projection) applyEventsTx(ctx context.Context, tx *sql.Tx, cur Cursor, 
 				return Cursor{}, fmt.Errorf("publication %s: %w", pubID, err)
 			}
 		}
-		nextCur, err := refreshCursorTx(ctx, tx, cur, added)
+		nextCur, err := refreshCursorTx(ctx, tx, cur, inserted)
 		if err != nil {
 			return Cursor{}, err
 		}
@@ -707,7 +707,7 @@ func checkExpectation(cur Cursor, epoch string, expected *CursorExpectation) err
 	return nil
 }
 
-func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cursor, error) {
+func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, inserted map[string]bool) (Cursor, error) {
 	var head uint64
 	var count int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sequence),0), COUNT(*) FROM editorial_events`).Scan(&head, &count); err != nil {
@@ -717,6 +717,10 @@ func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cu
 	if err != nil {
 		return Cursor{}, err
 	}
+	// Reuse the ordered scan to verify the exact pre-insert log. Filtering
+	// by inserted IDs also handles backdated events and duplicate deliveries.
+	prior := sha256.New()
+	var priorHead uint64
 	h := sha256.New()
 	for rows.Next() {
 		var id, hash string
@@ -725,6 +729,10 @@ func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cu
 			rows.Close()
 			return Cursor{}, err
 		}
+		if inserted != nil && !inserted[id] {
+			fmt.Fprintf(prior, "%d\x00%s\x00%s\n", seq, id, hash)
+			priorHead = seq
+		}
 		fmt.Fprintf(h, "%d\x00%s\x00%s\n", seq, id, hash)
 	}
 	if err := rows.Err(); err != nil {
@@ -732,6 +740,10 @@ func refreshCursorTx(ctx context.Context, tx *sql.Tx, cur Cursor, added int) (Cu
 		return Cursor{}, err
 	}
 	rows.Close()
+	if inserted != nil && (count-len(inserted) != cur.EventCount || priorHead != cur.HeadSequence ||
+		(cur.EventCount != 0 || cur.HeadDigest != "") && hex.EncodeToString(prior.Sum(nil)) != cur.HeadDigest) {
+		return Cursor{}, fmt.Errorf("%w: prior event log disagrees with cursor", ErrStaleCursor)
+	}
 	headDigest := hex.EncodeToString(h.Sum(nil))
 	stateRows, err := tx.QueryContext(ctx, `SELECT publication_id, state_hash FROM editorial_publications ORDER BY publication_id ASC`)
 	if err != nil {
@@ -942,7 +954,7 @@ func MigrateRebuildDerived(ctx context.Context, path string) error {
 			return err
 		}
 	}
-	cur, err = refreshCursorTx(ctx, tx, cur, 0)
+	cur, err = refreshCursorTx(ctx, tx, cur, nil)
 	if err != nil {
 		return err
 	}
