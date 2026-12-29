@@ -211,6 +211,10 @@ type vectorState struct {
 	// storyModeChecked remembers that the one-time backfill of existing
 	// publish_mode rows has run in this process.
 	storyModeChecked atomic.Bool
+	// Non-blocking telemetry write-error counters for capture_readiness and
+	// embedding_usage_records (K27 N0 GAP-N0-1 and GAP-N0-4).
+	readinessWriteErrors atomic.Int64
+	usageWriteErrors     atomic.Int64
 }
 
 // vectorPathCount counts rows embedded or refused through the fast named
@@ -260,12 +264,19 @@ func (s *Store) SetQueryEmbedder(e embedder.Embedder) {
 // searchEmbedder is the embedder for a search query: the query embedder when
 // one is set, else the one embedder.
 func (s *Store) searchEmbedder() embedder.Embedder {
+	emb, _ := s.searchEmbedderWithUnit()
+	return emb
+}
+
+// searchEmbedderWithUnit returns the embedder for a search query alongside
+// which host unit ("query" or "bulk") it targets.
+func (s *Store) searchEmbedderWithUnit() (embedder.Embedder, string) {
 	s.vec.mu.RLock()
 	defer s.vec.mu.RUnlock()
 	if s.vec.queryEmbedder != nil {
-		return s.vec.queryEmbedder
+		return s.vec.queryEmbedder, EmbedderUnitQuery
 	}
-	return s.vec.embedder
+	return s.vec.embedder, EmbedderUnitBulk
 }
 
 func (s *Store) embedder() embedder.Embedder {

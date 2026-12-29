@@ -502,7 +502,7 @@ func (s *Service) embedTakeBatch(ctx context.Context, og *ObjectGraphStore, ids 
 	for i := range items {
 		inputs[i] = items[i].in
 	}
-	vecs, refs, failed, err := s.embedInputsBetween(ctx, "take", inputs, between)
+	vecs, refs, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{Shape: "take", Caller: "worker_" + path, Unit: EmbedderUnitBulk}, inputs, between)
 	if err != nil {
 		return 0, 0, skipped, err
 	}
@@ -543,7 +543,7 @@ func (s *Service) embedStoryVersionWith(ctx context.Context, og *ObjectGraphStor
 	for i, p := range vt.Passages {
 		inputs[i] = embedder.DocumentInput(vt.Title, p)
 	}
-	vecs, refusals, failed, err := s.embedInputsBetween(ctx, "story", inputs, between)
+	vecs, refusals, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{Shape: "story", Caller: "worker_" + path, Unit: EmbedderUnitBulk}, inputs, between)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -579,7 +579,7 @@ func (s *Service) embedPodcastEpisode(ctx context.Context, og *ObjectGraphStore,
 	for i, p := range data.Passages {
 		inputs[i] = embedder.DocumentInput(podcastTitle(&data.Episode), p.Text)
 	}
-	vecs, refs, failed, err := s.embedInputsBetween(ctx, "podcast_transcript", inputs, between)
+	vecs, refs, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{Shape: "podcast_transcript", Caller: "worker_" + path, Unit: EmbedderUnitBulk}, inputs, between)
 	if err != nil {
 		return 0, 0, true, err
 	}
@@ -629,7 +629,7 @@ func (s *Service) embedClipBatch(ctx context.Context, og *ObjectGraphStore, ids 
 	for i := range data {
 		inputs[i] = data[i].Input
 	}
-	vecs, refs, failed, err := s.embedInputsBetween(ctx, "podcast_clip", inputs, between)
+	vecs, refs, failed, err := s.embedInputsBetweenWith(ctx, embedCallOpts{Shape: "podcast_clip", Caller: "worker_" + path, Unit: EmbedderUnitBulk}, inputs, between)
 	if err != nil {
 		return 0, 0, skipped, err
 	}

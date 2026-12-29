@@ -434,12 +434,14 @@ func (s *Service) addStoryMedia(ctx context.Context, versionID string, c storyMe
 // changed and AI images are never eligible.
 func (s *Service) addCorpusStoryMedia(ctx context.Context, story storyMediaStory) error {
 	const storyMediaCorpusMinScore = 0.70
-	emb := s.store.searchEmbedder()
+	emb, unit := s.store.searchEmbedderWithUnit()
 	query := imagecorpus.IndexText(story.title, story.dek)
 	if emb == nil || query == "" {
 		return nil
 	}
-	v, err := corpusVector(ctx, emb, embedder.QueryInput(query))
+	v, err := s.store.corpusVector(ctx, emb, embedCallOpts{
+		Shape: "image_query", Caller: "story_media_corpus", Unit: unit, Attempt: 1,
+	}, embedder.QueryInput(query))
 	if err != nil {
 		return fmt.Errorf("corpus search: %w", err)
 	}

@@ -129,7 +129,13 @@ type ReadyCapture struct {
 	Outlet    string `json:"outlet,omitempty"`
 	Language  string `json:"language,omitempty"`
 	FetchedAt string `json:"fetched_at,omitempty"`
-	Vector    string `json:"vector"`
+	// IngestedAt, ReadyAt and ReadyReason carry host-observed arrival and
+	// first-eligibility readiness when recorded in capture_readiness
+	// (omitted when missing for historic captures; never fabricated).
+	IngestedAt  string `json:"ingested_at,omitempty"`
+	ReadyAt     string `json:"ready_at,omitempty"`
+	ReadyReason string `json:"ready_reason,omitempty"`
+	Vector      string `json:"vector"`
 	// URL, SourceID, Labels and the search tags ride the capture record so the
 	// Capture Router reconstructs an event input without losing provenance,
 	// source identity or search loop-proofing. Labels is always present and
@@ -167,6 +173,9 @@ type CaptureReadyList struct {
 type readyRow struct {
 	id, title, host, language string
 	fetched                   sql.NullTime
+	ingestedAt                sql.NullTime
+	readyAt                   sql.NullTime
+	readyReason               string
 	vector                    string // "" when not ready
 	waiting                   bool
 }
@@ -189,6 +198,9 @@ func (s *Store) readyCaptures(ctx context.Context, owner, computer string, since
 	if err = s.ensureCaptureResolutionTable(ctx); err != nil {
 		return
 	}
+	if err = s.ensureCaptureReadinessTable(ctx); err != nil {
+		return
+	}
 	args := []any{embedder.ModelHash, owner, computer}
 	cond := ""
 	if !since.IsZero() {
@@ -198,9 +210,11 @@ func (s *Store) readyCaptures(ctx context.Context, owner, computer string, since
 	args = append(args, readyScanMax+1)
 	q := `SELECT v.capture_id, v.title, v.host, v.language, v.fetched_at,
 			vc.capture_id IS NOT NULL AS has_vec, (vc.capture_id IS NOT NULL AND vc.embedding IS NULL) AS refused,
-			` + vecCaptureEligibleSQL + ` AS eligible
+			` + vecCaptureEligibleSQL + ` AS eligible,
+			cr.ingested_at, cr.ready_at, COALESCE(cr.ready_reason, '')
 		FROM ` + captureIndexTable + ` v
 		LEFT JOIN ` + vecCaptureTable + ` vc ON vc.capture_id = v.capture_id AND vc.model = ?
+		LEFT JOIN ` + captureReadinessTable + ` cr ON cr.capture_id = v.capture_id
 		WHERE v.owner_id = ? AND v.computer_id = ?` + cond + `
 			AND EXISTS (SELECT 1 FROM og_objects o WHERE o.canonical_id = v.capture_id AND NOT o.tombstone AND COALESCE(o.superseded_by, '') = '')
 			AND NOT EXISTS (SELECT 1 FROM ` + captureResolutionTable + ` r WHERE r.capture_id = v.capture_id)
@@ -218,7 +232,7 @@ func (s *Store) readyCaptures(ctx context.Context, owner, computer string, since
 		}
 		var r readyRow
 		var hasVec, refused, eligible bool
-		if serr := rows.Scan(&r.id, &r.title, &r.host, &r.language, &r.fetched, &hasVec, &refused, &eligible); serr != nil {
+		if serr := rows.Scan(&r.id, &r.title, &r.host, &r.language, &r.fetched, &hasVec, &refused, &eligible, &r.ingestedAt, &r.readyAt, &r.readyReason); serr != nil {
 			return nil, 0, 0, false, serr
 		}
 		switch {
@@ -436,9 +450,15 @@ func (s *Service) assembleReady(ctx context.Context, owner, computer string, row
 	items := make([]ReadyCapture, len(rows))
 	texts := make([][2]string, len(rows)) // title, lead
 	for i, r := range rows {
-		item := ReadyCapture{CaptureID: r.id, Title: strings.TrimSpace(r.title), Language: r.language, Vector: r.vector, Mentions: []ReadyMention{}}
+		item := ReadyCapture{CaptureID: r.id, Title: strings.TrimSpace(r.title), Language: r.language, Vector: r.vector, ReadyReason: r.readyReason, Mentions: []ReadyMention{}}
 		if r.fetched.Valid {
 			item.FetchedAt = r.fetched.Time.UTC().Format(time.RFC3339)
+		}
+		if r.ingestedAt.Valid {
+			item.IngestedAt = r.ingestedAt.Time.UTC().Format(time.RFC3339Nano)
+		}
+		if r.readyAt.Valid {
+			item.ReadyAt = r.readyAt.Time.UTC().Format(time.RFC3339Nano)
 		}
 		item.Outlet = registrableDomain(r.host)
 		if obj, ok := objs[r.id]; ok {
