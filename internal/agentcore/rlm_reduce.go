@@ -790,7 +790,7 @@ func rlmReductionForCall(ctx context.Context, rt *Runtime, toolCtx *CapsuleToolC
 	if channel == "" || execCtx.RunID == "" {
 		return inert
 	}
-	cursor, err := LoadInboxCursorForDesk(store.WithRunMemoryReadSite(ctx, "capsule_cell_start"), rt.store, execCtx.OwnerID, deskAgentForCursor(execCtx), channel)
+	cursor, err := LoadInboxCursorForDesk(store.WithRunMemoryReadSite(ctx, "capsule_cell_start"), rt.cursorStore(), execCtx.OwnerID, deskAgentForCursor(execCtx), channel)
 	if err != nil {
 		return inert
 	}
@@ -814,7 +814,7 @@ func rlmReductionForCall(ctx context.Context, rt *Runtime, toolCtx *CapsuleToolC
 		records: records,
 		active:  true,
 		mb:      rt,
-		st:      rt.store,
+		st:      rt.cursorStore(),
 		rec:     execCtx.RunRecord,
 		toolCtx: toolCtx,
 		scope: ReductionScope{
@@ -857,7 +857,7 @@ func rlmReductionForDeskCall(ctx context.Context, rt *Runtime) *rlmCallReduction
 	if channel == "" || execCtx.RunID == "" {
 		return inert
 	}
-	cursor, err := LoadInboxCursorForDesk(store.WithRunMemoryReadSite(ctx, "desk_cell_start"), rt.store, execCtx.OwnerID, deskAgentForCursor(execCtx), channel)
+	cursor, err := LoadInboxCursorForDesk(store.WithRunMemoryReadSite(ctx, "desk_cell_start"), rt.cursorStore(), execCtx.OwnerID, deskAgentForCursor(execCtx), channel)
 	if err != nil {
 		return inert
 	}
@@ -893,7 +893,7 @@ func rlmReductionForDeskCall(ctx context.Context, rt *Runtime) *rlmCallReduction
 		records: records,
 		active:  true,
 		mb:      rt,
-		st:      rt.store,
+		st:      rt.cursorStore(),
 		rec:     execCtx.RunRecord,
 		toolCtx: nil, // non-capsule desk — no capsule tool context
 		scope: ReductionScope{

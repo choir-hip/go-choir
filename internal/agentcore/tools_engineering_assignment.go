@@ -180,7 +180,7 @@ func (rt *Runtime) persistentManagementBoundReport(ctx context.Context, parent t
 		}
 		delivered = filtered
 	}
-	memoryEntries, err := rt.store.ListRunMemoryEntries(ctx, parent.OwnerID, parent.RunID)
+	memoryEntries, err := rt.ListRunMemoryEntries(ctx, parent.OwnerID, parent.RunID)
 	if err != nil {
 		return types.LifecycleResult{}, fmt.Errorf("report load durable run memory: %w", err)
 	}

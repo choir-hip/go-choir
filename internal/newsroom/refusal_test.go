@@ -221,3 +221,28 @@ func TestReplayStoredConflicts(t *testing.T) {
 		})
 	}
 }
+
+func TestDurableEvidenceRefusalInvalidatesBatch(t *testing.T) {
+	ctx := context.Background()
+	sc := mustScenario(t)
+	dir := t.TempDir()
+	e := openDurableTest(t, sc, dir, true, newCountingResearchExecutor())
+	defer e.Close()
+	w := &refusingEvidence{evidenceWriter: e.wm, refuse: worldmachine.CiteSupports, failure: worldmachine.ErrAlreadyExists}
+	e.evidence = w
+	for i := range sc.Batches {
+		before := durableWorkingSet(t, e)
+		err := e.ProcessBatch(ctx, i)
+		if err == nil {
+			continue
+		}
+		if !w.hit || !errors.Is(err, w.failure) || !errors.Is(e.ProcessBatch(ctx, i), w.failure) {
+			t.Fatalf("durable evidence refusal lost: %v", err)
+		}
+		if e.Archive().Digest != "" || e.BuildReceipt().Digest != "" || durableWorkingSet(t, e) != before {
+			t.Fatal("failed batch exposed partial evidence")
+		}
+		return
+	}
+	t.Fatal("fixture missed support citation")
+}

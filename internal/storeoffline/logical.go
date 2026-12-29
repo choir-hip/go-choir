@@ -3,6 +3,8 @@ package storeoffline
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -12,13 +14,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/contentmanifest"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/storecomposition"
 )
 
 const (
 	maxKinds        = 256
 	otherKind       = "other"
-	digestNote      = "logical payload only: stored column bytes of headers and joined bodies; not physical size"
+	digestNote      = "logical payload only: stored column bytes of headers and joined bodies; shared content-manifest references are reconstructed and verified so their kind counts canonical logical body bytes, verified against its digest and content hash; not physical size"
 	DenominatorName = "non_shadow_table_stored_column_bytes"
 )
 
@@ -95,6 +99,27 @@ func collectLogical(ctx context.Context, tx *sql.Tx, started time.Time, batch in
 	if err := rows.Err(); err != nil {
 		return out, fmt.Errorf("storeoffline: list tables: %w", err)
 	}
+	// A store carrying the explicit content-sharing marker must also carry
+	// the shared content tables; otherwise its shared revision bodies cannot
+	// be reconstructed and the logical coverage is refused, not silently
+	// counted as reference JSON.
+	contentSharingMarker := ""
+	if have["store_meta"] {
+		err := tx.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key = 'content_sharing'`).Scan(&contentSharingMarker)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, fmt.Errorf("storeoffline: read content sharing marker: %w", err)
+		}
+		if contentSharingMarker != "" {
+			if contentSharingMarker != "texture_revision_manifests_v1" {
+				return out, fmt.Errorf("storeoffline: unknown content sharing marker %q", contentSharingMarker)
+			}
+			for _, table := range []string{"content_blocks", "content_manifests"} {
+				if !have[table] {
+					return out, fmt.Errorf("storeoffline: content sharing marker present but table %q is missing", table)
+				}
+			}
+		}
+	}
 	// Refuse partial logical coverage: a sealed current store missing a
 	// required table, one half of a header/body pair, or a required column
 	// must not produce a "complete" report that silently omits a kind.
@@ -104,14 +129,15 @@ func collectLogical(ctx context.Context, tx *sql.Tx, started time.Time, batch in
 		}
 	}
 	out.Coverage = LogicalCoverage{
-		Complete:        true,
-		RequiredTables:  append([]string(nil), RequiredLogicalTables...),
-		PresentTables:   append([]string(nil), names...),
-		ObjectsPaired:   have["og_objects"] && have["og_bodies"],
-		EventsPaired:    have["choir_events"] && have["choir_event_bodies"],
-		RunMemoryTable:  have["run_memory_entries"],
-		RefusalPolicy:   "refuse a missing required table, unpaired header/body table, missing required column, incomplete table or unresolved tree; never return a partial complete report",
-		SourceTableList: "pragma_table_list(schema='main', type in table,shadow,virtual)",
+		Complete:             true,
+		RequiredTables:       append([]string(nil), RequiredLogicalTables...),
+		PresentTables:        append([]string(nil), names...),
+		ObjectsPaired:        have["og_objects"] && have["og_bodies"],
+		EventsPaired:         have["choir_events"] && have["choir_event_bodies"],
+		RunMemoryTable:       have["run_memory_entries"],
+		ContentSharingMarker: contentSharingMarker,
+		RefusalPolicy:        "refuse a missing required table, unpaired header/body table, missing required column, incomplete table or unresolved tree; never return a partial complete report",
+		SourceTableList:      "pragma_table_list(schema='main', type in table,shadow,virtual)",
 	}
 	for _, name := range names {
 		if classes[name] {
@@ -240,6 +266,7 @@ func walkPair(ctx context.Context, tx *sql.Tx, header, body, id string, eventKin
 	var total kindAcc
 	total.Kind = "total"
 	total.BodyMin = -1
+	var sharedBodies, sharedLogicalBytes int64
 	add := func(a *kindAcc, tomb, sup, hasBody bool, hb, bb int64) {
 		a.Objects++
 		a.HeaderBytes += hb
@@ -281,7 +308,28 @@ func walkPair(ctx context.Context, tx *sql.Tx, header, body, id string, eventKin
 			kindExpr = "CASE WHEN h.object_kind = 'choir.event' AND COALESCE(h.event_kind, '') <> '' THEN h.object_kind || '.' || h.event_kind ELSE h.object_kind END"
 		}
 	}
-	q := `SELECT h.` + id + `, ` + kindExpr + `, h.tombstone, h.superseded_by <> '', ` + sumExpr(hcols, "h") + `, b.` + id + ` IS NOT NULL, ` + valBytes("b.body") + `
+	refExpr := "NULL"
+	var selectArgs []any
+	if header == "og_objects" {
+		prefix := `{"schema":"` + contentmanifest.ReferenceSchema + `"`
+		refExpr = `CASE WHEN b.body IS NOT NULL AND CAST(substr(b.body,1,?) AS TEXT) = ? THEN b.body ELSE NULL END`
+		selectArgs = append(selectArgs, len(prefix), prefix)
+	}
+	hasCol := make(map[string]bool, len(hcols))
+	for _, c := range hcols {
+		hasCol[c] = true
+	}
+	optCol := func(name, fallback string) string {
+		if hasCol[name] {
+			return "h." + quoteIdent(name)
+		}
+		return fallback
+	}
+	metaExpr := "''"
+	if hasCol["metadata"] {
+		metaExpr = "CAST(h.metadata AS TEXT)"
+	}
+	q := `SELECT h.` + id + `, ` + kindExpr + `, h.tombstone, h.superseded_by <> '', ` + sumExpr(hcols, "h") + `, b.` + id + ` IS NOT NULL, ` + valBytes("b.body") + `, ` + refExpr + `, ` + optCol("canonical_id", "''") + `, ` + optCol("owner_id", "''") + `, ` + optCol("computer_id", "''") + `, ` + optCol("content_hash", "''") + `, ` + metaExpr + `
 FROM ` + quoteIdent(header) + ` h LEFT JOIN ` + quoteIdent(body) + ` b ON b.` + id + ` = h.` + id + `
 WHERE h.` + id + ` >= ? ORDER BY h.` + id + ` LIMIT ?`
 	next := int64(math.MinInt64)
@@ -289,7 +337,8 @@ WHERE h.` + id + ` >= ? ORDER BY h.` + id + ` LIMIT ?`
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		rs, err := tx.QueryContext(ctx, q, next, batch)
+		args := append(append([]any{}, selectArgs...), next, batch)
+		rs, err := tx.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, fmt.Errorf("storeoffline: logical %s: %w", header, err)
 		}
@@ -299,9 +348,29 @@ WHERE h.` + id + ` >= ? ORDER BY h.` + id + ` LIMIT ?`
 			var rid, hb, bb int64
 			var kind string
 			var tomb, sup, hasBody bool
-			if err := rs.Scan(&rid, &kind, &tomb, &sup, &hb, &hasBody, &bb); err != nil {
+			var refBody []byte
+			var canonicalID, ownerID, computerID, contentHash, metadata string
+			if err := rs.Scan(&rid, &kind, &tomb, &sup, &hb, &hasBody, &bb, &refBody, &canonicalID, &ownerID, &computerID, &contentHash, &metadata); err != nil {
 				_ = rs.Close()
 				return nil, fmt.Errorf("storeoffline: scan %s: %w", header, err)
+			}
+			if len(refBody) > 0 {
+				decoded, err := objectgraph.DecodeContentBodyReference(ctx, tx, objectgraph.Object{
+					CanonicalID: canonicalID,
+					ObjectKind:  objectgraph.ObjectKind(kind),
+					OwnerID:     ownerID,
+					ComputerID:  computerID,
+					ContentHash: contentHash,
+					Metadata:    json.RawMessage(metadata),
+					Body:        refBody,
+				}, refBody)
+				if err != nil {
+					_ = rs.Close()
+					return nil, fmt.Errorf("storeoffline: decode shared body %s: %w", canonicalID, err)
+				}
+				bb = int64(len(decoded))
+				sharedBodies++
+				sharedLogicalBytes += bb
 			}
 			after = rid
 			n++
@@ -334,7 +403,8 @@ WHERE h.` + id + ` >= ? ORDER BY h.` + id + ` LIMIT ?`
 		}
 		next = after + 1
 	}
-	obj := &LogicalObjects{HeaderTable: header, BodyTable: body, Complete: true, Note: digestNote}
+	obj := &LogicalObjects{HeaderTable: header, BodyTable: body, Complete: true, Note: digestNote,
+		SharedBodies: sharedBodies, SharedLogicalBytes: sharedLogicalBytes}
 	for _, a := range acc {
 		obj.Kinds = append(obj.Kinds, a.finish())
 	}

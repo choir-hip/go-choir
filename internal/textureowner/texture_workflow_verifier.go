@@ -123,7 +123,12 @@ func (rt *Handler) VerifyTextureWorkflow(ctx context.Context, opts TextureWorkfl
 	if len(textureRunIDs) == 0 {
 		return report, fmt.Errorf("trajectory %s has no texture run", trajectoryID)
 	}
-	events, err := rt.Store.ListEventsByTrajectory(ctx, ownerID, trajectoryID, 2000)
+	var events []types.EventRecord
+	if rt.Core != nil {
+		events, err = rt.Core.ListTrajectoryEvents(ctx, ownerID, trajectoryID, 2000)
+	} else {
+		events, err = rt.Store.ListEventsByTrajectory(ctx, ownerID, trajectoryID, 2000)
+	}
 	if err != nil {
 		return report, fmt.Errorf("list trajectory events: %w", err)
 	}

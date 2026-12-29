@@ -10,6 +10,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/llmcost"
 	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 // costsResponse is the JSON envelope for GET /api/costs. All cost figures are
@@ -72,9 +73,15 @@ func (h *Handler) HandleCosts(w http.ResponseWriter, r *http.Request) {
 	includeModels := strings.TrimSpace(r.URL.Query().Get("models")) == "1" ||
 		strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("models")), "true")
 
-	events, err := h.store.ListEventsByOwner(store.WithReadConsistency(r.Context(), store.ReadRelaxed), ownerID, limit)
-	if err != nil {
-		log.Printf("runtime costs: list events by owner: %v", err)
+	var events []types.EventRecord
+	var listErr error
+	if h.ownerEvents != nil {
+		events, listErr = h.ownerEvents.ListOwnerEventsNewest(store.WithReadConsistency(r.Context(), store.ReadRelaxed), ownerID, limit)
+	} else {
+		events, listErr = h.store.ListEventsByOwner(store.WithReadConsistency(r.Context(), store.ReadRelaxed), ownerID, limit)
+	}
+	if listErr != nil {
+		log.Printf("runtime costs: list events by owner: %v", listErr)
 		writeAPIJSON(w, http.StatusInternalServerError, apiError{Error: "failed to load cost data"})
 		return
 	}

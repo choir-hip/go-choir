@@ -53,8 +53,9 @@ type ClosureResult struct {
 	OutputPath     string       `json:"output_path"`
 	CodeCommit     string       `json:"code_commit"`
 	BuiltAt        string       `json:"built_at"`
-	// StoreSchemaVersion is the guest persistent-store schema epoch the
-	// builder itself was compiled against (store.StoreSchemaVersion). It is
+	// StoreSchemaVersion is the highest guest store reader/floor epoch the
+	// builder was compiled against (storeschema.ReaderEpoch, including the
+	// permanent shared-content floor above the general schema Version). It is
 	// exact when the builder binary and the built source come from the same
 	// commit — the normal path — and a recorded approximation otherwise
 	// (named edge: a cross-commit patch build must carry the source's own

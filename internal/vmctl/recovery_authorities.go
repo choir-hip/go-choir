@@ -12,6 +12,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
+	"github.com/yusefmosiah/go-choir/internal/storeschema"
 )
 
 // HTTPRecoveryHeadReader reads the canonical event head through the internal
@@ -123,9 +124,17 @@ func (v HTTPRecoveryVerifier) VerifyRecovery(ctx context.Context, identity ColdR
 	var guest struct {
 		ComputerID string `json:"computer_id"`
 		Service    string `json:"service"`
+		StoreFloor uint64 `json:"store_floor"`
 	}
 	if err := json.NewDecoder(io.LimitReader(health.Body, 64<<10)).Decode(&guest); err != nil || guest.ComputerID != identity.Token.ComputerID || guest.Service != "autoputer" {
 		return "", fmt.Errorf("recovery verifier: guest serving identity refused")
+	}
+	// Guard before route publication: a guest store whose floor asks for a
+	// reader newer than this host build knows (for example the permanent
+	// shared-content reader epoch) is not published as recovered by an older
+	// host understanding.
+	if guest.StoreFloor > storeschema.ReaderEpoch() {
+		return "", fmt.Errorf("recovery verifier: guest store floor %d is above this host's reader epoch %d", guest.StoreFloor, storeschema.ReaderEpoch())
 	}
 	return report.LiveHead.CanonicalEventHead, nil
 }

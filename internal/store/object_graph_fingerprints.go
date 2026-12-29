@@ -5,7 +5,11 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+
+	"github.com/yusefmosiah/go-choir/internal/contentmanifest"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
 // ObjectGraphFingerprint is one og_objects row reduced to comparable digests
@@ -54,7 +58,7 @@ func (s *Store) listObjectGraphFingerprints(ctx context.Context, q readQuerier) 
 		return nil, err
 	}
 	rows, err := q.QueryContext(ctx, `
-		SELECT h.canonical_id, h.object_kind, h.version_id, h.content_hash, COALESCE(b.body, ''), h.metadata,
+		SELECT h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.version_id, h.content_hash, COALESCE(b.body, ''), h.metadata,
 		       h.updated_at, h.tombstone, h.superseded_by
 		  FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id
 		 ORDER BY h.canonical_id ASC`)
@@ -65,14 +69,26 @@ func (s *Store) listObjectGraphFingerprints(ctx context.Context, q readQuerier) 
 	var out []ObjectGraphFingerprint
 	for rows.Next() {
 		var (
-			fp        ObjectGraphFingerprint
-			body      []byte
-			metadata  string
-			updatedAt any
+			fp                  ObjectGraphFingerprint
+			ownerID, computerID string
+			body                []byte
+			metadata            string
+			updatedAt           any
 		)
-		if err := rows.Scan(&fp.CanonicalID, &fp.ObjectKind, &fp.VersionID, &fp.ContentHash, &body, &metadata,
+		if err := rows.Scan(&fp.CanonicalID, &fp.ObjectKind, &ownerID, &computerID, &fp.VersionID, &fp.ContentHash, &body, &metadata,
 			&updatedAt, &fp.Tombstone, &fp.SupersededBy); err != nil {
 			return nil, fmt.Errorf("scan object graph fingerprint: %w", err)
+		}
+		if fp.ObjectKind == string(ogKindTexRev) && contentmanifest.IsReference(body) {
+			obj := objectgraph.Object{
+				CanonicalID: fp.CanonicalID, ObjectKind: ogKindTexRev, OwnerID: ownerID, ComputerID: computerID,
+				ContentHash: fp.ContentHash, Metadata: json.RawMessage(metadata), Body: body,
+			}
+			decoded, decodeErr := decodeStoredRevisionObjectBody(ctx, q, obj)
+			if decodeErr != nil {
+				return nil, fmt.Errorf("decode revision fingerprint %s: %w", fp.CanonicalID, decodeErr)
+			}
+			body = decoded.Body
 		}
 		bodySum := sha256.Sum256(body)
 		metaSum := sha256.Sum256([]byte(metadata))

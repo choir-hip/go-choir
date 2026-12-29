@@ -180,7 +180,7 @@ func (rt *Runtime) runStartedBeforeBoot(runID string) bool {
 	if err != nil || rec.CreatedAt.IsZero() || !rec.CreatedAt.Before(rt.bootedAt) {
 		return false
 	}
-	events, err := rt.store.ListRunEventsOfKind(ctx, rec.OwnerID, runID, types.EventRunStarted)
+	events, err := rt.ListRunEventsOfKind(ctx, rec.OwnerID, runID, types.EventRunStarted)
 	if err != nil {
 		return false
 	}

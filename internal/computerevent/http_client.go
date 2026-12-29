@@ -109,6 +109,7 @@ var callLabels = map[string]string{
 	"/internal/computers/events/append":  "append",
 	"/internal/computers/events/payload": "payload",
 	"/internal/computers/events/replay":  "replay",
+	"/internal/computers/events/history": "history",
 }
 
 // maxCallKeys is a backstop; the allowlist already bounds the keys.
@@ -268,6 +269,18 @@ func (c *HTTPClient) CompareAndSwap(ctx context.Context, request CASRequest) (Re
 		return Receipt{}, &CASError{Status: status, Definite: true, Err: err}
 	}
 	return Receipt{}, &CASError{Status: status, Err: err}
+}
+
+// AuthorizedGET performs one capability-authenticated GET against the host
+// event service and decodes the bounded JSON response. Callers use it for
+// authorized opaque transports whose shape is not a computer event primitive
+// (the guest history lookup). It returns the HTTP status even on a non-2xx
+// refusal so the caller can map forbidden/not-found/unavailable distinctly.
+func (c *HTTPClient) AuthorizedGET(ctx context.Context, path string, response any, maxResponseBytes int) (int, error) {
+	if c == nil {
+		return 0, fmt.Errorf("computer event client: client is required")
+	}
+	return c.doWithResponseLimit(ctx, http.MethodGet, path, nil, response, maxResponseBytes)
 }
 
 func (c *HTTPClient) FetchPayload(ctx context.Context, computerID, artifactDigest string) ([]byte, error) {

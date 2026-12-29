@@ -149,6 +149,11 @@ type Store struct {
 	// the table check and before the slot is read (graph_home.go).
 	slotClaimHook func()
 	textureRevMu  sync.Mutex
+	// contentCodec, when installed (only after explicit isolated activation),
+	// stores choir.texture_revision bodies as verified references to shared
+	// immutable content blocks in the same state.db. Absent: inline bodies.
+	contentCodecMu sync.RWMutex
+	contentCodec   objectgraph.BodyCodec
 	// textureSearchQueries counts the queries each texture.search lease has
 	// served (the rate bound, texture.go).
 	textureSearchMu      sync.Mutex
@@ -196,6 +201,8 @@ type Store struct {
 	mediaStateSeededTape *projectionTape
 	sessionPresence      map[string]types.DesktopSessionContext
 	projectionTape       *projectionTape
+	projectionHistoryMu  sync.RWMutex
+	projectionHistory    ProjectionHistoryNotifier
 	og                   *objectgraph.Service
 	ogStore              *objectgraph.SQLStore
 	ogReadStore          *objectgraph.SQLStore

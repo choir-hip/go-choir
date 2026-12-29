@@ -272,7 +272,7 @@ func Build(ctx context.Context, req Request) (*ClosureResult, error) {
 		SourcePatchSHA256:     patchSHA,
 		SourcePatchBaseCommit: patchBase,
 		FlakeLockSHA256:       flakeLock,
-		StoreSchemaVersion:    storeschema.Version,
+		StoreSchemaVersion:    storeschema.ReaderEpoch(),
 		BuiltAt:               nowRFC3339(),
 	}
 	if err := res.WriteReceipt(filepath.Join(req.OutDir, "builder-receipt.json")); err != nil {

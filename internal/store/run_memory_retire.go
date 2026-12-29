@@ -54,7 +54,10 @@ package store
 // than the window ago, or has no record at all and its newest entry is older
 // than runMemoryRetireNoRecordWindow (nothing can carry from, resume or name a
 // run with no record, but absence is not proof of state, so the hold is
-// longer). The
+// longer). Dependency hold: retirement selection is live write-path authority
+// (run records, carry slots and holder safety) and stays on the hot store; the
+// verified archive applies recorded retirement ops for reads after the fact.
+// The
 // record is read by its owner-scoped id and, failing that, by its run id: a
 // run the lifecycle writes lives under a computer-scoped id, which the
 // owner-scoped read never finds (docs/problems/

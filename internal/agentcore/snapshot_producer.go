@@ -18,6 +18,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/recoveryplan"
 	"github.com/yusefmosiah/go-choir/internal/snapshot"
 	choirstore "github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/storeschema"
 )
 
 // The snapshot producer (docs/design/choir-data-system-frame-2026-10-30.md
@@ -901,9 +902,21 @@ func (rt *Runtime) snapshotDepsForRuntime() (snapshotDeps, bool) {
 			if walLimit <= 0 {
 				return snapshot.Ref{}, fmt.Errorf("snapshot: no free space above the %d-byte floor for the pinned log to grow into", snapshotFreeFloor)
 			}
+			floor, err := store.StoreFloor()
+			if err != nil {
+				return snapshot.Ref{}, fmt.Errorf("snapshot: read store floor: %w", err)
+			}
+			// A shared-body store always captures at least its permanent
+			// shared-reader floor, even if an imported workspace lacks the
+			// floor file, so a restore cannot expose shared references to an
+			// older reader before raising the restored workspace floor.
+			if store.TextureContentSharingEnabled() && floor < storeschema.SharedReaderEpoch {
+				floor = storeschema.SharedReaderEpoch
+			}
 			ref, err := snapshot.TakeSnapshot(ctx, snapshot.Config{
 				ComputerID: computerID,
 				DB:         store.ReadDB(),
+				StoreFloor: floor,
 				// The head is the first statement of the read transaction that
 				// streams the pages; the restore reads the head row of the
 				// installed file and compares it with this one.

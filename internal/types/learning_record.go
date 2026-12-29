@@ -1,5 +1,7 @@
 package types
 
+import "encoding/json"
+
 // LearningRecord is the compact, versioned four-stroke learning record the
 // Capture Router and story desks append to existing commitment record storage
 // (no new database). One record joins an event lineage to a routing decision,
@@ -22,6 +24,12 @@ type LearningRecord struct {
 	Forecast              *LearningForecast `json:"forecast,omitempty"`
 	Outcome               *LearningOutcome  `json:"outcome,omitempty"`
 	CreatedAt             string            `json:"created_at,omitempty"`
+
+	// DeskTrajectory is the optional K27 durable desk-trajectory snapshot payload
+	// carried on ordinary learning records in the existing commitment-record
+	// store. It is opaque to other readers; older readers ignore unknown fields
+	// and omitempty keeps legacy records byte-compatible.
+	DeskTrajectory *DeskTrajectorySnapshot `json:"desk_trajectory,omitempty"`
 
 	// Optional, forward-compatible telemetry. Older readers ignore unknown
 	// fields and omitempty keeps legacy records byte-compatible. Capture
@@ -117,3 +125,17 @@ const (
 	CorroborationStateCompleted     = "completed"
 	CorroborationStateIndeterminate = "indeterminate"
 )
+
+// DeskTrajectorySnapshot is one durable desk trajectory checkpoint persisted
+// through the existing learning/commitment-record machinery. State holds the
+// domain package's JSON checkpoint; DeskID/BeatSlug/Role identify the desk.
+type DeskTrajectorySnapshot struct {
+	Schema           string          `json:"schema"`
+	DeskID           string          `json:"desk_id"`
+	BeatSlug         string          `json:"beat_slug,omitempty"`
+	Role             string          `json:"role,omitempty"`
+	StateVersion     uint64          `json:"state_version,omitempty"`
+	ProcessedBatches int             `json:"processed_batches,omitempty"`
+	LastBatchID      string          `json:"last_batch_id,omitempty"`
+	State            json.RawMessage `json:"state,omitempty"`
+}

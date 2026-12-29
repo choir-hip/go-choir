@@ -239,7 +239,7 @@ func (e *Engine) publishRevision(
 			FromEventID: revEventID, ToEventID: c.outcomeEventID,
 			Kind: worldmachine.CiteSupports, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 		}
-		if err := e.evidence.Cite(ctx, cite); err != nil {
+		if err := e.evidenceSink().Cite(ctx, cite); err != nil {
 			return nil, RevisionRecord{}, fmt.Errorf("cite support %s: %w", cid, err)
 		}
 		wmCitations = append(wmCitations, cite)
@@ -256,7 +256,7 @@ func (e *Engine) publishRevision(
 				FromEventID: revEventID, ToEventID: pred.EventID,
 				Kind: worldmachine.CitePrediction, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 			}
-			if err := e.evidence.Cite(ctx, cite); err != nil {
+			if err := e.evidenceSink().Cite(ctx, cite); err != nil {
 				return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
 			}
 			predictionCitations = append(predictionCitations, pred.EventID)
@@ -281,7 +281,7 @@ func (e *Engine) publishRevision(
 				FromEventID: revEventID, ToEventID: targetRev.RevisionEventID,
 				Kind: worldmachine.CiteTranscludes, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
 			}
-			if err := e.evidence.Cite(ctx, cite); err != nil {
+			if err := e.evidenceSink().Cite(ctx, cite); err != nil {
 				return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
 			}
 			transcluded = append(transcluded, targetRev.RevisionID)
@@ -734,5 +734,8 @@ func (e *Engine) emitProjection(ctx context.Context, at time.Time, objs []object
 
 // ProjectionEvents returns a copy of the production projection event log.
 func (e *Engine) ProjectionEvents() []editorial.Event {
+	if e.reopenErr != nil {
+		return nil
+	}
 	return append([]editorial.Event(nil), e.projEvents...)
 }

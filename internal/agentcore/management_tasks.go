@@ -102,7 +102,7 @@ func (rt *Runtime) managementTaskOpening(ctx context.Context, rec *types.RunReco
 	if rt == nil || rt.store == nil || !isManagementTaskRun(rec) {
 		return nil
 	}
-	if entries, err := rt.store.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID); err != nil || len(entries) > 0 {
+	if entries, err := rt.ListRunMemoryEntries(ctx, rec.OwnerID, rec.RunID); err != nil || len(entries) > 0 {
 		return nil
 	}
 	// The read declares the task's desk as its reader, as the run's own
