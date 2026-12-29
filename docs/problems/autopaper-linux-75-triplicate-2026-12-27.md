@@ -497,3 +497,26 @@ show current revisions and cited-source counts. To distinguish premature
 closure, missed follow-up, parallel openings and genuinely quiet stories,
 we need the later evidence that was available and the decisions taken on
 it. A high revision count can also reflect empty rewrites.
+
+On 2026-12-29 at 22:49:14 UTC, GET
+`https://choir.news/api/platform/publications/front?limit=100` returned
+100 stories, no opinions. Raw response SHA-256
+`ec7c3700edbc30048dd9536d7e927d9b46a7913be0b787620e9b2a0484f32d32`.
+Latest revisions were 78 at v2, 17 at v3 and five at v4. Exactly two
+sources appeared on 97 rows including all ten leaders, three on the
+remaining rows and none missing. 77 rows had both v2 and two sources.
+This is one ranked sample. It cannot establish lifetime depth, article
+age, or independence. `frontDepth` counts distinct source entities with
+a document fallback on the latest manifest. Publication checks publishers
+and underlying origins separately.
+
+At 8852cb82b5, `evaluateCaptureRouteWithDispositions` in
+`internal/agentcore/capture_router.go` can open an eligible scheduled
+event at two independent origins. For an existing story it chooses feed
+or quiet attachment by added origins. That branch cannot distinguish a
+same-origin correction from a repeat by meaning. Conversely a new origin
+may add no material fact. Neither routing nor the publication minimum is
+a demonstrated cause of this distribution. Trace matched and missed
+candidates, actual feed, writer context, holds, revision and placement
+before assigning cause. Compare available follow-ups at equal story ages,
+including events never opened. See the [K27 test](../definitions/choir-persistent-newsroom-2026-12-27.md#editorial-depth-and-order).

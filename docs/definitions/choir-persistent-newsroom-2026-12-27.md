@@ -17,7 +17,7 @@ start:
     - {path: .lane/trees/k27-newsroom, status: clean, class: goal_candidate, owner: lead, touch: goal_owned, recovery: remove after landing}
     - {path: all other worktrees including storage implementation, status: unknown, class: other_agent_wip, owner: other agents, touch: forbidden, recovery: leave in place}
 finish:
-  deliver: Autopaper learns a continuing editorial agenda across captures and publishes better editions without increasing inference per useful outcome.
+  deliver: Autopaper ranks consequential news first and sustains deeply sourced unfolding stories without increasing inference per useful outcome.
   artifact: Deployed beat and front trajectories, shared investigations, event and revision lineage, ranked editions, storage contracts and reproducible comparison and restore receipts.
   acceptance:
     - action: Freeze the N0 stream and evaluate the paired arms under the protocol below.
@@ -347,6 +347,49 @@ independent of any speculative database migration.
   byte-equivalent authorized history and current witnesses before proposing
   any reclamation. Package-specific eligibility, reader-first rollout, replay
   and rollback require their own reviewed change. No age-only retirement.
+
+## Editorial depth and order
+
+Owner direction, December 29. The [front sample](../problems/autopaper-linux-75-triplicate-2026-12-27.md#does-shallow-coverage-extend-beyond-duplicate-openings)
+motivates a test. The unit of editorial work is a developing question.
+Separate four decisions currently easy to conflate.
+
+1. Capture identifies the claim, its original evidence and what changed.
+   Preserve the evidence even when it warrants no article.
+2. The beat decides what merits sustained investigation. Forecast which
+   unresolved question could change the account, what would settle it and
+   when to look again. Seek missing primary evidence and credible dissent
+   across outlets. Preserve a watch when evidence is insufficient.
+3. The story integrates material evidence on one stable Texture. Explain
+   how we got here, what changed, and what could change our understanding
+   next. Preserve the forecast made before the outcome and the versions it
+   relied on. A correction from a known source can matter more than a new
+   source repeating a release. Keep the publication corroboration floor.
+   Transclude distinct supporting stories at pinned revisions where useful.
+4. The front compares consequences across beats. Record why the lead
+   outranks its strongest alternative and which important story was left
+   out. Allow a continuing story to retain the lead without a cosmetic
+   rewrite. Newness, coverage volume and number of outlets cannot settle
+   importance on their own.
+
+Before holdout, label major developments and available evidence by cutoff,
+including stories the system missed. Group syndication by original reporting.
+Pair a same-origin correction with a verbatim repeat, a new outlet echo
+with an independent finding, and a consequential thinly reported event
+with a heavily repeated minor item. Vary arrival order and include a valid
+separate angle. Trace each through retrieval, editorial choice, revision,
+and actual placement. Count missed corrections, unsupported synthesis,
+duplicate slots and false merges. Compare at equal elapsed time since the
+first eligible evidence. Separate unavailable evidence from ignored evidence.
+
+For major stories with additional material evidence available, require
+better blind coverage of consequential facts, corrections and unresolved
+disagreements in the current account. Score against the evidence available
+then. Require better blind lead ordering against credible alternatives
+alongside top-ten recall. Freeze the rubric and report uncertain or absent
+labels before comparison. More articles, versions, citations or retained
+leads alone earn no credit. Hold story inputs fixed to test ordering, then
+hold the ranker fixed to test story formation, before comparing both together.
 
 ## Decision protocol
 
