@@ -2073,3 +2073,8 @@ Mail reading (orange, revert to undo). Joining every mail paragraph dropped
 Cc and made old quoted replies indistinguishable from the sender's words.
 Keep shared mail block order, fold consecutive quotes in place and retain
 signature spacing. Test Cc, interleaved replies, disclosure and inert HTML.
+
+Notebook scorecard (orange, revert to undo). The notebook only opened the
+current document. Restore its read-only listening scorecard from the shared
+learning parser with settled, open and unheard outcomes kept distinct.
+Check empty and incomplete records, account changes and return to the live editor.

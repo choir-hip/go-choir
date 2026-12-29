@@ -31,6 +31,7 @@ export async function workspaceCheck(page,base){
  const routes=['**/api/catalog/**','**/api/platform/takes**','**/api/platform/takes/**','**/api/computers/**','**/api/compute/recovery','**/api/platform/publications/resolve**','**/api/changelog**','**/auth/session','**/api/compute/status','**/api/files**','**/api/texture/**','**/api/email/**']
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
+  '/api/autoradio/learning':{scorecard:{settled:9,heard_through:7,open:2},rows:[{claim_id:'claim',title:'Harbour forecast',status:'settled',heard_through:true,p_heard:0.8}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
   '/api/files/Notes':[{name:'One.md',type:'file',size:10},{name:'Picture.png',type:'file',size:512,modified:'2026-12-28T04:10:00Z'},{name:'Rates.csv',type:'file',size:256,modified:'2026-12-29T04:10:00Z'},{name:'Song.wav',type:'file'}],
   '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'},{name:'Zoo.epub',type:'file'},{name:'Zzz.docx',type:'file'}],
@@ -463,6 +464,12 @@ export async function workspaceCheck(page,base){
   await id('body-My notebook').filter({hasText:'Notebook body'}).waitFor()
   assert.equal(await id('source-My notebook').count(),0)
   const notebook=id('body-My notebook').getByTestId('texture-source')
+  await id('notebook-score').click()
+  await id('body-My notebook').filter({hasText:'7 of 9'}).waitFor()
+  await id('frame-My notebook').getByText('Harbour forecast',{exact:true}).waitFor()
+  assert.equal(await notebook.count(),0)
+  await id('back-My notebook').click()
+  await notebook.waitFor()
   assert.ok(await notebook.evaluate(el=>el.isContentEditable))
   assert.equal(await notebook.evaluate(el=>el.value),note.content)
   assert.ok(await notebook.evaluate(el=>{el.scrollTop=450;return el.scrollTop>400&&el.scrollWidth===el.clientWidth}))

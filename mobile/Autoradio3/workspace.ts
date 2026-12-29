@@ -1,3 +1,4 @@
+import {parseLearning,outcomeWords,heardOf} from '../AutoradioLab/learning-model.ts'
 import {groupSkills,SLUG_RE,parseMacro} from '../AutoradioLab/skill-model.ts'
 import {validDesk} from './ask.ts'
 import {documentPanels,tablePanel,type Panel} from './desk.ts'
@@ -169,6 +170,19 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         result.title=result.title.replace(' · Historical copy',' · Texture copy')
         result.rows=[]
       }
+    }else if(area==='My notebook'&&key==='score'){
+      const data=await json('/api/autoradio/learning?limit=200')
+      const read=parseLearning(data)
+      if(!read||!Number.isSafeInteger(data?.scorecard?.settled)||!Number.isSafeInteger(data.scorecard.open))return refusal()
+      const card=read.card
+      if(card.settled<0||card.open<0||card.settled>0&&(!Number.isSafeInteger(data.scorecard.heard_through)||card.heardThrough<0||card.heardThrough>card.settled))return refusal()
+      result.title='Listening scorecard'
+      result.body=[card.settled?card.heardThrough+' of '+card.settled+' heard through':'No settled forecasts yet',
+        [card.open+' open',card.overdue?card.overdue+' overdue':'',card.noVerdict?card.noVerdict+' without a verdict':''].filter(Boolean).join(' · '),
+        ...card.byKind.filter(g=>g.resolved>0&&g.rate!==null).map(g=>g.label.replace(/_/g,' ')+' · '+heardOf(g)+' of '+g.resolved+' heard through')
+      ].join('\n')
+      result.rows=read.rows.map((r,i)=>({key:'forecast:'+i,title:r.title||r.kind.replace(/_/g,' ')||'Forecast',
+        detail:[outcomeWords(r),r.pHeard===null?'':Math.round(r.pHeard*100)+'% predicted',longDate(r.forecastAt)].filter(Boolean).join(' · ')}))
     }else if(area==='My notebook'){
       const edition=await json('/api/texture/edition')
       if(edition?.found===true)await texture(edition.doc_id)
