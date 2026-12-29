@@ -1,11 +1,20 @@
 // Explicit owner actions only. The browser supplies its origin. Web cookies
 // and the selected computer are checked separately from document identity.
 import {workspace,segment} from './workspace.ts'
-import {merge,projectBody} from '../AutoradioLab/texture-body.ts'
+import {canon,merge,projectBody} from '../AutoradioLab/texture-body.ts'
 export function writeDocument(request:typeof fetch,origin:string){
   return async(owner:string,computer:string,doc:string,base:string,title:string,words:string)=>{
     const result=(state:string,revision='',id=doc)=>({state,revision,id})
     if(!owner||!computer||origin!=='https://choir.news'||(!doc&&!title.trim()))return result('invalid')
+    function refusal(status:number){
+      if(status===400||status===422)return 'invalid'
+      if(status===401||status===403)return 'auth'
+      if(status===404)return 'gone'
+      if(status===413)return 'large'
+      if(status===429)return 'busy'
+      if(status===409)return doc?'conflict':'invalid'
+      return 'unknown'
+    }
     const check=()=>workspace(request,origin)(owner,computer,'scope','')
     let attempted=false
     const call=async(path:string,body?:string)=>{
@@ -33,7 +42,7 @@ export function writeDocument(request:typeof fetch,origin:string){
       await check()
       if(!doc){
         const reply=await call('documents',JSON.stringify({title:title.trim()}))
-        if(reply.status!==201)return result('unknown')
+        if(reply.status!==201)return result(refusal(reply.status))
         const made=await reply.json()
         if(!made?.doc_id||made.owner_id!==owner)return result('unknown')
         const row=await document(made.doc_id)
@@ -43,10 +52,24 @@ export function writeDocument(request:typeof fetch,origin:string){
       const row=await document(doc)
       if((row.current_revision_id??'')!==base)return result('conflict')
       const parent=base?await revision(base):{content:''}
-      const merged=merge(parent.body_doc??null,parent.content,words)
-      if(merged.opaqueEdits)return result('unsupported')
-      const content=projectBody(merged.body)
-      const payload:Record<string,unknown>={content,body_doc:merged.body,idempotency_key:crypto.randomUUID()}
+      const payload:Record<string,unknown>={idempotency_key:crypto.randomUUID()}
+      let content=words
+      if(parent.owner_literal!==true){
+        if(parent.body_doc&&parent.body_doc.schema!=='choir.texture_doc.v1')return result('unsupported')
+        // The block matcher sees text nodes. Numbered markers are projected
+        // by source_ref nodes, never stored as additional literal text.
+        const cited=parent.source_entities?.length>0
+        const markers=/\[\d+\]/g
+        if(cited&&JSON.stringify(parent.content.match(markers))!==JSON.stringify(words.match(markers)))return result('unsupported')
+        const plain=(text:string)=>cited?text.replace(markers,''):text
+        const merged=merge(parent.body_doc??null,plain(parent.content),plain(words))
+        if(merged.opaqueEdits)return result('unsupported')
+        content=projectBody(merged.body)
+        if(cited&&content!==canon(words))return result('unsupported')
+        payload.body_doc=merged.body
+        if(parent.source_entities?.length)payload.source_entities=parent.source_entities
+      }
+      payload.content=content
       if(base)payload.parent_revision_id=base
       else payload.expect_empty=true
       if(row.trajectory_id){
@@ -59,8 +82,7 @@ export function writeDocument(request:typeof fetch,origin:string){
       if(new TextEncoder().encode(body).length>1048576)return result('large')
       await check()
       const reply=await call('documents/'+segment(doc)+'/revisions',body).catch(()=>null)
-      if(reply?.status===409)return result('conflict')
-      if(reply&&reply.status>=400&&reply.status<500)return result('refused')
+      if(reply&&reply.status>=400&&reply.status<500)return result(refusal(reply.status))
       const ack=reply?.status===201?await reply.json():null
       const head=(await document(doc)).current_revision_id
       if(!head||head===base||ack&&(ack.doc_id!==doc||ack.revision_id!==head))return result('unknown')
