@@ -129,3 +129,8 @@ On restart the scheduler now returns an error on unreadable or anomalous
 predecessor history, leaving the missed cutoff visible. Three SQL clock
 mismatches and a torn predecessor reproduced before the change and the
 focused PostgreSQL tests passed afterward. Orange, revert before activation.
+
+The wider fixture now verifies a healthy restart before injecting ledger
+damage. A separate test requires refusal after damage. The observer,
+guest reader and edge-index race selection and platform and corpusd vet
+passed locally. No live result is inferred.
