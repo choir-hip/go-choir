@@ -77,7 +77,11 @@ func (s *Store) CommitmentRecordExists(ctx context.Context, ownerID, computerID,
 	if s == nil || s.ogStore == nil {
 		return false, fmt.Errorf("commitment record lookup: object graph not initialized")
 	}
-	obj, err := s.ogStore.GetObject(ctx, canonicalID)
+	var reader objectgraph.Store = s.ogStore
+	if stage := inboxStage(ctx); stage != nil {
+		reader = stage
+	}
+	obj, err := reader.GetObject(ctx, canonicalID)
 	if errors.Is(err, objectgraph.ErrNotFound) {
 		return false, nil
 	}
