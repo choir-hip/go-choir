@@ -2463,7 +2463,7 @@ the window edge. Check opening Settings, minimizing within Appearance,
 restoring, zooming and closing, and scrolling behind fixed controls.
 Use the common window, overlay the title and reuse Exact 2 paint dabs
 in place of the three text buttons. Keep the phone page full size.
-Orange client, yellow browser checks. Proof pending. Revert to undo.
+Orange client, yellow browser checks. Revert to undo.
 
 The intercepted recovery check exposed a focus race when the link route
 cleared to Home. Keep the Account window in front during that replacement.
@@ -2484,3 +2484,19 @@ field and omitted Voice. Give each row its own ordinary Rothko ground
 with separate halo, undercoat and body. Keep neighboring rows touching.
 Check distinct rendered path colors and adjacency, including the Voice
 picker, mode controls and theme previews. Revert the row change to undo.
+
+At 60eda84ab5 the packaged Chromium and WebKit checks passed, along
+with 167 unit tests and the offline browser fixtures. On choir.news/exact3
+both engines restored Appearance and kept the lights fixed while scrolling.
+A separate live run of the row assertions against the main list, signed-out
+Account, Voice, modes and preview cards passed at 320, 390 and 1440px
+in both engines. Confirmation buttons remain plain. Paper was ready with
+no open alerts and a disk warning at 85.4%.
+
+The wider live suite intermittently saw changed Paper pixels after
+dismissal with no remaining tray elements in Chromium. The instrumented
+repeat captured identical pixels. WebKit also missed the closing
+transition on the sampled frame in the interrupted fade check.
+Both complete live suites passed on rerun. The cause of the
+intermittent results remains unconfirmed. Main CI 52612335976 and
+Exact Web 52612335947 passed.
