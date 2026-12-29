@@ -60,12 +60,14 @@ function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes
     frame.style.cssText='display:block;border:0;width:100%;height:100%;object-fit:contain'
     const url=URL.createObjectURL(new Blob([bytes],{type:mime}))
     frame.src=url
+    const pausePlayer=()=>player?.pause()
     const guard=()=>{
-      if(player && (document.hidden || host.closest('[inert]')))player.pause()
+      if(player && (!document.hasFocus() || document.hidden || host.closest('[inert]')))player.pause()
     }
     const release=()=>{
       if(player){
         document.removeEventListener('visibilitychange',guard)
+        window.removeEventListener("blur",pausePlayer)
         player.onplay=null
         player.onerror=null
         player.pause()
@@ -90,6 +92,7 @@ function present(frame:HTMLImageElement|HTMLIFrameElement|HTMLMediaElement,bytes
       if(player){
         player.onplay=guard
         document.addEventListener('visibilitychange',guard)
+        window.addEventListener("blur",pausePlayer)
       }
       root.replaceChildren(frame)
       observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:player?['data-testid','inert']:['data-testid']})

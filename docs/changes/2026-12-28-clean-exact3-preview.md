@@ -2008,3 +2008,6 @@ Keep the desktop bar steady during Ask, move Attach into Mail’s action
 row, clear the phone keyboard while composing, and put art beside the
 lead on wide pages. Orange. Revert to undo. Verify with the packaged
 browser layout checks. Physical keyboard transitions unproved.
+A second browser window can take focus without hiding the tab. Pause
+the private player on browser blur as well as tab and app changes.
+The browser fixture exercises blur, explicit replay and Back.
