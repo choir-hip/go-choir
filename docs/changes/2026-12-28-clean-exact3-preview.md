@@ -2045,3 +2045,11 @@ The Management fixture previously invented a completed reply. Management
 queues a prompt and the document desk acknowledges a submission. Distinguish
 these receipts from answers and missing replies. Replacement skills keep
 the arguments only, and switching desks removes the selected command.
+
+Desk command validation (red). DeepSeek found that typed commands nested on
+picker replacement and that chat accepted stale targets and missing required
+arguments. Expect the stored skill declaration to govern submission even when it
+changes after selection. Protect chat dispatch and tape by rejecting mismatches
+before composition. No change to the desk registry, grants or learning rules.
+Proof sought with intercepted draft transitions and handler refusals. Revert the
+command validation change to roll back.

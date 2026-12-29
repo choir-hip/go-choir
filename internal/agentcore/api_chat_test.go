@@ -667,9 +667,19 @@ func TestChatTurnWithAMacroSendsItsBodyAndRecordsOnlyItsSlug(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repoRoot, "weekly-brief"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	skill := "---\nname: Weekly brief\ndescription: Summarise the week.\n---\nSummarise the week in three lines.\n"
+	skill := "---\nname: Weekly brief\ndescription: Summarise the week.\ntarget: desk:autoradio\nargs: required\n---\nSummarise the week in three lines.\n"
 	if err := os.WriteFile(filepath.Join(repoRoot, "weekly-brief", "SKILL.md"), []byte(skill), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	for _, tc := range []struct{ desk, args, reason string }{
+		{"management", "sports", "target"},
+		{"autoradio", "  ", "arguments"},
+	} {
+		bad := turn("bad-"+tc.reason, "th-bad", tc.desk, "/weekly-brief")
+		bad["macro"] = map[string]any{"slug": "weekly-brief", "args": tc.args}
+		if r := e.post(bad, "owner-1"); r.Code != 400 || !strings.Contains(r.Body.String(), tc.reason) {
+			t.Fatalf("macro %s = %d %s", tc.reason, r.Code, r.Body.String())
+		}
 	}
 	body := turn("m-1", "th-m", "autoradio", "")
 	delete(body, "words")

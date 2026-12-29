@@ -726,9 +726,10 @@ component App:
   action filterSkills(value: string):
     skillQuery = value
   derive skillArguments = chosenSkill != "" && (draft == "/" + chosenSkill || draft.startsWith("/" + chosenSkill + " ")) ? draft.slice(chosenSkill.length + 2) : draft
+  resource replacement = replacementArguments(draft) when skillMenu as shape string else empty()
   action selectSkill(slug: string):
     if browseBound && skillMenu && conversations.ticket == threadTicket && conversations.computer == confirmedComputer && !pending(response) && !uncertainAsk:
-      draft = "/" + slug + " " + skillArguments
+      draft = "/" + slug + " " + replacement
       chosenSkill = slug
       draftOwner = currentOwner
       if question == "" && resumedThread == "":
@@ -3415,7 +3416,7 @@ component App:
                       if skillHits.length == 0:
                         text "No matching skills for this desk." color=theme.muted
                       for skill, i in skillHits key=skill.key:
-                        button press=selectSkill(skill.key) testId=`skill-${skill.key}` appearance="none" width="100%" text-align="left" min-height=44:
+                        button disabled=(pending(replacement) || failed(replacement)) press=selectSkill(skill.key) testId=`skill-${skill.key}` appearance="none" width="100%" text-align="left" min-height=44:
                           column width="100%" gap=4:
                             text `${skill.title} · /${skill.key}` font-weight=600 color=theme.fg overflow-wrap="anywhere"
                             text skill.detail color=theme.muted line-clamp=2 font-size=14
