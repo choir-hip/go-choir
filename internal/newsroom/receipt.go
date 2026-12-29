@@ -57,7 +57,12 @@ func (e *Engine) BuildReceipt() Receipt {
 		Restart:          e.restart,
 	}
 	if e.processedBatches > 0 && e.processedBatches <= len(e.sc.Batches) {
-		r.TopicSplits = e.topicSplits(snap, e.sc.Batches[e.processedBatches-1].At)
+		last := e.sc.Batches[e.processedBatches-1]
+		at := last.At
+		if last.Edition != nil {
+			at = last.Edition.Clock
+		}
+		r.TopicSplits = e.topicSplits(snap, at)
 	}
 	r.Costs = e.buildCostLedger()
 	r.Digest = ""

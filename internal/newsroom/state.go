@@ -134,6 +134,7 @@ type batchState struct {
 }
 
 type pendingQuestion struct {
+	sourceID     string
 	deliveryID   string
 	captureID    string
 	incidentID   string

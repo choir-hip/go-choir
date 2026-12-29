@@ -48,8 +48,11 @@ const MinTrustSamples = 3
 // (supersedes, score_of, lesson_evidence, retracts_lesson, collision_*) never
 // propagate external publisher corroboration.
 const (
-	CiteDefault         = "cites"
-	CiteTranscludes     = "transcludes"
+	CiteDefault     = "cites"
+	CiteTranscludes = "transcludes"
+	// CiteContext pins background reading without endorsing its claims
+	// or inheriting its publishers or attribution weight.
+	CiteContext         = "context"
 	CiteSupports        = "supports"
 	CitePrediction      = "prediction"
 	CiteSupersedes      = "supersedes"
@@ -66,7 +69,7 @@ const (
 // dedicated Store instructions.
 func isExplicitCiteKind(kind string) bool {
 	switch strings.TrimSpace(kind) {
-	case "", CiteDefault, CiteTranscludes, CiteSupports, CitePrediction:
+	case "", CiteDefault, CiteTranscludes, CiteSupports, CitePrediction, CiteContext:
 		return true
 	default:
 		return false

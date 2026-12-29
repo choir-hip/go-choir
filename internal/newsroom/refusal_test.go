@@ -34,7 +34,7 @@ func (w *refusingEvidence) Learn(ctx context.Context, ev worldmachine.Event, cit
 
 func TestReplayRefusesMissingEvidence(t *testing.T) {
 	for _, failure := range []error{worldmachine.ErrNotFound, worldmachine.ErrAlreadyExists} {
-		for _, kind := range []string{worldmachine.CiteSupports, worldmachine.CitePrediction, worldmachine.CiteTranscludes, "correction_stays_same_route", "delayed_update_revises_account", "front_open_incident_omission"} {
+		for _, kind := range []string{worldmachine.CiteSupports, worldmachine.CitePrediction, worldmachine.CiteContext, "correction_stays_same_route", "delayed_update_revises_account", "front_open_incident_omission"} {
 			t.Run(kind+"/"+failure.Error(), func(t *testing.T) {
 				ctx := context.Background()
 				sc := mustScenario(t)
