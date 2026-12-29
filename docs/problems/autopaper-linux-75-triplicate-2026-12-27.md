@@ -459,3 +459,16 @@ labels. A fixed prefix of projected IDs can leave no usable evidence after
 these checks. Compare that prefix with applying the same eligibility checks
 before counting results. This disposable experiment measures identities
 and read work only. It cannot authorize an intake change.
+
+[PostgreSQL replay](../evidence/prior-live-20261229.go.txt) at 922cee909
+passed on December 29. Use the platform overlay recipe above with
+`prior-live-20261229.go.txt` and `TestPriorLiveSource`. With 41 stale
+entries, the newest 20 yielded seven metadata checks after the live join
+and zero eligible reports. Checking eligibility across the whole set
+examined 16 metadata records and recovered both expected IDs newest first.
+Both queries returned zero for the unrelated path. The counts measure
+Go metadata checks, not database page reads. The full query has unbounded
+work on a reused URL. A production reader should page on the stable
+fetch-time and ID order under one snapshot and distinguish exhaustion
+from incomplete lookup. Live scope and labels alone do not establish
+that a changed object still belongs to the projected URL.
