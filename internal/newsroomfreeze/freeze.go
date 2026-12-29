@@ -202,6 +202,24 @@ func ParseLabelCustodyReceiptJSON(raw []byte) (BlindLabelCustodyReceipt, error) 
 	return r, nil
 }
 
+// ParseExternalCustodyAnchorJSON strictly decodes an ExternalCustodyAnchor JSON payload.
+func ParseExternalCustodyAnchorJSON(raw []byte) (ExternalCustodyAnchor, error) {
+	var a ExternalCustodyAnchor
+	if err := decodeStrictJSON(raw, &a); err != nil {
+		return ExternalCustodyAnchor{}, fmt.Errorf("decode external custody anchor: %w", err)
+	}
+	return a, nil
+}
+
+// ParseAcceptanceReportJSON strictly decodes an AcceptanceReport JSON payload.
+func ParseAcceptanceReportJSON(raw []byte) (AcceptanceReport, error) {
+	var r AcceptanceReport
+	if err := decodeStrictJSON(raw, &r); err != nil {
+		return AcceptanceReport{}, fmt.Errorf("decode acceptance report: %w", err)
+	}
+	return r, nil
+}
+
 // ParseLabelAuditJSON strictly decodes a LabelAuditReport JSON payload.
 func ParseLabelAuditJSON(raw []byte) (LabelAuditReport, error) {
 	var r LabelAuditReport
@@ -645,17 +663,33 @@ func normalizeCostSchedule(cs CostSchedule) (CostSchedule, error) {
 	return out, nil
 }
 
-func validateHoldoutModelsInSchedule(cs CostSchedule, modelVersions map[string]string) error {
-	for role, spec := range modelVersions {
+func validateHoldoutPinsInSchedule(field string, cs CostSchedule, pins map[string]string) error {
+	for role, spec := range pins {
 		parts := strings.SplitN(strings.TrimSpace(spec), "/", 2)
 		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
-			return fmt.Errorf("holdout_7d model_versions[%q]=%q must use provider/model format", role, spec)
+			return fmt.Errorf("holdout_7d %s[%q]=%q must use provider/model format", field, role, spec)
 		}
 		prov := strings.TrimPrefix(strings.TrimSpace(parts[0]), "~")
 		mod := strings.TrimSpace(parts[1])
 		if _, ok := lookupScheduleEntry(cs, prov, mod); !ok {
-			return fmt.Errorf("holdout_7d model_versions[%q]=%q has no approved rate in frozen cost_schedule", role, spec)
+			return fmt.Errorf("holdout_7d %s[%q]=%q has no approved exact-provider rate in authorized cost_schedule", field, role, spec)
 		}
+	}
+	return nil
+}
+
+func verifyAuthorizedHoldoutCostSchedule(cs CostSchedule) error {
+	norm, err := normalizeCostSchedule(cs)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(norm)
+	if err != nil {
+		return err
+	}
+	wantSHA := DefaultAuthorizedCostScheduleSHA256()
+	if got := sha256Hex(raw); got != wantSHA {
+		return fmt.Errorf("holdout_7d cost_schedule digest %s does not match repository authorized exact-provider schedule %s (custom rates or omitted unresolved_active_models are refused)", got, wantSHA)
 	}
 	return nil
 }
@@ -802,7 +836,13 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("cost_schedule must contain at least one authorized rate")
 	}
 	if isHoldout {
-		if err := validateHoldoutModelsInSchedule(cs, in.ModelVersions); err != nil {
+		if err := verifyAuthorizedHoldoutCostSchedule(cs); err != nil {
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
+		}
+		if err := validateHoldoutPinsInSchedule("judge_versions", cs, in.JudgeVersions); err != nil {
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
+		}
+		if err := validateHoldoutPinsInSchedule("model_versions", cs, in.ModelVersions); err != nil {
 			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
 		}
 	}
@@ -1224,13 +1264,19 @@ func CertifyHoldoutManifest(manifest Manifest, canonicalIntake []byte) error {
 	if len(manifest.CostSchedule.Entries) == 0 {
 		return fmt.Errorf("manifest is missing cost_schedule")
 	}
+	if err := verifyAuthorizedHoldoutCostSchedule(manifest.CostSchedule); err != nil {
+		return err
+	}
 	if err := validateHoldoutVersions("judge_versions", manifest.JudgeVersions); err != nil {
 		return err
 	}
 	if err := validateHoldoutVersions("model_versions", manifest.ModelVersions); err != nil {
 		return err
 	}
-	if err := validateHoldoutModelsInSchedule(manifest.CostSchedule, manifest.ModelVersions); err != nil {
+	if err := validateHoldoutPinsInSchedule("judge_versions", manifest.CostSchedule, manifest.JudgeVersions); err != nil {
+		return err
+	}
+	if err := validateHoldoutPinsInSchedule("model_versions", manifest.CostSchedule, manifest.ModelVersions); err != nil {
 		return err
 	}
 	if _, err := normalizeRubric(manifest.Rubric, true); err != nil {
