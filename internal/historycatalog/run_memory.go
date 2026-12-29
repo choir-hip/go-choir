@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -117,6 +118,9 @@ func validateRunMemoryBatch(step TapeStep, memory []RunMemoryRecord, retires []R
 		}
 		seenMem[k] = m.EntryID
 	}
+	// One retirement operation applies the same keep set to every run.
+	// The derived keep index is keyed by operation, not run.
+	policies := map[int][]string{}
 	seenRetire := map[string]bool{}
 	for i, r := range retires {
 		if err := r.Validate(); err != nil {
@@ -129,6 +133,12 @@ func validateRunMemoryBatch(step TapeStep, memory []RunMemoryRecord, retires []R
 		if seenRetire[k] {
 			return fmt.Errorf("%w: duplicate run memory retire record %s", ErrConflict, k)
 		}
+		kinds := normalizeKeepKinds(r.KeepKinds)
+		slices.Sort(kinds)
+		if prior, ok := policies[r.OpIndex]; ok && !slices.Equal(prior, kinds) {
+			return fmt.Errorf("%w: inconsistent keep policy at operation %d", ErrConflict, r.OpIndex)
+		}
+		policies[r.OpIndex] = kinds
 		seenRetire[k] = true
 	}
 	return nil
