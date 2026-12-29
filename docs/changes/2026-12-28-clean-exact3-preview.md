@@ -836,3 +836,19 @@ at 6104 ms, Close took focus at 6112 ms and the deletion key went to Close.
 Cancel the initial focus task once the listener chooses the search input.
 Check that the search field still owns focus when no matches appear and
 that clearing restores Settings. Revert this focus change to undo.
+
+### Shows inside the clean client
+
+The Shows tile previously opened Exact 2. The clean route browses popular
+shows, searches the directory, follows shows locally and reads publisher
+feeds with the shared parser. Full episodes use the single player and queue.
+The browser fixture verifies a follow across reload, unavailable media,
+queueing without a media request and playback resuming after reload.
+Publisher CORS, live audio, account sync, video and device proof remain open.
+Revert this change and restore the previous preview with
+scripts/deploy-exact-web --site exact3 --rollback.
+
+Review found that a covered Shows route could lose resources, duplicate on
+relaunch or close Paper instead. A publisher could also hold the loader
+indefinitely or exhaust memory before parsing. Exercise stacked close and
+relaunch, cancellation, declared and chunked oversized responses.
