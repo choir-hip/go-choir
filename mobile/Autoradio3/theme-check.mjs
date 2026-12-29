@@ -1,3 +1,4 @@
+import {frontCheck} from "./front-check.mjs"
 import assert from "node:assert/strict"
 import {workspaceCheck} from "./workspace-check.mjs"
 import {askCheck} from "./ask-check.mjs"
@@ -51,6 +52,13 @@ try {
    const file=path.resolve(root,p.slice(prefix.length)||'index.html')
    return file.startsWith(root+'/') && fs.existsSync(file) && fs.statSync(file).isFile()?r.fulfill({path:file}):r.fulfill({path:path.join(root,'shell.html')})
  }
+ await frontCheck(browser,base,root?intercept:r=>{
+   const u=new URL(r.request().url())
+   if(u.href.startsWith(base))return r.continue()
+   if(u.pathname==='/auth/session')return r.fulfill({json:{authenticated:false}})
+   if(u.pathname.includes('podcast-clips'))return r.fulfill({json:{clips:[]}})
+   return r.abort()
+ })
  if(root){
    await page.route('**/*',intercept)
    const leadPage=await browser.newPage({viewport:{width:1440,height:900}})

@@ -2500,3 +2500,15 @@ transition on the sampled frame in the interrupted fade check.
 Both complete live suites passed on rerun. The cause of the
 intermittent results remains unconfirmed. Main CI 52612335976 and
 Exact Web 52612335947 passed.
+
+### K26 — open the displayed Paper revision
+
+The shared scripted replay showed an old score but opened its correction.
+The list discarded the permalink and sent a bare route to Reader. Keep
+row focus and audio identity on the bare route. Open the displayed
+revision only when the front supplied a matching permalink. A missing
+pin, revoked story or substituted revision must never open latest.
+Test both orders and bodies, a fresh load, Back focus, refusal and the
+same numeric revision on two different stories. No server, layout or
+access changes. Orange client and yellow tests. Proof pending. Revert
+to restore the old opening behavior.

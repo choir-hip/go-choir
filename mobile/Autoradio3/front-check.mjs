@@ -1,0 +1,68 @@
+// Failure cases: a correction overtakes an open front, a withdrawn pin falls
+// back to latest, or a stale resolver substitutes B when asked for A.
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+
+export async function frontCheck(browser,base,intercept){
+  const [A,B]=JSON.parse(readFileSync(new URL('../../docs/evidence/k27-front-pair.json',import.meta.url))).editions
+  const a=A.stories[1], b=B.stories[0]
+  assert.equal(a.route.bare,b.route.bare)
+  assert.notEqual(a.revision_id,b.revision_id)
+  const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'})
+  page.setDefaultTimeout(6000)
+  const id=k=>page.getByTestId(k)
+  const reads=[]
+  let current=A, mode='normal'
+  try{
+    await page.route('**/*',intercept)
+    await page.route('**/api/platform/publications/front**',r=>r.fulfill({json:{
+      stories:current.stories.map(s=>({...s,dek:''}))
+    }}))
+    await page.route('**/api/platform/publications/resolve**',r=>{
+      const route=new URL(r.request().url()).searchParams.get('route')
+      reads.push(route)
+      if(mode==='withdrawn')return r.fulfill({status:404,json:{}})
+      const s=mode==='substitute'?b:current.stories.find(x=>x.route.bare===route)??[a,b].find(x=>x.route.permalink===route)
+      if(!s)return r.abort()
+      return r.fulfill({json:{route:{...s.route,path:s.route.bare,state:'active'},
+        publication:{kind:'story',state:'published',id:s.publication_id,title:s.title,slug:s.route.bare.split('/').pop()},
+        version:{id:s.revision_id,revision:s.latest_revision,content_hash:s.content_digest,source_revision_hash:'fixture',projection_hash:'fixture',manifest_hash:'fixture',published_at:s===a?A.clock:B.clock},
+        artifact:{body_doc:{schema:'choir.texture_doc.v1'},manifest_id:'fixture',media_type:'text/plain',render_model:[],content:s.body},references:[],citations:[]}})
+    })
+    async function show(edition){
+      current=edition
+      await page.goto(base+'paper')
+      await id('paper-read-3').waitFor()
+      assert.deepEqual(await page.locator('[data-testid^=paper-read-]').evaluateAll(es=>es.map(e=>[e.id,e.getAttribute('aria-label')])),
+        edition.stories.map(s=>['front-'+s.route.bare,'Read '+s.title]))
+    }
+    async function opened(s){
+      await id('reader-title').waitFor()
+      assert.equal(reads.at(-1),s.route.permalink)
+      assert.equal(new URL(page.url()).searchParams.get('page'),s.route.permalink)
+      assert.equal(await id('reader-title').innerText(),s.title)
+      assert.equal(s.part,'body')
+      assert.ok((await id('reader-page').innerText()).includes(s.body))
+    }
+    await show(A)
+    current=B
+    await id('paper-read-1').click()
+    await opened(a)
+    await page.goBack()
+    await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-1')
+    await show(B)
+    await id('paper-read-0').click()
+    await opened(b)
+    await page.goto(base+'read?page='+encodeURIComponent(a.route.permalink))
+    await opened(a)
+    for(mode of ['substitute','withdrawn']){
+      await show(A)
+      current=B
+      await id('paper-read-1').click()
+      await id('reader-failed').waitFor()
+      assert.equal(await id('reader-title').count()+await id('reader-share').count(),0)
+    }
+    assert.deepEqual(reads,[a,b,a,a,a].map(s=>s.route.permalink))
+    console.log('ok Paper preserves the displayed correction target and refuses substitution or withdrawal')
+  }finally{await page.close()}
+}

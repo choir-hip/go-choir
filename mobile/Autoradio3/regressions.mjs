@@ -265,15 +265,17 @@ try {
     });
     const received = page.waitForRequest(isFirst, {timeout:5000});
     await page.route('**/api/platform/publications/resolve*', async request => {
-      const route = new URL(request.request().url()).searchParams.get('route');
-      const story = [...stories,extra].find(row => row.route.bare === route);
+      const target = new URL(request.request().url()).searchParams.get('route');
+      const story = [...stories,extra].find(row => row.route.bare === target || row.route.permalink === target);
       if (!story) return request.abort();
+      const route = story.route.bare
+      const revision = target===story.route.permalink ? story.latest_revision : 4
       const first = story === stories[0];
       if (first) await gate;
       const resolvedFixture = {
-        route: { path: route, state: 'active', bare: route, permalink: story === stories[14] ? `${route}/v3` : `${route}/v4` },
+        route: { path: route, state: 'active', bare: route, permalink: `${route}/v${revision}` },
         publication: { id: route, title: story === stories[14] ? '' : story.title, slug: 'fixture-version', state: 'published', kind: 'story' },
-        version: { id: route + '/v4', revision: 4, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-27T20:00:00Z' },
+        version: { id: route + '/v'+revision, revision, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-27T20:00:00Z' },
         artifact: {
           manifest_id: 'artman-fixture', media_type: 'text/plain; charset=utf-8', content: '# ' + story.title,
           body_doc: { schema: 'choir.texture_doc.v1' },
@@ -370,7 +372,7 @@ try {
     check(await covered('paper-page') && await covered('radio-page') && await transparent('reader-window'),'reader over Paper hides both retained pages')
     check(await page.getByTestId('reader-title').innerText()==='Report 14','front supplies only the matching headline when the resolved title is empty')
     await page.getByTestId('reader-window').waitFor()
-    check(await page.getByTestId('reader-share').count()===0,'a mismatched version leaves the article address inert')
+    check(new URL(page.url()).searchParams.get('page')===stories[14].route.permalink,'Paper pins the displayed revision even with an empty resolved title')
     await page.goBack()
     await page.getByTestId('paper-read-14').waitFor()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})

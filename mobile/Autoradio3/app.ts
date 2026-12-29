@@ -32,7 +32,7 @@ export function paperSections(feed: FrontFeed): PaperSection[] {
 }
 
 export function paperStories(feed: FrontFeed): Track[] {
-  return prepareQueue(feed, { generated_at: '', clips: [] });
+  return storyRows(feed);
 }
 
 function picture(story: FrontStory) {
@@ -269,20 +269,27 @@ export async function verifiedCut(record: string, key: string, words: string, vo
 
 export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   const usable = clips.clips.filter(row => playableClip(JSON.stringify(row)) !== null);
-  const matched = new Map(prepareClips(front, { ...clips, clips: usable }).map(t => [t.route, t]));
+  return storyRows(front, new Map(prepareClips(front, { ...clips, clips: usable }).map(t => [t.route, t])));
+}
+
+// Paper needs a verified revision even when there is no audio. Zero keeps
+// the row in place but disables opening it instead of guessing latest.
+function storyRows(front: FrontFeed, audio?: Map<string, Track>): Track[] {
   const seen = new Set<string>();
   const rows: Track[] = [];
   for (const story of front.stories) {
     const route = story.route?.bare;
     if (!route || seen.has(route) || !story.title?.trim()) continue;
     seen.add(route);
-    const clip = matched.get(route);
+    const clip = audio?.get(route);
     if (clip) {
       rows.push(clip);
       continue;
     }
+    const revision = audio || revisionLink(route, story.route.permalink, story.latest_revision)
+      ? story.latest_revision || 0 : 0;
     rows.push({...picture(story),id:'summary:' + route, title:story.title, dek:story.dek || '', route,
-      clipVersion:0, articleRevision:story.latest_revision || 0, show:'Autopaper',
+      clipVersion:0, articleRevision:revision, show:'Autopaper',
       episodeTitle:story.dek ? 'Story summary' : 'Headline', quote:story.dek || '',
       record:'', start:0, end:0, durationSeconds:0});
   }

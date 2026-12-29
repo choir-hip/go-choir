@@ -327,3 +327,16 @@ test('public version steps skip gaps, suppress duplicates and reject stale nav',
   expect(publicationSteps(bare,bare+'/v2',4,nav)).toEqual([])
   expect(publicationSteps(bare,bare+'/v4',4,null)).toEqual([])
 })
+
+test('Paper keeps the first displayed row but cannot open a missing or inconsistent revision',()=>{
+  const bare='/pub/texture/score'
+  const good=front(2,bare).stories[0]
+  for(const row of [
+    {...good,latest_revision:0},
+    {...good,latest_revision:1.5,route:{bare,permalink:bare+'/v1.5'}},
+    ...['',bare+'/v1',bare+'/v02','/pub/texture/another/v2'].map(permalink=>({...good,route:{bare,permalink}}))
+  ]){
+    expect(paperStories({stories:[row,good]}).map(s=>[s.route,s.articleRevision])).toEqual([[bare,0]])
+  }
+  expect(paperStories({stories:[good]})[0]).toMatchObject({route:bare,articleRevision:2,clipVersion:0})
+})

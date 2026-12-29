@@ -1979,7 +1979,7 @@ component App:
   mutation scenarios as shape Projections
   derive projected = controlScope == resolved.route.permalink && !failed(scenarios) ? (scenarios?.rows ?? []) : []
   resource blocks = presentBlocks(resolved.artifact.render_model, articleTitle, resolved.references, resolved.transclusions, resolved.route.bare, resolved.artifact.body_doc.doc?.content ?? []) when !typedStory && identityOk && !pending(resolved) && !failed(resolved) as shape DisplayBlock[] else empty()
-  derive matchingHeadline = match listings.concat(tracks).filter(row => row.route == readerPage && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
+  derive matchingHeadline = match listings.concat(tracks).filter(row => (row.route == readerPage || (row.articleRevision > 0 && `${row.route}/v${row.articleRevision}` == readerPage)) && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
   derive articleTitle = resolved.publication.title.trim() != "" ? resolved.publication.title : matchingHeadline
 
   action seedNow:
@@ -2067,7 +2067,7 @@ component App:
   action launchStory(page: string):
     closeMenu()
     if paperOpen:
-      readFront(page)
+      readFront(page, page)
     else:
       openReader(page, 0)
 
@@ -2620,8 +2620,8 @@ component App:
     radioOrigin = story.id
     details(story)
 
-  action readFront(page: string):
-    paperOrigin = page
+  action readFront(origin: string, page: string):
+    paperOrigin = origin
     openReader(page, 0)
 
   action releasePaperFocus:
@@ -3201,7 +3201,7 @@ component App:
                                   PaintedField(tag="paper-field-0", layers=leadLayers, measure=leadSize, body="transparent")
                                 else:
                                   PaintedField(tag=`paper-field-${n}`, layers=paperRowLayers, measure=rowSize, body="transparent")
-                              button id=`front-${story.route}` press=readFront(story.route) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
+                              button id=`front-${story.route}` disabled=(story.articleRevision <= 0) press=readFront(story.route, `${story.route}/v${story.articleRevision}`) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
                                 column testId=`story-layout-${n}` width="100%" align-items="start" gap=6 padding="0" box-sizing="border-box":
                                   text story.title class=theme.read font-size=(n == 0 ? (leadWidth > 850 ? 36 : leadWidth > 540 ? 30 : 25) : 20) font-weight=700 color=theme.fg text-align="left" line-height=1.18
                                   if story.imageUrl != "":
