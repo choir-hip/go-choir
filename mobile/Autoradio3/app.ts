@@ -599,17 +599,20 @@ export function presentVideo(id:string,start:number,playing:boolean,sequence:num
 
 import {feedKey} from '../AutoradioLab/podcast-model.ts'
 type PodcastChoice={feed:string,title:string,author:string}
-export async function computerPodcasts(owner:string,computer:string,ticket:string,local:PodcastChoice[]):Promise<{ticket:string,rows:PodcastChoice[]}>{
+export async function computerPodcasts(owner:string,computer:string,ticket:string):Promise<{ticket:string,rows:PodcastChoice[]}>{
  const view=await workspace(fetch,browserOrigin())(owner,computer,'Podcasts','')
+ return {ticket,rows:view.rows.map(item=>({feed:item.key,title:item.title,author:item.detail}))}
+}
+export function remainingPodcasts(available:PodcastChoice[],local:PodcastChoice[]):PodcastChoice[]{
  const known=new Set(local.map(show=>feedKey(show.feed)))
  const rows:PodcastChoice[]=[]
- for(const item of view.rows){
-   const key=feedKey(item.key)
+ for(const item of available){
+   const key=feedKey(item.feed)
    if(known.has(key))continue
    known.add(key)
-   rows.push({feed:item.key,title:item.title,author:item.detail})
+   rows.push(item)
  }
- return {ticket,rows}
+ return rows
 }
 import {latestEpisodes} from './shows.ts'
 export async function followedEpisodes(following:{feed:string,title:string,author:string}[],active:boolean){

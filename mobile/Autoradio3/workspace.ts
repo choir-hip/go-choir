@@ -124,6 +124,8 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
     const result:Page={structured:false,panels:[],reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
     if(area==='Podcasts'&&!key){
+      // The guest returns types.PodcastSubscription.owner_id. The legacy
+      // frontend package example omits it and cannot establish row ownership.
       const data=await json('/api/podcast/subscriptions?limit=200')
       const rows=data?.subscriptions
       if(rows!==null&&(!Array.isArray(rows)||rows.some(row=>row?.owner_id!==owner)))return refusal()

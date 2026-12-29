@@ -397,3 +397,22 @@ test('podcast subscriptions verify the requested computer and listener around th
  await expect(read({subscriptions:[{owner_id:'other',feed_url:'https://example.org/feed'}]})).rejects.toThrow()
  await expect(read({})).rejects.toThrow()
 })
+
+test('podcasts discard subscriptions if the active computer changes or cannot be checked',async()=>{
+ for(const mode of ['switch','missing','offline']){
+   let reads=0
+   const load=workspace(async url=>{
+     const path=new URL(String(url)).pathname
+     if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'a'}})
+     if(path==='/api/compute/status'){
+       if(!reads)return Response.json({computers:[{computer_id:'home',current:true}]})
+       if(mode==='offline')return new Response(null,{status:503})
+       return Response.json({computers:mode==='switch'?[{computer_id:'away',current:true}]:[]})
+     }
+     reads++
+     return Response.json({subscriptions:[{owner_id:'a',feed_url:'https://example.org/news'}]})
+   },'https://choir.news')
+   await expect(load('a','','Podcasts','')).rejects.toThrow()
+   expect(reads).toBe(1)
+ }
+})

@@ -9,7 +9,8 @@ export async function showsCheck(page,base){
  const captions='**/api/platform/podcast-transcript?*'
  const computers='**/api/compute/status'
  const subscriptions='**/api/podcast/subscriptions**'
- const remote='https://publisher.example/computer'
+ const remote='https://radio.example/computer'
+ const station='https://radio.example/**'
  let lookup=0,publisherLoads=0
  const writes=[]
  await page.route(computers,r=>r.fulfill({json:{computers:[{current:true,computer_id:'desk'}]}}))
@@ -19,10 +20,11 @@ export async function showsCheck(page,base){
    if(!lookup++)return r.fulfill({status:503})
    return r.fulfill({json:{subscriptions:[
     {owner_id:'listener',feed_url:remote,title:'Ocean report'},
-    {owner_id:'listener',feed_url:remote+'/',title:'Duplicate'}
+    {owner_id:'listener',feed_url:remote+'/',title:'Duplicate'},
+    {owner_id:'listener',feed_url:'https://radio.example/field',title:'Field notes'}
    ]}})
  })
- await page.route(remote,r=>{publisherLoads++;return r.fulfill({body:'<rss><channel><title>Ocean report</title></channel></rss>'})})
+ await page.route(station,r=>{publisherLoads++;return r.fulfill({body:'<rss><channel><title>Ocean report</title></channel></rss>'})})
  const session='**/auth/session'
  const signed=r=>r.fulfill({json:{authenticated:true,user:{id:'listener',email:'listener@example.invalid'}}})
  await page.route(session,signed)
@@ -186,15 +188,20 @@ export async function showsCheck(page,base){
   await id('retry-computer-shows').click()
   const choice=id('subscription-computer-0')
   await choice.filter({hasText:'Ocean report'}).waitFor()
-  assert.equal(await id('subscription-computer-1').count(),0)
+  await id('subscription-computer-1').filter({hasText:'Field notes'}).waitFor()
+  assert.equal(await id('subscription-computer-2').count(),0)
   assert.equal(publisherLoads,0)
+  const readsBeforeFollow=lookup
   await choice.click()
   await id('subscription-0').filter({hasText:'Ocean report'}).waitFor()
-  await choice.waitFor({state:'detached'})
+  await choice.filter({hasText:'Field notes'}).waitFor()
+  assert.equal(await id('subscription-computer-1').count(),0)
+  assert.equal(lookup,readsBeforeFollow)
+  assert.equal(publisherLoads,0)
   await id('subscription-0').click()
   await id('follow-show').click()
   await page.getByRole('button',{name:'‹ All shows'}).click()
-  await choice.waitFor()
+  await choice.filter({hasText:'Ocean report'}).waitFor()
   assert.equal(await id('subscription-0').count(),0)
   assert.deepEqual(writes,[])
   await id('shows-Podcasts').click()
@@ -336,6 +343,6 @@ export async function showsCheck(page,base){
   console.log('ok Shows opens inside Exact, follows, restores, queues without playing and surfaces missing media')
  }finally{
   await page.unroute(session,signed)
-  for(const pattern of [popular,feed,media,captions,computers,subscriptions,remote])await page.unroute(pattern)
+  for(const pattern of [popular,feed,media,captions,computers,subscriptions,station])await page.unroute(pattern)
  }
 }
