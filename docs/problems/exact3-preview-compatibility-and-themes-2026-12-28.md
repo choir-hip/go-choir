@@ -393,3 +393,7 @@ displacement and scale in AutoradioLab/axis.contract. Check both
 directions at partial travel, saturation and rest, then Reduce Motion.
 Keep browser scrolling and measure displacement from the last snapped
 edge. This cannot reconstruct Exact 2 release velocity or overscroll.
+
+At 045b723ec the wing kept moving after the midpoint but its dot
+dimmed to 0.25. Keep the ornament's color tied to the same settled
+edge as its displacement. Check both directions across the midpoint.

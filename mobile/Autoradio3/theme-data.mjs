@@ -11,7 +11,7 @@ const cards = ids.map(id=>{
      return [k,typeof c==='string'?c:c[scheme]]
    }))
    const inks=[colors.fg,colors.muted,colors.accent,colors.accent2,colors.onAccent,colors.success,colors.danger].join(";")
-   const {stiffness,damping,mass}=t.motion.spring
+   const {stiffness=240,damping=26,mass=1}=t.motion.spring ?? {}
    const spring=`-exact-spring(${stiffness}, ${damping}, ${mass})`
    const data={wingReturn:'translate '+spring,diamondReturn:'scale '+spring,
      elevated:t.field?.fieldElevated ?? colors.paper2,bloom:t.field?.stateBloom ?? 0,

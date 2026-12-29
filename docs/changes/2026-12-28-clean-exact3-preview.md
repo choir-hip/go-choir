@@ -697,3 +697,9 @@ The fixture disables snap to hold intermediate positions. It checks
 both directions, saturation, return transitions, rest and reduced
 motion. Physical drag and native rendering remain unproved.
 Revert and restore the previous exact3 package to undo.
+
+Keep the moving wing lit until the track settles. The pane controls
+still follow the midpoint for input. The radio-spring-20261229 probe
+caught a dim dot after halfway and now checks both return directions.
+Default Rothko produced a 0.645833 s linear() curve in both engines.
+Other themes use their own settings with the shared resolver defaults.

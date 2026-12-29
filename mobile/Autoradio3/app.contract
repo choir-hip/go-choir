@@ -1231,10 +1231,10 @@ component App:
                         path d="M30.5 10 C33.2 8 34.8 8 36.4 10 C34.8 12 33.2 12 30.5 10 Z" fill=theme.accent2 fill-opacity=0.78
                         path d="M41.5 10 C38.8 8 37.2 8 35.6 10 C37.2 12 38.8 12 41.5 10 Z" fill=theme.accent2 fill-opacity=0.78
                         circle cx=36 cy=10 r=1.2 fill=theme.accent2
-                        path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=theme.accent2 fill-opacity=(showingHeard ? 0.68 : 0.22) translate=`${wingLeft}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
-                        circle cx=5 cy=10 r=1.6 fill=(showingHeard ? theme.accent : theme.accent2) fill-opacity=(showingHeard ? 1 : 0.25) translate=`${wingLeft}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
-                        path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=theme.accent2 fill-opacity=(!showingHeard ? 0.68 : 0.22) translate=`${wingRight}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
-                        circle cx=67 cy=10 r=1.6 fill=(!showingHeard ? theme.accent : theme.accent2) fill-opacity=(!showingHeard ? 1 : 0.25) translate=`${wingRight}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
+                        path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=theme.accent2 fill-opacity=(fromHeard ? 0.68 : 0.22) translate=`${wingLeft}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
+                        circle cx=5 cy=10 r=1.6 fill=(fromHeard ? theme.accent : theme.accent2) fill-opacity=(fromHeard ? 1 : 0.25) translate=`${wingLeft}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
+                        path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=theme.accent2 fill-opacity=(!fromHeard ? 0.68 : 0.22) translate=`${wingRight}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
+                        circle cx=67 cy=10 r=1.6 fill=(!fromHeard ? theme.accent : theme.accent2) fill-opacity=(!fromHeard ? 1 : 0.25) translate=`${wingRight}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
                       button press=selectHeard aria-label=(heard.length > 0 ? `Go to Heard · ${heard.length}` : "Go to Heard") testId="radio-axis-next" aria-pressed=showingHeard flex=1 min-width=0 height=44 appearance="none":
                         row height=44 align-items="center" gap=4:
                           text "HEARD" font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(showingHeard ? theme.fg : theme.muted) testId="radio-heard"

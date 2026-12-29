@@ -1423,8 +1423,9 @@ smooth selection and auto for reduced motion or reader return. As for
 reader scroll restoration, scrollBy is unavailable on Android.
 
 The Exact 3 Radio seam uses SVG scale and translate in Contract.
-Static Web lowers the shared theme's -exact-spring stiffness, damping
-and mass on return. Use the viewport width for GzhelAxis reveal
+The preview stages the theme parameters as -exact-spring arguments.
+The pinned compiler converts that transition to CSS linear() stops
+(Exact source docs/site/pages/motion.md, spring easing). Use the viewport width for GzhelAxis reveal
 progress and the inner pane width for the snapped edge. Browser
 scroll events include smooth button turns and do not expose the
 Exact 2 finger release or rubber-band displacement.

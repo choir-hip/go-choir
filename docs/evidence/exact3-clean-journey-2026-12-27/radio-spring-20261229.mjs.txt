@@ -1,0 +1,51 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.resolve(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+const errors=[]
+p.on('pageerror',e=>errors.push(e.message))
+await p.route('**/api/**',r=>r.fulfill({json:r.request().url().includes('clips')?{clips:[]}:{stories:Array.from({length:18},(_,i)=>({title:'Report '+i,dek:'Queue fixture',latest_revision:1,route:{bare:'/pub/texture/test-'+i,permalink:'/pub/texture/test-'+i+'/v1'}}))}}))
+await p.goto('https://choir.news/exact3/')
+await p.getByTestId('radio-next-6').waitFor()
+const axis=p.getByTestId('radio-axis-view')
+await p.addStyleTag({content:'[data-testid=radio-axis-view]{scroll-snap-type:none!important;scroll-behavior:auto!important}'})
+let first=true
+const sample=async x=>{
+ await axis.evaluate((el,x)=>el.scrollTo({left:x,behavior:'instant'}),x)
+ if(!first && (x===0 || x===await axis.evaluate(el=>el.clientWidth))){
+  await p.waitForTimeout(70)
+  const moving=await p.getByTestId('radio-axis').evaluate(el=>el.querySelector('svg').getAnimations({subtree:true}).map(a=>a.transitionProperty))
+  const timing=await p.getByTestId('radio-axis').evaluate(el=>{
+    const s=getComputedStyle(el.querySelector('svg path'))
+    return [s.transitionDuration,s.transitionTimingFunction.slice(0,55)]
+  })
+  console.log('return',moving,timing)
+  if(!timing[1].startsWith('linear(')||parseFloat(timing[0])<=0)throw Error('spring')
+  if(!moving.includes('scale')||!moving.includes('translate')) throw Error('no return')
+ }
+ first=false
+ await p.waitForTimeout(x===0||x===await axis.evaluate(el=>el.clientWidth)?1100:250)
+ if(Math.abs(await axis.evaluate(el=>el.scrollLeft)-x)>0.5)throw Error("scroll position")
+ return p.getByTestId('radio-axis').evaluate(el=>{
+  const svg=el.querySelector('svg'), s=svg.getBoundingClientRect()
+  const [center,,,,,,left,ld,right,rd]=[...svg.children].map(e=>e.getBoundingClientRect())
+  return [ld.x+ld.width/2-s.x-5,rd.x+rd.width/2-s.x-67,center.width/9,left.x-s.x-17,right.x-s.x-42]
+ })
+}
+const w=await axis.evaluate(el=>el.clientWidth)
+for(const [x,l,r,k] of [[0,0,0,1],[39,0,2,1+0.08/3],[130,0,6,1.08],[w-39,0,6,1.08],[w,0,0,1],[w-39,-2,0,1+0.08/3],[39,-6,0,1.08],[0,0,0,1],[39,0,0,1]]){
+ if(x===39 && l===0 && r===0)await p.emulateMedia({reducedMotion:'reduce'})
+ const a=await sample(x)
+ console.log(browser.version(),x,a)
+ if(l||r){
+  const alpha=await p.getByTestId('radio-axis').evaluate((el,n)=>getComputedStyle(el.querySelector('svg').children[n]).fillOpacity,l?7:9)
+  if(Number(alpha)!==1)throw Error('moving wing dimmed '+alpha)
+ }
+ if(a.some((v,i)=>Math.abs(v-[l,r,k,l,r][i])>0.01))throw Error('wing geometry')
+}
+if(errors.length)throw Error(errors.join(' / '))
+}finally{await browser.close()}
