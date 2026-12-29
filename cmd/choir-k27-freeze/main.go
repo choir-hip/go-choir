@@ -17,9 +17,9 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/newsroomfreeze"
 )
 
-// renameFile is a package variable so tests can deterministically exercise
+// linkFile is a package variable so tests can deterministically exercise
 // multi-output partial failure rollback.
-var renameFile = os.Rename
+var linkFile = os.Link
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -127,34 +127,37 @@ func stageAtomicFile(outPath string, raw []byte, mode os.FileMode) (string, erro
 	return tmpPath, nil
 }
 
-// writeExclusiveFile creates a brand-new file at outPath with strict mode,
-// refusing any pre-existing file, symlink (including dangling symlinks), or
-// directory via Lstat + O_CREATE|O_EXCL.
-func writeExclusiveFile(outPath string, raw []byte, mode os.FileMode) error {
-	if _, err := os.Lstat(outPath); err == nil {
-		return fmt.Errorf("refusing to overwrite existing output path %q", outPath)
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	f, err := os.OpenFile(outPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return fmt.Errorf("create exclusive %q: %w", outPath, err)
-	}
-	cleanup := func() {
-		_ = f.Close()
-		_ = os.Remove(outPath)
-	}
-	if err := f.Chmod(mode); err != nil {
-		cleanup()
-		return err
-	}
-	if _, err := f.Write(raw); err != nil {
-		cleanup()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(outPath)
-		return err
+// Each temporary file is on its destination filesystem. Link publishes
+// complete bytes without replacing a competing file or an earlier output,
+// including aliases through symlinked parent directories.
+type blindOutput struct {
+	path string
+	raw  []byte
+	mode os.FileMode
+}
+
+func publishBlindFiles(outputs []blindOutput) (err error) {
+	for _, out := range outputs {
+		tmp, e := stageAtomicFile(out.path, out.raw, out.mode)
+		if e != nil {
+			return e
+		}
+		defer os.Remove(tmp)
+		if e = linkFile(tmp, out.path); e != nil {
+			return e
+		}
+		defer func(tmp, path string) {
+			if err == nil {
+				return
+			}
+			staged, e1 := os.Lstat(tmp)
+			current, e2 := os.Lstat(path)
+			if e1 == nil && e2 == nil && os.SameFile(staged, current) {
+				if e := os.Remove(path); e != nil {
+					err = fmt.Errorf("%w (rollback %s: %v)", err, path, e)
+				}
+			}
+		}(tmp, out.path)
 	}
 	return nil
 }
@@ -164,7 +167,7 @@ func writeFileAtomic(outPath string, raw []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if err := renameFile(tmpPath, outPath); err != nil {
+	if err := os.Rename(tmpPath, outPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
@@ -471,39 +474,10 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "blind-pack: encode commitment: %v\n", err)
 		return 1
 	}
-	// Stage packet and commitment temp files first, then atomically create the
-	// exclusive 0600 key file (refusing existing paths and symlinks) and commit
-	// commitment and packet with full rollback of all newly created outputs on
-	// ANY partial failure so zero orphans remain and retry is never blocked.
-	packetTmp, err := stageAtomicFile(*packetOut, packetRaw, 0o644)
-	if err != nil {
-		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *packetOut, err)
-		return 1
-	}
-	commitmentTmp, err := stageAtomicFile(*commitmentOut, commitmentRaw, 0o644)
-	if err != nil {
-		_ = os.Remove(packetTmp)
-		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *commitmentOut, err)
-		return 1
-	}
-	if err := writeExclusiveFile(*keyOut, keyRaw, 0o600); err != nil {
-		_ = os.Remove(packetTmp)
-		_ = os.Remove(commitmentTmp)
+	if err := publishBlindFiles([]blindOutput{
+		{*keyOut, keyRaw, 0600}, {*commitmentOut, commitmentRaw, 0644}, {*packetOut, packetRaw, 0644},
+	}); err != nil {
 		fmt.Fprintf(stderr, "blind-pack: REFUSED: %v\n", err)
-		return 1
-	}
-	if err := renameFile(commitmentTmp, *commitmentOut); err != nil {
-		_ = os.Remove(packetTmp)
-		_ = os.Remove(commitmentTmp)
-		_ = os.Remove(*keyOut)
-		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *commitmentOut, err)
-		return 1
-	}
-	if err := renameFile(packetTmp, *packetOut); err != nil {
-		_ = os.Remove(packetTmp)
-		_ = os.Remove(*keyOut)
-		_ = os.Remove(*commitmentOut)
-		fmt.Fprintf(stderr, "blind-pack: write %s: %v\n", *packetOut, err)
 		return 1
 	}
 	return writeJSONOutput("", map[string]any{
@@ -760,8 +734,6 @@ func runEvaluateAcceptance(args []string, stdout, stderr io.Writer) int {
 	commitmentPath := fs.String("commitment", "", "external blind custody commitment JSON file")
 	receiptPath := fs.String("receipt", "", "external pre-unblinding label custody receipt JSON file")
 	labelsPath := fs.String("labels", "", "blind label submission JSON file")
-	commitmentAnchorPath := fs.String("commitment-anchor", "", "optional external custody anchor JSON for blind commitment")
-	receiptAnchorPath := fs.String("receipt-anchor", "", "optional external custody anchor JSON for label receipt")
 	outPath := fs.String("out", "", "withheld acceptance report output path (default stdout)")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -805,48 +777,21 @@ func runEvaluateAcceptance(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "evaluate-acceptance: REFUSED: %v\n", err)
 		return 1
 	}
-	var commAnchor, rcptAnchor *newsroomfreeze.ExternalCustodyAnchor
-	if *commitmentAnchorPath != "" {
-		raw, err := os.ReadFile(*commitmentAnchorPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "evaluate-acceptance: %v\n", err)
-			return 1
-		}
-		a, err := newsroomfreeze.ParseExternalCustodyAnchorJSON(raw)
-		if err != nil {
-			fmt.Fprintf(stderr, "evaluate-acceptance: REFUSED: %v\n", err)
-			return 1
-		}
-		commAnchor = &a
-	}
-	if *receiptAnchorPath != "" {
-		raw, err := os.ReadFile(*receiptAnchorPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "evaluate-acceptance: %v\n", err)
-			return 1
-		}
-		a, err := newsroomfreeze.ParseExternalCustodyAnchorJSON(raw)
-		if err != nil {
-			fmt.Fprintf(stderr, "evaluate-acceptance: REFUSED: %v\n", err)
-			return 1
-		}
-		rcptAnchor = &a
-	}
 	// Offline CLI has NO independent external custody anchor authority wired
 	// (GAP-N0-9-EXTERNAL-CUSTODY-ANCHOR-AUTHORITY), so it passes nil and NEVER
-	// invents local trust: EvaluateAcceptance runs every offline check and
+	// invents local trust: EvaluateAcceptance checks the holdout, decisions, usage and blind labels and
 	// withholds acceptance eligibility (acceptance_eligible=false, exit 1).
 	report, evalErr := newsroomfreeze.EvaluateAcceptance(newsroomfreeze.AcceptanceInputs{
-		Manifest:           m,
-		CanonicalIntake:    canon,
-		Decisions:          decisions,
-		UsageLedger:        ledger,
-		BlindInputs:        &bi,
-		CommitmentAnchor:   commAnchor,
-		LabelReceiptAnchor: rcptAnchor,
+		Manifest:        m,
+		CanonicalIntake: canon,
+		Decisions:       decisions,
+		UsageLedger:     ledger,
+		BlindInputs:     &bi,
 	}, nil)
 	if report.Schema != "" {
-		_ = writeJSONOutput(*outPath, report, 0o644, stdout, stderr)
+		if code := writeJSONOutput(*outPath, report, 0o644, stdout, stderr); code != 0 {
+			return code
+		}
 	}
 	if evalErr != nil {
 		fmt.Fprintf(stderr, "evaluate-acceptance: WITHHELD/REFUSED: %v\n", evalErr)

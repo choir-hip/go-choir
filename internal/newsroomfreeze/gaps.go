@@ -123,8 +123,8 @@ func KnownProductionSourceGaps() []ProductionSourceGap {
 			ID:    "GAP-N0-9-EXTERNAL-CUSTODY-ANCHOR-AUTHORITY",
 			Title: "No independent external append-only custody anchor authority is wired for blind precommitments and label seals",
 			CodeRefs: []string{
-				"internal/newsroomfreeze/acceptance.go:1-250",
-				"cmd/choir-k27-freeze/main.go:530-610",
+				"internal/newsroomfreeze/acceptance.go:1-370",
+				"cmd/choir-k27-freeze/main.go:724-803",
 			},
 			MissingFact:   "Offline JSON commitment and label-receipt digests can be rewritten together on one host unless anchored in an independent append-only authority (signed transparency log, RFC 3161 TSA, or isolated evaluator custody store).",
 			ImpactOnN0:    "EvaluateAcceptance withholds acceptance_eligible=true whenever external CustodyAnchorVerifier authority is unavailable; offline CLI evaluate-acceptance always withholds eligibility rather than inventing local trust.",
