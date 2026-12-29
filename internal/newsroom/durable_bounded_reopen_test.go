@@ -948,7 +948,12 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 	guestDir := filepath.Join(dir, "guest")
 	frontTID := deskTrajectoryID(sc.OwnerID, sc.ComputerID, worldmachine.NewsroomFrontEntityID)
 	sportsID := worldmachine.NewsroomBeatEntityID("sports")
-	deleteTrajectorySubjectRefKeysInDB(t, guestDir, frontTID, durableIntentInboxRef, durableIntentInboxSeqRef, durableNoOpInboxRef, durableNoOpInboxSeqRef)
+	deleteTrajectorySubjectRefKeysInDB(
+		t, guestDir, frontTID,
+		durableIntentInboxRef, durableIntentInboxSeqRef,
+		durableNoOpInboxRef, durableNoOpInboxSeqRef,
+		durableNoOpAuditDigestRef, durableBatchIndexRootRef, durableBatchIndexCountRef,
+	)
 	legacyNoOp := NoOpRecord{BatchID: sc.Batches[0].ID, At: sc.Batches[0].At, Kind: "legacy_marker", Reason: "pre-separation noop preserved across upgrade"}
 	for v := uint64(1); v <= persistVer; v++ {
 		tamperCommitmentRecordInDB(t, guestDir, engineRecordID(v), func(rec *types.CommitmentRecord) {
@@ -961,6 +966,9 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 				s.IntentInboxSeq = 0
 				s.NoOpInbox = ""
 				s.NoOpInboxSeq = 0
+				s.NoOpAuditDigest = ""
+				s.BatchIndexRoot = ""
+				s.BatchIndexCount = 0
 				rec.Learning.DeskTrajectory.State, _ = json.Marshal(s)
 				return
 			}
@@ -972,6 +980,9 @@ func TestDurableMixedChainsLegacyUpgradeAndDuplicatesAcrossAnchors(t *testing.T)
 			d.IntentInboxSeq = 0
 			d.NoOpInbox = ""
 			d.NoOpInboxSeq = 0
+			d.NoOpAuditDigest = ""
+			d.BatchIndexRoot = ""
+			d.BatchIndexCount = 0
 			if d.BatchID != "" {
 				d.ProcessedBatchIDsAdd = []string{d.BatchID}
 				d.ProcessedBatchDigestsAdd = map[string]string{d.BatchID: d.BatchDigest}

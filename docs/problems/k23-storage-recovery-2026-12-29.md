@@ -122,3 +122,8 @@ only for the combined candidate through 047f4c4164. That commit keeps
 lookup responses scoped to one computer. The earlier b787b36eac1d
 preserves permanent refusals on the two additional fallback paths.
 Neither original change is approved in isolation.
+
+The startup ordering correction passed the local race-enabled recovery
+tests in both agentcore and autoputer at 70fca8c97b. The audit binding
+candidate is under independent re-review. Neither result certifies a live
+restore or a sealed Paper replay.

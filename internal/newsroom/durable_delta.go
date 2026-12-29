@@ -234,6 +234,9 @@ type durableEngineDelta struct {
 	IntentInboxSeq     int64                     `json:"intent_inbox_seq,omitempty"`
 	NoOpInbox          string                    `json:"noop_inbox,omitempty"`
 	NoOpInboxSeq       int64                     `json:"noop_inbox_seq,omitempty"`
+	NoOpAuditDigest    string                    `json:"noop_audit_digest,omitempty"`
+	BatchIndexRoot     string                    `json:"batch_index_root,omitempty"`
+	BatchIndexCount    uint64                    `json:"batch_index_count,omitempty"`
 	Restart            *RestartRecord            `json:"restart,omitempty"`
 	RestartSet         bool                      `json:"restart_set,omitempty"`
 
@@ -301,6 +304,8 @@ func diffEngineSnapshot(prev, cur *durableEngineSnapshot, version uint64, batch 
 		ProjSeq: cur.ProjSeq, ProjectionCursor: cur.ProjectionCursor,
 		IntentInbox: cur.IntentInbox, IntentInboxSeq: cur.IntentInboxSeq,
 		NoOpInbox: cur.NoOpInbox, NoOpInboxSeq: cur.NoOpInboxSeq,
+		NoOpAuditDigest: cur.NoOpAuditDigest,
+		BatchIndexRoot:  cur.BatchIndexRoot, BatchIndexCount: cur.BatchIndexCount,
 	}
 	if !jsonBytesEqual(prev.Restart, cur.Restart) {
 		d.Restart = cur.Restart
@@ -430,13 +435,50 @@ func applyEngineDelta(s *durableEngineSnapshot, d *durableEngineDelta) error {
 	if d.NoOpInboxSeq < s.NoOpInboxSeq {
 		return fmt.Errorf("engine delta noop_inbox_seq %d regressed below %d", d.NoOpInboxSeq, s.NoOpInboxSeq)
 	}
-	if d.NoOpInboxSeq > 0 {
+	if d.NoOpInboxSeq == s.NoOpInboxSeq {
+		if d.NoOpAuditDigest != s.NoOpAuditDigest {
+			return fmt.Errorf("engine delta noop_audit_digest changed from %q to %q without seq advance (%d)", s.NoOpAuditDigest, d.NoOpAuditDigest, s.NoOpInboxSeq)
+		}
+	} else {
+		if d.NoOpInbox == "" && s.NoOpInbox == "" {
+			return fmt.Errorf("engine delta advanced noop_inbox_seq to %d without noop_inbox", d.NoOpInboxSeq)
+		}
+		if d.NoOpInboxSeq != s.NoOpInboxSeq+1 {
+			return fmt.Errorf("engine delta noop_inbox_seq jumped from %d to %d", s.NoOpInboxSeq, d.NoOpInboxSeq)
+		}
+		if !isValidSHA256Hex(d.NoOpAuditDigest) || d.NoOpAuditDigest == s.NoOpAuditDigest {
+			return fmt.Errorf("engine delta noop_audit_digest %q invalid for seq %d", d.NoOpAuditDigest, d.NoOpInboxSeq)
+		}
 		s.NoOpInboxSeq = d.NoOpInboxSeq
+		s.NoOpAuditDigest = d.NoOpAuditDigest
+	}
+	if s.NoOpInboxSeq == 0 && s.NoOpAuditDigest != "" {
+		return fmt.Errorf("engine delta carries noop_audit_digest %q with zero noop_inbox_seq", s.NoOpAuditDigest)
+	}
+	if d.BatchIndexCount < s.BatchIndexCount {
+		return fmt.Errorf("engine delta batch_index_count %d regressed below %d", d.BatchIndexCount, s.BatchIndexCount)
+	}
+	if d.BatchIndexCount == s.BatchIndexCount {
+		if d.BatchIndexRoot != s.BatchIndexRoot {
+			return fmt.Errorf("engine delta batch_index_root changed from %q to %q without count advance (%d)", s.BatchIndexRoot, d.BatchIndexRoot, s.BatchIndexCount)
+		}
+	} else {
+		if !isValidSHA256Hex(d.BatchIndexRoot) || d.BatchIndexRoot == s.BatchIndexRoot {
+			return fmt.Errorf("engine delta batch_index_root %q invalid for count %d", d.BatchIndexRoot, d.BatchIndexCount)
+		}
+		s.BatchIndexCount = d.BatchIndexCount
+		s.BatchIndexRoot = d.BatchIndexRoot
+	}
+	if s.BatchIndexCount == 0 && s.BatchIndexRoot != "" {
+		return fmt.Errorf("engine delta carries batch_index_root %q with zero batch_index_count", s.BatchIndexRoot)
 	}
 	if d.RestartSet {
 		s.Restart = d.Restart
 	}
-	if s.IntentInbox != "" && len(d.ProcessedBatchIDsAdd) == 0 && len(d.ProcessedBatchDigestsAdd) == 0 {
+	if s.BatchIndexRoot != "" {
+		if len(d.ProcessedBatchIDsAdd) > 0 || len(d.ProcessedBatchDigestsAdd) > 0 {
+			return fmt.Errorf("engine delta unexpectedly carries inline processed batch maps alongside authenticated batch_index_root")
+		}
 		s.ProcessedBatchIDs = nil
 		s.ProcessedBatchDigests = nil
 	} else {

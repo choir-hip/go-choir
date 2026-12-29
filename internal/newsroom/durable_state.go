@@ -172,6 +172,9 @@ type durableEngineSnapshot struct {
 	IntentInboxSeq        int64                                `json:"intent_inbox_seq,omitempty"`
 	NoOpInbox             string                               `json:"noop_inbox,omitempty"`
 	NoOpInboxSeq          int64                                `json:"noop_inbox_seq,omitempty"`
+	NoOpAuditDigest       string                               `json:"noop_audit_digest,omitempty"`
+	BatchIndexRoot        string                               `json:"batch_index_root,omitempty"`
+	BatchIndexCount       uint64                               `json:"batch_index_count,omitempty"`
 	CommitmentIDs         map[string]bool                      `json:"commitment_ids,omitempty"`
 	IncidentOrder         []string                             `json:"incident_order,omitempty"`
 }
@@ -364,13 +367,15 @@ func (e *Engine) captureEngineSnapshot(version uint64) durableEngineSnapshot {
 		ProjectionCursor: e.projCursor,
 		IntentInbox:      e.intentInbox, IntentInboxSeq: e.intentInboxSeq,
 		NoOpInbox: e.noOpInbox, NoOpInboxSeq: e.noOpInboxSeq,
+		NoOpAuditDigest: e.noOpAuditDigest,
+		BatchIndexRoot:  e.batchIndexRoot, BatchIndexCount: e.batchIndexCount,
 		CommitmentIDs: map[string]bool{},
 		IncidentOrder: append([]string(nil), e.incidentOrder...),
 	}
 	// Processed batch IDs/digests and no-ops are stored outside the hot
-	// snapshot once indexed guest-store tracking is active. Keep inline copies
-	// only for legacy pre-separation scopes.
-	if e.durable == nil || e.intentInbox == "" {
+	// snapshot once checkpoint-bound authenticated tracking is active. Keep
+	// inline copies only for legacy pre-separation scopes.
+	if e.durable == nil || (e.batchIndexRoot == "" && (len(e.processedIDs) > 0 || len(e.batchDigests) > 0)) {
 		s.ProcessedBatchIDs = append([]string(nil), sortedKeysBool(e.processedIDs)...)
 		if len(e.batchDigests) > 0 {
 			s.ProcessedBatchDigests = map[string]string{}
@@ -464,7 +469,7 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 	e.lastBatchAt = s.LastBatchAt
 	e.processedIDs = map[string]bool{}
 	e.batchDigests = map[string]string{}
-	if s.IntentInbox == "" {
+	if s.BatchIndexRoot == "" {
 		for _, id := range s.ProcessedBatchIDs {
 			e.processedIDs[id] = true
 		}
@@ -606,6 +611,9 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 	e.intentInboxSeq = s.IntentInboxSeq
 	e.noOpInbox = s.NoOpInbox
 	e.noOpInboxSeq = s.NoOpInboxSeq
+	e.noOpAuditDigest = s.NoOpAuditDigest
+	e.batchIndexRoot = s.BatchIndexRoot
+	e.batchIndexCount = s.BatchIndexCount
 	e.commitmentIDs = map[string]bool{}
 	for k, v := range s.CommitmentIDs {
 		if v {

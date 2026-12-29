@@ -117,9 +117,12 @@ type Engine struct {
 	persistVer     uint64
 	intentInbox    string
 	intentInboxSeq int64
-	noOpInbox      string
-	noOpInboxSeq   int64
-	commitmentIDs  map[string]bool
+	noOpInbox       string
+	noOpInboxSeq    int64
+	noOpAuditDigest string
+	batchIndexRoot  string
+	batchIndexCount uint64
+	commitmentIDs   map[string]bool
 	// batchWakeStart indexes wakes appended in the current batch so durable
 	// learning records do not scan the full wake history on each wake.
 	batchWakeStart int

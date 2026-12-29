@@ -160,7 +160,7 @@ func (e *Engine) trailingBatchWakes(batch Batch) []WakeRecord {
 	return out
 }
 
-func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.GuestTx, batch Batch, nextVer uint64, batchDigest string, projectEvents []editorial.Event) (*stagedDurableCheckpoint, error) {
+func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.GuestTx, batch Batch, nextVer uint64, batchDigest string, projectEvents []editorial.Event, newIndexEntries []durableBatchIndexEntry) (*stagedDurableCheckpoint, error) {
 	writeCtx := durableCtx(ctx)
 	at := batch.At
 	if at.IsZero() {
@@ -171,13 +171,39 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 	}
 	at = at.UTC()
 	var batchNoOps []NoOpRecord
-	prevNoOpInbox, prevNoOpSeq := e.noOpInbox, e.noOpInboxSeq
-	restoreNoOpMeta := func() {
-		e.noOpInbox, e.noOpInboxSeq = prevNoOpInbox, prevNoOpSeq
+	var noOpRec types.CommitmentRecord
+	var wantNoOpRecID string
+	prevNoOpInbox, prevNoOpSeq, prevNoOpDigest := e.noOpInbox, e.noOpInboxSeq, e.noOpAuditDigest
+	prevIndexRoot, prevIndexCount := e.batchIndexRoot, e.batchIndexCount
+	restoreMeta := func() {
+		e.noOpInbox, e.noOpInboxSeq, e.noOpAuditDigest = prevNoOpInbox, prevNoOpSeq, prevNoOpDigest
+		e.batchIndexRoot, e.batchIndexCount = prevIndexRoot, prevIndexCount
+	}
+	if len(newIndexEntries) > 0 {
+		nextRoot, nextCount, _, err := insertBatchIndexEntries(
+			writeCtx, e.guest, tx, e.sc.OwnerID, e.sc.ComputerID,
+			e.batchIndexRoot, e.batchIndexCount, newIndexEntries, e.sc.Start,
+		)
+		if err != nil {
+			restoreMeta()
+			return nil, fmt.Errorf("stage batch index v%d: %w", nextVer, err)
+		}
+		e.batchIndexRoot = nextRoot
+		e.batchIndexCount = nextCount
 	}
 	if e.noOpInbox != "" && len(e.noops) > 0 {
 		batchNoOps = append([]NoOpRecord(nil), e.noops...)
-		e.noOpInboxSeq++
+		nextNoOpSeq := e.noOpInboxSeq + 1
+		var nextChain string
+		var err error
+		noOpRec, nextChain, err = newNoOpAuditRecord(e.sc.OwnerID, e.sc.ComputerID, nextVer, nextNoOpSeq, e.noOpAuditDigest, batchNoOps, at)
+		if err != nil {
+			restoreMeta()
+			return nil, err
+		}
+		wantNoOpRecID = noOpRec.RecordID
+		e.noOpInboxSeq = nextNoOpSeq
+		e.noOpAuditDigest = nextChain
 	}
 	curEngine := e.captureEngineSnapshot(nextVer)
 	curDesks := map[string]*durableDeskSnapshot{}
@@ -356,14 +382,7 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 		}
 		records = append(records, learningCommitmentRecord(e.sc.OwnerID, e.sc.ComputerID, recordID, lr, at))
 	}
-	var wantNoOpRecID string
-	if len(batchNoOps) > 0 {
-		noOpRec, err := newNoOpAuditRecord(e.sc.OwnerID, e.sc.ComputerID, nextVer, batchNoOps, at)
-		if err != nil {
-			restoreNoOpMeta()
-			return nil, err
-		}
-		wantNoOpRecID = noOpRec.RecordID
+	if wantNoOpRecID != "" {
 		records = append(records, noOpRec)
 	}
 	req := types.CommitInboxRecordsRequest{
@@ -372,29 +391,29 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 	}
 	digest, err := choirstore.ComputeCommitInboxRecordsDigest(req)
 	if err != nil {
-		restoreNoOpMeta()
+		restoreMeta()
 		return nil, err
 	}
 	req.CommandDigest = digest
 	commitReceipt, err := tx.CommitInboxRecords(writeCtx, req)
 	if err != nil {
-		restoreNoOpMeta()
+		restoreMeta()
 		return nil, fmt.Errorf("stage learning checklist v%d: %w", nextVer, err)
 	}
 	if wantNoOpRecID != "" {
 		matched := false
 		for _, rr := range commitReceipt.Records {
 			if rr.RecordID == wantNoOpRecID {
-				if rr.InboxSeq != e.noOpInboxSeq {
-					restoreNoOpMeta()
-					return nil, fmt.Errorf("stage noop audit v%d: assigned inbox seq %d != expected %d", nextVer, rr.InboxSeq, e.noOpInboxSeq)
+				if rr.Inbox != e.noOpInbox || rr.InboxSeq != e.noOpInboxSeq || rr.InboxSeq != prevNoOpSeq+1 {
+					restoreMeta()
+					return nil, fmt.Errorf("stage noop audit v%d: assigned inbox/seq %q/%d != expected %q/%d", nextVer, rr.Inbox, rr.InboxSeq, e.noOpInbox, e.noOpInboxSeq)
 				}
 				matched = true
 				break
 			}
 		}
 		if !matched {
-			restoreNoOpMeta()
+			restoreMeta()
 			return nil, fmt.Errorf("stage noop audit v%d: missing receipt for %s", nextVer, wantNoOpRecID)
 		}
 	}
@@ -419,14 +438,17 @@ func (e *Engine) stageDurableCheckpoint(ctx context.Context, tx *choirstore.Gues
 			if e.intentInbox != "" {
 				patch[durableIntentInboxRef] = e.intentInbox
 				patch[durableIntentInboxSeqRef] = strconv.FormatInt(e.intentInboxSeq, 10)
+				patch[durableBatchIndexRootRef] = e.batchIndexRoot
+				patch[durableBatchIndexCountRef] = strconv.FormatUint(e.batchIndexCount, 10)
 			}
 			if e.noOpInbox != "" {
 				patch[durableNoOpInboxRef] = e.noOpInbox
 				patch[durableNoOpInboxSeqRef] = strconv.FormatInt(e.noOpInboxSeq, 10)
+				patch[durableNoOpAuditDigestRef] = e.noOpAuditDigest
 			}
 		}
 		if _, err := tx.UpdateTrajectorySubjectRefs(writeCtx, e.sc.OwnerID, tid, patch, at); err != nil {
-			restoreNoOpMeta()
+			restoreMeta()
 			return nil, fmt.Errorf("stage trajectory refs %s: %w", deskID, err)
 		}
 	}
@@ -558,7 +580,8 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 	rt.active = true
 	e.wm = tx.WorldMachine()
 	prevIntentInbox, prevIntentSeq := e.intentInbox, e.intentInboxSeq
-	prevNoOpInbox, prevNoOpSeq := e.noOpInbox, e.noOpInboxSeq
+	prevNoOpInbox, prevNoOpSeq, prevNoOpDigest := e.noOpInbox, e.noOpInboxSeq, e.noOpAuditDigest
+	prevIndexRoot, prevIndexCount := e.batchIndexRoot, e.batchIndexCount
 	prevNoOps := append([]NoOpRecord(nil), e.noops...)
 	if e.noOpInbox != "" {
 		e.noops = nil
@@ -578,7 +601,8 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 		e.projEvents = nil
 		e.noops = prevNoOps
 		e.intentInbox, e.intentInboxSeq = prevIntentInbox, prevIntentSeq
-		e.noOpInbox, e.noOpInboxSeq = prevNoOpInbox, prevNoOpSeq
+		e.noOpInbox, e.noOpInboxSeq, e.noOpAuditDigest = prevNoOpInbox, prevNoOpSeq, prevNoOpDigest
+		e.batchIndexRoot, e.batchIndexCount = prevIndexRoot, prevIndexCount
 		restoreWM()
 	}
 	if err := e.processScenarioBatchCore(ctx, batch); err != nil {
@@ -595,12 +619,32 @@ func (e *Engine) processDurableBatchRun(ctx context.Context, batch Batch) (runEr
 		e.noOpInbox = newsroomNoOpInbox(e.sc.OwnerID, e.sc.ComputerID)
 	}
 	nextVer := e.persistVer + 1
+	var indexEntries []durableBatchIndexEntry
+	if e.batchIndexRoot == "" && (len(e.processedIDs) > 0 || len(e.batchDigests) > 0 || len(e.interruptedBatches) > 0) {
+		legacyEntries, err := e.collectLegacyBatchIndexEntries(ctx, nextVer, nil)
+		if err != nil {
+			rollback()
+			return err
+		}
+		indexEntries = append(indexEntries, legacyEntries...)
+	}
+	if batch.ID != "" {
+		indexEntries = append(indexEntries, durableBatchIndexEntry{
+			BatchID:        batch.ID,
+			BatchDigest:    digest,
+			Status:         durableBatchIndexStatusOK,
+			InputRecordID:  "newsroom:batch:" + batch.ID,
+			IntentInbox:    e.intentInbox,
+			IntentInboxSeq: intentSeq,
+			StateVersion:   nextVer,
+		})
+	}
 	start := rt.batchProjStart
 	if start < 0 || start > len(e.projEvents) {
 		start = len(e.projEvents)
 	}
 	events := append([]editorial.Event(nil), e.projEvents[start:]...)
-	staged, err := e.stageDurableCheckpoint(writeCtx, tx, batch, nextVer, digest, events)
+	staged, err := e.stageDurableCheckpoint(writeCtx, tx, batch, nextVer, digest, events, indexEntries)
 	if err != nil {
 		rollback()
 		return err

@@ -193,6 +193,130 @@ cold-reopen tail reads; it does not eliminate `O(N^2)`.
     checkpoint, creating a sequence gap in `newsroom-noops`, or deleting a
     `newsroom:audit:noops:<ver>` record is accepted silently.
 
+## Structural assessment: DeepSeek BLOCK on `6bb500b742` — checkpoint binding for moved no-ops and batch identities (2026-12-29)
+
+### Failure mechanism at `6bb500b742` / `0728bb76b8`
+
+Separating `ProcessedBatchIDs`, `ProcessedBatchDigests`, and `NoOps` out of
+`durableEngineSnapshot` eliminated `Theta(N^2)` cumulative anchor bytes, but
+dropped independent checkpoint binding for both moved surfaces:
+
+1. **Self-certifying no-op audit records:** Engine checkpoints, anchors, and
+   front trajectory refs recorded only `(noop_inbox, noop_inbox_seq)`. Each
+   `newsroom:audit:noops:<ver>` record certified only its own local
+   `noops_digest` and `Observation.SourceRef`. Coherently rewriting a no-op
+   record (e.g. changing a `Reason` and updating both `noops_digest` and
+   `SourceRef`), or substituting a cross-inbox/scope/version record with
+   matching local self-digests, passed `loadDurableNoOps` and silently altered
+   `BuildReceipt()`.
+2. **Unauthenticated batch-ID membership and absence:** `lookupAcceptedBatchDigest`
+   relied solely on `GetCommitmentRecord("newsroom:batch:" + batchID)`.
+   - **Missing accepted batch replay (unauthenticated absence):** Deleting an
+     already-accepted `newsroom:batch:<B>` row caused `GetCommitmentRecord` to
+     return `nil`; because `OpenDurable` only scans `(intent_inbox_seq, head]`,
+     the deletion went unnoticed and re-delivering `B` executed an already-accepted
+     batch ID a second time.
+   - **Coherent replacement (unauthenticated membership):** Coherently rewriting
+     `newsroom:batch:<B>` (updating `Batch`, `BatchDigest`, `Observation.SourceRef`,
+     and `SubjectRefs["batch_digest"]` together) passed all local self-digest
+     checks and altered duplicate/conflict decisions.
+   - **Cross-inbox / scope / legacy gaps:** `lookupAcceptedBatchDigest` did not
+     bind `Inbox`, `Addressee`, `InboxSeq`, `ComputerID`, `SourceRef`, or
+     `SubjectRefs["batch_digest"]`, and upgrading a legacy store cleared inline
+     `ProcessedBatchIDs`/`ProcessedBatchDigests` without migrating them into a
+     checkpoint-bound authenticated index.
+
+### Structural binding (existing primitives, bounded lookup, no history deletion)
+
+1. **Authenticated no-op audit hash chain (`NoOpAuditDigest`):**
+   Each committed `newsroom:audit:noops:<ver>` record extends a domain-separated
+   SHA-256 chain binding `(prev_audit_digest, owner_id, computer_id, inbox, seq,
+   state_version, record_id, noops_digest)` and commits `NoOpAuditDigest` (64 hex
+   chars, constant size) into every engine snapshot/anchor, every engine delta,
+   and the front trajectory's `noop_audit_digest` ref. `stageDurableCheckpoint`
+   verifies the exact `InboxCommitReceipt` (`RecordID`, `Inbox`, `InboxSeq ==
+   prev + 1`). `loadDurableNoOps` (called by `BuildReceipt()`) verifies every
+   record's `RecordID`, strictly increasing `state_version <= persistVer`,
+   `Inbox`, `Addressee`, `InboxSeq`, scope (`ComputerID`, `owner_id`,
+   `computer_id`), `SourceRef`, `noops_digest`, `prev_audit_digest`,
+   `audit_chain_digest`, strict JSON `[]NoOpRecord`, and that the final chain
+   digest equals the checkpoint-bound `NoOpAuditDigest`.
+2. **Persistent authenticated batch-ID index (content-addressed radix-16 Merkle Patricia Trie):**
+   Accepted batch identities (committed and crash-interrupted) are indexed in a
+   persistent compressed hex-nibble Merkle Patricia Trie over
+   `sha256("choir.newsroom.batch-index-key.v1:" + batchID)`. Each trie node is
+   an immutable, content-addressed `CommitmentRecord` (`newsroom:batch-index:node:<sha256>`)
+   staged via `GuestTx.AppendCommitmentRecord` inside the same atomic checkpoint
+   transaction (zero new SQLite tables, zero new object kinds, zero history
+   deletion). Only `(BatchIndexRoot, BatchIndexCount)` (~110 bytes constant) is
+   carried in engine snapshots/anchors, engine deltas, and front trajectory refs.
+   - **Clean reopen (`OpenDurable`):** Verifies `(BatchIndexRoot, BatchIndexCount)`
+     across front refs and engine checkpoint and verifies the single root node in
+     `O(1)` (`1` point read); zero full batch scan.
+   - **Per-delivery lookup (`O(log_16 N)` point reads, ~2–3 reads at `N=128`):**
+     Walks authenticated content-addressed nodes from `BatchIndexRoot`, proving
+     both **membership** (returns checkpoint-bound `BatchDigest`, `Status`,
+     `InputRecordID`, `IntentInbox`, `IntentInboxSeq`, and cross-verifies the
+     backing `newsroom:batch:<B>` record so deletion or coherent rewrite fails
+     closed) and **absence** (cryptographically proves `B` is not in the index
+     and refuses if an unindexed `newsroom:batch:<B>` record exists on disk).
+   - **Per-commit update (`O(log_16 N)` path-copied nodes):** Creates only the
+     modified path nodes atomically in the checkpoint `GuestTx`.
+3. **Honest legacy integrity & upgrade:**
+   Pre-upgrade legacy stores have only the integrity guarantees their legacy
+   checkpoint format recorded (inline `ProcessedBatchIDs`/`ProcessedBatchDigests`/
+   `InterruptedBatches`/`NoOps` and unsequenced legacy intents cannot prove
+   pre-upgrade tampering that occurred outside those inline fields before the
+   upgrade commit). On the first upgrading commit, all verified legacy accepted
+   batch IDs, interrupted batches, and legacy no-ops are migrated in deterministic
+   order into the authenticated Merkle Patricia Trie (marked `legacy: true` when
+   inherited) and `newsroom-noops` hash chain, protecting them against deletion,
+   substitution, and coherent rewrite from that checkpoint forward.
+
+### Additional failure list (written before tests and code)
+
+14. Coherently rewriting an accepted `newsroom:batch:<B>` record — updating
+    `Batch`, `BatchDigest`, `Observation.SourceRef`, and `SubjectRefs["batch_digest"]`
+    together so all local self-digests match — is accepted silently or alters
+    duplicate/conflict outcomes.
+15. Deleting an accepted `newsroom:batch:<B>` record from SQLite and re-submitting
+    `B` (with either original or mutated content) causes `B` to execute again
+    instead of failing closed.
+16. Substituting a `newsroom:batch:<B>` record or `newsroom:audit:noops:<ver>`
+    record across inboxes, scopes (`owner_id`/`computer_id`), record IDs,
+    versions, or sequence numbers is accepted silently.
+17. Coherently rewriting a `newsroom:audit:noops:<ver>` record (changing a
+    no-op `Reason` and updating `noops_digest` and `Observation.SourceRef`) is
+    accepted silently by `loadDurableNoOps` or `BuildReceipt()`.
+18. Upgrading a mixed legacy store (pre-inbox committed batches, legacy
+    unsequenced interrupted batch, sequenced intents, and legacy inline no-op)
+    drops inherited accepted IDs, fails to bind them into the authenticated
+    batch index and no-op chain, or diverges from full receipt parity.
+19. Forging `noop_audit_digest`, `batch_index_root`, or `batch_index_count` on
+    front/beat trajectories or engine deltas/anchors, or deleting/rewriting a
+    batch-index trie node, is accepted silently.
+20. Adding checkpoint binding breaks constant hot anchor bytes, linear idle
+    cumulative anchor bytes, bounded clean reopen, `O(log N)` per-delivery
+    lookup cost, or byte-for-byte full receipt parity through 128+ ticks.
+
+### Measured results with authenticated batch index and no-op hash chain (`047f4c4164` + this patch)
+
+- **Fixed active set scaling (`TestDurableFixedActiveSetConstantAnchorBytesAndLinearCumulativeGrowth`, `K = 8`, 2 beat desks):**
+  - `ticks=16` (`v=25`, `3` anchors): `engine_anchor_bytes=71,255`, `cumulative_anchor_bytes=273,550` (`91,183.3 B/anchor`).
+  - `ticks=32` (`v=41`, `5` anchors): `engine_anchor_bytes=71,255`, `cumulative_anchor_bytes=455,920` (`91,184.0 B/anchor`).
+  - `ticks=64` (`v=73`, `9` anchors): `engine_anchor_bytes=71,255`, `cumulative_anchor_bytes=820,660` (`91,184.4 B/anchor`).
+  - `ticks=128` (`v=137`, `17` anchors): `engine_anchor_bytes=71,260`, `cumulative_anchor_bytes=1,550,165` (`91,186.2 B/anchor`; `+5 B` from 2→3 digit counters only; `0 B/tick` structural growth).
+  - Clean no-crash reopen at `N=128`: `snap_reads=4`, `intents_listed=0`, `interrupted_reads=0`, `interrupted_bytes=0`, `batch_index_root_reads=1`.
+- **Authenticated batch-index lookup scaling (`TestDurableAuthenticatedBindingBoundedLookupAndReceiptParityAtScale`, `136` indexed batches at `ticks=128`):**
+  - `ticks=16` (`index_count=24`): `hit_reads=3`, `miss_reads=2`, `eng_anchor_bytes=71,088`, `cum_anchor_bytes=267,433` (`89,144.3 B/anchor`).
+  - `ticks=32` (`index_count=40`): `hit_reads=3`, `miss_reads=2`, `eng_anchor_bytes=71,088`, `cum_anchor_bytes=445,725` (`89,145.0 B/anchor`).
+  - `ticks=64` (`index_count=72`): `hit_reads=3`, `miss_reads=2`, `eng_anchor_bytes=71,088`, `cum_anchor_bytes=802,309` (`89,145.4 B/anchor`).
+  - `ticks=128` (`index_count=136`): `hit_reads=3`, `miss_reads=2`, `eng_anchor_bytes=71,093`, `cum_anchor_bytes=1,515,502` (`89,147.2 B/anchor`).
+  - Full `Receipt` JSON and `Receipt.Digest` match byte-for-byte between live uninterrupted run and cold reopen.
+- **Retained interrupted-batch scaling (`TestDurableRetainedInterruptedBatchPointReadCostScaling`):**
+  - Axis A (`I = 0, 1, 4, 8, 16`, `8` clean ticks): `interrupted_reads = I`, `interrupted_bytes = 0, 645, 2580, 5162, 10330`, `intents_listed = 0`, `eng_anchor_bytes = 71,250 -> 75,854`.
+  - Axis B (`I = 4`, `N = 16, 64, 128` clean ticks): `snap_reads = 4`, `intents_listed = 0`, `interrupted_reads = 4`, `interrupted_bytes = 2,580`, `eng_anchor_bytes = 72,423 -> 72,428` (`+5 B` counters only).
+
 ## Remaining unbounded dimensions (recorded explicitly)
 
 - **Material editorial/world-model history inside hot snapshots (`O(N_material)`):**
