@@ -2059,3 +2059,7 @@ dates and file kinds, with no way to find a recent download or compare sizes.
 Use the shared Files model on the loaded folder, keep directories first, and
 test sorting in both directions, opening the sorted item and returning to the
 folder without changing the path or requesting file contents while sorting.
+
+Ask follow-up (orange, revert to undo). A manually typed command still survived
+desk changes. Typed and picked prefixes now share one parser for selection,
+recipient changes and starting fresh. Check both forms before sending.

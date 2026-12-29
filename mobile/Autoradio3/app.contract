@@ -726,11 +726,11 @@ component App:
       threadTrail = ["skills:" + askDesk]
   action filterSkills(value: string):
     skillQuery = value
-  derive skillArguments = chosenSkill != "" && (draft == "/" + chosenSkill || draft.startsWith("/" + chosenSkill + " ")) ? draft.slice(chosenSkill.length + 2) : draft
-  resource replacement = replacementArguments(draft) when skillMenu as shape string else empty()
+  resource replacement = replacementArguments(draft) when draft.trim().startsWith("/") as shape string else empty()
+  derive skillArguments = draft.trim().startsWith("/") && !pending(replacement) && !failed(replacement) ? replacement : draft
   action selectSkill(slug: string):
     if browseBound && skillMenu && conversations.ticket == threadTicket && conversations.computer == confirmedComputer && !pending(response) && !uncertainAsk:
-      draft = "/" + slug + " " + replacement
+      draft = "/" + slug + " " + skillArguments
       chosenSkill = slug
       draftOwner = currentOwner
       if question == "" && resumedThread == "":
