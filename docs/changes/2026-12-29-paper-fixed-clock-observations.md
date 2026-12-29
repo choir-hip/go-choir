@@ -37,7 +37,7 @@ succeeding 200 on real advancing clocks). Pool selection,
 `route_bare` match `ListFrontStories` + `frontRowOf` + `frontrank.RankScored`
 parity on live snapshots (while future-dated versions under clock skew are
 deliberately excluded to prevent future leakage); interval availability events
-are selected inside the same transaction via `idx_paper_event_clock_v1` without
+are selected inside the same transaction via `idx_paper_event_clock_v2` without
 an `updated_at ±1s` prefilter (handling `updated_at`/`published_at` skew),
 preserve immutable public Autopaper versions whose parent was later merged
 (`publication_state="merged"`), and fail closed as `unavailable` when parent
@@ -77,8 +77,8 @@ effect on canonical publications, rankings, or guest state).
 
 ### December 29 interval isolation
 
-Use a partial expression index on publication time and owner. Retrieval
-migration builds it concurrently and repairs an interrupted build. Keep
+Use a partial expression index on publication time and owner. A background
+build runs independently at retrieval startup and retries on periodic ticks. Keep
 the exact nanosecond fraction separate from PostgreSQL's microsecond
 timestamp conversion. The cap applies after interval selection. Tombstoned
 versions in the window withhold an observation. A malformed or absent
@@ -94,8 +94,8 @@ database snapshot. The index adds host storage and its build and steady
 state cost have not been measured on Paper.
 
 Rollback the reader and retrieval migration first. Once all dependent
-processes have stopped, remove the derived index idx_paper_event_clock_v1
-before the function paper_publication_epoch_v1(text,timestamptz).
+processes have stopped, remove the derived index idx_paper_event_clock_v2
+before the function paper_publication_epoch_v2(text,timestamptz).
 
 Proof on the local PostgreSQL fixture. Before correction an empty hour
 returned scan overflow. A damaged ledger slot returned HTTP 409. Afterward
@@ -103,3 +103,21 @@ the uncached race run matching TestPaperObservation, TestHostPaperObligations
 and TestEdgesIndex passed, including 50,001 older damaged rows, the index
 plan with sequential scans disabled, nanosecond cutoffs and HTTP 500 on
 damage. This does not establish production planner choice or throughput.
+
+### December 29 review corrections
+
+The first interval candidate still waited for index construction during
+migration. Its timestamp parser missed accepted noncanonical input, and
+the production scheduler embedded a late backlog on a missed edition.
+All three failures reproduced locally. The replacement builds at most one
+event index per store at a time, independently of the edge index. A missed
+slot retains its separate backlog record only. The second clock function
+handles duplicate and mixed-case keys, Unicode whitespace, offset arithmetic
+and nanosecond fractions. Keep the v2 name separate from any prior test
+index. The focused PostgreSQL tests passed, including an asynchronous build
+over 50,001 older rows. Before a usable index exists a scan can be slow.
+
+Historical lookup refuses a damaged day when a line cannot be attributed
+to a slot. For decodable records the digest check applies to the requested
+window. A damaged file may therefore withhold other slots until repair.
+No production measurements or deployment are claimed.

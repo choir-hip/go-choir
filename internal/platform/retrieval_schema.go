@@ -300,6 +300,7 @@ type retrievalSchemaState struct {
 	embeddingUsageMu    sync.Mutex
 	// edgesIndexBuilding: a build of idx_og_edges_to_kind_created is running.
 	edgesIndexBuilding atomic.Bool
+	paperIndexBuilding atomic.Bool
 	// captureIndexComplete: every capture in og_objects is projected (the
 	// search and URL routes answer).
 	captureIndexComplete atomic.Bool
@@ -344,10 +345,6 @@ func (s *Store) MigrateRetrieval(ctx context.Context) error {
 		note("capture_index_reconcile", s.ReconcileCaptureIndex(ctx))
 		note("capture_terms_cover_index", s.ensureCaptureTermsCoverIndex(ctx))
 	}
-	note("publication_event_clock", s.buildCorpusIndexConcurrently(ctx, "og_objects", "idx_paper_event_clock_v1",
-		`CREATE INDEX CONCURRENTLY idx_paper_event_clock_v1 ON og_objects
-		(paper_publication_epoch_v1(metadata, created_at), owner_id)
-		WHERE object_kind = 'choir.publication_version'`, 7330212470819))
 	return firstErr
 }
 
@@ -366,6 +363,7 @@ func (s *Store) StartRetrievalMigrations(ctx context.Context, interval time.Dura
 		// below finish; a failed or timed out build is retried by every tick of
 		// the periodic step.
 		s.kickEdgesToKindCreatedIndex(ctx)
+		s.kickPaperEventIndex(ctx)
 		go func() {
 			backoff := 30 * time.Second
 			for {
@@ -424,6 +422,7 @@ func (s *Store) retrievalStep(ctx context.Context) {
 		log.Printf("corpusd retrieval cover index err=%v", err)
 	}
 	s.kickEdgesToKindCreatedIndex(ctx)
+	s.kickPaperEventIndex(ctx)
 }
 
 // RetrievalLive reports which retrieval shapes are live (for /health and
