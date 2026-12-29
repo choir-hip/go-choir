@@ -380,6 +380,10 @@ export function slowMotionHost(id:string,paper:string,paper2:string,inks:string,
   return isSlowHost()
 }
 import { fieldPaint, groundPaint, groundTones } from '../AutoradioLab/rothko-field.ts';
+import { windowDabs } from '../AutoradioLab/rothko-dab.ts';
+export function titleDabs(paper:string, muted:string) {
+  return windowDabs(paper, muted, isSlowHost() ? 1 : 2)
+}
 import { brushPaint } from '../AutoradioLab/rothko-brush.ts';
 
 export function sourcePaint(target:string,quote:string,width:number,height:number,id:string,body:string,inks:string,reduced:boolean,paper:string){
