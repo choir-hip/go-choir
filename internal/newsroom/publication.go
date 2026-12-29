@@ -266,28 +266,21 @@ func (e *Engine) publishRevision(
 		}
 	}
 	transcluded := []string{}
-	if prev == nil {
-		for _, otherID := range e.publicationOrder {
-			other := e.publications[otherID]
-			if other == nil || other.BeatSlug != desk.slug || other.IncidentID == inc.id || len(other.Revisions) == 0 {
-				continue
-			}
-			otherInc := e.incidents[other.IncidentID]
-			if otherInc == nil || len(sharedStrings(inc.entities, otherInc.entities)) == 0 {
-				continue
-			}
-			targetRev := other.Revisions[len(other.Revisions)-1]
-			cite := worldmachine.Citation{
-				FromEventID: revEventID, ToEventID: targetRev.RevisionEventID,
-				Kind: worldmachine.CiteTranscludes, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
-			}
-			if err := e.evidence.Cite(ctx, cite); err != nil {
-				return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
-			}
-			transcluded = append(transcluded, targetRev.RevisionID)
-			wmCitations = append(wmCitations, cite)
-			wmCiteIDs = append(wmCiteIDs, cite.FromEventID+"->"+cite.ToEventID+":"+cite.Kind)
+	for _, targetRev := range e.priorReporting(inc, "", at) {
+		// The previous revision already has a supersession edge.
+		if prev != nil && targetRev.RevisionID == prev.RevisionID {
+			continue
 		}
+		cite := worldmachine.Citation{
+			FromEventID: revEventID, ToEventID: targetRev.RevisionEventID,
+			Kind: worldmachine.CiteTranscludes, CreatedAt: at, AuthorEntityID: textureAuthorEntityID,
+		}
+		if err := e.evidence.Cite(ctx, cite); err != nil {
+			return nil, RevisionRecord{}, fmt.Errorf("cite %s %s: %w", cite.Kind, cite.ToEventID, err)
+		}
+		transcluded = append(transcluded, targetRev.RevisionID)
+		wmCitations = append(wmCitations, cite)
+		wmCiteIDs = append(wmCiteIDs, cite.FromEventID+"->"+cite.ToEventID+":"+cite.Kind)
 	}
 
 	// Multi-horizon prominence commitment from the beat's editorial prior.
