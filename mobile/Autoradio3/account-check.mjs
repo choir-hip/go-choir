@@ -77,6 +77,8 @@ export async function accountCheck(page,base){
   await id('account-address').fill('listener@example.invalid')
   await id('registration-mail').click()
   await id('registration-code').fill('12345678')
+  assert.match(await id('signup-consent').innerText(),/16 or older/)
+  for(const key of ['privacy','terms'])assert.equal(await id('signup-'+key).getAttribute('href'),'https://choir.news/'+key)
   await id('register-passkey').click()
   await id('account-logout').waitFor()
   assert.equal(signed,true)

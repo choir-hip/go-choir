@@ -6,7 +6,7 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 
 // Exact 2 groups actions on a shared Ground. Only independent surfaces
 // without a Contract PaintedField need their own host drawing.
-const selector='input:not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
+const selector='[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
@@ -34,7 +34,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const seed=tag.replace(/-\d+$/, '')
     const key=seed+'|'+w+'x'+h
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
-    const card=el.matches('input,textarea:not([data-testid="texture-source"]),[data-testid=radio-cannot]')
+    const card=el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]),[data-testid=radio-cannot]')
     const g=groundPaint(seed+'|'+w+'x'+h)
     const body=(card?paper2:paper)
     const under=(card?(g.warm?tones.glowWarm:tones.glow):(g.warm?tones.deepWarm:tones.deep))

@@ -82,11 +82,13 @@ export function scopedHTML(input) {
   // Match FieldGround while the observer is still measuring the new box.
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
 /* Keep phone input text at its authored size, without restricting page zoom. */
-[data-testid="theme-root"] :is(input,textarea):not([data-testid="texture-source"]){font-size:max(var(--entry-minimum,17px),1rem)!important;font-family:system-ui,sans-serif!important}
+[data-testid="theme-root"] :is(input,textarea):not([data-testid="texture-source"]):not([data-testid="mail-body"]){font-size:max(var(--entry-minimum,17px),1rem)!important;font-family:system-ui,sans-serif!important}
 [data-testid="theme-root"] [data-testid="texture-source"]{font-size:max(var(--entry-minimum,17px),18px)!important;outline:none;caret-color:var(--focus-ink);overflow-wrap:anywhere}
 [data-testid="paper-sections"] [aria-pressed="true"]{font-weight:650;text-decoration:underline;text-underline-offset:6px}
 [data-testid="theme-root"] :focus-visible:not([data-testid="texture-source"]){outline:2px solid var(--focus-ink);outline-offset:2px}
-[data-testid="theme-root"] [data-testid="ask-draft"]:focus{outline:none;box-shadow:inset 0 -2px var(--focus-ink)}
+[data-testid="theme-root"] [data-testid="ask-draft"]:focus{outline:none;background:color-mix(in srgb,var(--focus-ink) 7%,transparent)!important}
+[data-testid="theme-root"] [data-testid="mail-body"]{resize:none;caret-color:var(--focus-ink);font-size:max(var(--entry-minimum,17px),18px)!important}
+[data-testid="theme-root"] :is([data-testid="mail-body"],[data-testid="mail-to"],[data-testid="mail-subject"]):focus{outline:none;caret-color:var(--focus-ink)}
 [data-testid^="reader-block-"]>button{font-family:system-ui,sans-serif!important}
 /* Source colors depend on the cited text. The shared generator supplies
    only computed hex colors, never arbitrary author CSS. */

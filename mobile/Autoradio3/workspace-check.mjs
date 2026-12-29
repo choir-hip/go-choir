@@ -486,7 +486,16 @@ export async function workspaceCheck(page,base){
   assert.equal(await page.evaluate(()=>!!window.bad),false)
   await id('mail-envelope').filter({hasText:'sender@example.invalid'}).waitFor()
   await id('reply-mail').click()
+  await page.setViewportSize({width:320,height:440})
   await id('mail-body').fill('A private reply')
+  assert.ok(await id('mail-body').evaluate(el=>{
+    const css=getComputedStyle(el)
+    return css.resize==='none'&&css.fontFamily.includes('serif')&&!css.fontFamily.includes('sans-serif')&&css.borderTopWidth==='0px'
+  }))
+  await id('mail-note').scrollIntoViewIfNeeded()
+  assert.ok((await id('mail-note').boundingBox()).y+(await id('mail-note').boundingBox()).height<=(await id('bar-now').boundingBox()).y)
+  assert.ok(await id('mail-to').evaluate(el=>el.getBoundingClientRect().right<=innerWidth-12))
+  await page.setViewportSize({width:390,height:844})
   await open('files')
   await open('mail')
   assert.equal(await id('mail-body').inputValue(),'A private reply')

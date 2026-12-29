@@ -1663,3 +1663,11 @@ unknown delivery only. Never retry an unidentified create or reinterpret a
 lifecycle conflict. The existing expected parent or expect_empty remains
 mandatory and allow_rebase stays off. Red, same authority. Verify aborted
 and committed cases separately. Revert this recovery change to undo.
+
+Small phone captures showed player overlap, lost envelope labels and
+native form styling across Mail, Settings and Ask. Treat the player as
+reserved space in private panes and group the envelope on one field.
+Use a content-sized reply, retain context removal for follow-ups and
+restore Exact 2's notice before passkey creation. Orange layout, unchanged
+account and delivery APIs. Revert the presentation change to undo. Test
+the notice destinations, typography, short replies and small-screen bounds.

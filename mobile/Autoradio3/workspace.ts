@@ -15,7 +15,7 @@ import {publicationRoute} from './publication-route.ts'
 import {items as activityItems} from '../AutoradioLab/activity-model.ts'
 import {safeFilename} from '../AutoradioLab/mail-model.ts'
 import {MEMORY_MAX,encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
-import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows,longDate} from '../AutoradioLab/mail-model.ts'
+import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows,longDate,shortDate,isUnread} from '../AutoradioLab/mail-model.ts'
 
 import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
 
@@ -300,7 +300,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         const sender=detail.summary.fromAddress
         const display=detail.summary.fromDisplay
         const fromLine=display&&display!==sender?display+' <'+sender+'>':sender
-        result.envelope=[fromLine,detail.to.length?'To '+detail.to.join(', '):'',detail.summary.at.slice(0,16).replace('T',' '),
+        result.envelope=[fromLine,detail.to.length?'To '+detail.to.join(', '):'',longDate(detail.summary.at),
           detail.summary.trust==='quarantined'?'Quarantined · This sender could not be trusted.':detail.summary.trust==='unverified'?'Unverified sender':''].filter(Boolean).join('\n')
         const readable=blocks(detail.text,detail.html)
         result.body=readable.blocks.map(block=>block.text).join('\n\n')+(readable.cut?'\n\nMessage shortened.':'')
@@ -319,7 +319,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
           const selected=rows.find(r=>r.id===thread.id)
           if(!selected)return refusal()
           result.title=selected.subject
-          result.rows=threadOf(selected,rows).map(m=>({key:'message:'+m.id,title:from(m)||m.subject,detail:m.snippet||m.at}))
+          result.rows=threadOf(selected,rows).map(m=>({key:'message:'+m.id,title:m.snippet||m.subject,detail:from(m),stamp:shortDate(m.at,Date.parse(messages.headers.get('date')||'')||0),unread:isUnread(m),snippet:''}))
         }else{
           result.rows=threadRows(rows,Date.parse(messages.headers.get("date")||"")||0).map(r=>({
             key:r.count>1?'thread:'+JSON.stringify({id:r.id,cursor:page,folder}):'message:'+r.id,

@@ -2049,7 +2049,7 @@ component App:
                   if failed(front):
                     column testId="radio-cannot" gap=8 padding=16 background-color=theme.paper2 border-radius=theme.radius:
                       text "The public paper could not be loaded." font-family="system-ui" font-size=18 color=theme.fg
-                      button "Try again" press=retrySources testId="radio-retry"
+                      button "Try again" appearance="none" press=retrySources testId="radio-retry"
 
                   column width="100%" position="relative" z-index=0:
                     if colorField:
@@ -2110,9 +2110,9 @@ component App:
                         if status == "Failed":
                           row gap=10 align-items="center" width="100%":
                             text (error != "" ? `Cannot play this item: ${error}` : "Cannot play this item.") font-family="system-ui" font-size=13 color=theme.danger role="status" testId="radio-error" flex=1
-                            button "Try again" press=retryTrack testId="radio-retry-track"
+                            button "Try again" appearance="none" press=retryTrack testId="radio-retry-track"
                           if current.record != "" && !fullEpisode:
-                            button (current.dek == "" ? "Play headline" : "Play summary") press=readSummary testId="radio-read-summary"
+                            button (current.dek == "" ? "Play headline" : "Play summary") appearance="none" press=readSummary testId="radio-read-summary"
                     else:
                       column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
                         if failed(front):
@@ -2223,7 +2223,7 @@ component App:
                         if pending(directory):
                           text "Finding shows…" color=theme.muted
                         elif failed(directory):
-                          button "Directory unavailable · Retry" press=searchShows min-height=44 color=theme.accent
+                          button "Directory unavailable · Retry" appearance="none" press=searchShows min-height=44 color=theme.accent
                         elif directory.length == 0:
                           text "No shows found." color=theme.muted
                         else:
@@ -2240,7 +2240,7 @@ component App:
                           text "Loading episodes…" color=theme.muted
                         elif failed(episodes):
                           text "The publisher’s feed couldn’t be read here." color=theme.fg
-                          button "Retry feed" press=retryEpisodes min-height=44 color=theme.accent
+                          button "Retry feed" appearance="none" press=retryEpisodes min-height=44 color=theme.accent
                           link "Open original feed ↗" href=feed target="_blank" rel="noopener noreferrer" color=theme.accent
                         elif episodes.length == 0:
                           text "No episodes in this feed." color=theme.muted
@@ -2281,10 +2281,10 @@ component App:
                         text "Loading stories…" font-family="system-ui" color=theme.fg
                       elif listingError:
                         text "Stories couldn’t load." font-family="system-ui" color=theme.fg
-                        button "Try again" press=reloadListings min-height=44
+                        button "Try again" appearance="none" press=reloadListings min-height=44
                       elif listings.length == 0 && nextPage == "":
                         text "There are no stories here right now." font-family="system-ui" color=theme.muted
-                        button "Refresh" press=reloadListings min-height=44
+                        button "Refresh" appearance="none" press=reloadListings min-height=44
                       else:
                         for story, n in listings key=story.route:
                           column width="100%" position="relative" z-index=0 padding="14px 14px" margin-bottom=30 gap=4 box-sizing="border-box":
@@ -2314,12 +2314,12 @@ component App:
                       if readerPage == "":
                         column padding=28 gap=12:
                           text "No story selected." font-family="system-ui" font-size=22 color=theme.fg testId="reader-empty"
-                          button "Back" press=closeReader testId="reader-empty-back"
+                          button "Back" appearance="none" press=closeReader testId="reader-empty-back"
                       elif failed(resolved) || (!pending(resolved) && !identityOk):
                         column padding=28 gap=12 testId="reader-failed":
                           text "The story could not be loaded." font-family="system-ui" font-size=22 color=theme.fg
                           text readerPage font-family="ui-monospace" font-size=12 color=theme.muted
-                          button "Try again" press=retryReader testId="reader-retry"
+                          button "Try again" appearance="none" press=retryReader testId="reader-retry"
                       elif pending(resolved):
                         column padding=28 gap=10 testId="reader-loading":
                           text "Loading the story…" font-family="system-ui" font-size=20 color=theme.muted
@@ -2418,10 +2418,15 @@ component App:
                   button (mailDiscard ? "Discard draft" : "Cancel") id=`kept-${visit.address}` focus=claimWindowControl press=cancelMail testId="cancel-mail" disabled=pending(receipt) min-height=44 color=theme.accent appearance="none"
                   box flex=1
                   button "Save draft" press=saveMail testId="save-mail" disabled=(pickingMail || pending(stagedMail) || pending(receipt) || mailOutcome == "unknown" || mailOutcome == "saved") min-height=44 color=theme.accent appearance="none"
-                scroll width="100%" flex=1 min-height=0:
-                  column width="100%" gap=10 padding-bottom=170:
-                    input value=mailTo input=mailRecipient aria-label="To" placeholder="To" disabled=savingHere testId="mail-to" min-height=44 background-color=theme.paper2 color=theme.fg focus=claimWindowControl
-                    input value=mailSubject input=mailTitle aria-label="Subject" placeholder="Subject" disabled=savingHere testId="mail-subject" min-height=44 background-color=theme.paper2 color=theme.fg focus=claimWindowControl
+                scroll width="100%" flex=1 min-height=0 margin-bottom=(desktop ? 8 : viewport.keyboardHeight + max(76, barFieldH) + 12):
+                  column width="100%" gap=10 padding="8px 4px 14px" box-sizing="border-box":
+                    column testId="mail-fields" width="100%" padding="4px 10px" box-sizing="border-box":
+                      row width="100%" align-items="center" gap=8:
+                        text "To" width=56 color=theme.muted font-size=14
+                        input value=mailTo input=mailRecipient aria-label="To" placeholder="Email address" disabled=savingHere testId="mail-to" min-height=44 flex=1 min-width=0 border-width=0 background-color="transparent" color=theme.fg focus=claimWindowControl
+                      row width="100%" align-items="center" gap=8:
+                        text "Subject" width=56 color=theme.muted font-size=14
+                        input value=mailSubject input=mailTitle aria-label="Subject" placeholder="Subject" disabled=savingHere testId="mail-subject" min-height=44 flex=1 min-width=0 border-width=0 background-color="transparent" color=theme.fg focus=claimWindowControl
                     if page.platform == "web":
                       button (pickingMail ? "Attaching…" : "Attach file") press=pickMailFile testId="attach-mail" disabled=(!canAttach || mailFiles.length >= 10) min-height=44 color=theme.accent appearance="none"
                       if fileProblem != "":
@@ -2430,11 +2435,11 @@ component App:
                         row width="100%" align-items="center" gap=10:
                           text attachment.filename flex=1 line-clamp=1 color=theme.fg
                           button "Remove" disabled=(!canAttach) press=removeMailFile(attachment.id) testId=`remove-mail-${attachment.id}` min-height=44 color=theme.accent appearance="none"
-                    textarea value=mailText input=mailBody aria-label="Message" placeholder="Write a message" testId="mail-body" disabled=savingHere width="100%" height=180 color=theme.fg background-color=theme.paper2 focus=claimWindowControl
-                    text (savingHere ? "Saving…" : mailOutcome == "unknown" ? "Save unconfirmed. Check Drafts before creating another copy." : mailOutcome == "alias" ? "No sending address is available." : mailOutcome == "invalid" ? "Check the recipients and message." : mailOutcome != "" ? "Could not save. Check your account and connection." : "Saving does not send your message.") color=theme.muted
+                    textarea value=mailText input=mailBody aria-label="Message" placeholder="Write a message" testId="mail-body" disabled=savingHere width="100%" height=(max(130, (viewport.height - viewport.keyboardHeight) * 0.42)) class=theme.read border-width=0 padding=12 font-size=18 line-height=1.5 box-sizing="border-box" color=theme.fg background-color="transparent" focus=claimWindowControl
+                    text (savingHere ? "Saving…" : mailOutcome == "unknown" ? "Save unconfirmed. Check Drafts before creating another copy." : mailOutcome == "alias" ? "No sending address is available." : mailOutcome == "invalid" ? "Check the recipients and message." : mailOutcome != "" ? "Could not save. Check your account and connection." : "Saving does not send your message.") testId="mail-note" font-size=14 color=theme.muted
               elif visit.area == "Mail" && composing && currentOwner == mailOwner && confirmedComputer != "" && confirmedComputer != mailComputer:
                 text "Switch back to resume your mail draft." color=theme.muted
-                button (mailDiscard ? "Discard draft" : "Forget this draft…") press=cancelMail disabled=pending(receipt) color=theme.accent min-height=44
+                button (mailDiscard ? "Discard draft" : "Forget this draft…") appearance="none" press=cancelMail disabled=pending(receipt) color=theme.accent min-height=44
               if page.platform == "web" && visit.area == "Takes" && visit.trail.length == 0 && visit.owner == currentOwner && visit.computer == confirmedComputer && confirmedComputer != "":
                 if recordingKey == "":
                   button "Record a take" testId="record-take" press=beginRecording disabled=pending(commandResult) appearance="none" color=theme.accent min-height=44
@@ -2479,29 +2484,32 @@ component App:
               button "Done" font-weight=600 press=closeMenu testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
             if accountOpen:
               scroll width="100%" flex=1 min-height=0:
-                column width="100%" gap=12 padding=18 box-sizing="border-box":
-
+                column testId="account-field" width="100%" gap=12 padding=18 box-sizing="border-box":
                   if pending(account):
                     text "Checking with Choir…" role="status" color=theme.fg
                   elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
                     text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg
-                    button "Check again" press=accountRequest("check") min-height=44 color=theme.accent
+                    button "Check again" appearance="none" press=accountRequest("check") min-height=44 color=theme.accent
                   elif (account?.state ?? "") == "recovery" || (account?.state ?? "") == "replace-key":
                     text (account?.message ?? "") color=theme.fg
                     if (account?.state ?? "") == "recovery":
-                      button "Verify link" testId="verify-recovery" press=accountRequest("verify-recovery") color=theme.accent min-height=44
+                      button "Verify link" testId="verify-recovery" appearance="none" press=accountRequest("verify-recovery") color=theme.accent min-height=44
                     else:
-                      button "Create recovery passkey" testId="replace-key" press=accountRequest("replace-key") color=theme.accent min-height=44
-                    button "Cancel" press=accountRequest("cancel-code") min-height=44 color=theme.fg
+                      button "Create recovery passkey" testId="replace-key" appearance="none" press=accountRequest("replace-key") color=theme.accent min-height=44
+                    button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
                   elif (account?.state ?? "") == "code":
                     text (account?.message ?? "") role="status" color=theme.fg
                     input type="text" value=addressInput input=editAddress aria-label="Email code" testId="registration-code" placeholder="Eight-digit code" min-height=44 width="100%" color=theme.fg background-color=theme.paper2
-                    button "Create passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) press=accountRequest("register") min-height=44 color=theme.accent
-                    button "Cancel" press=accountRequest("cancel-code") min-height=44 color=theme.fg
+                    text "By creating an account you confirm you are 16 or older and agree to the Privacy Policy and Terms. What you ask the radio is sent to outside AI companies, which during the beta may use it to train their models." testId="signup-consent" font-size=15 line-height=1.4 color=theme.fg
+                    row gap=24:
+                      text "Privacy Policy" href="https://choir.news/privacy" target="_blank" rel="noopener noreferrer" testId="signup-privacy" color=theme.accent
+                      text "Terms" href="https://choir.news/terms" target="_blank" rel="noopener noreferrer" testId="signup-terms" color=theme.accent
+                    button "Create account with passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) appearance="none" press=accountRequest("register") min-height=44 color=theme.accent
+                    button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
                   elif (account?.state ?? "") == "deleting":
                     text (account?.message ?? "") color=theme.fg role="status"
-                    button "Cancel deletion and sign in" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent
-                    button "Leave deletion scheduled" press=accountRequest("check") min-height=44 color=theme.fg
+                    button "Cancel deletion and sign in" appearance="none" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent
+                    button "Leave deletion scheduled" appearance="none" press=accountRequest("check") min-height=44 color=theme.fg
                   elif (account?.state ?? "") == "signed":
                     text (account?.message ?? "") role="status" color=theme.fg
                     if accountBusy:
@@ -2512,16 +2520,16 @@ component App:
                           text member.email testId="current-member" color=theme.fg
                         else:
                           button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
-                    button "Sign out" disabled=accountBusy testId="account-logout" press=accountRequest("logout") min-height=44 color=theme.accent
+                    button "Sign out" disabled=accountBusy testId="account-logout" appearance="none" press=accountRequest("logout") min-height=44 color=theme.accent
                   else:
                     text (account?.message ?? "") role="status" color=theme.fg
                     input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
-                    button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") press=accountRequest("login") min-height=44 color=theme.accent
-                    button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") press=accountRequest("mail") min-height=44 color=theme.accent
-                    button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") press=accountRequest("recover") min-height=44 color=theme.accent
+                    button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent
+                    button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=44 color=theme.accent
+                    button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=44 color=theme.accent
             elif voicesOpen:
               scroll width="100%" flex=1 min-height=0:
-                column gap=8 width="100%" padding=16 box-sizing="border-box":
+                column testId="voices-field" gap=8 width="100%" padding=16 box-sizing="border-box":
                   if sampleKey != "" && pending(sample):
                     text "Preparing sample…" role="status" color=theme.muted
                   elif sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == ""))):
@@ -2529,14 +2537,14 @@ component App:
                   if page.platform == "web":
                     text "Choose a voice to hear a sample. This pauses playback." color=theme.muted
                   for voice in voices key=voice.id:
-                    button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none" background-color=(voice.id == narratorId ? theme.fg : theme.paper2) border-radius=8:
-                      text voice.label font-size=16 color=(voice.id == narratorId ? theme.paper : theme.fg)
+                    button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none":
+                      text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg)
             elif appearanceOpen:
               text theme.name color=theme.muted testId="theme-name" padding="6px 16px"
               row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
                 for mode in ["system", "light", "dark"] key=mode:
-                  button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 border-radius=8 background-color=(appearanceMode == mode ? theme.fg : theme.paper2) appearance="none":
-                    text (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark") font-size=14 color=(appearanceMode == mode ? theme.paper : theme.fg)
+                  button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none":
+                    text (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark") font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg)
               scroll width="100%" flex=1 min-height=0:
                 column width="100%" gap=8 padding="0 16px 16px" box-sizing="border-box":
 
@@ -2553,7 +2561,7 @@ component App:
                         text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg
             else:
               scroll width="100%" flex=1 min-height=0:
-                column width="100%" gap=30 padding=16 box-sizing="border-box":
+                column width="100%" gap=(viewport.height < 510 ? 14 : 30) padding=16 box-sizing="border-box":
                   column position="relative" z-index=0 width="100%" padding="6px 16px" box-sizing="border-box":
                     if colorField:
                       PaintedField(tag="settings-personal", layers=prefsLayers, measure=cardSize, body="transparent")
@@ -2603,14 +2611,14 @@ component App:
             if pending(account):
               text "Checking account…" color=theme.muted
             elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
-              button "Check account again" testId="ask-reconnect" press=accountRequest("check") color=theme.accent min-height=44
+              button "Check account again" testId="ask-reconnect" appearance="none" press=accountRequest("check") color=theme.accent min-height=44
             elif currentOwner == "":
               box height=0
             elif browsing:
               if checkingScope || pending(conversations):
                 text "Opening history…" color=theme.muted
               elif !browseBound || failed(conversations) || conversations.error || conversations.ticket != threadTicket || conversations.computer != confirmedComputer:
-                button "Reload conversations" press=showThreads color=theme.accent min-height=44
+                button "Reload conversations" appearance="none" press=showThreads color=theme.accent min-height=44
               else:
                 scroll width="100%" height=(min(560, (viewport.height - viewport.keyboardHeight) * 0.55)) min-height=0 flex-shrink=1:
                   column width="100%" gap=12:
@@ -2621,7 +2629,7 @@ component App:
                     for item, n in conversations.rows key=n:
                       button item.title press=selectThread(item.key) testId=`item-Chat-${n}` width="100%" text-align="left" min-height=44 appearance="none" color=theme.fg
                     if conversations.more != "":
-                      button "Older conversations" press=selectThread(conversations.more) min-height=44 color=theme.accent
+                      button "Older conversations" appearance="none" press=selectThread(conversations.more) min-height=44 color=theme.accent
                 if conversations.thread != "":
                   button (mayResume ? "Continue conversation" : "Finish your current question first") testId="continue-thread" press=resumeChat(conversations.thread, conversations.computer) disabled=(!mayResume) min-height=44 color=theme.accent appearance="none"
             elif draftOwner == "" || ownsDraft:
@@ -2630,7 +2638,7 @@ component App:
                   text "Continuing this conversation" flex=1 color=theme.muted
                   button "New question" press=newAsk min-height=44 appearance="none" color=theme.accent
               if question != "" || showPrior:
-                scroll width="100%" height=(expandedAsk ? min(640, (viewport.height - viewport.keyboardHeight) * 0.66) : min(320, (viewport.height - viewport.keyboardHeight) * 0.34)) flex-shrink=1 min-height=0:
+                scroll testId="ask-turns" width="100%" max-height=(expandedAsk ? min(640, (viewport.height - viewport.keyboardHeight) * 0.66) : min(320, (viewport.height - viewport.keyboardHeight) * 0.34)) flex-shrink=1 min-height=0:
                   column width="100%" gap=8:
                     if showPrior:
                       if pending(earlierTurns):
@@ -2664,7 +2672,7 @@ component App:
               if sourceTitle != "":
                 row width="100%" gap=6 align-items="center":
                   text `About · ${sourceTitle}` flex=1 line-clamp=1 color=theme.muted
-                  if question == "":
+                  if !pending(response) && !uncertainAsk:
                     button "Remove" press=clearSource appearance="none" color=theme.accent min-height=44
                 if attachedText != "" && passage.selected:
                   text `“${attachedText}”` testId="ask-passage" line-clamp=2 color=theme.fg
@@ -2722,7 +2730,7 @@ component App:
                   elif listingBusy:
                     text "Loading headlines…" color=theme.muted
                   elif listingError:
-                    button "Retry headlines" press=reloadListings
+                    button "Retry headlines" appearance="none" press=reloadListings
                   elif launcherHits.length == 0:
                     text "No matching headlines." testId="launcher-nohits" color=theme.muted
                   else:
@@ -3144,9 +3152,9 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
         textarea markup="markdown" overflow-y="auto" overflow-x="hidden" id=`writing-${visit.address}` class=readClass value=(editingHere ? words : isNew ? "" : listing.body) input=changeText focus=claim aria-label="Document" placeholder="Start writing…" testId="texture-source" width="100%" flex=1 min-height=0 box-sizing="border-box" padding="8px 4px 24px" border-width=0 font-size=18 line-height=1.55 color=ink background-color="transparent"
     elif editingHere && computer != "" && owner == visit.owner && computer != visit.computer && protectedDraft:
       text "This draft belongs to another computer. Switch back to resume." color=muted
-      button (discarding ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=discard disabled=sending color=accent min-height=44
+      button (discarding ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" appearance="none" press=discard disabled=sending color=accent min-height=44
     elif !bound || editing != visit.address:
-      column flex=1 width="100%" min-height=0 gap=4:
+      column flex=1 width="100%" min-height=0 gap=4 margin-bottom=clearance:
         if !desktop && area != "Takes" && !bound && editing != visit.address:
           row width="100%" align-items="center":
             text area font-weight=600 font-size=21 color=ink flex=1
@@ -3154,9 +3162,9 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
         if bound:
           row width="100%" align-items="center" gap=8:
             if !desktop && visit.address != area && history.length == 1:
-              button "Back" testId=`back-${area}` focus=claim press=launch(area) color=accent appearance="none" min-height=44
+              button "‹ Back" min-width=44 testId=`back-${area}` focus=claim press=launch(area) color=accent appearance="none" min-height=44
             elif history.length > (visit.address == area ? 0 : 1):
-              button "Back" testId=`back-${area}` focus=claim press=previousItem color=accent appearance="none" min-height=44
+              button "‹ Back" min-width=44 testId=`back-${area}` focus=claim press=previousItem color=accent appearance="none" min-height=44
             if !desktop && area != "Takes" && keyNow == "":
               text area font-weight=600 font-size=20 color=ink flex=1 min-width=0 line-clamp=1
             elif listing.ticket == ticket && !listing.error && listing.title != area && area != "Mail":
@@ -3187,14 +3195,14 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
           text "Open Settings to sign in or check your account." testId=`private-signin-${area}` color=ink
           button "Check again" testId=`private-retry-${area}` press=check min-height=44 appearance="none" color=accent
         elif computer == "":
-          button "Check computer again" press=check min-height=44 color=accent
+          button "Check computer again" appearance="none" press=check min-height=44 color=accent
         elif visit.computer == "":
           text "Opening computer…" color=muted
         elif computer != visit.computer && visit.address != area:
           text "This document belongs to another computer." color=muted
           button "Check again" press=check appearance="none" min-height=44 color=accent
         elif computer != visit.computer:
-          button "Computer changed. Open current computer" testId=`private-changed-${area}` press=switchComputer min-height=44 color=accent
+          button "Computer changed. Open current computer" testId=`private-changed-${area}` appearance="none" press=switchComputer min-height=44 color=accent
         elif listing.ticket != ticket:
           text "Loading…" color=muted
         elif listing.error:
@@ -3210,14 +3218,14 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
               elif approvalState == "unknown":
                 text "Check your email. Could not confirm the approval request." testId="approval-unknown" color=muted
               else:
-                button "Email me for approval" testId="approval-mail" press=approve(keyNow.slice(6), listing.approval) disabled=mailing color=accent min-height=44
+                button "Email me for approval" testId="approval-mail" appearance="none" press=approve(keyNow.slice(6), listing.approval) disabled=mailing color=accent min-height=44
                 if approvalState != "" && !mailing:
                   text "Could not request approval. Refresh the draft." color=muted
           if mailbox:
             scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
               row width="max-content" gap=16:
                 for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
-                  button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
+                  button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) min-width=44 aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
           if area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
           if listing.slot != "":
@@ -3285,7 +3293,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                       column width="100%" align-items="flex-start":
                         text row.title font-size=18 color=accent overflow-wrap="anywhere"
                         text row.detail font-size=13 color=muted
-                  elif mailbox && keyNow != "drafts":
+                  elif (mailbox && keyNow != "drafts") || (area == "Mail" && keyNow.startsWith("thread:")):
                     button testId=`item-Mail-${n}` press=openItem(row.key) width="100%" text-align="left" appearance="none":
                       row gap=10 padding="10px 0" align-items="flex-start" width="100%":
                         box width=3 height=18 margin-top=2 background-color=(row.unread ? accent : "transparent")
@@ -3300,9 +3308,9 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                     button (row.detail == "previous" ? "‹ " + row.title : row.title + " ›") testId=`chapter-${row.detail}` press=changeChapter(row.key) text-align=(row.detail == "previous" ? "left" : "right") width="100%" min-height=44 color=accent appearance="none"
                   elif row.key == "extract":
                     if keyNow == copyKey && !extracting && copyId != "":
-                      button "Read Texture copy" testId="read-copy" press=openItem(copyId) min-height=44 color=accent
+                      button "Read Texture copy" testId="read-copy" appearance="none" press=openItem(copyId) min-height=44 color=accent
                     else:
-                      button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" press=extract(area, keyNow) disabled=extracting min-height=44 color=accent
+                      button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" appearance="none" press=extract(area, keyNow) disabled=extracting min-height=44 color=accent
                       if keyNow == copyKey && !extracting:
                         text "Could not confirm a copy. Check Textures before retrying." color=muted
                   else:
@@ -3384,4 +3392,4 @@ component Transcript(tag: string, turns: LibraryBlock[], desk: string, ink: stri
             text (desk == "autoradio" ? "Autoradio" : desk) font-size=13 font-weight=600 color=muted
             text turn.text class=readClass white-space="pre-wrap" overflow-wrap="anywhere" font-size=18 line-height=1.5 color=ink
         else:
-          text turn.text white-space="pre-wrap" overflow-wrap="anywhere" text-align=(turn.kind == "user" ? "right" : "left") width="100%" font-size=(turn.kind == "user" ? 16 : 13) color=muted
+          text turn.text white-space="pre-wrap" overflow-wrap="anywhere" text-align="left" width="100%" font-size=(turn.kind == "user" ? 16 : 13) color=muted
