@@ -3,7 +3,7 @@ package autoputer
 import (
 	"context"
 	"errors"
-	"path/filepath"
+
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/agentcore"
@@ -17,7 +17,7 @@ import (
 // database. It is a guest file: the host has no path to it and no write
 // authority over it.
 func HistoryCatalogPath(storePath string) string {
-	return filepath.Join(filepath.Dir(store.StateDBPath(storePath)), "history-catalog.db")
+	return store.HistoryCatalogPath(storePath)
 }
 
 // historyArchiveRuntime is the production guest history integration built by
