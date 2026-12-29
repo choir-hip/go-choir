@@ -213,6 +213,7 @@ type Resolved = {
 }
 
 type Viewport = {
+  keyboardHeight: number,
   width: number,
   height: number,
   prefersReducedMotion: bool,
@@ -758,15 +759,15 @@ component App:
   state radioTileWidth = 0
   action radioTileSize(width: number, height: number):
     radioTileWidth = width
-  resource radioTile = fieldLayers((theme.id == "rothko" ? radioNightPaint : theme.id == "rothko-daylight" ? radioDayPaint : "radio:"), radioTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && radioTileWidth > 0 as shape FieldLayer[] else empty()
+  resource radioTile = fieldLayers(radioPaint, radioTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && radioTileWidth > 0 as shape FieldLayer[] else empty()
   state paperTileWidth = 0
   action paperTileSize(width: number, height: number):
     paperTileWidth = width
-  resource paperTile = fieldLayers((theme.id == "rothko" ? paperNightPaint : theme.id == "rothko-daylight" ? paperDayPaint : "paper:"), paperTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && paperTileWidth > 0 as shape FieldLayer[] else empty()
+  resource paperTile = fieldLayers(paperPaint, paperTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && paperTileWidth > 0 as shape FieldLayer[] else empty()
   state texturesTileWidth = 0
   action texturesTileSize(width: number, height: number):
     texturesTileWidth = width
-  resource texturesTile = fieldLayers((theme.id == "rothko" ? texturesNightPaint : theme.id == "rothko-daylight" ? texturesDayPaint : "textures:"), texturesTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && texturesTileWidth > 0 as shape FieldLayer[] else empty()
+  resource texturesTile = fieldLayers(texturesPaint, texturesTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && texturesTileWidth > 0 as shape FieldLayer[] else empty()
   state voicesOpen = false
   state sampleVisit = 0
   state sampling = false
@@ -2201,8 +2202,8 @@ component App:
 
               if e.name == "paper" && e.id == paperEntryId:
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
-                  column width="100%" align-items="center" padding="6px 18px 144px" box-sizing="border-box":
-                    column width="100%" max-width=760 gap=4:
+                  column width="100%" align-items="center" padding="6px 18px 144px" overflow-x="clip" box-sizing="border-box":
+                    column width="100%" max-width=760 gap=8:
                       row width="100%" align-items="center" justify-content="space-between":
                         text "Autopaper" font-family="system-ui" font-size=22 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
                         button "Radio" id="paper-radio" press=returnToRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none"
@@ -2222,7 +2223,7 @@ component App:
                         button "Refresh" press=reloadListings min-height=44
                       else:
                         for story, n in listings key=story.route:
-                          column width="100%" position="relative" z-index=0 padding="16px 18px" margin-bottom=14 gap=4 box-sizing="border-box":
+                          column width="100%" position="relative" z-index=0 padding="14px 14px" margin-bottom=22 gap=4 box-sizing="border-box":
                             if colorField:
                               PaintedField(tag=`paper-field-${n}`, layers=(n == 0 ? leadLayers : paperRowLayers), measure=cardSize, body="transparent")
                             button id=`front-${story.route}` press=readFront(story.route) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
@@ -2532,8 +2533,8 @@ component App:
                     button "Activity" press=launchPrivate("Activity") testId="menu-activity" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
                     button "Choir Desk" press=launchDesk testId="menu-choir-desk" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
                     button "Takes" press=launchPrivate("Takes") testId="menu-takes" appearance="none" min-height=48 color=theme.fg text-align="left" width="100%"
-      column inert=(settingsOpen && trayOpen) position="absolute" left=0 right=0 bottom=0 max-height="100%" padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=12 z-index=2 pointer-events="none":
-        if noticeOpen && !readerOpen && !paperOpen && !trayOpen:
+      column inert=(settingsOpen && trayOpen) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=12 z-index=2 pointer-events="none":
+        if noticeOpen && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
           row testId="signedout-banner" position="relative" width="100%" flex-shrink=0 pointer-events="auto" z-index=2 align-items="center" gap=10 padding="10px 18px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius):
             if colorField:
               PaintedField(tag="notice-field", layers=noticeLayers, measure=noticeSize, body=theme.paper2)
@@ -2571,7 +2572,7 @@ component App:
                 if attachedText != "" && passage.shortened:
                   text "Only the beginning fits in this question." color=theme.muted
               if question != "" || showPrior:
-                scroll width="100%" height=(expandedAsk ? viewport.height * 0.36 : 100):
+                scroll width="100%" height=(expandedAsk ? max(96, (viewport.height - viewport.keyboardHeight) * 0.42) : 100) flex-shrink=1 min-height=0:
                   column width="100%" gap=8:
                     if showPrior:
                       if pending(earlierTurns):
@@ -2709,7 +2710,7 @@ component App:
               row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                 SimplexMark(active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
             if page.platform == "web" && !trayOpen:
-              input value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft submit=submitPrompt testId="ask-draft" font-family="system-ui" placeholder="Ask Autoradio…" aria-label="Ask Autoradio" flex=1 min-width=0 height=48 padding="0px 14px" border-width=0 font-size=16 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
+              input value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft submit=submitPrompt testId="ask-draft" font-family="system-ui" placeholder="Ask Autoradio…" aria-label="Ask Autoradio" flex=1 min-width=0 height=48 padding="0px 14px" border-width=0 font-size=17 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
               if asking && currentOwner != "" && !pending(account):
                 button "Send" testId="ask-send" press=postAsk disabled=(!passageReady || !ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent
             else:

@@ -44,6 +44,10 @@ export function scopedHTML(input) {
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')}</script>`)
   // Match FieldGround while the observer is still measuring the new box.
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
+/* Keep phone input text at its authored size, without restricting page zoom. */
+[data-testid="theme-root"] :is(input,textarea){font-size:max(16px,1rem)!important;font-family:system-ui,sans-serif!important}
+[data-testid="ask-draft"]:focus:not(:focus-visible){outline:none}
+[data-testid="reader-block-"]>button{font-family:system-ui,sans-serif!important}
 /* Vertical list edge scrolling must not advance the horizontal Heard pager. */
 [data-testid="radio-axis-view"]:has([data-reorderfor][aria-pressed="true"]){overflow-x:hidden!important}
 [data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}

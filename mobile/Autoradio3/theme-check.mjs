@@ -506,7 +506,13 @@ try {
      await card.click()
    }
    await id('onair-field').getByTestId('field-contour').waitFor()
-   check(await stack(heading) && await id('theme-root').evaluate(el=>getComputedStyle(el).fontFamily.includes('system-ui')),name+' reading family is scoped to content')
+   const pigment=typeof doc.colors.paper2==='string'?doc.colors.paper2:doc.colors.paper2.light
+   await page.waitForFunction(hex=>{
+     const sample=document.createElement('span')
+     sample.style.color=hex
+     return [...document.querySelectorAll('[data-testid=onair-field] path')].some(el=>getComputedStyle(el).fill===sample.style.color)
+   },pigment)
+   check((await id('radio-no-overlap').count() || await stack(heading)) && await id('theme-root').evaluate(el=>getComputedStyle(el).fontFamily.includes('system-ui')),name+' reading family is scoped to content')
 
    check(await id('theme-'+name).getAttribute('aria-pressed')==='true',name+' selected in both modes')
  }

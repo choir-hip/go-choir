@@ -32,6 +32,20 @@ export async function askCheck(page,base){
    await id('bar-now').getByRole('textbox',{name:'Ask Autoradio'}).waitFor()
    assert.equal(await id('ask-open').count(),0)
    await id('ask-draft').click()
+   // Simulate the visual viewport shrinking without resizing the layout viewport.
+   assert.ok(await id('ask-draft').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=16))
+   await page.evaluate(()=>{
+     Object.defineProperty(visualViewport,'height',{configurable:true,value:innerHeight-278})
+     visualViewport.dispatchEvent(new Event('resize'))
+   })
+   await page.waitForFunction(()=>{
+     const bar=document.querySelector('[data-testid=bar-now]').getBoundingClientRect()
+     return Math.abs(bar.bottom-visualViewport.height)<=12 && bar.left>=0 && bar.right<=innerWidth
+   })
+   await page.evaluate(()=>{
+     delete visualViewport.height
+     visualViewport.dispatchEvent(new Event('resize'))
+   })
    await id('ask-draft').fill('https://example.invalid')
    await id('ask-send').click()
    await id('ask-draft').fill('Second draft')

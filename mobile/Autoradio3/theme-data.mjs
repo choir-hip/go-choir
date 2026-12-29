@@ -47,16 +47,17 @@ function reading(selector) {
 const alpha=new Set([1,2].flatMap(tier=>groundPaint('card|360x420',tier).coats.map(c=>c.opacity)))
 const inks=new Set()
 const docks=[['radio','radio:','Autoradio'],['paper','paper:front','Autopaper'],['textures','textures:','Textures']]
-for(const palette of [cards[0][0],cards[1][0]]){
+for(const palette of cards.flat()){
  for(const tier of [1,2]) for(const value of groundTones(palette,tier).veil) alpha.add(value)
  const {glow,glowWarm,halo,deep,deepWarm}=groundTones(palette)
  for(const color of [glow,glowWarm,halo,deep,deepWarm,palette.paper,palette.paper2]) inks.add(color)
  for(const [key,address,title] of docks){
-   const {paint}=dockPaintFor(address,title,{...palette,fieldMode:'color-field'})
+   const {paint}=dockPaintFor(address,title,{...palette,fieldMode:palette.id.startsWith('rothko')?'color-field':''})
    for(const color of [paint.body,paint.undercoat,paint.halo]) inks.add(color)
-   bindings.push('derive '+key+(palette.id==='rothko'?'Night':'Day')+'Paint = '+literal([paint.seed,paint.body,paint.undercoat,paint.halo].join('|')))
+   palette[key+'Paint']=[paint.seed,paint.body,paint.undercoat,paint.halo].join('|')
  }
 }
+for(const [key] of docks)bindings.push('derive '+key+'Paint = '+choice(key+'Paint','chosenPalette'))
 // Shared veilOpacity uses Math.exp and powers. Engine rounding can differ
 // at the last bit. Select the nearest original literal, preserving its precision.
 function opacity(values){
