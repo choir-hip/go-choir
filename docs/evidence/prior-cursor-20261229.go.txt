@@ -1,0 +1,126 @@
+package platform
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/types"
+)
+
+func TestPriorCursor(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestPlatformStore(t)
+	og := NewObjectGraphStore(s)
+	const url = "https://example.com/reused"
+	var want []string
+	for i := 0; i < 43; i++ {
+		o := testCapture(t, "a", "one", fmt.Sprintf("prior-%d", i), "Report", url, time.Unix(1700000000+int64(i), 0))
+		if _, err := og.InsertObjectIfAbsent(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 {
+			want = append([]string{o.CanonicalID}, want...)
+			continue
+		}
+		stmt := "UPDATE og_objects SET "
+		switch i % 6 {
+		case 0:
+			stmt += "tombstone=true"
+		case 1:
+			stmt += "superseded_by='other'"
+		case 2:
+			stmt += "computer_id='two'"
+		case 3:
+			stmt = "DELETE FROM og_objects"
+		case 4:
+			stmt += `metadata='{"labels":42}'`
+		case 5:
+			stmt += `metadata='{"labels":["` + types.LabelOwnerPrivatePrefix + `capture"]}'`
+		}
+		if _, err := s.corpus().ExecContext(ctx, stmt+" WHERE canonical_id=?", o.CanonicalID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moved := testCapture(t, "a", "one", "moved", "Moved", url, time.Unix(1700000100, 0))
+	if _, err := og.InsertObjectIfAbsent(ctx, moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.corpus().ExecContext(ctx, `UPDATE og_objects SET metadata=? WHERE canonical_id=?`, string(testCapture(t, "a", "one", "moved", "Moved", url+"/other", moved.CreatedAt).Metadata), moved.CanonicalID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.corpus().ExecContext(ctx, `UPDATE proj_capture_index SET fetched_at=CASE WHEN capture_id=? THEN NULL ELSE to_timestamp(1700000000) END`, want[1]); err != nil {
+		t.Fatal(err)
+	}
+	late := testCapture(t, "a", "one", "late", "Late", url, time.Unix(1700000200, 0))
+	for pass := 0; pass < 2; pass++ {
+		tx, err := s.corpus().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		_, err = tx.ExecContext(ctx, `DECLARE priors NO SCROLL CURSOR FOR
+ SELECT r.capture_id,o.metadata FROM proj_capture_index r JOIN og_objects o
+ ON o.canonical_id=r.capture_id AND o.owner_id=r.owner_id AND o.computer_id=r.computer_id
+ WHERE r.owner_id=? AND r.computer_id=? AND r.canonical_key=? AND o.object_kind=?
+ AND NOT o.tombstone AND COALESCE(o.superseded_by,'')=''
+ ORDER BY r.fetched_at DESC NULLS LAST,r.capture_id`, "a", "one", captureURLKey(url), objectgraph.WebCaptureObjectKind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		var got []string
+		pages := 0
+		for {
+			rows, err := tx.QueryContext(ctx, "FETCH FORWARD 3 FROM priors")
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for rows.Next() {
+				n++
+				var id string
+				var meta []byte
+				if err := rows.Scan(&id, &meta); err != nil {
+					t.Fatal(err)
+				}
+				if seen[id] || n > 3 {
+					t.Fatal("duplicate or oversized fetch")
+				}
+				seen[id] = true
+				var m objectgraph.WebCaptureMetadata
+				labels, valid := captureMetadataLabels(meta)
+				if !valid || labels.OwnerPrivate() || captureMetadataIsOwnerPrivate(meta) || json.Unmarshal(meta, &m) != nil || captureURLKey(m.CanonicalURL) != captureURLKey(url) {
+					continue
+				}
+				got = append(got, id)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			rows.Close()
+			pages++
+			if pass == 0 && pages == 1 {
+				if _, err := og.InsertObjectIfAbsent(ctx, late); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n < 3 {
+				break
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("pass=%d fetches=%d unique=%d eligible=%d", pass, pages, len(seen), len(got))
+		if len(seen) != 17+pass || !slices.Equal(got, want) {
+			t.Fatalf("unexpected results %v want %v", got, want)
+		}
+		want = append([]string{late.CanonicalID}, want...)
+	}
+}
