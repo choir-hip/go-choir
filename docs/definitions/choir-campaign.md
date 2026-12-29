@@ -93,7 +93,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Delivery and Paper substrate (K23). Routing restored; d@e refreshed unaided on six consecutive deploys. Landed 2026-12-23: resumable derived-key validation (0e13f3b08; all 4 families trusted from head marks at boot), source-ref safety fix (8f43d45c0; newly loaded revisions fallback=0), actor-wake retirement (1eca905b4; 110,000+ rows retired live), v2 source_set reader (09668398b) and historical source-set retirement (14d829f50; deployed, its drain not yet observed). Disk 86.2% at 2026-12-23T09:49Z, above the 85% warning; claim 20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2 predicts under 85% within 24 hours. Next: score it, then measure the store by table on a sealed copy. UPDATE 2026-12-25: the permanent streaming fix for historical source-set retirement (`lane/texture-retire-streaming` 90b9c5e94) still pins 2.44-3.03 GiB in `textureSourceSetRetirePlan` until landed; P0 RSS 5.21-5.39 GiB gate BROKEN; disk 81.5-81.6%.'
+    note: 'K23 and K27 share a lead. Recover e39b6f81a8 and measure S0 in parallel. K23 owns bounded reads and S1 recovery. The December 23 disk claim settled true. December 29 health OK at 82.5% disk. Restore parity remains open.'
   - id: K24
     path: docs/definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md
     readiness: drafted
@@ -421,8 +421,13 @@ subscribe through predictions and learn when to deliberate. Compare editorial
 quality and total inference on the same arrivals. Couple K9 research with
 [K23 storage](choir-delivery-and-paper-substrate-2026-12-22.md) through
 one reader inventory, replay proof and recovery boundary. K27 owns editorial
-outcomes. K23 owns physical storage changes. Neither waits for the other to
-finish before measuring.
+outcomes. K23 owns physical storage changes. Start K23 SR/S0 and K27 N0 together.
+K27 N1–N7 cover model-driven world understanding and learning. N8–N9
+share edition fixtures with K26. N10 requires K23 S1. K26 remains primary
+and owns clients, routing and releases. Coordinate API changes and deploys
+with its lead. Owner direction on December 29 assigns K23 and K27 to one
+lead with Astra medium and Neon high implementing, Gemini Helium and
+DeepSeek reviewing. Use both independent seats for protected changes.
 
 **K27 duplicate prevention.** Trace the [three Linux 7.5 stories](../problems/autopaper-linux-75-triplicate-2026-12-27.md)
 from capture through publication. Record which candidates vector search,

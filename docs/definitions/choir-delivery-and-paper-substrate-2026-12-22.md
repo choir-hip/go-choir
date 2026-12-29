@@ -1,7 +1,7 @@
 ---
 definition_version: 7
 readiness: executable
-authority: 'Orchestrator-authored on 2026-12-22 from that day''s Opus 5.6 "Slow Down to Speed Up" strategy memo (relayed by the orchestrating agent; the memo is not in the repository) and live evidence. It runs under the standing authority of the P0 Live Paper Health Gate (AGENTS.md, owner 2026-12-21) and the campaign. The owner has not ratified this file: its mission boundary is a proposal, and it authorizes no red work by itself; each red station carries its own two-seat review.'
+authority: Owner assigned K23 and K27 together on December 29. Preserve existing delivery obligations. Each protected change needs separate review and proof.
 review:
   reviewer: none (not reviewed as a file; each red station carries its own review)
   frozen_ref: none
@@ -43,7 +43,10 @@ finish:
     - action: run scripts/check-live-paper-health and inspect dbstat on an isolated restore of a sealed Paper snapshot
       proves: persistent disk is below 85% or the dominant table or blob store has a bound with evidence
       evidence_class: deployed proof
-  rollback: Each station lands independently and reverts by commit revert. Slice A keeps security_epoch 129 on revert; run memory already retired and actor content already blanked are not restored.
+    - action: Compare authorized full, incremental and cold reads at the same sealed head and clock, then interrupt and restore on d@e
+      proves: Identical evidence, outstanding subscriptions, revisions and edition decisions survive within measured resource budgets
+      evidence_class: sealed manifests, reader inventory, resource profiles and d@e recovery receipts
+  rollback: Restore compatible readers before reverting writers, preserve the validated tail and prevent duplicate effects. Each station lands independently and reverts by commit revert. Slice A keeps security_epoch 129 on revert; run memory already retired and actor content already blanked are not restored.
   landing:
     required: true
     environment: staging
@@ -66,7 +69,9 @@ boundaries:
     - Widening vmctl route authority to make d@e pass
     - Deleting actor_updates rows
     - Returning a site computer to an earlier release on rollback (recorded as remaining error, not built here)
+    - Production deletion, live migration or transfer of private authority by implication
   protected_surfaces:
+    - Guest transaction, history, checkpoint, restore, retention and newsroom cursor
     - vmctl ring walk and deploy routing
     - self-development materialization and route projection
     - objectgraph append conditions and the world-machine capture path
@@ -120,14 +125,20 @@ stations:
     depends_on: [PD, SB]
     carrier: 'd@e half met: unaided on six consecutive deploys, aaca5015e through 6d7410ff0, and earlier on bcca62ac9 and d0ae2c171. Disk 86.2% at 2026-12-23T09:49Z, still above 85%, with 0e13f3b08, 8f43d45c0, 1eca905b4, 09668398b and 14d829f50 landed; store composition not yet measured by table'
     status: working
+  - {id: SR, name: Recover the storage implementation, scope: Reconcile divergent branches against main and inventory mechanisms and missing proofs, class: red, review: two seats, depends_on: [], carrier: storage-journal-validation e39b6f81a8 as input only, status: working}
+  - {id: S0, name: Sealed baseline, scope: Attribute physical and logical storage and freeze the K27 reader inventory and resource budgets, class: yellow, review: none, depends_on: [], carrier: cmd/choir-store-measure, status: working}
+  - {id: SH, name: Bounded world model, scope: Measure and replace ordinary full scope reads with indexed incremental reads, class: red, review: two seats, depends_on: [SR, S0], carrier: none, status: pending}
+  - {id: SAH, name: Historical reads, scope: Verify archive catalog and content reconstruction under guest authority and inventory retention holds, class: red, review: two seats, depends_on: [SR, S0], carrier: none, status: pending}
+  - {id: SJ, name: Atomic desk state, scope: Commit desk changes with evidence and cursors and verify restart and duplicate delivery, class: red, review: two seats, depends_on: [SH, SAH], carrier: none, status: pending}
+  - {id: S1, name: Recovery and rollback, scope: Prove equivalent historical reads and newsroom decisions after faults at a pinned head and clock, class: red, review: two seats, depends_on: [SJ], carrier: none, status: pending}
 decisions_for_the_owner: []
 now:
   status: working
-  slice: 'Retirement of completed wakes and historical Texture source rows is deployed. Score the disk claim, then measure the store by table.'
-  source_ref: origin/main 14d829f50
-  deploy_identity: 'staging and Paper VM 14d829f50be5; LIVE PAPER HEALTH: OK with persistent_disk 86.2% warning (2026-12-23T09:49Z)'
+  slice: 'SD, SR and S0'
+  source_ref: 'origin/main 7233599a9e'
+  deploy_identity: '2026-12-29 staging 7233599a9e3b, Paper 66ce65251ff8, health OK, disk 82.5%, no open alerts'
   candidate:
-    id: none
+    id: 'K23-C2'
     state: none
     ref: none
     base: none
@@ -135,12 +146,12 @@ now:
     scope: []
   conjecture:
     id: K23-C1
-    calibration_claim: 20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2
-    claim: With the ring walk observing site computers, d@e settling its own route refusals and the Paper disk bounded, later feature landings keep a recent rollback target and do not stop on the delivery path or a disk P0.
-    test: Ring-walk baseline after each deploy, d@e across 3 deploys, and check-live-paper-health disk readings; the cited claim covers the disk after K23-A and K23-B2, the earlier disk claim 20261222T0756Z settled false, and no claim is entered for the d@e half.
+    calibration_claim: '20261227T1520Z-paper-offline-sealed-measurement-attribution'
+    claim: 'The first sealed report reconciles every page and byte and the four kinds named in the claim exceed half the logical payload.'
+    test: 'Run choir-store-measure on an isolated sealed Paper copy and apply the recorded reconciliation and share test.'
     edge: missing_oracle
-    delta_o: Store composition by table on the Paper VM, so disk growth is attributed before it is bounded.
-    scope_if_supported: Node B and Node A delivery path and the Paper VM.
+    delta_o: 'Separate physical pages from per-kind payload and compare two comparable heads before claiming growth.'
+    scope_if_supported: 'Composition at the measured head only.'
     status: testing
     evidence_refs:
       - docs/problems/paper-capture-router-flush-stall-and-unbounded-load-2026-12-22.md
@@ -152,11 +163,11 @@ now:
     evidence_ref: docs/reports/2026-12-23-overnight-campaign-closing-report.md
     owner_ratification_ref: none
   belief:
-    believed_state: 'Routing is restored, the rollback baseline follows completed walks and d@e refreshes unaided. Validation passes resume across restarts, new Paper revisions write no source_ref rows, and aged wake rows retire. The historical source-set drain is deployed but not yet observed. The refusal self-heal path has still not been seen to fire live.'
-    main_uncertainty: 'How far the two retirements and vacuum lower the volume, and how much space each table and index occupies.'
-    next_observation: 'Source-row retirement lines and disk readings to 2026-12-24T10:00Z, then dbstat on an isolated restore of a sealed snapshot.'
-  blocker_or_risk: 'Disk is above the 85% warning line. Site rollback to an earlier release remains unavailable.'
-  next_action: 'Score the disk claim, measure the restored store by table, then bound or move the dominant one.'
+    believed_state: 'The December 23 disk claim settled true at 83.7%. Measurement tooling landed. Durable recovery remains on a divergent branch.'
+    main_uncertainty: 'Which reads grow with history and which retained kinds dominate the hot store?'
+    next_observation: 'Sealed report, reader inventory and conflict resolution evidence.'
+  blocker_or_risk: 'Current health does not prove bounded world-model reads or restore parity.'
+  next_action: 'Reconcile e39b6f81a8 in isolation while measuring a sealed copy. Share S0 with K27.'
 receipts:
   - id: SA-SB-landed
     boundary: implement
@@ -290,6 +301,29 @@ marker, and `14d829f50` retires verified historical `choir.source_ref` rows and
 their derived keys, leaving `choir.source_entity`. That last drain is deployed
 and not yet observed. Disk read 86.2% at 09:49Z (claim
 `20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2`).
+
+## December 29 implementation and recovery
+
+SR starts from the [storage design](../design/storage-redesign-first-slice-2026-12-27.md).
+Draft #115 closed. Its three patches have equivalents on main. At 7233599a9e
+a merge simulation against e39b6f81a8 found 23 conflicting paths. Preserve
+the original branch, reconcile each conflict with main’s later refusal tests
+and record what was retained or replaced. Review the whole integrated change
+before PR readiness. Keep distinct protected changes separately reviewable.
+
+S0 completes the measurement still owed under SD. Record page attribution,
+logical payload, reader permissions, restore classes, read amplification,
+RSS, backlog and p95 update latency. Freeze budgets before comparing candidates.
+For SH trace a capture through matching, snapshot access, forecast, settlement
+and publication. Compare ordinary work at increasing history sizes with a
+fixed active set. Investigate the 90-second load failures independently of
+the disk target. A green health gate alone cannot close SH.
+
+SAH checks missing, forbidden and corrupt history and rebuilds lost indexes.
+SJ tests crash boundaries, prior schema readers and exact revision identity.
+S1 runs the [K27 recovery matrix](choir-persistent-newsroom-2026-12-27.md#joint-storage-contract)
+on d@e, including a restored snapshot plus tail. Record the accepted commit
+and proof in both missions. No retention change follows automatically.
 
 ## Reduce the hot database fivefold, with tenfold as a stretch goal
 

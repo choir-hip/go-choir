@@ -52,10 +52,17 @@ boundaries:
 stations:
   - {id: N0, name: Freeze editorial baseline, scope: Capture ordered evidence and blind labels with total usage, class: yellow, review: none, depends_on: [], carrier: none, status: working}
   - {id: S0, name: K23 storage contract, scope: Measure an isolated sealed copy and inventory desk readers and restore classes, class: yellow, review: none, depends_on: [], carrier: K23, status: working}
-  - {id: N1, name: Persistent beat, scope: Route evidence by predictions and share investigations across continuing incidents, class: red, review: two seats, depends_on: [N0, S0], carrier: none, status: pending}
-  - {id: N2, name: Front editor, scope: Maintain a trajectory and issue nominations and challenges across beats, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
-  - {id: S1, name: K23 recovery proof, scope: Prove authorized historical reads and incremental model replay for newsroom state, class: red, review: two seats, depends_on: [S0], carrier: K23, status: pending}
-  - {id: N3, name: Paired decision and release, scope: Compare held-out results then prove deployed editions and learning, class: red, review: two seats, depends_on: [N2, S1], carrier: none, status: pending}
+  - {id: N1, name: Persistent desk runtime, scope: Run model turns with separate beat and front histories and measured inference, class: red, review: two seats, depends_on: [N0, S0], carrier: none, status: pending}
+  - {id: N2, name: Beat world models, scope: Maintain incidents and beliefs with uncertainty and contrary evidence, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
+  - {id: N3, name: Predictive subscriptions, scope: Match forecasts to later evidence and explain wakes and deferrals, class: red, review: two seats, depends_on: [N2], carrier: none, status: pending}
+  - {id: N4, name: Shared Research, scope: Coalesce equivalent inquiries and return attributed answers across beats, class: red, review: two seats, depends_on: [N3], carrier: none, status: pending}
+  - {id: N5, name: Continuing publications, scope: Revise through Texture and preserve legitimate distinct angles, class: red, review: two seats, depends_on: [N4], carrier: none, status: pending}
+  - {id: N6, name: Front world model, scope: Deliberate across beats and challenge omissions and commission missing coverage, class: red, review: two seats, depends_on: [N5], carrier: none, status: pending}
+  - {id: N7, name: Nowcasting and learning, scope: Test current judgments and settle predictions and demonstrate changed decisions, class: red, review: two seats, depends_on: [N6], carrier: none, status: pending}
+  - {id: N8, name: Shared edition, scope: Publish an ordered revision contract for K26 and digest consumers, class: red, review: two seats, depends_on: [N7], carrier: none, status: pending}
+  - {id: N9, name: Private personalization, scope: Preserve a shared editorial baseline through selection and listening, class: red, review: two seats, depends_on: [N8], carrier: none, status: pending}
+  - {id: S1, name: K23 recovery proof, scope: Consume the K23 recovery receipt for newsroom state, class: red, review: two seats, depends_on: [S0], carrier: K23, status: pending}
+  - {id: N10, name: Paired decision and release, scope: Compare held-out arms before activation and prove seven live editions and learning, class: red, review: two seats, depends_on: [N9, S1], carrier: none, status: pending}
 decisions_for_the_owner:
   - {id: D1, question: "May private world state change home?", why: Moving authority changes privacy and restore, options: [retain current authority, authorize a separate migration], default: Keep private state on its computer and expose only authorized derived views.}
 owner_rulings:
@@ -65,8 +72,8 @@ owner_rulings:
 now:
   status: working
   slice: N0 and S0
-  source_ref: origin/main 319a4568b2
-  deploy_identity: staging and Paper 4b343dc37fdf
+  source_ref: 'origin/main 7233599a9e'
+  deploy_identity: '2026-12-29 staging 7233599a9e3b, Paper 66ce65251ff8, health OK, disk 82.5%, no open alerts'
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
     id: K27-C1
@@ -85,11 +92,11 @@ now:
     evidence_ref: docs/definitions/choir-campaign.md
     owner_ratification_ref: Owner direction 2026-12-27
   belief:
-    believed_state: Shared investigations may replace repeated story-level reconstruction.
+    believed_state: 'Scripted replay landed separately at 330a72ebbf. The durable adapter is under K23 reconciliation. Live beat and front deliberation remain unproved.'
     main_uncertainty: Will trajectory maintenance and front deliberation consume more than they save?
     next_observation: Costed incident-to-publication baseline and reader inventory at one sealed head.
   blocker_or_risk: Missing historical traces can bias comparisons. Freeze prospective arrivals before scoring.
-  next_action: Freeze N0 input and cost schema and cross-reference each reader with the K23 baseline before running either arm.
+  next_action: 'Build the N0 freeze and usage path and reconcile reader identities with K23 S0. Agree edition examples with K26 before client integration.'
 receipts: []
 ---
 
@@ -123,6 +130,36 @@ straight to Texture without a Research cast. Inspect the live routing ledger
 and `internal/agentcore/wm_beat_rlm.go` before extending either. Registered
 roles and emergent beat nodes alone do not establish editorial activity.
 These observations guide diagnostics and cannot score the holdout.
+
+## December 29 acceptance by station
+
+The owner requires each beat and the front to know what is happening,
+what matters and what is likely next. N1–N10 expand the previous N1–N3.
+The front editor moves to N6 and the release decision to N10.
+
+- N0 freezes the inputs described below. Use earlier fixtures for development.
+  Keep supplied answers and future arrivals outside model context.
+- N1–N2 demonstrate actual model calls on successive material changes.
+  Show each desk’s previous belief, new evidence, contradictions, uncertainty,
+  affected people, consequences and what could change its mind. Check these
+  against independent as-of labels, including a plausible but wrong report.
+  Neither a registered role nor a scripted replay establishes this capability.
+- N3–N5 trace one forecast into a match and one justified deferral. Show two
+  desks reusing one investigation. Replay the Linux 7.5 triplicate with 243
+  intervening publications and concurrent arrivals. Preserve the unrelated
+  headset patch, contrary sources and separate angles.
+- N6–N7 require a front model with its own cross-beat beliefs. Explain a lead
+  change and a consequential omission. Test a sparsely reported high-impact
+  event against widespread commentary. Count independent origins as evidence.
+  The desks judge significance. Score present understanding separately from
+  future calibration and link an independent settlement to a later decision.
+- N8–N9 agree fixtures early with K26 for edition identity, clock, lead,
+  sections, ordered revision IDs and omissions. Verify the same edition on
+  Web, phone, digest and radio. Account for private skips, preferences and
+  additions without silently losing shared lead coverage. Prove no private
+  signal enters public judgment. K26 owns client code and release routing.
+- N10 requires the paired protocol below and K23 S1 before activation.
+  Coordinate deployment with K26 and preserve the previous edition on rollback.
 
 ## Who decides and when
 
@@ -174,8 +211,8 @@ the restart contract and never repeat a completed external effect.
 
 **Delivery decision, 2026-12-27.** Build and review the complete storage
 redesign before presenting a PR. Keep intermediate commits and CI on a
-working branch. Draft #115 contains only the initial measurement and
-lifecycle work. It is incomplete and must not land separately.
+working branch. Draft #115 closed. Its measurement and lifecycle patches reached main
+separately. They supply no proof of the complete storage redesign.
 
 Reconcile independent design reviews against the original proposal.
 Track each mechanism to implementation, failure tests and recovery proof,
