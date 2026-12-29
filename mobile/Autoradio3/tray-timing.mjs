@@ -12,3 +12,9 @@ function fade(direction){
  return {ms:match[2],animation:match[0],transition:'opacity '+match[2]+'ms '+match[3]}
 }
 export const fadeIn=fade('In'), fadeOut=fade('Out')
+
+export function trayExitDuration(){
+ const rise=trayTiming('Out').match(/"tRiseOut (\d+)ms ease-in both"/)
+ if(!rise)throw Error('Check tray rise duration')
+ return '(reduced ? '+fadeOut.ms+' : '+rise[1]+')'
+}

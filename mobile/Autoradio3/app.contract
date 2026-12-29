@@ -737,12 +737,10 @@ component App:
     after(trayFadeMs, finishFade)
 
   action closeMenu:
-    // Only the OS preference suppresses Web exit copies. A slow host
-    // without that preference already gets the renderer's fade.
-    if viewport.prefersReducedMotion && trayOpen:
+    // Animate the live field and retire it from shared state. A renderer
+    // copy can outlive its animation and duplicate the SVG mask IDs.
+    if trayOpen:
       trayFading = true
-    else:
-      resetLauncher()
     trayClosedAt = performanceNow()
     trayOpen = false
     focus("simplex-button")
@@ -1434,7 +1432,7 @@ component App:
               text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
 
         if trayVisible:
-          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayEnter -exact-exit-animation=trayLeave width="100%" height=(viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
+          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=(viewport.height * 0.62) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
             column testId="menu-sheet" position="relative" width="100%" height="100%" min-height=0 background-color=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "transparent" : theme.paper) z-index=0 border-radius=((theme.id == "rothko" || theme.id == "rothko-daylight") ? 0 : theme.radius) box-shadow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "none" : theme.shadow) overflow=((theme.id == "rothko" || theme.id == "rothko-daylight") ? "visible" : "hidden"):
               if (theme.id == "rothko" || theme.id == "rothko-daylight"):
                 PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
