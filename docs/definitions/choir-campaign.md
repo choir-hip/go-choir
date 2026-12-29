@@ -455,7 +455,9 @@ select what they transclude. Only that editorial act places material
 before readers or listeners. Preserve the underlying articles. Measure
 the understanding conveyed and the attention consumed.
 
-Start at routing. Route related articles to the same responsible desk.
+Start at routing. Capture supplies research. Each research desk retrieves
+earlier Textures and builds on them through revision or pinned transclusion
+before the beat synthesizes across accounts.
 A missed connection can split one developing account across front slots.
 Trace the [three Linux 7.5 stories](../problems/autopaper-linux-75-triplicate-2026-12-27.md)
 from capture through publication. Record which candidates vector search,
