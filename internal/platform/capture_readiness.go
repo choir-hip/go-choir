@@ -360,7 +360,12 @@ func (s *Store) recordCaptureVectorReadyTxSavepoint(ctx context.Context, tx *sql
 			}
 			if _, err := exec.ExecContext(ctx, `INSERT INTO capture_readiness
 				(capture_id, owner_id, computer_id, ingested_at, ingested_source, ready_at, ready_reason, ready_source, ready_model, ready_error_class, redelivery_count, last_seen_at, owner_private)
-				VALUES (?, ?, ?, NULL, '', ?, ?, ?, ?, ?, 0, ?, FALSE)
+				SELECT ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, 0, ?, FALSE
+				WHERE EXISTS (
+					SELECT 1 FROM og_objects o
+					WHERE o.canonical_id = ? AND o.object_kind = ? AND o.owner_id = ?
+					  AND NOT o.tombstone AND COALESCE(o.superseded_by, '') = ''
+				)
 				ON CONFLICT (capture_id) DO UPDATE SET
 					ready_at = CASE WHEN capture_readiness.ready_at IS NULL THEN GREATEST(EXCLUDED.ready_at, COALESCE(capture_readiness.ingested_at, EXCLUDED.ready_at)) ELSE capture_readiness.ready_at END,
 					ready_reason = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_reason ELSE capture_readiness.ready_reason END,
@@ -368,7 +373,8 @@ func (s *Store) recordCaptureVectorReadyTxSavepoint(ctx context.Context, tx *sql
 					ready_model = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_model ELSE capture_readiness.ready_model END,
 					ready_error_class = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_error_class ELSE capture_readiness.ready_error_class END,
 					last_seen_at = GREATEST(capture_readiness.last_seen_at, EXCLUDED.last_seen_at)`,
-				ev.CaptureID, ev.OwnerID, ev.ComputerID, now, ev.Reason, ev.Source, ev.Model, ev.ErrorClass, now); err != nil {
+				ev.CaptureID, ev.OwnerID, ev.ComputerID, now, ev.Reason, ev.Source, ev.Model, ev.ErrorClass, now,
+				ev.CaptureID, string(objectgraph.WebCaptureObjectKind), ev.OwnerID); err != nil {
 				return fmt.Errorf("capture=%s: %w", ev.CaptureID, err)
 			}
 		}
