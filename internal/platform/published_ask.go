@@ -666,14 +666,16 @@ func (s *Service) AskPublishedFor(ctx context.Context, query string, limit int, 
 				}
 				s.store.vec.ready.Store(true)
 			}
-			emb := s.store.searchEmbedder()
+			emb, unit := s.store.searchEmbedderWithUnit()
 			if emb == nil {
 				vecDone <- vectorAnswer{why: "no embedder is configured"}
 				extraDone <- extraAnswer{}
 				return
 			}
 			doneEmbed := s.store.retrievalTimer(retrievalVectorEmbed)
-			vs, err := emb.Embed(ctx, []string{embedder.QueryInput(query)})
+			vs, err := s.store.embedWithUsage(ctx, emb, embedCallOpts{
+				Shape: "query", Caller: "published_ask", Unit: unit, Attempt: 1,
+			}, []string{embedder.QueryInput(query)})
 			doneEmbed("query", 1, err)
 			if err != nil || len(vs) == 0 {
 				why := "the embedder did not answer"

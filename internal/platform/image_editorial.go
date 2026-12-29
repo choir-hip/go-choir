@@ -196,11 +196,13 @@ type editorialCorpusRow struct {
 }
 
 func (s *Service) searchEmbeddedCorpusImages(ctx context.Context, queryText string, limit int) ([]ImageSearchCandidate, string) {
-	emb := s.store.searchEmbedder()
+	emb, unit := s.store.searchEmbedderWithUnit()
 	if emb == nil {
 		return nil, "semantic image search unavailable: no embedder is configured"
 	}
-	v, err := corpusVector(ctx, emb, embedder.QueryInput(queryText))
+	v, err := s.store.corpusVector(ctx, emb, embedCallOpts{
+		Shape: "image_query", Caller: "image_editorial_search", Unit: unit, Attempt: 1,
+	}, embedder.QueryInput(queryText))
 	if err != nil {
 		return nil, "semantic image search unavailable: " + err.Error()
 	}

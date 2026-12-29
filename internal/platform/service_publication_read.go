@@ -692,11 +692,13 @@ func (s *Service) searchAllPublicStoryVectors(ctx context.Context, query string,
 		}
 		s.store.vec.ready.Store(true)
 	}
-	emb := s.store.searchEmbedder()
+	emb, unit := s.store.searchEmbedderWithUnit()
 	if emb == nil {
 		return nil, nil
 	}
-	vs, err := emb.Embed(ctx, []string{embedder.QueryInput(query)})
+	vs, err := s.store.embedWithUsage(ctx, emb, embedCallOpts{
+		Shape: "query", Caller: "published_search", Unit: unit, Attempt: 1,
+	}, []string{embedder.QueryInput(query)})
 	if err != nil || len(vs) == 0 {
 		return nil, err
 	}
