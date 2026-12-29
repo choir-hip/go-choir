@@ -37,8 +37,9 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const w=Math.ceil(width/4)*4,h=Math.ceil(height/4)*4
     const queue=el.matches(queueSelector)
     // Reuse a small set of contours across the virtual list.
-    const seed=queue?tag.replace(/\d+$/,n=>String(Number(n)%7)):tag.replace(/-\d+$/, '')
     const row=el.matches(rowSelector)
+    const list=queue||row||tag.startsWith('shelf-entry-')
+    const seed=list?tag.replace(/\d+$/,n=>String(Number(n)%7)):tag.replace(/-\d+$/, '')
     const sample=tag.startsWith('theme-')?getComputedStyle(el):null
     const swatch=(key:string,fallback:string)=>sample?.getPropertyValue('--sample-'+key).trim()||fallback
     const sampleInks=swatch('inks',inks).replaceAll('|',';')
@@ -52,18 +53,20 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const body=queue?palette.paper:card?palette.paper2:paper
     const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
     const halo=(tint.halo||body)
-    const box='0 0 '+g.fullWidth+' '+g.fullHeight
+    // Crop the broad outer halo on list items. Spread the softer interior
+    // past the neighboring row without enlarging any hit boxes.
+    const box=list?[g.bleed-4,g.bleed-3,w+8,h+6].join(' '):'0 0 '+g.fullWidth+' '+g.fullHeight
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
     for(const c of g.coats){
       const color=c.role==='body'?body:c.role==='halo'?halo:under
       // A queue item sits on another field. Carry its pigment through
       // the body and soften the rim so it doesn't read as a border.
-      if(queue && c.role==='undercoat')continue
+      if(list && c.role==='undercoat')continue
       svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'
     }
-    if(queue){
+    if(list&&!sample){
       const face=g.coats.filter(c=>c.opacity===1).at(-1)!
-      svg+='<path data-queue-wash="" fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
+      svg+='<path data-list-wash="" fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
     }
     if(masks&&!reduced&&g.hasTiles&&tint.brushed){
       const colors=brushPaint(body+'|'+under+'|',palette).coats
@@ -83,11 +86,12 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       rules.set(el,rule)
       el.dataset.rothkoId=String(serial)
     }
-    rule.style.setProperty('--control-outset',(queue?0:row||tag.startsWith('shelf-entry-')?Math.min(g.bleed,8):g.bleed)+'px')
+    const gap=list&&el.parentElement?parseFloat(getComputedStyle(el.parentElement).rowGap)||0:0
+    rule.style.setProperty('--control-outset',list?(8+gap/2)+'px 4px':g.bleed+'px')
     if(row){
       rule.style.setProperty('box-sizing','border-box','important')
       rule.style.setProperty('padding-inline','14px','important')
-      rule.style.setProperty('margin-block',sample?'2px':'7px','important')
+      rule.style.setProperty('margin-block','0px','important')
       if(!tag.startsWith('chapter-'))rule.style.setProperty('text-align','left','important')
     }
     rule.style.setProperty('--control-image','url("data:image/svg+xml,'+encodeURIComponent(svg+'</svg>')+'")')
