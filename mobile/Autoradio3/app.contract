@@ -647,7 +647,7 @@ component App:
   action signInToAsk:
     toggleMenu()
     showSettings()
-    toggleAccount()
+    accountOpen = true
   action resumeChat(thread: string, computer: string):
     if mayResume && browseBound && conversations.ticket == threadTicket && computer == confirmedComputer && thread != "":
       exitThreads()
