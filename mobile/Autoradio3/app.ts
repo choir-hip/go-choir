@@ -649,7 +649,7 @@ import {takeDesktop,storeDesktop} from './surface-host.ts'
 import {packDesktop,unpackDesktop,emptyDesktop,type Visit,type Desktop} from './desktop.ts'
 export async function reopenDesktop(owner:string):Promise<Desktop>{
   const saved=unpackDesktop(takeDesktop(),owner)
-  if(!saved.computer)return emptyDesktop()
+  if(!saved.visits.length)return saved
   try{
     const read=workspace(fetch,browserOrigin())
     // Resolve document titles from the scoped index, never the saved layout.

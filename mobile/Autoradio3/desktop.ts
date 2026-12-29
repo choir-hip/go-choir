@@ -8,16 +8,16 @@ export function emptyDesktop():Desktop{
   return {owner:'',computer:'',visits:[],order:[],minimized:[],desk:false,serial:0}
 }
 export function unpackDesktop(raw:string,owner:string):Desktop{
-  if(!owner||!raw||raw.length>limit)return emptyDesktop()
+  if(!raw||raw.length>limit)return emptyDesktop()
   try{
     const data=JSON.parse(raw)
-    if(data.owner!==owner||typeof data.computer!=='string'||!data.computer||!Array.isArray(data.visits))return emptyDesktop()
+    if(data.owner!==owner||typeof data.computer!=='string'||!Array.isArray(data.visits))return emptyDesktop()
     const result={...emptyDesktop(),owner,computer:data.computer,desk:data.desk===true}
     const names=new Set(['home','paper','reader','shows'])
     if(result.desk)names.add('Choir Desk')
     const documents=new Set<string>()
     for(const row of data.visits){
-      if(!row||!roots.includes(row.area))continue
+      if(!owner||!data.computer||!row||!roots.includes(row.area))continue
       const {slot,area,doc}=row
       if(!Number.isSafeInteger(slot)||slot<0||slot>=Number.MAX_SAFE_INTEGER)continue
       if(slot && (area!=='Textures'||typeof doc!=='string'||!/^doc:[A-Za-z0-9_-]+$/.test(doc)||documents.has(doc)))continue
@@ -35,10 +35,14 @@ export function unpackDesktop(raw:string,owner:string):Desktop{
   }catch{return emptyDesktop()}
 }
 export function packDesktop(owner:string,computer:string,windows:Visit[],order:string[],minimized:string[],desk:boolean){
-  if(!owner||!computer)return ''
+  if(!owner&&windows.length)return ''
   const visits=windows.filter(v=>v.owner===owner&&v.computer===computer&&roots.includes(v.area))
     .map(v=>({area:v.area,slot:v.slot,doc:v.slot?v.trail[0]:''}))
   const clean=unpackDesktop(JSON.stringify({owner,computer,visits,order,minimized,desk}),owner)
-  if(!clean.visits.length&&!clean.desk)return ''
+  if(!clean.visits.length){
+    // Public frames have no dependency on a private computer selection.
+    clean.computer=''
+    if(!clean.desk&&!clean.minimized.length&&clean.order.length<2)return ''
+  }
   return JSON.stringify({...clean,visits:clean.visits.map(({area,slot,trail})=>({area,slot,doc:trail[0]}))})
 }

@@ -23,3 +23,14 @@ test('wrong listener, missing identity, malformed or mutated layout never suppli
  const saved=unpackDesktop(JSON.stringify(crafted),'a')
  expect(saved.visits.every(v=>v.area==='Mail'&&!v.trail.length)).toBe(true)
 })
+test('Desk and route layout need no private computer, including signed out',()=>{
+ for(const owner of ['a','']){
+   const desk=unpackDesktop(packDesktop(owner,'',[],['home','Choir Desk'],[],true),owner)
+   expect(desk.desk).toBe(true)
+   expect(desk.visits).toEqual([])
+   const route=unpackDesktop(packDesktop(owner,'',[],['paper','home'],['paper'],false),owner)
+   expect(route.order).toEqual(['paper','home'])
+   expect(route.minimized).toEqual(['paper'])
+   expect(unpackDesktop(JSON.stringify({...route,visits:[{area:'Files',slot:0}]}),owner).visits).toEqual([])
+ }
+})

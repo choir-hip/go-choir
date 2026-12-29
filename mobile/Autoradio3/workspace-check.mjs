@@ -247,6 +247,17 @@ export async function workspaceCheck(page,base){
   // Restore only scoped window membership, never a private body or draft.
   const layoutKey='choir.exact3.desktop.v1'
   const stored=()=>page.evaluate(k=>sessionStorage.getItem(k),layoutKey)
+  await open('choir-desk')
+  await page.waitForFunction(k=>JSON.parse(sessionStorage.getItem(k))?.desk,layoutKey)
+  await page.reload()
+  await id('size-Choir Desk').waitFor()
+  await id('close-Choir Desk').click()
+  await id('minimize-home').click()
+  await page.waitForFunction(k=>JSON.parse(sessionStorage.getItem(k))?.minimized.includes('home'),layoutKey)
+  await page.reload()
+  await page.waitForFunction(()=>document.querySelector('[data-testid="frame-home"]')?.inert)
+  await open('radio')
+  await id('size-home').waitFor()
   await open('mail')
   await id('item-Mail-0').waitFor()
   await id('minimize-Mail').click()

@@ -1460,7 +1460,7 @@ component App:
     after(1, startLayout)
   action finishLayout:
     layoutReady = true
-    if desktop && layoutRoute && !failed(remembered) && !pending(account) && layoutGeneration == scopeGeneration && currentOwner != "" && (remembered?.owner ?? "") == currentOwner && privateWindows.length == 0 && !deskOpen && !trayOpen && !asking && documentSerial == 0:
+    if desktop && layoutRoute && !failed(remembered) && !pending(account) && layoutGeneration == scopeGeneration && settledMember && (remembered?.owner ?? "") == currentOwner && (remembered?.order ?? []).length > 0 && privateWindows.length == 0 && !deskOpen && !trayOpen && !asking && documentSerial == 0:
       privateWindows = remembered?.visits ?? []
       documentSerial = remembered?.serial ?? 0
       deskOpen = remembered?.desk ?? false
