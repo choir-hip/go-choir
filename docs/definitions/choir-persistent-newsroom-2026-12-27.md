@@ -76,8 +76,8 @@ owner_rulings:
 now:
   status: working
   slice: N0 and S0
-  source_ref: 'origin/main dfa4029207'
-  deploy_identity: 'Current unknown. Last recorded 2026-12-29 staging 7233599a9e3b, Paper 66ce65251ff8, health OK, disk 82.5%, no open alerts'
+  source_ref: 'origin/main 1add4ffc72'
+  deploy_identity: '2026-12-29 staging and Paper be11389edeeb, health OK, disk warning 85.7%, no open alerts'
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
     id: K27-C1
@@ -100,7 +100,7 @@ now:
     main_uncertainty: Will trajectory maintenance and front deliberation consume more than they save?
     next_observation: Compare ordered publication and revision pairs at selection, render and open for one costed development edition at a sealed head.
   blocker_or_risk: Missing historical traces can bias comparisons. Freeze prospective arrivals before scoring.
-  next_action: 'Reconcile existing N0 work against main and K23 S0. Trace one development edition through the Exact 3 reader and freeze the two-revision example below before any ranking change.'
+  next_action: 'Compare K26 opens with the frozen edition-2 and edition-3 projections. Reconcile N0 freeze and K23 S0 before changing ranking.'
 receipts: []
 ---
 
@@ -177,6 +177,10 @@ as well as savings. No live allocation, new spend or change to the acceptance
 criteria below follows from this proposed comparison.
 
 ## First implementation — one front Texture across two revisions
+
+[Scripted reader control](../evidence/k27-front-replay-2026-12-29.md).
+Both prefix runs matched the full replay. This supplies ordered historical
+targets only. The front source and forecast bindings remain open.
 
 **N0 development proof.** Use the existing replay and a development stream
 outside the sealed holdout. Start with one beat, one unfolding story, one

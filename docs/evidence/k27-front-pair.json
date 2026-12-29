@@ -1,0 +1,125 @@
+{
+  "scripted": true,
+  "editions": [
+    {
+      "id": "edition-2",
+      "clock": "2026-12-27T12:40:00Z",
+      "witness_digest": "9354ab739edbc6cd7b1b1f1838c5954baeac17ba7309f38a5620f74b6307a142",
+      "lead": "pub-geography-dcbdc1c5800d01e8",
+      "stories": [
+        {
+          "publication_id": "pub-geography-dcbdc1c5800d01e8",
+          "revision_id": "pub-geography-dcbdc1c5800d01e8-v1",
+          "latest_revision": 1,
+          "title": "Storm warning closes Crypto.com Arena ahead of NBA final",
+          "route": {
+            "bare": "/pub/texture/storm-warning-closes-cryptocom-arena-ahead-of-nba-final-c19a0c1cc9026a59",
+            "permalink": "/pub/texture/storm-warning-closes-cryptocom-arena-ahead-of-nba-final-c19a0c1cc9026a59/v1"
+          },
+          "content_digest": "cf9a309a741ce5ee2646213bf20b4d4f24e36d8a9453bb700a7906dcfdc93828",
+          "part": "body",
+          "body": "Los Angeles officials extended the Crypto.com Arena closure under the storm warning."
+        },
+        {
+          "publication_id": "pub-sports-fe20fcd64a746ce7",
+          "revision_id": "pub-sports-fe20fcd64a746ce7-v1",
+          "latest_revision": 1,
+          "title": "Lakers beat Celtics 112-108 in NBA final",
+          "route": {
+            "bare": "/pub/texture/lakers-beat-celtics-112-108-in-nba-final-e1b0dce161d31814",
+            "permalink": "/pub/texture/lakers-beat-celtics-112-108-in-nba-final-e1b0dce161d31814/v1"
+          },
+          "content_digest": "35254282e2bc39a11e76a66bc6e82753d75d3fdce4fef81f7b9392c6a74ba960",
+          "part": "body",
+          "body": "The Boston Celtics fell to the Los Angeles Lakers 112-108 in the NBA final."
+        },
+        {
+          "publication_id": "pub-geography-022ea8513f437022",
+          "revision_id": "pub-geography-022ea8513f437022-v1",
+          "latest_revision": 1,
+          "title": "Storm warning issued for San Francisco Bay Area",
+          "route": {
+            "bare": "/pub/texture/storm-warning-issued-for-san-francisco-bay-area-cc6dde4f34841a95",
+            "permalink": "/pub/texture/storm-warning-issued-for-san-francisco-bay-area-cc6dde4f34841a95/v1"
+          },
+          "content_digest": "5ae213af4fa684e60855f49b5366f93f60b7c3566fbf8a3652aa37b2cd12817d",
+          "part": "body",
+          "body": "Schools and transit agencies in the San Francisco Bay Area prepared as the storm warning continued."
+        },
+        {
+          "publication_id": "pub-sports-012c754d8ddf4f68",
+          "revision_id": "pub-sports-012c754d8ddf4f68-v1",
+          "latest_revision": 1,
+          "title": "How to watch Lakers vs Celtics: TV channel, streaming and start time",
+          "route": {
+            "bare": "/pub/texture/how-to-watch-lakers-vs-celtics-tv-channel-streaming-and-star-8c06abbf5c419d30",
+            "permalink": "/pub/texture/how-to-watch-lakers-vs-celtics-tv-channel-streaming-and-star-8c06abbf5c419d30/v1"
+          },
+          "content_digest": "5c6bc42729774a9be74b9f1d9163e8d2f4ed2e7a86f12b93eb6f9c705ae41029",
+          "part": "body",
+          "body": "A viewing guide for the Lakers vs Celtics NBA final gives the start time, television channel and streaming details."
+        }
+      ]
+    },
+    {
+      "id": "edition-3",
+      "clock": "2026-12-27T12:55:00Z",
+      "witness_digest": "ec97e08f487132a80ec633ed962dbb2a61f88cced28a2125cbf5a0f3e82a94d8",
+      "lead": "pub-sports-fe20fcd64a746ce7",
+      "stories": [
+        {
+          "publication_id": "pub-sports-fe20fcd64a746ce7",
+          "revision_id": "pub-sports-fe20fcd64a746ce7-v2",
+          "latest_revision": 2,
+          "title": "Correction: Lakers beat Celtics 112-110 in NBA final",
+          "route": {
+            "bare": "/pub/texture/lakers-beat-celtics-112-108-in-nba-final-e1b0dce161d31814",
+            "permalink": "/pub/texture/lakers-beat-celtics-112-108-in-nba-final-e1b0dce161d31814/v2"
+          },
+          "content_digest": "f83265c744dcc68178d763d2877f002f7884b545f1ec225dcab9a1aa0e9fe50d",
+          "part": "body",
+          "body": "Correction: an earlier report said 112-108. The final score was 112-110."
+        },
+        {
+          "publication_id": "pub-geography-dcbdc1c5800d01e8",
+          "revision_id": "pub-geography-dcbdc1c5800d01e8-v1",
+          "latest_revision": 1,
+          "title": "Storm warning closes Crypto.com Arena ahead of NBA final",
+          "route": {
+            "bare": "/pub/texture/storm-warning-closes-cryptocom-arena-ahead-of-nba-final-c19a0c1cc9026a59",
+            "permalink": "/pub/texture/storm-warning-closes-cryptocom-arena-ahead-of-nba-final-c19a0c1cc9026a59/v1"
+          },
+          "content_digest": "cf9a309a741ce5ee2646213bf20b4d4f24e36d8a9453bb700a7906dcfdc93828",
+          "part": "body",
+          "body": "Los Angeles officials extended the Crypto.com Arena closure under the storm warning."
+        },
+        {
+          "publication_id": "pub-geography-022ea8513f437022",
+          "revision_id": "pub-geography-022ea8513f437022-v1",
+          "latest_revision": 1,
+          "title": "Storm warning issued for San Francisco Bay Area",
+          "route": {
+            "bare": "/pub/texture/storm-warning-issued-for-san-francisco-bay-area-cc6dde4f34841a95",
+            "permalink": "/pub/texture/storm-warning-issued-for-san-francisco-bay-area-cc6dde4f34841a95/v1"
+          },
+          "content_digest": "5ae213af4fa684e60855f49b5366f93f60b7c3566fbf8a3652aa37b2cd12817d",
+          "part": "body",
+          "body": "Schools and transit agencies in the San Francisco Bay Area prepared as the storm warning continued."
+        },
+        {
+          "publication_id": "pub-sports-012c754d8ddf4f68",
+          "revision_id": "pub-sports-012c754d8ddf4f68-v1",
+          "latest_revision": 1,
+          "title": "How to watch Lakers vs Celtics: TV channel, streaming and start time",
+          "route": {
+            "bare": "/pub/texture/how-to-watch-lakers-vs-celtics-tv-channel-streaming-and-star-8c06abbf5c419d30",
+            "permalink": "/pub/texture/how-to-watch-lakers-vs-celtics-tv-channel-streaming-and-star-8c06abbf5c419d30/v1"
+          },
+          "content_digest": "5c6bc42729774a9be74b9f1d9163e8d2f4ed2e7a86f12b93eb6f9c705ae41029",
+          "part": "body",
+          "body": "A viewing guide for the Lakers vs Celtics NBA final gives the start time, television channel and streaming details."
+        }
+      ]
+    }
+  ]
+}

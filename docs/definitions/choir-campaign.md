@@ -33,7 +33,7 @@ metamission:
     readiness: drafted
     status: parked
     depends_on: []
-    note: '2026-12-27. Exact 3 migration parked. Continue independent app fixes, local voice and onboarding on Exact 2.'
+    note: 'The K13 migration remains parked. K26 owns clean Exact 3 replacement.'
   - id: K14
     path: docs/definitions/choir-autoradio-desk-learning-2026-12-19.md
     readiness: executable
@@ -400,7 +400,7 @@ a higher level does not start by working around a broken lower one.
   full-screen Chatbox with text plus both voice modes (dictation and live
   voice) over the `<2B` local model, the Autoradio cloud desk, multi-agent and
   hybrid-encrypted Matrix addressing, and Scripta as a thin client of Choir.
-  Kobo and the Exact 3 cutover are parked.
+  Kobo and the old K13 migration are parked. K26 owns the active clean Exact 3 cutover.
 - **Level 3, onboarding and model configuration.** Sequenced **right after the
   thin client works**, not deferred indefinitely (owner's refinement, 2026-12-20;
   see the ruling in this file and [big-picture.md](../big-picture.md)).
