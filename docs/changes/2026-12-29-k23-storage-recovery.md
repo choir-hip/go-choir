@@ -44,3 +44,56 @@ Protected surfaces include evidence, canonical Texture reads and writes,
 snapshot replacement, version floors, runtime history, guest transactions
 and recovery authorities. No change to tape authority or doctrine. The
 candidate is for independent review only.
+
+## Upstream review follow-up on c46e5b3422
+
+The following red changes stay local. Undo by reverting the follow-up
+commits in reverse order and rebuilding disposable data. Preserve any
+quarantined index for inspection. No authority or retention change.
+
+- H1. A startup refusal returned HTTP 200 and nil errors without a usable
+  head or scope. Check that explicit reader before ordinary eligibility.
+  A healthy reader without an exact head still uses complete hot rows.
+- H2–H4. The boot path opens the catalog after materialization. A committed
+  swap previously left all old catalog components at the live name.
+  Quarantine the closed index and sidecars during committed cleanup before
+  removing the journal. Rollback keeps the old catalog. A new pending swap
+  while the store is open now refuses until a closed boot. This is a
+  defensive check because ordinary boot already recovers before open.
+  Refuse orphan backups even with a live database. A nonempty directory
+  at a cleanup path reproduced silent failure. Keep the journal for retry.
+  The tests exercise local file replacement, not power loss or host backfill.
+- H5. The producer already assigns one keep policy per operation. Reject
+  contradictory sets at catalog admission. No schema change. This does not
+  audit previously populated indexes for contradictory direct writes.
+- H6. Logical coverage alone failed to authorize a tape read as intended.
+  Keep schema markers distinct from coverage. Rebuild did install over an
+  orphan WAL. Refuse destination sidecars, use a private staging directory,
+  verify a truncating checkpoint and install without replacing a concurrent
+  creator. The destination filesystem must support hard links.
+- H7–H8. Validate a batch before publishing any observations or mutations.
+  Inbox planning now sees pending command receipts, heads, records and
+  unread casts. A repeated command had conflicted with itself. A repeated
+  command and a distinct command now produce sequences 1, 1, 2. Unsupported
+  projection edge checks still refuse.
+- Durable replay identified offline research as a registered desk. Use
+  the v2 fixture actor, inquiry namespace and schema-bound checkpoint scope.
+  Reject conflicting registrations. Pre-v2 disposable fixtures need a clean
+  rebuild. See the recovery problem for the remaining adapter blockers.
+
+### Local reproduction
+
+On Go 1.26.10 the final code passed all 15 uncached suites below. The
+second selection passed in eight packages with the 93 test names declared
+in their changed test files. The guest checkpoint / projection boundary
+also passed a separate verbose run at after_checkpoint, before_projection
+and after_projection, alongside TestMixedCheckpointColdChain and
+TestDurableEvidenceRefusalInvalidatesBatch. The test hooks simulate process
+failure on disposable data. No deployed proof or independent approval.
+
+```sh
+export GOTOOLCHAIN=go1.26.10 GOPROXY=off
+go test -count=1 ./internal/{newsroom,editorial,isolatedmigration,versionfence,historyread,storeoffline,historyarchive,historycatalog,contentmanifest,retentiondeps,retirementplan,storeschema,storagelifecycle} ./cmd/{choir-store-measure,choir-newsroom-replay}
+pattern=$(git diff 7233599a9e HEAD --name-only | grep '_test.go$' | grep -E 'internal/(store|agentcore|autoputer|platform|vmctl|updater|objectgraph|siterelay)/' | xargs grep -h '^func Test' | cut -d'(' -f1 | cut -d' ' -f2 | grep -v '^TestMain$' | paste -sd '|' -)
+go test -p 2 -count=1 -run "^($pattern)$" ./internal/{store,objectgraph,agentcore,autoputer,platform,updater,vmctl,siterelay}
+```
