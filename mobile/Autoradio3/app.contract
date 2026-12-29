@@ -2894,11 +2894,10 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
           text "◢" color=accent font-size=14 pointer-events="none"
 
 component LibraryPane(launch: action(string), desktop: bool, playTake: action(string), takePlaying: string, takeFailed: string, control: action(string, string), controlling: bool, requestKey: string, resultState: string, readStory: action(string, string), compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit, bool), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
-  state requestedPages = ""
-  derive showPdf = web && bound && requestedPages == ticket && keyNow.startsWith("file:") && keyNow.toLowerCase().endsWith(".pdf")
-  resource pages = showPages(owner, computer, area, keyNow, ticket) when showPdf as shape PdfPage else empty()
+  derive showPdf = web && bound && keyNow.startsWith("pdf:") && keyNow.toLowerCase().endsWith(".pdf")
+  resource pages = showPages(owner, computer, area, "file:" + keyNow.slice(4), ticket) when showPdf as shape PdfPage else empty()
   action openPages:
-    requestedPages = ticket
+    openItem("pdf:" + keyNow.slice(5))
   mutation original as shape UploadResult
   state originalTicket = ""
   action download:

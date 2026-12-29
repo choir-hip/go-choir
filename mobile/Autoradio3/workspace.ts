@@ -308,14 +308,20 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       const root=area==='Files'?'/':'/Imported documents'
       const selection=key.startsWith('chapter:')?JSON.parse(key.slice(8)):null
       if(selection!==null&&(!Array.isArray(selection)||selection.length!==2||selection.some(v=>typeof v!=='string'||!v)))return refusal()
-      const file=key.startsWith('file:')||!!selection
+      const pages=key.startsWith('pdf:')
+      const file=key.startsWith('file:')||!!selection||pages
       if(key&&!file&&!key.startsWith('folder:'))return refusal()
-      const path=selection?selection[0]:key?key.slice(file?5:7):root
+      const path=selection?selection[0]:key?key.slice(pages?4:file?5:7):root
       if(normalize(path)!==path||path.includes('\\')||root!=='/'&&path!==root&&!path.startsWith(root+'/'))return refusal()
       const endpoint='/api/files'+encodePath(path)
       if(file){
         result.title=nameOf(path)
         const kind=kindOf(result.title,false)
+        if(pages){
+          if(kind!=='pdf')return refusal()
+          await verify()
+          return result
+        }
         if(selection&&kind!=='epub')return refusal()
         if(kind==='epub'){
           try{

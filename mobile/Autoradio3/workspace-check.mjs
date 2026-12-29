@@ -331,7 +331,6 @@ export async function workspaceCheck(page,base){
   await id('back-Imported documents').click()
   await viewer.waitFor({state:'detached'})
   assert.equal(await page.evaluate(async url=>fetch(url).then(()=>true,()=>false),pdfUrl),false)
-  await id('item-Imported documents-1').click()
   const downloaded=page.waitForEvent('download')
   await id('download-original').click()
   const original=await downloaded
