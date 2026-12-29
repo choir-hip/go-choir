@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict'
 export async function askCheck(page,base){
  const id=name=>page.getByTestId(name)
- const routes=['**/auth/session','**/api/compute/status','**/api/chat/turns','**/api/chat/threads/*','**/api/chat/threads?**']
+ const routes=['**/auth/session','**/api/compute/status','**/api/chat/turns','**/api/chat/threads/*','**/api/chat/threads?**','**/api/chat/targets']
  let earlier=[]
  let owner='first',posts=0,body,ready=false,offline=false,refuse=false
+ await page.route(routes[5],r=>r.fulfill({json:{desks:[{slug:'management',label:'Management',accepts:['manual']}]}}))
  await page.route(routes[0],r=>offline?r.abort():r.fulfill({json:{authenticated:true,user:{id:owner,email:'fixture@example.invalid'}}}))
  await page.route(routes[1],r=>r.fulfill({json:{computers:[{computer_id:'fixture',current:true}]}}))
  await page.route(routes[2],r=>{
@@ -178,6 +179,18 @@ export async function askCheck(page,base){
        const answer=document.querySelector('[data-testid=ask-answer]').getBoundingClientRect()
        return answer.top>=box.top-1 && answer.top+22<=box.bottom+1
      })
+     await id('ask-new').click()
+     await id('ask-draft').fill('Which work is active?')
+     await id('ask-target').click()
+     await id('item-Chat-0').filter({hasText:'Management'}).click()
+     assert.equal(await id('ask-draft').inputValue(),'Which work is active?')
+     await id('ask-send').click()
+     await id('ask-answer').waitFor()
+     assert.deepEqual(body.target,{kind:'desk',slug:'management'})
+     assert.deepEqual(body.page,{address:'',title:''})
+     assert.equal(await id('ask-target').count(),0)
+     await id('ask-new').click()
+     await id('ask-target').filter({hasText:'Autoradio'}).waitFor()
    }finally{await page.unroute(route)}
    console.log('ok Ask reconciles a lost reply, retains later typing and isolates owners')
  }finally{for(const pattern of routes)await page.unroute(pattern)}

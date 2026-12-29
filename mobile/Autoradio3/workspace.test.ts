@@ -301,3 +301,14 @@ test('Files aligns quoted, ragged and tab-separated rows and identifies limited 
  expect(sample.grid[0].cells.length).toBe(12)
  expect(sample.title).toContain('Preview')
 })
+
+test('desk choices come from the active computer and expanded turns require the selected target',async()=>{
+ const target={kind:'desk',slug:'management'}
+ const rows=[{thread_id:'one',target,role:'user',text:'Question',turn_id:'u'}]
+ const routes={'/api/chat/targets':{desks:[{slug:'management',label:'Management',accepts:['manual']},{slug:'other',label:'Other',accepts:['voice']}]},'/api/chat/threads/one':{thread_id:'one',target,rows}}
+ const {run}=fixture(routes)
+ expect((await run('a','c','Chat','targets')).rows.map(r=>r.key)).toEqual(['desk:management'])
+ expect((await run('a','c','Chat','before:management:u:one')).thread).toEqual('one')
+ await expect(run('a','c','Chat','before:other:u:one')).rejects.toThrow()
+ await expect(fixture(routes,true).run('a','c','Chat','targets')).rejects.toThrow()
+})
