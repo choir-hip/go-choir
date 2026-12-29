@@ -219,3 +219,22 @@ cost once. The fixture does not measure live queue capacity, allocate
 compute or alter the live topic graph. Uncached newsroom, world-machine
 and replay CLI tests passed locally. CI and deployed proof remain open.
 Revert and regenerate offline receipts and archives for rollback.
+
+### Report identity and research credit
+
+Replay now keys document density and the work on later annotations by
+the same report identity (publisher, normalized URL, title, body, kind).
+Five originals can raise five questions through later annotations.
+Those annotations add no independent arrivals. Reuse is explicit on
+each reply and attribution. Editorial background pins appear only in
+context_revision_ids. A new revision is required to change the relation
+to supporting transclusion. The graph tests exercise this immutable
+pair and verify no outlet or self-citation credit passes through context.
+
+Supersedes the intermediate pins above. V2 scenario inputs now produce
+v5 receipts and v4 archives. Regenerate disposable archives from the
+scenario. CLI stdout SHA-256 is
+`587d2198a0b1cdbfa6231ab6b5d822d0647a7e24bf92690a2d9b91d66fdde305`.
+Uncached world-machine, newsroom and replay CLI tests, focused race tests
+and vet passed locally. No live routing or storage claim. Revert and
+regenerate replay artifacts to undo.

@@ -774,6 +774,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 		OriginPublisher: d.Publisher,
 		Mentions:        d.Entities,
 		Metadata: map[string]string{
+			"doc_hash":     reportIdentity(d),
 			"url":          normalizeURL(d.URL),
 			"available_at": availableAt.Format(time.RFC3339Nano),
 			"delivery_id":  d.DeliveryID,
@@ -1406,6 +1407,11 @@ func (e *Engine) predictionRecords() []PredictionRecord {
 }
 
 // helpers
+
+// reportIdentity is independent of feed, annotation and research work.
+func reportIdentity(d Delivery) string {
+	return shaHex(mustJSON([]string{d.Publisher, normalizeURL(d.URL), d.Title, d.Body, d.Kind}))
+}
 
 func deliveryDigest(d Delivery) string {
 	// Content identity for duplicate/conflict detection; delivery and observed

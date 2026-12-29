@@ -520,3 +520,16 @@ vertical, from the first matching request in that vertical, excluding
 later lookups of a completed answer. Build the participant set before
 retrieving context for the first cast. Test two established incidents
 sharing a question for the first time and a busy subscribed vertical.
+
+### Recheck of f1ad256091
+
+Three recurring errors arise from counting different things with one ID.
+Use one report identity for density and document counts, a delivery for
+the request's provenance, and a request for its reply. Join retagged
+requests to the report counted in the detector. Exercise five original
+reports whose questions occur only on later annotations. A lookup of an
+old result needs a reuse marker on the reply and attribution. Record
+background pins in context_revision_ids separately from corroborating
+transclusions. Check graph admission, the immutable pair, independent
+publisher traversal and self-citation statistics directly. Refuse a
+missing reporting parent before opening a replay.
