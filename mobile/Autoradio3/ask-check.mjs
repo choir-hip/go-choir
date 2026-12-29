@@ -26,7 +26,7 @@ export async function askCheck(page,base){
    assert.equal(r.request().headers()['x-choir-computer'],'fixture')
    const prompt={thread_id,turn_id,target,role:'user',text:words}
    const reply={...prompt,role:'desk',turn_id:turn_id+'.r',parent_turn_id:turn_id,text:'A verified answer',status:'completed'}
-   return r.fulfill({json:{thread_id,target,rows:ready?[...earlier,prompt,reply]:[prompt]}})
+   return r.fulfill({json:{thread_id,target,rows:ready?[...earlier.filter(row=>row.thread_id===thread_id),prompt,reply]:[prompt]}})
  })
  try{
    await page.goto(base)
