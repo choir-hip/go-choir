@@ -1886,15 +1886,17 @@ component App:
                 text visit.area class=theme.read font-size=24 color=theme.fg flex=1
                 button "Close" id=`kept-${visit.area}` press=dismissWindow(visit.area) min-height=44 appearance="none" color=theme.accent
               if editorBound && editArea == visit.area && visit.owner == editOwner && visit.computer == editComputer:
-                if editDoc == "":
-                  input value=editTitle input=changeTitle aria-label="Document title" placeholder="Document title" testId="texture-title" disabled=pending(written) min-height=44 color=theme.fg background-color=theme.paper2
-                else:
-                  text editTitle color=theme.fg font-size=18 line-clamp=2
-                  textarea value=editText input=changeText aria-label="Markdown source" testId="texture-source" disabled=pending(written) width="100%" flex=1 min-height=80 font-size=17 color=theme.fg background-color=theme.paper2
-                text (pending(written) ? "Saving…" : failed(written) || (written?.state ?? "") == "unknown" ? "Could not confirm the write. Check the document before trying again." : (written?.state ?? "") == "conflict" ? "The document changed. Copy your draft before reopening." : (written?.state ?? "") == "unsupported" ? "This edit would replace structured content." : (written?.state ?? "") == "large" ? "This change exceeds the server size limit." : (written?.state ?? "") != "" ? "Could not save. Check your connection and account." : "Unsaved · kept in this tab until reload") testId="texture-state" color=theme.muted font-size=14
                 row width="100%" gap=16:
                   button (confirmDiscard ? "Discard draft" : "Cancel") press=cancelEdit disabled=pending(written) min-height=44 color=theme.accent appearance="none"
                   button (editDoc == "" ? "Create" : "Save") press=saveDocument testId="save-texture" disabled=(pending(written) || failed(written) || (written?.state ?? "") == "unknown" || (editDoc == "" && editTitle.trim() == "")) min-height=44 color=theme.accent appearance="none"
+                scroll width="100%" flex=1 min-height=0:
+                  column width="100%" gap=10 padding-bottom=(desktop ? 16 : 156):
+                    if editDoc == "":
+                      input value=editTitle input=changeTitle aria-label="Document title" placeholder="Document title" testId="texture-title" disabled=pending(written) min-height=44 color=theme.fg background-color=theme.paper2
+                    else:
+                      text editTitle color=theme.fg font-size=18 line-clamp=2
+                      textarea value=editText input=changeText aria-label="Markdown source" testId="texture-source" disabled=pending(written) width="100%" height=(desktop ? 240 : max(160, viewport.height - 390)) min-height=80 font-size=17 color=theme.fg background-color=theme.paper2
+                    text (pending(written) ? "Saving…" : failed(written) || (written?.state ?? "") == "unknown" ? "Could not confirm the write. Check the document before trying again." : (written?.state ?? "") == "conflict" ? "The document changed. Copy your draft before reopening." : (written?.state ?? "") == "unsupported" ? "This edit would replace structured content." : (written?.state ?? "") == "large" ? "This change exceeds the server size limit." : (written?.state ?? "") != "" ? "Could not save. Check your connection and account." : "Unsaved · kept in this tab until reload") testId="texture-state" color=theme.muted font-size=14
               LibraryPane(edit=startEdit, editing=editArea, visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         for copy in kept key=copy.address:
