@@ -109,7 +109,6 @@ func (t *JevTransport) Decide(ctx context.Context, computerID string, request Ju
 	}
 	caller, _ := ctx.Value(jevAttemptCaller{}).([2]string)
 	a := t.attempts.start("jev", computerID, caller[0], caller[1], jevSiteFrom(ctx), "openrouter", jevModel)
-	a.row.SelectedModel = jevModel
 	defer func() {
 		// A panic leaves an unmatched admission instead of a false success.
 		if result == nil && resultErr == nil {
@@ -212,7 +211,6 @@ func (t *JevTransport) call(ctx context.Context, computerID string, request Judg
 	if len(body) > jevTransportMaxBodySize {
 		return nil, response.StatusCode, fmt.Errorf("OpenRouter response exceeds transport limit")
 	}
-	a.jevUsage(body)
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		switch code := response.StatusCode; {
 		case isHardUpstreamStatus(code):
@@ -244,6 +242,7 @@ func (t *JevTransport) call(ctx context.Context, computerID string, request Judg
 		return nil, response.StatusCode, fmt.Errorf("OpenRouter returned %s%s", response.Status, upstreamErrorMessage(body))
 	}
 	t.hold.succeed()
+	a.jevUsage(body)
 	if !json.Valid(body) {
 		return nil, response.StatusCode, fmt.Errorf("OpenRouter returned invalid JSON")
 	}

@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"net/http"
 	"path/filepath"
-	"regexp"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yusefmosiah/go-choir/internal/modelcatalog"
 	"github.com/yusefmosiah/go-choir/internal/provider"
 )
 
@@ -82,7 +83,7 @@ func IndexGuestRuns(refs []GuestAttribution) GuestRuns {
 // sources to authorized computers and the relevant time window.
 func (idx GuestRuns) MatchRun(r AttemptReceipt) (GuestAttribution, bool) {
 	g, ok := idx.byRun[runKey{r.ComputerID, r.RunHash}]
-	if !ok || g.Run == "" || r.Desk == "" || g.Desk != r.Desk || r.Status == "admitted" {
+	if !ok || g.Run == "" || r.Desk == "" || identifier(g.Desk) != r.Desk || r.Status == "admitted" {
 		return GuestAttribution{}, false
 	}
 	return g, true
@@ -131,13 +132,28 @@ type attemptCall struct {
 	startTime, upstream time.Time
 }
 
-var attemptIdentifier = regexp.MustCompile(`^[a-zA-Z0-9_./:~+-]{1,160}$`)
+// Only public vocabulary may appear literally. A syntactically valid
+// model, desk or site can still contain a credential or a private ARN.
+var publicAttemptNames = func() map[string]bool {
+	names := map[string]bool{}
+	for _, m := range modelcatalog.SupportedModels() {
+		names[m.ID] = true
+		names[m.Provider] = true
+	}
+	for _, name := range []string{jevModel, anthropicDefaultModel, "anthropic", "openrouter", "host", "texture", "management", "research", "engineering", "mail", "autoradio", "front_importance", "event_layer", "desk_cast_judge", "desk_mcp", "inert_judge", "oped_gate", "subcall_judge", "support_judge"} {
+		names[name] = true
+	}
+	return names
+}()
 
 func identifier(s string) string {
-	if !attemptIdentifier.MatchString(s) || s == "-" || s == "unknown" {
+	if s == "" || s == "-" || s == "unknown" {
 		return ""
 	}
-	return s
+	if publicAttemptNames[s] {
+		return s
+	}
+	return "sha256:" + sha256Digest([]byte(s))
 }
 
 func (j *attemptJournal) start(stage, computer, desk, run, site, p, model string) *attemptCall {
@@ -145,7 +161,7 @@ func (j *attemptJournal) start(stage, computer, desk, run, site, p, model string
 	r := AttemptReceipt{
 		Schema: "choir.gateway_attempt.v1", CallID: uuid.NewString(), OccurredAt: now.UTC(),
 		Stage: stage, ComputerID: computer, Desk: identifier(desk), Site: identifier(site),
-		Provider: p, RequestedModel: identifier(model), Status: "admitted", UsageSource: "unknown",
+		Provider: identifier(p), RequestedModel: identifier(model), Status: "admitted", UsageSource: "unknown",
 	}
 	if run != "" && run != "-" {
 		r.RunHash = sha256Digest([]byte(run))
@@ -159,6 +175,7 @@ func (c *attemptCall) dispatch(model string) func(int) {
 		c.end(false, errors.New("retry"))
 		c.startTime = time.Now()
 	}
+	c.row.HTTPStatus, c.row.UpstreamMS, c.row.ErrorClass = 0, nil, ""
 	c.row.Attempt++
 	c.row.Dispatched = true
 	c.row.SelectedModel = identifier(model)
@@ -181,6 +198,7 @@ func (c *attemptCall) end(final bool, err error) {
 			r.Status = "refused"
 		}
 		if r.ErrorClass == "" {
+			var open *breakerOpenError
 			switch {
 			case errors.Is(err, context.DeadlineExceeded):
 				r.ErrorClass = "timeout"
@@ -188,6 +206,10 @@ func (c *attemptCall) end(final bool, err error) {
 				r.ErrorClass = "cancelled"
 			case r.HTTPStatus >= 300:
 				r.ErrorClass = "http"
+			case !r.Dispatched && errors.As(err, &open):
+				r.ErrorClass = "circuit_open"
+			case !r.Dispatched && provider.IsQuotaExhausted(err):
+				r.ErrorClass = "quota"
 			case !r.Dispatched:
 				r.ErrorClass = "local"
 			case r.HTTPStatus == 0:
@@ -259,6 +281,10 @@ func (p observedInference) Stream(ctx context.Context, req provider.LLMRequest, 
 // SetInferenceJournal shares the host journal across both inference routes
 // and both Jev routes, even when the Jev route is disabled.
 func (h *Handler) SetInferenceJournal(t *JevTransport) {
+	if t == nil || t.receipts == nil {
+		log.Print("gateway: incomplete attempt journal configuration")
+		return
+	}
 	h.attempts = newAttemptJournal(t.receipts.path)
 	t.attempts = h.attempts
 }
@@ -303,5 +329,30 @@ func (c *attemptCall) jevUsage(body []byte) {
 	}
 	if r.InputTokens != nil || r.OutputTokens != nil || r.CostUSD != "" {
 		r.UsageSource = "openrouter_decisions"
+	}
+}
+
+// The relay's existing counters exclude cache components from input and
+// lose zero presence. Never put its abort estimate into observed usage.
+func (c *attemptCall) relayUsage(u relayUsage, model string) {
+	r := &c.row
+	r.ServedModel = identifier(model)
+	if r.ServedModel != "" {
+		r.ServedProvider = "anthropic"
+	}
+	if u.InputTokens > 0 && u.CachedInputTokens <= math.MaxInt-u.InputTokens && u.CacheCreationTokens <= math.MaxInt-u.InputTokens-u.CachedInputTokens {
+		r.InputTokens = new(int(u.InputTokens + u.CachedInputTokens + u.CacheCreationTokens))
+	}
+	if u.OutputTokens > 0 && u.OutputTokens <= math.MaxInt {
+		r.OutputTokens = new(int(u.OutputTokens))
+	}
+	if u.CachedInputTokens > 0 && u.CachedInputTokens <= math.MaxInt {
+		r.CachedInputTokens = new(int(u.CachedInputTokens))
+	}
+	if u.CacheCreationTokens > 0 && u.CacheCreationTokens <= math.MaxInt {
+		r.UnsplitWriteTokens = new(int(u.CacheCreationTokens))
+	}
+	if r.InputTokens != nil || r.OutputTokens != nil || r.CachedInputTokens != nil || r.UnsplitWriteTokens != nil {
+		r.UsageSource = "anthropic_relay"
 	}
 }

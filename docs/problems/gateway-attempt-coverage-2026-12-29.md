@@ -25,3 +25,14 @@ Failure list before implementation
 Remaining error includes process death, disk failure, missing upstream fields
 and guest correlation unavailable beyond the run. Require independent coverage
 checks before accepting any window.
+
+## Review at 84479a0d60
+
+Red follow-up failure list. The relay sends Messages outside the provider
+wrapper. Its HTTP dispatch can disappear while its budget is charged. Jev
+claims selection before dispatch and trusts error metadata. Character checks
+alone admit credential-shaped identifiers. A retry can inherit prior status.
+Test relay JSON, SSE, HTTP errors and unchanged spend, local refusal, untrusted
+metadata, opaque identifiers and an absent retry callback. Measure synchronous
+journal overhead on disposable storage. Preserve authorization, retry and
+billing behavior. No doctrine change. Revert this follow-up for rollback.
