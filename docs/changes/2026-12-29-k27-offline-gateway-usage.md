@@ -28,3 +28,11 @@ an empty credential and no dispatch. At 98b2c5af64 the ledger still requires
 positive attempts, concrete token counts and priceable model names. Preserve
 unknown quantities, refusal counts, unsplit writes and upstream decimal costs
 in the outcome stream until attribution and pricing are independently proven.
+
+After asynchronous producer integration, the local round trip waits for the
+HTTP-side journal drain and reads both writer inventory records separately
+from the outcome stream. ClosedBounds requires a positive acknowledgement
+independent of the file. A lost row, late offer, incomplete sync, outstanding
+call, missing seal or writer mismatch invalidates the interval. This checks
+one nonempty writer. It cannot attest inventory completeness or isolate an
+interleaved multi-computer stream. Empty writers still need separate evidence.

@@ -18,7 +18,10 @@ import (
 
 func readAttempts(t *testing.T, j *attemptJournal) []AttemptReceipt {
 	t.Helper()
-	data, err := os.ReadFile(j.file.path)
+	if err := j.close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(j.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,19 +154,19 @@ func TestAttemptJournalFailureDoesNotReplay(t *testing.T) {
 	now := time.Now()
 	stub := &payStub{status: 200, body: `{"ok":true}`}
 	tr, req := payTransport(t, stub, &now)
-	tr.attempts = newAttemptJournal(tr.receipts.path)
-	good := tr.attempts.file.path
-	tr.attempts.file.path = t.TempDir()
-	if _, err := tr.Decide(context.Background(), "c", req); err != nil {
-		t.Fatal(err)
+	tr.attempts = startJournal(tr.receipts.path, 8, func(path string, data []byte, limit int64) error {
+		if strings.HasSuffix(path, ".writers") {
+			return appendBounded(path, data, limit)
+		}
+		return os.ErrPermission
+	})
+	for range 2 {
+		if _, err := tr.Decide(context.Background(), "c", req); err != nil {
+			t.Fatal(err)
+		}
 	}
-	tr.attempts.file.path = good
-	if _, err := tr.Decide(context.Background(), "c", req); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(good)
-	if err != nil || stub.calls != 2 || !strings.Contains(string(data), `"sequence":3`) {
-		t.Fatal(err, stub.calls, string(data))
+	if tr.attempts.close(t.Context()) == nil || stub.calls != 2 || tr.attempts.snapshot().Lost != 4 {
+		t.Fatal(stub.calls, tr.attempts.snapshot())
 	}
 }
 
@@ -292,8 +295,27 @@ func TestAttemptErrorMetadata(t *testing.T) {
 }
 
 func BenchmarkAttemptJournal(b *testing.B) {
-	j := newAttemptJournal(filepath.Join(b.TempDir(), "legacy"))
+	legacy := filepath.Join(b.TempDir(), "legacy")
+	j := newAttemptJournal(legacy)
+	pairs := 0
+	defer func() {
+		if err := j.close(context.Background()); err != nil {
+			b.Fatal(err)
+		}
+	}()
 	for b.Loop() {
+		// Drain between bursts outside the timed section, so a long run
+		// measures accepted offers rather than the overflow fast path.
+		if pairs == journalQueueRows/4 {
+			b.StopTimer()
+			if err := j.close(context.Background()); err != nil {
+				b.Fatal(err)
+			}
+			j = newAttemptJournal(legacy)
+			pairs = 0
+			b.StartTimer()
+		}
+		pairs++
 		c := j.start("inference", "c", "texture", "r", "", "river", riverStreamModel)
 		c.dispatch(riverStreamModel)(200)
 		c.finish(nil, nil)
