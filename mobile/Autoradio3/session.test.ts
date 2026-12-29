@@ -91,7 +91,7 @@ test('switch refusal signs out locally and allows a fresh ceremony',async()=>{
  expect((await client('check','','')).state).toBe('out')
 })
 test('deletion can be retried after an outage, but never after expiry or purge',async()=>{
- for(const status of [0,503,400,409]){
+ for(const status of [0,429,500,502,503,504,400,409]){
   let tries=0
   const client=browserAccount('https://choir.news',async url=>{
     if(String(url).endsWith('/session'))return Response.json(out)
@@ -106,6 +106,6 @@ test('deletion can be retried after an outage, but never after expiry or purge',
   if(status===409)expect(result.message).toContain('cannot be cancelled')
   if(status===400)expect(result.message).toContain('expired')
   await client('cancel','','')
-  expect(tries).toBe(status===0||status===503?2:1)
+  expect(tries).toBe(status===400||status===409?1:2)
  }
 })

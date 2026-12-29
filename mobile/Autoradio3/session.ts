@@ -31,20 +31,19 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
     offer=undefined
     if(op==='cancel'){
       if(!previous||before.state!=='out')return changed()
+      let accepted=false
       try{
         const reply=await postPublic(env,'/auth/account/delete/cancel',{cancel_token:previous.token})
+        accepted=reply.status===200
         if(reply.status===409)return purging()
         if(reply.status===400)return result('out','The offer expired. Sign in again to check this account.')
-        if(reply.status===503||reply.status===0){offer=previous;return retry()}
-        if(reply.status!==200)return unknown()
-      }catch{
-        const verified=await session()
-        if(verified?.state==='signed')return verified.email.toLowerCase()===previous.email.toLowerCase()?result('signed','Signed in to Choir',verified.owner):changed()
+      }catch{/* Transport failure does not establish that the offer was spent. */}
+      const after=await session()
+      if(after?.state!=='signed'){
+        if(accepted)return unknown()
         offer=previous
         return retry()
       }
-      const after=await session()
-      if(after?.state!=='signed')return unknown()
       return after.email.toLowerCase()===previous.email.toLowerCase()?result('signed','Signed in to Choir',after.owner):changed()
     }
     if(op==='check')return before.state==='signed'?result('signed','Signed in to Choir',before.owner):out
