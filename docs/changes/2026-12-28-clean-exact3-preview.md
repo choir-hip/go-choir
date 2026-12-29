@@ -914,3 +914,11 @@ for that visit and clear suppression when Paper leaves the foreground.
 On narrow Browse, return through history to the retained Paper instead
 of raising a hidden pane beneath another route. Desktop Browse keeps
 Reader open. Verify the route, two window counts and the focused row.
+
+Review exposed a second instance of the same history assumption.
+A single Back from Reader may expose Shows, and replacing Reader to
+open the first Paper destroys the article. Treat the stack as history
+and the latest live visit of each kind as its window. Return to the
+retained Paper URL on narrow screens. Release queue focus ownership
+when Paper loses the foreground. Cover both stack shapes in the empty
+queue fixture. Orange, revert the navigation change to undo.

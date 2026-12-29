@@ -686,7 +686,11 @@ component App:
   resource clips = publicClips() as shape ClipFeed else empty()
   resource prepared = prepareQueue(front, clips) as shape Track[] else empty()
 
-  derive readerPage = top(nav).name == "reader" ? searchParam(top(nav), "page") : ""
+  state closedReader = 0
+  derive readerEntry = stack(nav).filter(e => e.name == "reader").at(-1)
+  derive readerEntryId = match readerEntry { case some(e) => e.id, case none => 0 }
+  derive readerPage = match readerEntry { case some(e) => e.id != closedReader ? searchParam(e, "page") : "", case none => "" }
+  derive paperUrl = match paperEntry { case some(e) => e.url, case none => path("paper") }
   derive paperOpen = top(nav).name == "paper"
   derive paperEntry = stack(nav).filter(e => e.name == "paper").at(-1)
   derive paperEntryId = match paperEntry { case some(e) => e.id, case none => 0 }
@@ -719,7 +723,7 @@ component App:
   state closedPaper = 0
   state focusRequested = false
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(kept.map(k => k.address))
+  derive visibleAddresses = stack(nav).filter(e => (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(kept.map(k => k.address))
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
@@ -918,7 +922,7 @@ component App:
     // Explicit paper:front is distinct from Back to the retained section.
     paperOrigin = ""
     returnFocus = true
-    if desktop && visitingPaper && readerOpen:
+    if desktop && visitingPaper && !paperOpen:
       closeMenu()
     elif visitingPaper:
       closeMenu()
@@ -1141,10 +1145,10 @@ component App:
     closedPaper = 0
     paperActionEntry = -1
     if visitingPaper && !desktop && !paperOpen:
-      nav = back(nav)
+      nav = go(nav, paperUrl)
     elif visitingPaper:
       focusRequested = true
-    elif readerOpen:
+    elif readerOpen && !desktop:
       nav = replace(nav, path("paper"))
     else:
       nav = push(nav, path("paper"))
@@ -1259,7 +1263,7 @@ component App:
 
   action openPaper:
     closeMenu()
-    if readerOpen:
+    if readerOpen && !desktop:
       nav = replace(nav, path("paper"))
     else:
       nav = push(nav, path("paper"))
@@ -1288,9 +1292,19 @@ component App:
   task focusReader when readerOpen && readerFocus:
     after(1, focusReaderNow)
 
+  task skipClosedVisit when (readerOpen && readerEntryId == closedReader) || (paperOpen && paperEntryId == closedPaper) key=top(nav).id:
+    after(1, skipVisit)
+  action skipVisit:
+    if (readerOpen && readerEntryId == closedReader) || (paperOpen && paperEntryId == closedPaper):
+      if depth(nav) > 1:
+        nav = back(nav)
+      else:
+        returnToRadio()
+
   action closeReader:
-    if visitingPaper && closedPaper == paperEntryId:
-      returnToRadio()
+    if !readerOpen:
+      closedReader = readerEntryId
+      focusRequested = true
     elif depth(nav) > 1:
       nav = back(nav)
     else:
@@ -1314,7 +1328,7 @@ component App:
 
   action releasePaperFocus:
     paperActionEntry = -1
-  task paperLeft when paperActionEntry != -1 && (!paperOpen || frontWindow != "paper"):
+  task paperLeft when paperActionEntry != -1 && frontWindow != "paper":
     after(1, releasePaperFocus)
 
   action enterPaper:
@@ -1405,7 +1419,7 @@ component App:
 
       main inert=trayOpen z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         for e in stack(nav) key=e.id:
-          if (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
+          if (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "paper" || (e.id == paperEntryId && e.id != closedPaper)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
             DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden)), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
