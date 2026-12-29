@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"os"
 	"strings"
@@ -186,9 +187,16 @@ func main() {
 	judgments := gateway.NewJevTransportFromEnv(cfg.JevJudgmentsEnabled)
 	handler.SetJevTransport(judgments)
 	handler.SetInferenceJournal(judgments)
-	s.AddShutdownHook(func(ctx context.Context) {
+	s.AddDrainedShutdownHook(func(ctx context.Context) {
 		if err := handler.CloseInferenceJournal(ctx); err != nil {
 			log.Printf("gateway: attempt journal drain failed: %v", err)
+			return
+		}
+		// Only this hook has both HTTP drain proof and a completed sidecar sync.
+		ack := handler.InferenceJournalBounds()
+		data, err := json.Marshal(ack)
+		if err == nil && ack.WritesOK && ctx.Err() == nil {
+			log.Printf("gateway: attempt writer drained %s", data)
 		}
 	})
 

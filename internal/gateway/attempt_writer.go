@@ -30,6 +30,7 @@ var errJournalIncomplete = errors.New("incomplete gateway attempt journal")
 // offered row, even if the queue was full. First=1, Last=0 means empty.
 // Closed refers only to the frozen interval, never to later attempts.
 type JournalBounds struct {
+	Provisional   bool       `json:"provisional,omitempty"`
 	WriterID      string     `json:"writer_id"`
 	Opened        time.Time  `json:"opened_at"`
 	Sealed        *time.Time `json:"sealed_at,omitempty"`
@@ -71,7 +72,20 @@ func startJournal(legacy string, capacity int, appendFile journalAppend) *attemp
 func (j *attemptJournal) snapshot() JournalBounds {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	return j.stats
+	s := j.stats
+	if s.Sealed != nil {
+		s.Sealed = new(*s.Sealed)
+	}
+	return s
+}
+
+// InferenceJournalBounds returns local writer status. It is evidence only
+// when sampled independently after all producers and the writer drained.
+func (h *Handler) InferenceJournalBounds() JournalBounds {
+	if h.attempts == nil {
+		return JournalBounds{}
+	}
+	return h.attempts.snapshot()
 }
 
 func (j *attemptJournal) write(r AttemptReceipt) {
@@ -120,6 +134,9 @@ func (j *attemptJournal) close(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-j.done:
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		s := j.snapshot()
 		if !s.WritesOK || s.AfterClose != 0 {
 			return errJournalIncomplete
@@ -146,7 +163,6 @@ func (j *attemptJournal) run(appendFile journalAppend, opening JournalBounds) {
 		log.Printf("gateway: attempt writer opened id=%s", opening.WriterID)
 	}
 	var batch bytes.Buffer
-	enc := json.NewEncoder(&batch)
 	count := 0
 	flush := func() {
 		if count == 0 {
@@ -161,6 +177,9 @@ func (j *attemptJournal) run(appendFile journalAppend, opening JournalBounds) {
 			j.stats.Synced += uint64(count)
 		}
 		j.mu.Unlock()
+		if err != nil {
+			log.Printf("gateway: attempt batch unconfirmed id=%s rows=%d", opening.WriterID, count)
+		}
 		count = 0
 		batch.Reset()
 	}
@@ -173,25 +192,33 @@ func (j *attemptJournal) run(appendFile journalAppend, opening JournalBounds) {
 				flush()
 				s := j.snapshot()
 				s.Closed = true
-				s.WritesOK = s.StorageErrors == 0 && s.Synced == s.Last && s.Lost == 0 && s.Outstanding == 0 && s.AfterClose == 0
-				if inventory(s) != nil {
-					s.StorageErrors++
-					s.WritesOK = false
-				}
+				// The bytes can be observed before sync or while a late offer
+				// is invalidating the seal. They never acknowledge themselves.
+				s.Provisional = true
+				err := inventory(s)
 				j.mu.Lock()
-				s.AfterClose = j.stats.AfterClose
-				s.WritesOK = s.WritesOK && s.AfterClose == 0
-				j.stats = s
+				if err != nil {
+					j.stats.StorageErrors++
+				}
+				j.stats.Closed = true
+				current := j.stats
+				j.stats.WritesOK = current.StorageErrors == 0 && current.Synced == current.Last && current.Lost == 0 && current.Outstanding == 0 && current.AfterClose == 0
 				j.mu.Unlock()
-				log.Printf("gateway: attempt writer closed id=%s last=%d synced=%d lost=%d errors=%d writes_ok=%t", s.WriterID, s.Last, s.Synced, s.Lost, s.StorageErrors, s.WritesOK)
+				if err != nil {
+					log.Printf("gateway: attempt inventory unconfirmed id=%s", opening.WriterID)
+				}
 				return
 			}
-			if err := enc.Encode(row); err != nil {
+			data, err := json.Marshal(row)
+			if err != nil {
 				j.mu.Lock()
 				j.stats.Lost++
+				j.stats.StorageErrors++
 				j.mu.Unlock()
 				continue
 			}
+			batch.Write(data)
+			batch.WriteByte('\n')
 			count++
 			if count == journalBatchRows {
 				flush()
