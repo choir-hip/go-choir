@@ -1,3 +1,4 @@
+import assert from "node:assert/strict"
 import {workspaceCheck} from "./workspace-check.mjs"
 import {askCheck} from "./ask-check.mjs"
 import {accountCheck} from './account-check.mjs'
