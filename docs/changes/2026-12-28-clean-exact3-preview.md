@@ -1270,3 +1270,20 @@ Review found that independent object URLs still shared the narrator
 generation counter. A sample could invalidate an in-flight story. Give
 each sample a temporary renderer sharing the loader, release its engine
 after synthesis, and test completion of a delayed programme load.
+
+### Follow projected citations (orange, revert to undo)
+
+A blank line inside code can split one source node into several display
+blocks. A positional join could then show another passage from the same
+source. Check repeated and adjacent markers, nested lists and quotes, and
+ambiguous counts. Use the document's ordered anchors and omit uncertain
+bindings. The current host selector already excludes palette preview cards.
+
+The blocker is a mismatch between a tree, a flat display projection and
+Exact's finite source types. Recursive shapes fail admission. Unrolling
+the entire server JSON budget also exceeds the 64-level value and 32-level
+script argument bounds. Keep a finite source view covering quote, nested
+list and table cells. Traverse its nodes in order, group adjacent markers
+and decline ambiguous joins. The public endpoint and deadlines stay the
+same. Beyond eight node levels the reader can still show the source link
+but may omit the anchored quote.

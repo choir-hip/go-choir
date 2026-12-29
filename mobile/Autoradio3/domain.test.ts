@@ -244,3 +244,15 @@ test('multiple quotations from one source stay attached to their paragraph ancho
  const blocks=body.map((_,i)=>({id:String(i),text:'Words [1]',kind:'paragraph',text_hash:'',start:0,end:9,span_id:''}))
  expect(presentBlocks(blocks,'Title',refs,proofs,'',body).map(b=>b.runs[1].excerpt)).toEqual(['first','last'])
 })
+
+test('split code and nested repeated citations follow source order, not display block indices',()=>{
+ const refs=[{id:'a',kind:'cited',target_kind:'external',url:'https://example.org/doc',title:'Example',citation_numbers:[1]}]
+ const anchor=(id:string)=>({type:'source_ref',attrs:{id,source_entity_id:'a'}})
+ const proofs=['a1','a2','a3'].map(anchor_id=>({source_entity_id:'a',anchor_id,access_policy:{route:'public',visibility:'public'},snapshot_text:anchor_id})).reverse()
+ const body=[{type:'code_block',content:[{type:'text',text:'x\n\ny'}]},
+   {type:'blockquote',content:[{type:'bullet_list',content:[{type:'list_item',content:[{type:'paragraph',content:[anchor('a1'),{type:'text',text:' '},anchor('a2')]}]}]}]},
+   {type:'paragraph',content:[anchor('a3')]}]
+ const render=(words:string[])=>presentBlocks(words.map((text,i)=>({id:String(i),text,kind:'paragraph',text_hash:'',start:0,end:9,span_id:''})),'',refs,proofs,'',body).flatMap(b=>b.runs.filter(r=>r.url).map(r=>r.excerpt))
+ expect(render(['x','y','First [1]','Second [1]'])).toEqual(['a1\n\na2','a3'])
+ expect(render(['Literal [1]','First [1]','Second [1]'])).toEqual(['','',''])
+})
