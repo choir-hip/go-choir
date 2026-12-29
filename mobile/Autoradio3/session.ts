@@ -1,4 +1,4 @@
-import {getCeremony,postPublic,ceremonyMessage,CEREMONY_TIMEOUT_MS,refusal,CeremonyError} from '../AutoradioLab/passkey-ceremony.ts'
+import {createCeremony,sendRegisterCode,getCeremony,postPublic,ceremonyMessage,CEREMONY_TIMEOUT_MS,refusal,CeremonyError} from '../AutoradioLab/passkey-ceremony.ts'
 
 export type AccountResult={state:string,owner:string,message:string}
 const result=(state:string,message:string,owner=''):AccountResult=>({state,owner,message})
@@ -24,10 +24,11 @@ export async function members(origin:string,request:typeof fetch){
   return rows
 }
 
-export function browserAccount(origin:string,request:typeof fetch,assertion:(options:unknown)=>Promise<unknown>){
+export function browserAccount(origin:string,request:typeof fetch,assertion:(options:unknown)=>Promise<unknown>,create?:(options:unknown)=>Promise<unknown>){
+  let attempt:{email:string,attemptId:string,binding:string}|undefined
   let offer:{token:string,email:string}|undefined
   const timed=(url:RequestInfo|URL,init?:RequestInit)=>request(url,{...init,signal:AbortSignal.timeout(init?.method==='POST'?CEREMONY_TIMEOUT_MS:8000)})
-  const env={origin,cookies:true,fetch:timed as typeof fetch,passkeys:{get:({publicKey}:{publicKey:unknown})=>assertion(publicKey),create:async()=>{throw Error('Registration requires a separate ceremony')}}}
+  const env={origin,cookies:true,fetch:timed as typeof fetch,passkeys:{get:({publicKey}:{publicKey:unknown})=>assertion(publicKey),create:async({publicKey}:{publicKey:unknown})=>{if(!create)throw Error('Unsupported');return create(publicKey)}}}
   async function session(){
     try{
       const response=await timed(origin+'/auth/session',{credentials:'include',redirect:'manual',cache:'no-store',headers:{accept:'application/json'}})
@@ -64,6 +65,40 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
         return retry()
       }
       return after.email.toLowerCase()===previous.email.toLowerCase()?result('signed','Signed in to Choir',after.owner):changed()
+    }
+    if(before.state==='signed'||op!=='register'&&op!=='check')attempt=undefined
+    if(op==='mail'||op==='recover'){
+      if(before.state!=='out'||owner)return changed()
+      const address=email.trim()
+      if(!/^[^@\s]+@[^@\s]+$/.test(address))return result('out','Enter your email address.')
+      try{
+        if(op==='recover'){
+          const res=await postPublic(env,'/auth/recovery/request',{email:address})
+          if(res.status<200||res.status>=300)throw refusal(res)
+          return result('out','If this address has an account, check your email for a recovery link.')
+        }
+        const binding=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
+        const attemptId=await sendRegisterCode(env,address,binding)
+        attempt={email:address,attemptId,binding}
+        return result('code','Enter the eight-digit code we emailed you. Existing accounts receive a recovery link instead.')
+      }catch(e){return result('out',ceremonyMessage(e,'create',true))}
+    }
+    if(op==='register'){
+      if(before.state!=='out'||owner)return changed()
+      if(!attempt)return result('out','Request a new code.')
+      if(!/^\d{8}$/.test(email.trim()))return result('code','Enter all eight digits.')
+      const {email:address,attemptId,binding}=attempt
+      attempt=undefined
+      try{
+        const credential=await createCeremony(env,address,{attemptId,binding,code:email.trim()})
+        if((await session())?.state!=='out')return changed()
+        const {id,rawId,type,response}=credential as Record<string,unknown>
+        const reply=await postPublic(env,'/auth/register/finish',{id,rawId,type,response}).catch(()=>null)
+        if(reply&&reply.status>=400&&reply.status<500)return result('out',ceremonyMessage(refusal(reply),'create',true))
+        const after=await session()
+        if(after?.state!=='signed')return unknown()
+        return after.email.toLowerCase()===address.toLowerCase()?result('signed','Signed in to Choir',after.owner):changed()
+      }catch(e){return result('out',ceremonyMessage(e,'create',true)+' Request a new code to try again.')}
     }
     if(op==='check')return before.state==='signed'?result('signed','Signed in to Choir',before.owner):out
     async function switchTo(id:string,expected:string){

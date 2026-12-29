@@ -1381,3 +1381,13 @@ afterwards. Check stale or vanished targets, transport loss, a wrong final
 identity, logout handoff and pending drafts. No token storage or change to
 server authentication. Revert client changes to roll back. Browser and
 unit fixtures only until live account acceptance.
+
+### Registration and recovery mail
+
+The signed-out panel could sign in but could not create an account.
+Red. Reuse the email code and passkey creation ceremonies and require a
+fresh matching session after registration. A spent attempt must not replay.
+Keep the binding and credential out of Contract storage, strip extensions,
+and never issue a code or request recovery on page load. Exercise invalid
+codes, account drift and an intercepted virtual authenticator. Recovery
+links still need a clean handler at cutover. Revert this client change.

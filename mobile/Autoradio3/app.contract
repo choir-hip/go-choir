@@ -2538,6 +2538,11 @@ component App:
                     elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
                       text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg
                       button "Check again" press=accountRequest("check") min-height=44 color=theme.accent
+                    elif (account?.state ?? "") == "code":
+                      text (account?.message ?? "") role="status" color=theme.fg
+                      input type="text" value=addressInput input=editAddress aria-label="Email code" testId="registration-code" placeholder="Eight-digit code" min-height=44 width="100%" color=theme.fg background-color=theme.paper2
+                      button "Create passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) press=accountRequest("register") min-height=44 color=theme.accent
+                      button "Cancel" press=accountRequest("check") min-height=44 color=theme.fg
                     elif (account?.state ?? "") == "deleting":
                       text (account?.message ?? "") color=theme.fg role="status"
                       button "Cancel deletion and sign in" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent
@@ -2557,7 +2562,8 @@ component App:
                       text (account?.message ?? "") role="status" color=theme.fg
                       input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
                       button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") press=accountRequest("login") min-height=44 color=theme.accent
-                      link "Recover your account" href="https://choir.news/recover" color=theme.accent
+                      button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") press=accountRequest("mail") min-height=44 color=theme.accent
+                      button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") press=accountRequest("recover") min-height=44 color=theme.accent
               else:
                 row width="100%" gap=6 padding="0 16px 12px" box-sizing="border-box":
                   for mode in ["system", "light", "dark"] key=mode:

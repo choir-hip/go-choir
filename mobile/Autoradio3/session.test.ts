@@ -140,3 +140,38 @@ test('member switch and logout handoff reconcile only the chosen owner, never re
  expect((await run('logout','','a')).owner).toBe('b')
  expect(posts.slice(2)).toEqual(['/auth/logout','/auth/accounts/switch'])
 })
+test('registration binds the address, spends the attempt once and refuses owner drift',async()=>{
+ const calls:string[]=[]
+ let active=false,drift=false,binding=''
+ const run=browserAccount('https://choir.news',async(url,init)=>{
+   const p=new URL(url).pathname
+   if(p==='/auth/session')return Response.json(active?signed:out)
+   const body=JSON.parse(String(init?.body))
+   calls.push(p)
+   if(p==='/auth/register/mail'){
+     binding=body.binding
+     return Response.json({attempt_id:'attempt'})
+   }
+   if(p==='/auth/register/begin'){
+     expect(body).toEqual({attempt_id:'attempt',binding,email:signed.user.email,code:'12345678'})
+     active=drift
+     return Response.json({publicKey:{}})
+   }
+   expect(p).toBe('/auth/register/finish')
+   expect(Object.keys(body).sort()).toEqual(['id','rawId','response','type'])
+   active=true
+   throw Error('lost')
+ },async()=>null,async()=>({id:'key',rawId:'key',type:'public-key',response:{},clientExtensionResults:{secret:'omit'}}))
+ const code=()=>run('register','12345678','')
+ expect((await run('mail',signed.user.email,'')).state).toBe('code')
+ expect(binding).toMatch(/^[a-zA-Z0-9_-]{32,}$/)
+ expect((await code()).owner).toBe('person')
+ active=false
+ expect((await code()).state).not.toBe('signed')
+ drift=true
+ await run('mail',signed.user.email,'')
+ expect((await run('register','12','')).state).toBe('code')
+ expect((await code()).state).toBe('changed')
+ expect(calls.filter(p=>p.endsWith('/finish'))).toHaveLength(1)
+ expect(calls.filter(p=>p.endsWith('/begin'))).toHaveLength(2)
+})

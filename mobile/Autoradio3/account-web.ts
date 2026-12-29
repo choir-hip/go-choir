@@ -11,6 +11,12 @@ export async function webAccount(op:string,email:string,owner:string){
     const credential=await navigator.credentials.get({publicKey})
     if(!(credential instanceof PublicKeyCredential))throw new DOMException('Cancelled','NotAllowedError')
     return credential.toJSON()
+  },async options=>{
+    if(typeof PublicKeyCredential==='undefined'||!PublicKeyCredential.parseCreationOptionsFromJSON||!PublicKeyCredential.prototype.toJSON)throw new DOMException('Unavailable','NotSupportedError')
+    const publicKey=PublicKeyCredential.parseCreationOptionsFromJSON({...options as PublicKeyCredentialCreationOptionsJSON,extensions:undefined})
+    const credential=await navigator.credentials.create({publicKey})
+    if(!(credential instanceof PublicKeyCredential))throw new DOMException('Cancelled','NotAllowedError')
+    return credential.toJSON()
   })
   return client(op,email,owner)
 }

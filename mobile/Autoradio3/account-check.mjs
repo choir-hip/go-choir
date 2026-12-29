@@ -18,6 +18,17 @@ export async function accountCheck(page,base){
    switches++
    return r.fulfill({json:{authenticated:true}})
   }
+  if(path==='/auth/register/mail')return r.fulfill({json:{attempt_id:'registration'}})
+  if(path==='/auth/register/begin')return r.fulfill({json:{publicKey:{
+   challenge:Buffer.alloc(32,2).toString('base64url'),rp:{id:rpId,name:'Fixture'},
+   user:{id:'Ag',name:'new',displayName:'New'},pubKeyCredParams:[{type:'public-key',alg:-7}]}}})
+  if(path==='/auth/register/finish'){
+   const data=r.request().postDataJSON()
+   assert.ok(data.response.attestationObject&&data.response.clientDataJSON)
+   assert.equal(data.clientExtensionResults,undefined)
+   signed=true;current='fixture'
+   return r.fulfill({json:{ok:true}})
+  }
   if(path==='/auth/login/begin')return r.fulfill({json:{publicKey:{challenge:Buffer.alloc(32,1).toString('base64url'),rpId,userVerification:'required'}}})
   if(path==='/auth/login/finish'){
    const data=r.request().postDataJSON()
@@ -58,7 +69,13 @@ export async function accountCheck(page,base){
   await id('account-address').waitFor()
   assert.equal(await id('account-address').inputValue(),'')
   assert.equal(signed,false)
-  console.log('ok intercepted WebAuthn assertion, session confirmation and logout')
+  await id('account-address').fill('listener@example.invalid')
+  await id('registration-mail').click()
+  await id('registration-code').fill('12345678')
+  await id('register-passkey').click()
+  await id('account-logout').waitFor()
+  assert.equal(signed,true)
+  console.log('ok intercepted WebAuthn assertion, switch, logout, email proof and creation')
  }finally{
   await cdp.send('WebAuthn.removeVirtualAuthenticator',{authenticatorId})
   await cdp.detach()
