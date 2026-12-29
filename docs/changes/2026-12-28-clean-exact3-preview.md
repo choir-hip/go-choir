@@ -1408,3 +1408,11 @@ replacement. Exact intercepted the host replacement as a link and opened
 a spurious recovery frame. Limit the exception to removing a fragment
 on the same recovery path, and return to Home after the initial check.
 Verify the browser location itself and absence of a recovery frame.
+
+### Independent desktop Texture readers
+
+Orange, revert this window change to restore one visit per application.
+The Textures list currently replaces itself on selection. Check that opening
+two documents preserves the list and the first draft, selecting again raises
+one existing frame, and closing cannot silently discard a draft. Check that
+mobile still uses its existing trail. No live private proof yet.

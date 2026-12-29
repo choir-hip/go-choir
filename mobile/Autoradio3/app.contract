@@ -221,7 +221,7 @@ type Viewport = {
 }
 
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
-type LibraryVisit = { generation: number, area: string, owner: string, computer: string, trail: string[] }
+type LibraryVisit = { address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
@@ -827,7 +827,7 @@ component App:
   derive confirmedComputer = !checkingScope && currentOwner != "" && !failed(scope) && scope.ticket == scopeTicket && !scope.error ? scope.computer : ""
   action bindComputer:
     if confirmedComputer != "":
-      privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
+      privateWindows = privateWindows.map(v => v.computer == "" && v.owner == currentOwner ? LibraryVisit(address=v.address, generation=v.generation, area=v.area, owner=v.owner, computer=confirmedComputer, trail=[]) : v)
   task bindScope when confirmedComputer != "" && privateWindows.filter(v => v.computer == "" && v.owner == currentOwner).length > 0:
     after(1, bindComputer)
   state composing = false
@@ -934,7 +934,7 @@ component App:
       send receipt = mailAction(ticket, mailOwner, mailComputer, "", "", mailTo, mailSubject, mailText, mailReply, mailFiles)
   action revealDraft:
     if mailBound && mailOutcome == "saved":
-      privateWindows = privateWindows.map(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail.concat(["draft:" + (receipt?.id ?? "")])) : v)
+      privateWindows = privateWindows.map(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail.concat(["draft:" + (receipt?.id ?? "")])) : v)
       clearMail()
   task savedMail when composing && mailBound && mailOutcome == "saved" && !pending(receipt) && privateWindows.filter(v => v.area == "Mail" && v.owner == mailOwner && v.computer == mailComputer).length > 0:
     after(1, revealDraft)
@@ -995,7 +995,7 @@ component App:
       uploadComputer = confirmedComputer
       send uploaded = addFile(currentOwner, confirmedComputer, area, key)
   action reloadFolder:
-    privateWindows = privateWindows.map(v => v.area == uploadArea && v.owner == uploadOwner && v.computer == uploadComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail) : v)
+    privateWindows = privateWindows.map(v => v.area == uploadArea && v.owner == uploadOwner && v.computer == uploadComputer ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=v.trail) : v)
     uploaded = none
   task uploadDone when !pending(uploaded) && (uploaded?.state ?? "") == "done":
     after(1, reloadFolder)
@@ -1020,7 +1020,7 @@ component App:
       editBase = latestEdit.base
       confirmDiscard = false
       written = none
-  task applyWritten when editorBound && confirmedWrite && !pending(written) && privateWindows.filter(v => v.area == editArea && v.owner == editOwner && v.computer == editComputer).length > 0:
+  task applyWritten when editorBound && confirmedWrite && !pending(written) && privateWindows.filter(v => v.address == editArea && v.owner == editOwner && v.computer == editComputer).length > 0:
     after(1, savedDocument)
   action startEdit(area: string, doc: string, base: string, title: string, words: string):
     if editArea == "" && currentOwner != "" && confirmedComputer != "":
@@ -1057,16 +1057,27 @@ component App:
       confirmDiscard = true
   action savedDocument:
     if editorBound && ((written?.state ?? "") == "saved" || (written?.state ?? "") == "created"):
-      privateWindows = privateWindows.map(v => v.area == editArea && v.owner == editOwner && v.computer == editComputer ? LibraryVisit(generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + (written?.id ?? "")] : [])) : v)
+      privateWindows = privateWindows.map(v => v.address == editArea && v.owner == editOwner && v.computer == editComputer ? LibraryVisit(address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + (written?.id ?? "")] : [])) : v)
       forgetEditor()
   action saveDocument:
     if editorBound && !editLocked && (editDoc != "" || editTitle.trim() != ""):
       confirmDiscard = false
       send written = commitDocument(editOwner, editComputer, editDoc, editBase, editTitle, editText)
+  state documentSerial = 0
   action saveVisit(next: LibraryVisit):
-    privateWindows = privateWindows.map(v => v.area == next.area ? next : v)
+    let key = match next.trail.at(0) { case some(value) => value, case none => "" }
+    if desktop && next.address == "Textures" && next.trail.length == 1 && key.startsWith("doc:") && next.owner == currentOwner && next.computer == confirmedComputer && !checkingScope:
+      let existing = match privateWindows.filter(v => v.area == "Textures" && v.address != "Textures" && v.owner == next.owner && v.computer == next.computer && (v.trail.at(0) ?? "") == key).at(0) { case some(found) => found.address, case none => "" }
+      let target = existing == "" ? `document-${documentSerial + 1}` : existing
+      if existing == "":
+        documentSerial = documentSerial + 1
+        privateWindows = privateWindows.concat([LibraryVisit(address=target, generation=0, area="Textures", owner=next.owner, computer=next.computer, trail=next.trail)])
+      order = order.filter(name => name != target).concat([target])
+      focusRequested = true
+    else:
+      privateWindows = privateWindows.map(v => v.address == next.address ? next : v)
   action clearVisits:
-    privateWindows = privateWindows.map(v => LibraryVisit(generation=0, area=v.area, owner=currentOwner, computer="", trail=[]))
+    privateWindows = privateWindows.filter(v => v.address == v.area).map(v => LibraryVisit(address=v.address, generation=0, area=v.area, owner=currentOwner, computer="", trail=[]))
   task changedComputerOwner when !pending(account) && ((account?.state ?? "") == "out" || currentOwner != "") && privateWindows.filter(v => v.owner != currentOwner).length > 0:
     after(1, clearVisits)
   state deskOpen = false
@@ -1094,15 +1105,15 @@ component App:
     accountRequest("check")
     order = order.filter(name => name != area).concat([area])
     focusRequested = true
-    if privateWindows.filter(v => v.area == area).length == 0:
-      privateWindows = privateWindows.concat([LibraryVisit(generation=0, area=area, owner=currentOwner, computer="", trail=[])])
+    if privateWindows.filter(v => v.address == area).length == 0:
+      privateWindows = privateWindows.concat([LibraryVisit(address=area, generation=0, area=area, owner=currentOwner, computer="", trail=[])])
   state order: string[] = []
   state radioHidden = false
   state closedPaper = 0
   state focusRequested = false
   derive homeId = match stack(nav).filter(entry => entry.name == "home").at(0) { case some(home) => home.id, case none => -1 }
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.area)).concat(deskOpen ? ["Choir Desk"] : [])
+  derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
@@ -1118,7 +1129,7 @@ component App:
   task focusAfterMount when focusRequested && !trayOpen:
     after(1, focusWindow)
   action raiseWindow(address: string):
-    if privateWindows.filter(v => v.area == address).length > 0:
+    if privateWindows.filter(v => v.address == address).length > 0:
       checkBrowser()
     order = order.filter(name => name != address).concat([address])
     focusRequested = true
@@ -1146,6 +1157,11 @@ component App:
   task routeChanged when true key=top(nav).id:
     after(1, routeWindow)
   action dismissWindow(address: string):
+    if editArea == address && address != "":
+      confirmDiscard = true
+    else:
+      closeWindow(address)
+  action closeWindow(address: string):
     if desktop && (address == "reader" || address == "paper" || address == "shows"):
       if address == top(nav).name:
         closingRoute = true
@@ -1154,8 +1170,8 @@ component App:
       fromPaper = false
     order = recency.filter(name => name != address)
     focusRequested = true
-    if privateWindows.filter(v => v.area == address).length > 0:
-      privateWindows = privateWindows.filter(v => v.area != address)
+    if privateWindows.filter(v => v.address == address).length > 0:
+      privateWindows = privateWindows.filter(v => v.address != address)
     elif address == "Choir Desk":
       deskOpen = false
     elif address == "home":
@@ -2277,12 +2293,13 @@ component App:
                           button item.title testId=`desk-detail-${n}` press=inspectDesk(n) min-height=44 appearance="none" color=theme.accent
                           if deskDetail == n:
                             text item.detail testId="desk-expanded" color=theme.fg
-        for visit in privateWindows key=`${visit.area}|${currentOwner}`:
-          DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.area, title=visit.area, desktop=desktop, active=(frontWindow == visit.area), shown=(desktop || frontWindow == visit.area), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+        for visit in privateWindows key=`${visit.address}|${currentOwner}`:
+          DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.address, title=(visit.address == visit.area ? visit.area : "Texture"), desktop=desktop, active=(frontWindow == visit.address), shown=(desktop || frontWindow == visit.address), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="16px 20px" box-sizing="border-box" gap=10:
-              row width="100%" align-items="center":
-                text visit.area class=theme.read font-size=24 color=theme.fg flex=1
-                button "Close" id=`kept-${visit.area}` press=dismissWindow(visit.area) min-height=44 appearance="none" color=theme.accent
+              if !desktop:
+                row width="100%" align-items="center":
+                  text visit.area class=theme.read font-size=24 color=theme.fg flex=1
+                  button "Close" id=`kept-${visit.address}` press=dismissWindow(visit.address) min-height=44 appearance="none" color=theme.accent
               if visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer:
                 row width="100%" gap=16:
                   button (mailDiscard ? "Discard draft" : "Cancel") press=cancelMail testId="cancel-mail" disabled=pending(receipt) min-height=44 color=theme.accent appearance="none"
@@ -2304,7 +2321,7 @@ component App:
               elif visit.area == "Mail" && composing && currentOwner == mailOwner && confirmedComputer != "" && confirmedComputer != mailComputer:
                 text "Switch back to resume your mail draft." color=theme.muted
                 button (mailDiscard ? "Discard draft" : "Forget this draft…") press=cancelMail disabled=pending(receipt) color=theme.accent min-height=44
-              if editorBound && editArea == visit.area && visit.owner == editOwner && visit.computer == editComputer:
+              if editorBound && editArea == visit.address && visit.owner == editOwner && visit.computer == editComputer:
                 row width="100%" gap=16:
                   button (confirmDiscard ? "Discard draft" : "Cancel") press=cancelEdit disabled=pending(written) min-height=44 color=theme.accent appearance="none"
                   button (editDoc == "" ? "Create" : "Save") press=saveDocument testId="save-texture" disabled=(editLocked || (editDoc == "" && editTitle.trim() == "")) min-height=44 color=theme.accent appearance="none"
@@ -2324,7 +2341,7 @@ component App:
                       if latestEdit.ticket == reviewTicket && latestEdit.base == editBase && !latestEdit.error:
                         text "There is no newer revision. Check the document status before continuing." color=theme.muted
                       button "Check latest version again" press=checkBrowser min-height=44 color=theme.accent
-              elif editArea == visit.area && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
+              elif editArea == visit.address && currentOwner == editOwner && confirmedComputer != "" && confirmedComputer != editComputer:
                 text "This draft belongs to another computer. Switch back to resume it." color=theme.muted
                 button (confirmDiscard ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" press=cancelEdit disabled=pending(written) color=theme.accent min-height=44
               if page.platform == "web" && visit.area == "Takes" && visit.trail.length == 0 && visit.owner == currentOwner && visit.computer == confirmedComputer && confirmedComputer != "":
@@ -2830,7 +2847,7 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
   derive areaW = max(1, screenW - 24)
   derive areaH = max(1, screenH - 148)
   derive initialW = min(780, areaW * 0.67)
-  derive initialX = address == "home" ? 12 : (address == "reader" ? (areaW - initialW) / 2 + 12 : areaW - initialW + 12)
+  derive initialX = address.startsWith("document-") ? 32 : address == "home" ? 12 : (address == "reader" ? (areaW - initialW) / 2 + 12 : areaW - initialW + 12)
   derive saved = match frames.filter(f => f.address == address).at(0) { case some(f) => f, case none => WindowRect(address=address, x=initialX, y=(address == "home" ? 12 : 40), w=initialW, h=areaH - 44) }
   derive leftEdge = min(max(12, saved.x + dx), max(12, areaW + 12 - min(areaW, max(340, saved.w))))
   derive topEdge = min(max(12, saved.y + dy), max(12, areaH + 12 - min(areaH, max(160, saved.h))))
@@ -2875,26 +2892,26 @@ component LibraryPane(playTake: action(string), takePlaying: string, takeFailed:
     search = value
   action openItem(key: string):
     if listing.ticket == ticket && !listing.error:
-      save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])))
+      save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=listing.computer, trail=history.concat([key])))
       showingSource = false
     search = ""
   action previousItem:
-    save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)))
+    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)))
     showingSource = false
     search = ""
   action switchComputer:
-    save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]))
+    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=computer, trail=[]))
     showingSource = false
     search = ""
   action loadAgain:
     check()
-    save(LibraryVisit(generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
+    save(LibraryVisit(address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history))
   view:
-    if !bound || editing != area:
+    if !bound || editing != visit.address:
       column flex=1 width="100%" min-height=0 gap=10:
         if bound:
           row width="100%" align-items="center" gap=12:
-            if history.length > 0:
+            if history.length > (visit.address == area ? 0 : 1):
               button "Back" testId=`back-${area}` press=previousItem color=accent appearance="none" min-height=44
             if listing.ticket == ticket && !listing.error && listing.title != area:
               text listing.title font-size=18 color=ink flex=1 line-clamp=2
@@ -2911,6 +2928,9 @@ component LibraryPane(playTake: action(string), takePlaying: string, takeFailed:
           button "Check computer again" press=check min-height=44 color=accent
         elif visit.computer == "":
           text "Opening computer…" color=muted
+        elif computer != visit.computer && visit.address != area:
+          text "This document belongs to another computer." color=muted
+          button "Check again" press=check appearance="none" min-height=44 color=accent
         elif computer != visit.computer:
           button "Computer changed. Open current computer" testId=`private-changed-${area}` press=switchComputer min-height=44 color=accent
         elif listing.ticket != ticket:
@@ -2942,9 +2962,9 @@ component LibraryPane(playTake: action(string), takePlaying: string, takeFailed:
             button (available ? "Continue conversation" : "Finish your current question first") testId="continue-thread" press=resume(listing.thread, computer) disabled=(!available) min-height=44 color=accent appearance="none"
           if (area != "Activity" && listing.doc != "") || (area == "Textures" && keyNow == ""):
             if editing == "":
-              button (listing.doc == "" ? "New document" : "Edit") testId=`edit-${area}` press=edit(area, listing.doc, listing.base, (listing.doc == "" ? "" : listing.title), listing.body) min-height=44 color=accent appearance="none"
+              button (listing.doc == "" ? "New document" : "Edit") testId=`edit-${area}` press=edit(visit.address, listing.doc, listing.base, (listing.doc == "" ? "" : listing.title), listing.body) min-height=44 color=accent appearance="none"
             else:
-              text `Finish the draft in ${editing} before editing another document.` color=muted
+              text "Finish your draft before editing another document." color=muted
           if listing.rows.length > 0 && listing.body == "":
             input type="search" input=filterRows value=search aria-label="Filter items" placeholder="Filter items" min-height=44 background-color=paper color=ink
           if listing.preview.length > 0:
