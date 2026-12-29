@@ -1026,3 +1026,7 @@ claiming a save. Never replay a lost create automatically. No new authority,
 publication or server changes. Use intercepted fixtures only. Live acceptance
 and durable offline drafts remain open. Reverting the client stops future
 writes and does not remove revisions already committed.
+
+A real pointer click after narrowing the editor hit Ask over Save. Move
+the edit actions above the scrolling source and reserve player clearance
+after the draft. Keep the pointer click in the browser test.
