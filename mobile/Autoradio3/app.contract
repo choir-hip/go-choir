@@ -300,6 +300,7 @@ type LauncherPage = { address: string, title: string }
 type SearchHit = { address: string, title: string, kind: string, detail: string }
 type LauncherResult = { query: string, hits: SearchHit[], note: string }
 type PageInfo = {
+  canShare: boolean,
   visibilityState: string,
   platform: string,
 }
@@ -2500,6 +2501,14 @@ component App:
       else:
         returnToRadio()
 
+  derive shareReady = identityOk && !pending(resolved) && !failed(resolved) && !pending(revisionUrl) && !failed(revisionUrl) && revisionUrl != "" && revisionUrl == `https://choir.news${resolved.route.permalink}`
+  action shareRevision:
+    if shareReady:
+      if page.canShare:
+        share(title=articleTitle, url=revisionUrl)
+      else:
+        copyText(revisionUrl)
+
   action closeReader:
     if desktop:
       dismissWindow("reader")
@@ -3114,12 +3123,17 @@ component App:
                         button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
 
               if e.name == "reader":
-                scroll navigationKey=`${e.id}` id="reader-scroll" user-select="text" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
-                  column width="100%" align-items="center" padding-top=(wide ? 32 : 14) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
+                row position="absolute" top=0 left=0 right=0 height=44 align-items="center" justify-content="center":
+                  row width="100%" max-width=720 padding="0px 12px" box-sizing="border-box" align-items="center":
+                    if shareReady:
+                      button (page.canShare ? "Share" : "Copy link") focus=claimWindowControl press=shareRevision testId="reader-share" appearance="none" min-width=44 height=44 color=theme.accent font-family="system-ui" font-size=15
+                    box flex=1
+                    if !desktop:
+                      button focus=claimWindowControl press=closeReader testId="reader-close" id="reader-close" aria-label="Close reader" appearance="none" width=44 height=44:
+                        text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
+                scroll navigationKey=`${e.id}` id="reader-scroll" user-select="text" position="absolute" top=44 bottom=0 left=0 right=0 width="100%" scroll=readerScrolled testId="reader-page":
+                  column width="100%" align-items="center" padding-top=(wide ? 12 : 4) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                     column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
-                      if !desktop:
-                        button focus=claimWindowControl press=closeReader testId="reader-close" id="reader-close" aria-label="Close reader" appearance="none" width=44 height=44 align-self="flex-end":
-                          text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
                       if readerPage == "":
                         column padding=28 gap=12:
                           text "No story selected." font-family="system-ui" font-size=22 color=theme.fg testId="reader-empty"
