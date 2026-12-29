@@ -1844,3 +1844,9 @@ scroll area, follow scene targets in graphs and charts, and show separate
 readouts when minutes and counts would share a misleading scale. The
 Chromium fixtures also found archive-only matches and sought to a spoken
 line on a twenty-second test recording.
+
+Desk, Shows and launcher proof on a5dbef295e: 135 Exact 3 unit tests,
+the packaged Chromium suite and the offline regression suite passed.
+Desk selection follows the fallback graph's Texture node. On the public
+payload the architecture diagram shows the return edge to Object Graph.
+The network and native hosts remain unproved for these changes.
