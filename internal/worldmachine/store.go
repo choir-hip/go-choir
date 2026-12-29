@@ -1375,7 +1375,9 @@ func (s *Store) buildCitationWithKey(c Citation, logicalKey string) (objectgraph
 }
 
 // Cite writes an append-once cites(from_event, to_event) link + wm_cites edge.
-// Only explicit content/prediction citation kinds (cites, transcludes,
+// A context pin carries no backing. Changing it to a supporting transclusion
+// requires a new revision because (from, to) is immutable.
+// Only explicit kinds (cites, supports, transcludes, context and
 // prediction) are accepted; structural kinds (supersedes, score_of,
 // lesson_evidence, retracts_lesson, collision_*) are reserved for their
 // dedicated Store instructions. Citation.AuthorEntityID must match the from
