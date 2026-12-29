@@ -230,3 +230,85 @@ func TestAuditDecisionsRefusesViolations(t *testing.T) {
 		})
 	}
 }
+
+func TestBlocker3StrictDecisionStageAndDownstreamUsageLinkage(t *testing.T) {
+	m, canon := loadDevFixtureManifest(t)
+
+	// 3A: Exact Helium repro — untagged beat_decision records escape reverse checking and cross editions.
+	uUntagged := exampleDecisionUsage(m)
+	uUntagged.Records[0].DecisionID = ""
+	uUntagged.Records[0].EditionID = ""
+	uUntagged.Records[2].DecisionID = ""
+	uUntagged.Records[2].EditionID = ""
+	uUntagged.Records = append(uUntagged.Records, UsageRecord{
+		RecordID: "u-s0-ed1", ArmID: "candidate", OccurredAt: "2026-12-27T12:28:00Z",
+		Stage: StageBeatDecision, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5",
+		ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusSucceeded, Attempt: 1,
+		InputTokens: 900, OutputTokens: 100, LatencyMS: 400,
+	})
+	dCross := exampleDecisions()
+	dCross[2].UsageIDs = []string{"u-s0-ed1"} // edition-1 decision links an edition-0 timestamp untagged call, omitting u-s2!
+	if _, err := AuditDecisions(m, canon, dCross, uUntagged); err == nil {
+		t.Fatal("AuditDecisions accepted untagged beat_decision records escaping reverse check and crossing editions")
+	}
+
+	// 3B: Edition-1 decision usage occurring before edition-0 clock (even if tagged) MUST be refused.
+	uPrePrior := exampleDecisionUsage(m)
+	uPrePrior.Records[2].OccurredAt = "2026-12-27T12:29:45Z" // before edition-1 clock 12:30:00Z!
+	if _, err := AuditDecisions(m, canon, exampleDecisions(), uPrePrior); err == nil {
+		t.Fatal("AuditDecisions accepted edition-1 usage occurring before prior edition clock")
+	}
+
+	// 3C: Untagged beat_decision record omitted from UsageIDs MUST be refused.
+	uOmitted := exampleDecisionUsage(m)
+	uOmitted.Records = append(uOmitted.Records, UsageRecord{
+		RecordID: "u-orphan-beat", ArmID: "candidate", OccurredAt: "2026-12-27T12:35:00Z",
+		Stage: StageBeatDecision, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5",
+		ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusTimedOut, Attempt: 1,
+		ErrorClass: "timeout", InputTokens: 500, OutputTokens: 0, LatencyMS: 5000,
+	})
+	if _, err := AuditDecisions(m, canon, exampleDecisions(), uOmitted); err == nil {
+		t.Fatal("AuditDecisions accepted unlinked untagged failed beat_decision record")
+	}
+
+	// 3D: Linked failed attempt + succeeded retry for s1 MUST succeed; omitting failed attempt MUST fail.
+	uRetry := exampleDecisionUsage(m)
+	uRetry.Records = append(uRetry.Records, UsageRecord{
+		RecordID: "u-s1-fail", ArmID: "candidate", OccurredAt: "2026-12-27T12:28:30Z",
+		Stage: StageBeatDecision, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5",
+		ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusTimedOut, Attempt: 1,
+		ErrorClass: "timeout", InputTokens: 1200, OutputTokens: 0, LatencyMS: 5000,
+		DecisionID: "s1", EditionID: "edition-1",
+	})
+	dRetry := exampleDecisions()
+	dRetry[0].UsageIDs = []string{"u-s1-fail", "u-s1"}
+	if audit, err := AuditDecisions(m, canon, dRetry, uRetry); err != nil || audit.LinkedUsageRecords != 5 {
+		t.Fatalf("AuditDecisions failed on linked retry+success: err=%v audit=%+v", err, audit)
+	}
+
+	// 3E: Downstream research_work/writing records MAY carry valid DecisionID without being in beat/front UsageIDs!
+	uDownstream := exampleDecisionUsage(m)
+	uDownstream.Records = append(uDownstream.Records, UsageRecord{
+		RecordID: "u-write-1", ArmID: "candidate", OccurredAt: "2026-12-27T12:29:45Z",
+		Stage: StageWriting, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5",
+		ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusSucceeded, Attempt: 1,
+		InputTokens: 2000, OutputTokens: 600, LatencyMS: 900,
+		DecisionID: "s1", EditionID: "edition-1",
+	})
+	if _, err := AuditDecisions(m, canon, exampleDecisions(), uDownstream); err != nil {
+		t.Fatalf("AuditDecisions rejected valid downstream writing record carrying DecisionID: %v", err)
+	}
+
+	// 3F: Downstream writing record with unknown EditionID MUST be refused.
+	uBadEd := exampleDecisionUsage(m)
+	uBadEd.Records = append(uBadEd.Records, UsageRecord{
+		RecordID: "u-write-bad-ed", ArmID: "candidate", OccurredAt: "2026-12-27T12:29:45Z",
+		Stage: StageWriting, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5",
+		ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusSucceeded, Attempt: 1,
+		InputTokens: 2000, OutputTokens: 600, LatencyMS: 900,
+		DecisionID: "s1", EditionID: "edition-does-not-exist",
+	})
+	if _, err := AuditDecisions(m, canon, exampleDecisions(), uBadEd); err == nil {
+		t.Fatal("AuditDecisions accepted downstream record with unknown EditionID")
+	}
+}

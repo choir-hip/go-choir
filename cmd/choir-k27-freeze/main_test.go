@@ -81,9 +81,12 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	armsPath := filepath.Join(tmp, "arms.json")
 	packetPath := filepath.Join(tmp, "packet.json")
 	keyPath := filepath.Join(tmp, "key.json")
+	commitmentPath := filepath.Join(tmp, "commitment.json")
+	receiptPath := filepath.Join(tmp, "receipt.json")
 	labelsPath := filepath.Join(tmp, "labels.json")
 	labelsAuditPath := filepath.Join(tmp, "labels-audit.json")
 	usageReportPath := filepath.Join(tmp, "usage-report.json")
+	usageDiagPath := filepath.Join(tmp, "usage-diag.json")
 
 	decisions := []newsroomfreeze.ModelDecision{
 		{
@@ -166,17 +169,21 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	}
 	writeJSON(armsPath, arms)
 
+	saltFilePath := filepath.Join(tmp, "salt.hex")
+	if err := os.WriteFile(saltFilePath, []byte("0123456789abcdef0123456789abcdef\n"), 0o600); err != nil {
+		t.Fatalf("write salt file: %v", err)
+	}
 	stdout.Reset()
 	stderr.Reset()
 	code = run([]string{
 		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
-		"--salt", "0123456789abcdef0123456789abcdef",
-		"--packet-out", packetPath, "--key-out", keyPath,
+		"--salt-file", saltFilePath,
+		"--packet-out", packetPath, "--key-out", keyPath, "--commitment-out", commitmentPath,
 	}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("blind-pack exit %d stderr=%s", code, stderr.String())
 	}
-	// Secondary #5 regression: UnblindKey file must be written with 0600 permissions!
+	// Secondary #5 / DeepSeek #2 regression: UnblindKey file must be written with 0600 permissions!
 	st, err := os.Stat(keyPath)
 	if err != nil {
 		t.Fatalf("stat key: %v", err)
@@ -196,28 +203,73 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 		Labels: []newsroomfreeze.BlindLabel{
 			{
 				BlindItemID: pkt.Items[0].BlindItemID, LabelerID: "ann-1", IncidentID: "inc-game",
-				SeparateAngleValid: boolPtr(true), LeadWorthy: boolPtr(true),
+				SeparateAngleValid: boolPtr(false), LeadWorthy: boolPtr(true),
 				PrimarySection: "sports", CitationSupported: boolPtr(true), FalseMerge: boolPtr(false),
 			},
 			{
 				BlindItemID: pkt.Items[0].BlindItemID, LabelerID: "ann-2", IncidentID: "inc-game",
-				SeparateAngleValid: boolPtr(true), LeadWorthy: boolPtr(true),
+				SeparateAngleValid: boolPtr(false), LeadWorthy: boolPtr(true),
 				PrimarySection: "sports", CitationSupported: boolPtr(true), FalseMerge: boolPtr(false),
 			},
 		},
 	}
 	writeJSON(labelsPath, labelsSub)
 
+	// External pre-unblinding label custody sealing (takes ZERO key file!).
 	stdout.Reset()
 	stderr.Reset()
-	code = run([]string{"audit-labels", "--manifest", manifestPath, "--intake", canonPath, "--packet", packetPath, "--key", keyPath, "--labels", labelsPath, "--out", labelsAuditPath}, &stdout, &stderr)
+	code = run([]string{
+		"seal-labels", "--manifest", manifestPath, "--intake", canonPath,
+		"--packet", packetPath, "--commitment", commitmentPath, "--labels", labelsPath,
+		"--sealed-at", "2026-12-28T11:00:00Z", "--receipt-out", receiptPath,
+	}, &stdout, &stderr)
 	if code != 0 {
-		t.Fatalf("audit-labels exit %d stderr=%s", code, stderr.String())
+		t.Fatalf("seal-labels exit %d stderr=%s", code, stderr.String())
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	code = run([]string{"account-usage", "--manifest", manifestPath, "--intake", canonPath, "--usage", usagePath, "--packet", packetPath, "--key", keyPath, "--labels", labelsPath, "--out", usageReportPath}, &stdout, &stderr)
+	code = run([]string{
+		"audit-labels", "--manifest", manifestPath, "--intake", canonPath,
+		"--packet", packetPath, "--key", keyPath, "--commitment", commitmentPath,
+		"--receipt", receiptPath, "--labels", labelsPath, "--out", labelsAuditPath,
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("audit-labels exit %d stderr=%s", code, stderr.String())
+	}
+
+	// DeepSeek #5: account-usage without blind inputs MUST fail closed!
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"account-usage", "--manifest", manifestPath, "--intake", canonPath, "--usage", usagePath}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("account-usage unexpectedly succeeded without blind label inputs or --diagnostic-without-labels")
+	}
+
+	// Explicit non-acceptance diagnostic mode MUST emit UsageDiagnosticSchema with acceptance_eligible=false!
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"account-usage", "--manifest", manifestPath, "--intake", canonPath, "--usage", usagePath, "--diagnostic-without-labels", "--out", usageDiagPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("account-usage --diagnostic-without-labels exit %d stderr=%s", code, stderr.String())
+	}
+	rawDiagRep, _ := os.ReadFile(usageDiagPath)
+	var diagRep newsroomfreeze.UsageReport
+	if err := json.Unmarshal(rawDiagRep, &diagRep); err != nil {
+		t.Fatalf("decode diag report: %v", err)
+	}
+	if diagRep.Schema != newsroomfreeze.UsageDiagnosticSchema || diagRep.AcceptanceEligible || diagRep.NonAcceptanceReason == "" || diagRep.PerCorrectlyCoveredIncident != nil {
+		t.Fatalf("unexpected diagnostic CLI usage report: %+v", diagRep)
+	}
+
+	// Full acceptance usage accounting with external custody chain.
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"account-usage", "--manifest", manifestPath, "--intake", canonPath, "--usage", usagePath,
+		"--packet", packetPath, "--key", keyPath, "--commitment", commitmentPath,
+		"--receipt", receiptPath, "--labels", labelsPath, "--out", usageReportPath,
+	}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("account-usage exit %d stderr=%s", code, stderr.String())
 	}
@@ -229,7 +281,7 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	if err := json.Unmarshal(rawUsageRep, &usageRep); err != nil {
 		t.Fatalf("decode usage report: %v", err)
 	}
-	if usageRep.Totals.Calls != 2 || usageRep.PerCorrectlyCoveredIncident == nil || usageRep.PerCorrectlyCoveredIncident.DistinctCorrectlyCoveredIncidents != 1 {
+	if usageRep.Schema != newsroomfreeze.UsageReportSchema || !usageRep.AcceptanceEligible || usageRep.Totals.Calls != 2 || usageRep.PerCorrectlyCoveredIncident == nil || usageRep.PerCorrectlyCoveredIncident.DistinctCorrectlyCoveredIncidents != 1 {
 		t.Fatalf("unexpected CLI usage report: %+v", usageRep)
 	}
 
@@ -238,7 +290,7 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	_ = os.WriteFile(badUsagePath, []byte(`{"schema":"choir.k27-n0-usage-ledger.v1","unexpected_field":123}`), 0o644)
 	stdout.Reset()
 	stderr.Reset()
-	code = run([]string{"account-usage", "--manifest", manifestPath, "--intake", canonPath, "--usage", badUsagePath}, &stdout, &stderr)
+	code = run([]string{"account-usage", "--manifest", manifestPath, "--intake", canonPath, "--usage", badUsagePath, "--diagnostic-without-labels"}, &stdout, &stderr)
 	if code == 0 {
 		t.Fatal("account-usage accepted unknown field in usage JSON")
 	}
@@ -254,7 +306,137 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &gaps); err != nil {
 		t.Fatalf("decode gaps JSON: %v", err)
 	}
-	if len(gaps) < 6 {
-		t.Fatalf("gaps len = %d, want >= 6", len(gaps))
+	if len(gaps) < 8 {
+		t.Fatalf("gaps len = %d, want >= 8", len(gaps))
+	}
+}
+
+func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T) {
+	tmp := t.TempDir()
+	fixture := filepath.Join("..", "..", "internal", "newsroom", "testdata", "sports_geography.json")
+	manifestPath := filepath.Join(tmp, "manifest.json")
+	canonPath := filepath.Join(tmp, "canonical-intake.json")
+	armsPath := filepath.Join(tmp, "arms.json")
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"freeze", "--dev-scenario", fixture, "--out", manifestPath, "--canonical-out", canonPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("freeze failed: %s", stderr.String())
+	}
+	arms := []newsroomfreeze.ArmEditionOutput{
+		{
+			ArmID: "candidate", EditionID: "edition-1",
+			Items: []newsroomfreeze.ArmStoryItem{
+				{
+					ItemKey: "story-1", StoryID: "pub-1", PlacementRank: 1, IsLead: true, PrimarySection: "sports",
+					Title: "Lakers beat Celtics 112-108", Body: "Corroborated final score.",
+					CitedCaptures: []string{"cap-sports-1", "cap-sports-2"},
+				},
+			},
+		},
+	}
+	rawArms, _ := json.Marshal(arms)
+	_ = os.WriteFile(armsPath, rawArms, 0o644)
+
+	// 1. Pre-existing 0644 key file MUST be REFUSED (never overwritten, no orphan packet/commitment created)!
+	existingKeyPath := filepath.Join(tmp, "existing-key.json")
+	orphanPkt1 := filepath.Join(tmp, "orphan-pkt-1.json")
+	orphanComm1 := filepath.Join(tmp, "orphan-comm-1.json")
+	if err := os.WriteFile(existingKeyPath, []byte("preexisting-0644"), 0o644); err != nil {
+		t.Fatalf("seed 0644 key file: %v", err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code := run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", orphanPkt1, "--key-out", existingKeyPath, "--commitment-out", orphanComm1,
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("blind-pack unexpectedly overwrote pre-existing key output")
+	}
+	if raw, _ := os.ReadFile(existingKeyPath); string(raw) != "preexisting-0644" {
+		t.Fatalf("existing key file was modified: %q", string(raw))
+	}
+	if _, err := os.Stat(orphanPkt1); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack left orphan packet behind on existing key refusal")
+	}
+	if _, err := os.Stat(orphanComm1); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack left orphan commitment behind on existing key refusal")
+	}
+
+	// 2. Existing symlink (even dangling!) at --key-out MUST be REFUSED and target untouched!
+	danglingTarget := filepath.Join(tmp, "dangling-target.json")
+	symlinkKeyPath := filepath.Join(tmp, "symlink-key.json")
+	if err := os.Symlink(danglingTarget, symlinkKeyPath); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+	orphanPkt2 := filepath.Join(tmp, "orphan-pkt-2.json")
+	orphanComm2 := filepath.Join(tmp, "orphan-comm-2.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", orphanPkt2, "--key-out", symlinkKeyPath, "--commitment-out", orphanComm2,
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("blind-pack unexpectedly followed symlink key output")
+	}
+	if _, err := os.Stat(danglingTarget); !os.IsNotExist(err) {
+		t.Fatal("blind-pack created file through dangling symlink")
+	}
+
+	// 3. Missing parent dir for --key-out MUST NOT leave --packet-out or --commitment-out behind!
+	orphanPkt3 := filepath.Join(tmp, "orphan-pkt-3.json")
+	orphanComm3 := filepath.Join(tmp, "orphan-comm-3.json")
+	badKeyPath := filepath.Join(tmp, "no-such-dir", "key.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{
+		"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath,
+		"--salt", "0123456789abcdef0123456789abcdef",
+		"--packet-out", orphanPkt3, "--key-out", badKeyPath, "--commitment-out", orphanComm3,
+	}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("blind-pack unexpectedly succeeded with missing key parent dir")
+	}
+	if _, err := os.Stat(orphanPkt3); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack left orphan packet file behind when key write failed (err=%v)", err)
+	}
+	if _, err := os.Stat(orphanComm3); !os.IsNotExist(err) {
+		t.Fatalf("blind-pack left orphan commitment file behind when key write failed (err=%v)", err)
+	}
+
+	// 4. runCut must match exact numeric EditionID before falling back to zero-based integer index!
+	var canonStream newsroomfreeze.IntakeStream
+	rawCanon, _ := os.ReadFile(canonPath)
+	if err := json.Unmarshal(rawCanon, &canonStream); err != nil {
+		t.Fatalf("unmarshal canon: %v", err)
+	}
+	canonStream.Editions[0].EditionID = "1"
+	canonStream.Editions[1].EditionID = "2"
+	canonStream.Editions[2].EditionID = "3"
+	canonStream.Editions[3].EditionID = "4"
+	numIntakePath := filepath.Join(tmp, "num-intake.json")
+	numManifestPath := filepath.Join(tmp, "num-manifest.json")
+	numCanonPath := filepath.Join(tmp, "num-canon.json")
+	rawNumIn, _ := json.Marshal(canonStream)
+	_ = os.WriteFile(numIntakePath, rawNumIn, 0o644)
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"freeze", "--intake", numIntakePath, "--out", numManifestPath, "--canonical-out", numCanonPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("freeze numeric editions failed: %s", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"cut", "--intake", numCanonPath, "--manifest", numManifestPath, "--edition", "1"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("cut --edition 1 failed: %s", stderr.String())
+	}
+	var numCut newsroomfreeze.DeskCut
+	if err := json.Unmarshal(stdout.Bytes(), &numCut); err != nil {
+		t.Fatalf("decode numeric cut: %v", err)
+	}
+	if numCut.EditionID != "1" || numCut.EditionIndex != 0 {
+		t.Fatalf("cut --edition 1 resolved to EditionID=%q EditionIndex=%d, want EditionID=\"1\" EditionIndex=0", numCut.EditionID, numCut.EditionIndex)
 	}
 }

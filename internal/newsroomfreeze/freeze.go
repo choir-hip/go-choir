@@ -184,6 +184,24 @@ func ParseUnblindKeyJSON(raw []byte) (UnblindKey, error) {
 	return k, nil
 }
 
+// ParseBlindCommitmentJSON strictly decodes a BlindCustodyCommitment JSON payload.
+func ParseBlindCommitmentJSON(raw []byte) (BlindCustodyCommitment, error) {
+	var c BlindCustodyCommitment
+	if err := decodeStrictJSON(raw, &c); err != nil {
+		return BlindCustodyCommitment{}, fmt.Errorf("decode blind custody commitment: %w", err)
+	}
+	return c, nil
+}
+
+// ParseLabelCustodyReceiptJSON strictly decodes a BlindLabelCustodyReceipt JSON payload.
+func ParseLabelCustodyReceiptJSON(raw []byte) (BlindLabelCustodyReceipt, error) {
+	var r BlindLabelCustodyReceipt
+	if err := decodeStrictJSON(raw, &r); err != nil {
+		return BlindLabelCustodyReceipt{}, fmt.Errorf("decode blind label custody receipt: %w", err)
+	}
+	return r, nil
+}
+
 // ParseLabelAuditJSON strictly decodes a LabelAuditReport JSON payload.
 func ParseLabelAuditJSON(raw []byte) (LabelAuditReport, error) {
 	var r LabelAuditReport
@@ -193,13 +211,41 @@ func ParseLabelAuditJSON(raw []byte) (LabelAuditReport, error) {
 	return r, nil
 }
 
+func isPlaceholderOrDevMarker(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return true
+	}
+	if strings.Contains(s, "development_fixture") || strings.Contains(s, "development-fixture") || strings.Contains(s, "development-wiring-only") {
+		return true
+	}
+	switch s {
+	case "none", "unknown", "unpinned", "tbd", "todo", "placeholder":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateHoldoutVersions(field string, m map[string]string) error {
+	if len(m) == 0 {
+		return fmt.Errorf("holdout_7d requires pinned %s", field)
+	}
+	for k, v := range m {
+		if isPlaceholderOrDevMarker(k) || isPlaceholderOrDevMarker(v) {
+			return fmt.Errorf("holdout_7d %s contains placeholder or development_fixture entry %q=%q", field, k, v)
+		}
+	}
+	return nil
+}
+
 func normalizeRubric(r LabelRubric, isHoldout bool) (LabelRubric, error) {
 	ver := strings.TrimSpace(r.RubricVersion)
 	if ver == "" {
 		return LabelRubric{}, fmt.Errorf("rubric_version is required")
 	}
-	if isHoldout && strings.EqualFold(ver, "development_fixture") {
-		return LabelRubric{}, fmt.Errorf("holdout_7d rubric_version cannot be development_fixture")
+	if isHoldout && isPlaceholderOrDevMarker(ver) {
+		return LabelRubric{}, fmt.Errorf("holdout_7d rubric_version %q cannot be a placeholder or development marker", ver)
 	}
 	if r.MinInformativeSample < 1 {
 		return LabelRubric{}, fmt.Errorf("rubric min_informative_sample must be >= 1")
@@ -208,8 +254,8 @@ func normalizeRubric(r LabelRubric, isHoldout bool) (LabelRubric, error) {
 		return LabelRubric{}, fmt.Errorf("rubric min_labelers_per_item must be >= 2 for independent dispute detection")
 	}
 	unc := strings.TrimSpace(r.UncertaintyMethod)
-	if isHoldout && unc == "" {
-		return LabelRubric{}, fmt.Errorf("holdout_7d rubric requires uncertainty_method")
+	if isHoldout && isPlaceholderOrDevMarker(unc) {
+		return LabelRubric{}, fmt.Errorf("holdout_7d rubric requires real uncertainty_method, got %q", unc)
 	}
 	if len(r.AllowedSections) == 0 {
 		return LabelRubric{}, fmt.Errorf("rubric allowed_sections must be non-empty")
@@ -566,7 +612,52 @@ func normalizeCostSchedule(cs CostSchedule) (CostSchedule, error) {
 		}
 		return out.Entries[i].Model < out.Entries[j].Model
 	})
+	if len(cs.UnresolvedActiveModels) > 0 {
+		seenUnres := map[string]bool{}
+		unres := make([]UnresolvedCatalogModel, 0, len(cs.UnresolvedActiveModels))
+		for _, u := range cs.UnresolvedActiveModels {
+			prov := strings.ToLower(strings.TrimSpace(u.Provider))
+			mod := strings.ToLower(strings.TrimSpace(u.ModelID))
+			reason := strings.TrimSpace(u.Reason)
+			if prov == "" || mod == "" || reason == "" {
+				return CostSchedule{}, fmt.Errorf("unresolved_active_models entry requires provider, model_id, and reason")
+			}
+			key := prov + "\x00" + mod
+			if seenUnres[key] {
+				return CostSchedule{}, fmt.Errorf("duplicate unresolved_active_models entry %s/%s", prov, mod)
+			}
+			seenUnres[key] = true
+			unres = append(unres, UnresolvedCatalogModel{
+				Provider:    prov,
+				ModelID:     mod,
+				DisplayName: strings.TrimSpace(u.DisplayName),
+				Reason:      reason,
+			})
+		}
+		sort.Slice(unres, func(i, j int) bool {
+			if unres[i].Provider != unres[j].Provider {
+				return unres[i].Provider < unres[j].Provider
+			}
+			return unres[i].ModelID < unres[j].ModelID
+		})
+		out.UnresolvedActiveModels = unres
+	}
 	return out, nil
+}
+
+func validateHoldoutModelsInSchedule(cs CostSchedule, modelVersions map[string]string) error {
+	for role, spec := range modelVersions {
+		parts := strings.SplitN(strings.TrimSpace(spec), "/", 2)
+		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+			return fmt.Errorf("holdout_7d model_versions[%q]=%q must use provider/model format", role, spec)
+		}
+		prov := strings.TrimPrefix(strings.TrimSpace(parts[0]), "~")
+		mod := strings.TrimSpace(parts[1])
+		if _, ok := lookupScheduleEntry(cs, prov, mod); !ok {
+			return fmt.Errorf("holdout_7d model_versions[%q]=%q has no approved rate in frozen cost_schedule", role, spec)
+		}
+	}
+	return nil
 }
 
 func windowUTCDays(start, end time.Time, holdout bool) ([]string, error) {
@@ -656,14 +747,17 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 	}
 
 	if isHoldout {
+		if isPlaceholderOrDevMarker(scope.Environment) || isPlaceholderOrDevMarker(scope.ComputerID) || isPlaceholderOrDevMarker(scope.OwnerScope) {
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("holdout_7d scope %+v cannot contain placeholder or development_fixture markers", scope)
+		}
 		if !isValidHexSHA(in.BaselineSHA, 40) {
 			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("holdout_7d requires a 40-char lowercase hex baseline_sha")
 		}
-		if len(in.JudgeVersions) == 0 {
-			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("holdout_7d requires pinned judge_versions")
+		if err := validateHoldoutVersions("judge_versions", in.JudgeVersions); err != nil {
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
 		}
-		if len(in.ModelVersions) == 0 {
-			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("holdout_7d requires pinned model_versions")
+		if err := validateHoldoutVersions("model_versions", in.ModelVersions); err != nil {
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
 		}
 	}
 	for k, v := range in.JudgeVersions {
@@ -706,6 +800,11 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 	}
 	if len(cs.Entries) == 0 {
 		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("cost_schedule must contain at least one authorized rate")
+	}
+	if isHoldout {
+		if err := validateHoldoutModelsInSchedule(cs, in.ModelVersions); err != nil {
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
+		}
 	}
 
 	if len(in.Editions) == 0 {
@@ -947,6 +1046,7 @@ func FreezeIntake(in IntakeStream) (Manifest, []byte, error) {
 	dayVisibleArrivalCounts := map[string]int{}
 	dayEditionCounts := map[string]int{}
 	distinctCaptures := map[string]bool{}
+	availAfterLastEdition := 0
 	lateAfterEnd := 0
 
 	for i, a := range norm.Arrivals {
@@ -954,15 +1054,15 @@ func FreezeIntake(in IntakeStream) (Manifest, []byte, error) {
 		dayKey := arrivedTimes[i].UTC().Format("2006-01-02")
 		dayArrivalCounts[dayKey]++
 		eff := maxTime(arrivedTimes[i], availTimes[i])
-		if !eff.After(lastEditionClock) {
+		afterEnd := (norm.WindowClass == WindowHoldout7D && !eff.Before(winEnd)) ||
+			(norm.WindowClass != WindowHoldout7D && eff.After(winEnd))
+		switch {
+		case !eff.After(lastEditionClock):
 			dayVisibleArrivalCounts[dayKey]++
-		}
-		if norm.WindowClass == WindowHoldout7D {
-			if !availTimes[i].Before(winEnd) {
-				lateAfterEnd++
-			}
-		} else if availTimes[i].After(winEnd) {
+		case afterEnd:
 			lateAfterEnd++
+		default:
+			availAfterLastEdition++
 		}
 	}
 	for _, t := range editionTimes {
@@ -1044,6 +1144,7 @@ func FreezeIntake(in IntakeStream) (Manifest, []byte, error) {
 		TotalDeliveries:             len(norm.Arrivals),
 		DistinctCaptures:            len(distinctCaptures),
 		TotalVisibleCaptures:        len(alreadyVisible),
+		AvailableAfterLastEdition:   availAfterLastEdition,
 		LateAvailableAfterWindowEnd: lateAfterEnd,
 		DayCoverage:                 coverage,
 		Editions:                    manifestEditions,
@@ -1108,8 +1209,8 @@ func CertifyHoldoutManifest(manifest Manifest, canonicalIntake []byte) error {
 	if manifest.WindowClass != WindowHoldout7D {
 		return fmt.Errorf("manifest window_class %q cannot certify as %s (development fixtures prove wiring only)", manifest.WindowClass, WindowHoldout7D)
 	}
-	if strings.EqualFold(manifest.Scope.Environment, "development_fixture") {
-		return fmt.Errorf("holdout_7d cannot certify scope environment %q", manifest.Scope.Environment)
+	if isPlaceholderOrDevMarker(manifest.Scope.Environment) || isPlaceholderOrDevMarker(manifest.Scope.ComputerID) || isPlaceholderOrDevMarker(manifest.Scope.OwnerScope) {
+		return fmt.Errorf("holdout_7d cannot certify placeholder or development_fixture scope %+v", manifest.Scope)
 	}
 	if manifest.PrivacyStatus != PrivacySanitizedPublic {
 		return fmt.Errorf("manifest privacy_status %q is not %s", manifest.PrivacyStatus, PrivacySanitizedPublic)
@@ -1120,18 +1221,17 @@ func CertifyHoldoutManifest(manifest Manifest, canonicalIntake []byte) error {
 	if !isValidHexSHA(manifest.ManifestSHA256, 64) || !isValidHexSHA(manifest.InputSHA256, 64) || !isValidHexSHA(manifest.CostScheduleSHA256, 64) || !isValidHexSHA(manifest.RubricSHA256, 64) {
 		return fmt.Errorf("manifest hashes are incomplete")
 	}
-	if len(manifest.JudgeVersions) == 0 || len(manifest.ModelVersions) == 0 || len(manifest.CostSchedule.Entries) == 0 {
-		return fmt.Errorf("manifest is missing judge_versions, model_versions, or cost_schedule")
+	if len(manifest.CostSchedule.Entries) == 0 {
+		return fmt.Errorf("manifest is missing cost_schedule")
 	}
-	for k := range manifest.JudgeVersions {
-		if strings.EqualFold(strings.TrimSpace(k), "development_fixture") {
-			return fmt.Errorf("holdout_7d cannot certify development_fixture judge version")
-		}
+	if err := validateHoldoutVersions("judge_versions", manifest.JudgeVersions); err != nil {
+		return err
 	}
-	for k := range manifest.ModelVersions {
-		if strings.EqualFold(strings.TrimSpace(k), "development_fixture") {
-			return fmt.Errorf("holdout_7d cannot certify development_fixture model version")
-		}
+	if err := validateHoldoutVersions("model_versions", manifest.ModelVersions); err != nil {
+		return err
+	}
+	if err := validateHoldoutModelsInSchedule(manifest.CostSchedule, manifest.ModelVersions); err != nil {
+		return err
 	}
 	if _, err := normalizeRubric(manifest.Rubric, true); err != nil {
 		return fmt.Errorf("holdout_7d rubric: %w", err)
