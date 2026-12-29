@@ -477,10 +477,11 @@ func (s *Store) snapshotUsageExport(reqUntil time.Time) (effectiveUntil time.Tim
 	} else {
 		reqUntilUS := ceilMicrosecond(reqUntil)
 		windowNotClosed = reqUntilUS.After(realSnapshotNow)
-		if windowNotClosed {
+		// Prior exports can move the logical clock beyond the requested end.
+		// Clamp the read independently of the wall-clock completeness check.
+		effectiveUntil = reqUntilUS
+		if snapshotNow.Before(effectiveUntil) {
 			effectiveUntil = snapshotNow
-		} else {
-			effectiveUntil = reqUntilUS
 		}
 	}
 	if effectiveUntil.After(s.vec.usageWatermarkFloor) {

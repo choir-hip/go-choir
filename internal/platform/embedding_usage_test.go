@@ -1703,3 +1703,28 @@ func TestEmbeddingUsagePausedPreparationPurgePreventsAttribution(t *testing.T) {
 		t.Fatalf("owner-prep-keep missing vec_captures row: count=%d err=%v", keptVec, err)
 	}
 }
+
+func TestEmbeddingUsageExplicitEndAfterRepeatedSnapshots(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 29, 20, 0, 0, 0, time.UTC)
+	setTestClock(f.store, now)
+	for range 2 {
+		if _, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+		Shape: "bounded", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
+	}, []string{"at the excluded endpoint"}); err != nil {
+		t.Fatal(err)
+	}
+	end := now.Add(2 * time.Microsecond)
+	page, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Until: end})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Records) != 0 || page.SnapshotUntil == nil || !page.SnapshotUntil.Equal(end) || page.CoverageComplete {
+		t.Fatalf("rows=%d snapshot=%v complete=%v", len(page.Records), page.SnapshotUntil, page.CoverageComplete)
+	}
+}
