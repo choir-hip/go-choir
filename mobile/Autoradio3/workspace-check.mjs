@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
+ const attached={id:'file1',filename:'note.txt',size_bytes:4,status:'staged',sha256:'a'.repeat(64)}
  let saves=0,approvals=0
  const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
  const saving=delay(),releaseSave=delay(),approving=delay(),releaseApproval=delay()
@@ -60,6 +61,10 @@ export async function workspaceCheck(page,base){
      assert.equal(r.request().postDataJSON().source_path,'Imported documents/Zine.pdf')
      return r.fulfill({status:201,json:{doc_id:'book',current_revision_id:'page'}})
    }
+   if(p==='/api/email/attachments'){
+     assert.equal(r.request().postDataBuffer().toString(),'Note')
+     return r.fulfill({status:201,json:attached})
+   }
    if(p==='/api/email/drafts'&&r.request().method()==='POST'){
      saves++
      if(saves===2){
@@ -71,7 +76,8 @@ export async function workspaceCheck(page,base){
      assert.equal(body.reply_to_message_id,'m')
      assert.equal(body.text_body,'A private reply')
      assert.deepEqual(body.to_addresses,['sender@example.invalid'])
-     const record={...body,id:'draft1',version_hash:'first',status:'draft_pending_owner_approval'}
+     assert.deepEqual(body.attachment_ids,['file1'])
+     const record={...body,attachments:[{...attached,status:'draft_pending_owner_approval'}],id:'draft1',version_hash:'first',status:'draft_pending_owner_approval'}
      responses['/api/email/drafts/draft1']=record
      responses['/api/email/drafts']={drafts:[record]}
      return r.fulfill({status:201,json:record})
@@ -156,6 +162,13 @@ export async function workspaceCheck(page,base){
   await open('files')
   await open('mail')
   assert.equal(await id('mail-body').inputValue(),'A private reply')
+  for(let i=0;i<2;i++){
+    const picker=page.waitForEvent('filechooser')
+    await id('attach-mail').click()
+    await (await picker).setFiles({name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('Note')})
+    await id('remove-mail-file1').waitFor()
+    if(!i)await id('remove-mail-file1').click()
+  }
   await id('save-mail').click()
   await id('body-Mail').filter({hasText:'A private reply'}).waitFor()
   assert.equal(approvals,0)

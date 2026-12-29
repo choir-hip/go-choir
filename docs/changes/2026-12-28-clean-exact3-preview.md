@@ -1147,3 +1147,15 @@ could otherwise replace another account's local text. Bind each completion
 to its attempt, owner and computer. Protect drafts and approval requests,
 leave server authority, delivery and grants unchanged. Intercept delayed
 writes across switches and count requests. No real email or live acceptance.
+
+### Attach files to a Mail draft
+
+Red. Mail drafts had no file picker. Use the existing outbound staging
+route and bind only selected IDs on an explicit save. Test a cancelled
+selection, oversize and total byte limits, changed account, wrong returned
+metadata, removal, save and review. Compare the bound list with the
+selection before confirming the save. Removing a staged attachment from
+the composition leaves its bytes for the existing server cleanup. Never
+download an inbound attachment from the outbound route. Intercepted
+requests only. Revert the client to withdraw this behavior without
+changing saved drafts or delivery authority.

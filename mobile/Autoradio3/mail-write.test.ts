@@ -38,3 +38,25 @@ test('owner mismatch, invalid address, stale approval and lost writes never disp
   expect(calls.length).toBe(mode==='lost'?1:0)
  }
 })
+
+import {stageMail} from './mail-write.ts'
+test('attachment staging validates scope, actual response, size and count before binding',async()=>{
+ for(const mode of ['ok','cancel','large','total','count','owner','wrong','lost']){
+  let posts=0
+  const run=stageMail(async(url,init)=>{
+   const path=new URL(String(url)).pathname
+   if(path==='/auth/session')return Response.json({authenticated:true,user:{id:mode==='owner'?'other':'o'}})
+   if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'c',current:true}]})
+   expect(path).toBe('/api/email/attachments')
+   posts++
+   expect(new Headers(init?.headers).get('X-Choir-Filename')).toBe('note.txt')
+   expect(init?.method).toBe('POST')
+   if(mode==='lost')throw Error()
+   return Response.json({status:'staged',id:'a',filename:'note.txt',size_bytes:mode==='wrong'?2:1,sha256:'a'.repeat(64)},{status:201})
+  },'https://choir.news')
+  const file=mode==='cancel'?null:new File([mode==='large'?new Uint8Array(16<<20):'a'],'note.txt')
+  const result=await run('o','c',mode==='count'?10:0,mode==='total'?25<<20:0,file)
+  expect(result.id).toBe(mode==='ok'?'a':'')
+  expect(posts).toBe(['ok','lost','wrong'].includes(mode)?1:0)
+ }
+})
