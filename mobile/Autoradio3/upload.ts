@@ -1,5 +1,5 @@
 // The final move is no-replace, even when another client races the list.
-import {workspace} from './workspace.ts'
+import {workspace,originalBytes} from './workspace.ts'
 import {validName,encodePath,kindOf,maxBytes,join} from '../AutoradioLab/files-model.ts'
 import {FOLDER,kindOfName,uniqueName} from '../AutoradioLab/imported-model.ts'
 export function upload(request:typeof fetch,origin:string){
@@ -44,4 +44,22 @@ export function upload(request:typeof fetch,origin:string){
       return result('done')
     }catch{return result(staged?'check':'failed')}
   }
+}
+
+export async function downloadOriginal(request:typeof fetch,origin:string,owner:string,computer:string,area:string,key:string){
+  const path=key.slice(5)
+  if(!computer||!key.startsWith('file:/')||path.includes('\\')||!path.slice(1).split('/').every(validName)||
+    area!=='Files'&&(area!=='Imported documents'||!path.startsWith(FOLDER+'/')))throw Error('Invalid file')
+  const verify=()=>workspace(request,origin)(owner,computer,'scope','')
+  await verify()
+  const reply=await request(origin+'/api/files'+encodePath(path),{credentials:'include',redirect:'error',cache:'no-store',
+    signal:AbortSignal.timeout(120000),headers:{'X-Choir-Computer':computer}})
+  const name=path.slice(path.lastIndexOf('/')+1)
+  if(!/^attachment;/i.test(reply.headers.get('content-disposition')||'')){
+    await reply.body?.cancel()
+    throw Error('Not an attachment')
+  }
+  const bytes=await originalBytes(reply,maxBytes(kindOf(name,false)))
+  await verify()
+  return {name,bytes}
 }

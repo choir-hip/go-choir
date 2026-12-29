@@ -147,6 +147,7 @@ export async function workspaceCheck(page,base){
      approvals++
      return r.fulfill({status:202,json:{status:'sent'}})
    }
+   if(p==='/api/files/Imported documents/Zine.pdf')return r.fulfill({body:'%PDF-1.7',headers:{'content-disposition':'attachment; filename="Zine.pdf"'}})
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
    if(!responses[p])return r.abort()
@@ -311,6 +312,12 @@ export async function workspaceCheck(page,base){
   await id('item-Imported documents-0').filter({hasText:'First Chapter'}).waitFor()
   await id('back-Imported documents').click()
   await id('item-Imported documents-1').click()
+  const downloaded=page.waitForEvent('download')
+  await id('download-original').click()
+  const original=await downloaded
+  assert.equal(original.suggestedFilename(),'Zine.pdf')
+  assert.equal(await original.failure(),null)
+  assert.equal(copies,0)
   await id('extract-copy').click()
   await page.getByText('Could not confirm a copy.',{exact:false}).waitFor()
   await id('extract-copy').click()

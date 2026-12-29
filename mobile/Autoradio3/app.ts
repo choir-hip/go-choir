@@ -409,8 +409,8 @@ export async function commitDocument(owner:string,computer:string,doc:string,bas
   return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
 }
 
-import {chooseFile} from './upload-host.ts'
-import {upload} from './upload.ts'
+import {chooseFile,offerDownload} from './upload-host.ts'
+import {upload,downloadOriginal} from './upload.ts'
 export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
   const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
   return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
@@ -456,4 +456,12 @@ export async function signedMembers(owner:string,tick:number):Promise<{owner:str
   const rows=await members(browserOrigin(),fetch)
   if(!owner||!rows.some(row=>row.active&&row.id===owner))throw Error('Account changed')
   return {owner,tick,rows}
+}
+
+export async function saveOriginal(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
+  try{
+    const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
+    offerDownload(file.name,file.bytes)
+    return {state:'offered'}
+  }catch{return {state:'failed'}}
 }

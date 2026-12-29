@@ -1451,3 +1451,11 @@ Exact 2 archive reader. Check the spine, selected chapter, folder return,
 unsafe paths, changed owner, bad ZIP and oversized stream. Opening a book
 must not create a Texture. Keep explicit extraction available. Revert this
 reader change to restore the extraction-only page.
+
+### Original file download
+
+Orange, revert the download action and host adapter. The extraction page
+leaves the source out of reach. Test explicit browser download, no directory
+JSON saved as a file, foreign origin, changed session during transfer,
+partial results, and paths outside Imports. The host offers bytes only as an
+attachment. Download completion on the user's filesystem is unknown.
