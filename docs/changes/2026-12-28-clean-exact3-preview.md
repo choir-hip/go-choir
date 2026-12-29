@@ -1265,3 +1265,8 @@ that sampling leaves the paused programme in place, a different choice
 cancels an old sample, closing Settings stops playback, and reload stays
 silent. A playing programme pauses during selection and stays paused until
 the listener resumes. No live or device proof yet.
+
+Review found that independent object URLs still shared the narrator
+generation counter. A sample could invalidate an in-flight story. Give
+each sample a temporary renderer sharing the loader, release its engine
+after synthesis, and test completion of a delayed programme load.

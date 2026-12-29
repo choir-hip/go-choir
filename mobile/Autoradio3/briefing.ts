@@ -34,8 +34,17 @@ export function createBriefingRenderer(load: MesmLoader) {
 }
 
 let loader: MesmLoader | undefined;
-export const briefings = createBriefingRenderer((voice, signal) =>
+export function createNarrationSources(load: MesmLoader) {
+  return {
+    programme: createBriefingRenderer(load),
+    sample: (text: string, signal: AbortSignal, id: string) => renderBriefing(text, signal, load, id),
+  }
+}
+const sources = createNarrationSources((voice, signal) =>
   (loader ??= createWebMesmLoader())(voice, signal));
+
+export const briefings = sources.programme
+export const renderSample = sources.sample
 
 export async function renderBriefing(text: string, signal: AbortSignal, load: MesmLoader, id = 'heart') {
   const renderer = createBriefingRenderer(load);

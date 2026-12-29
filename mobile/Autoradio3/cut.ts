@@ -2,7 +2,7 @@ import {episodeMedia} from './shows.ts'
 import { parsePodcastClip, usableFingerprint, type PodcastClip } from '../AutoradioLab/clip-fingerprint.ts';
 import { createClipLocator, type ClipLocation } from '../AutoradioLab/clip-locator.ts';
 
-import { briefings } from './briefing.ts';
+import { briefings, renderSample } from './briefing.ts';
 type Locate = (clip: PodcastClip, signal: AbortSignal) => Promise<ClipLocation>;
 type Brief = typeof briefings.render;
 type Cut = { key: string; url: string; seconds: number; reason: string };
@@ -60,7 +60,7 @@ export function createCutSource(locate: Locate, brief: Brief = briefings.render)
 
 const locator = createClipLocator();
 // Sample playback has a separate URL lease. Pausing a story must retain its exact position.
-export const samples = createCutSource((clip, signal) => locator.locate(clip, signal));
+export const samples = createCutSource((clip, signal) => locator.locate(clip, signal), renderSample);
 const selected = createCutSource((clip, signal) => locator.locate(clip, signal));
 if (typeof window !== 'undefined') window.addEventListener('pagehide', event => {
   if (!event.persisted) { samples.dispose(); selected.dispose(); briefings.dispose(); }

@@ -79,3 +79,21 @@ test('a superseded load cannot replace the ready voice and a broken engine can r
   renderer.dispose();
   expect(released).toEqual(['hadley','maeve','maeve']);
 });
+
+test('a sample finishes and releases its engine while programme weights are pending',async()=>{
+ const {createNarrationSources}=await import('./briefing.ts')
+ let finish!:()=>void
+ const wait=new Promise<void>(r=>finish=r)
+ const released:string[]=[]
+ const {programme,sample}=createNarrationSources(async voice=>{
+   if(voice.id==='heart')await wait
+   return {synth:async()=>new Float32Array(2400).fill(.2),release:()=>released.push(voice.id)}
+ })
+ const story=programme.render('Story.',new AbortController().signal,'heart')
+ expect((await sample('Example.',new AbortController().signal,'hadley')).length).toBeGreaterThan(44)
+ expect(released).toEqual(['hadley'])
+ finish()
+ expect((await story).length).toBeGreaterThan(44)
+ programme.dispose()
+ expect(released).toEqual(['hadley','heart'])
+})
