@@ -206,8 +206,8 @@ export function scopedHTML(input) {
  width:calc(100% + var(--field-extra))!important;
  height:calc(100% + var(--field-extra))!important;
 }
-/* Keep each desktop Paper brush raster stable across tray compositing. */
-@media (min-width:840px){[data-testid^="paper-field-"] [data-testid="field-strokes"]>svg{transform:translateZ(0)}}
+/* Composite the three desktop Paper strokes within their shared clip. */
+@media (min-width:840px){[data-testid^="paper-field-"] [data-testid="field-strokes"]{transform:translateZ(0)}}
 /* Keep brushTiles' excess and seeded origins until measurement catches up. */
 [data-testid="field-contour"]~[data-testid="field-strokes"]>svg:first-child{
  min-width:calc(100% + var(--pigment-x));min-height:calc(100% + var(--pigment-y))

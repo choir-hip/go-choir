@@ -2611,3 +2611,17 @@ and simulated background resume on the same element.
 Files and Mail play media inside a shadow root. Forward an explicit
 handoff there, clear paused programme metadata and restore it on the
 same programme's next play. Exercise the real attachment player.
+
+### Keep the desktop Paper wash stable across Simplex dismissal
+
+Three reports of different pixels with no remaining tray point to a
+painting problem. On the deployed b4c83129f4 preview two fresh Chromium
+runs failed the exact comparison. A trace showed identical positions,
+dimensions and view boxes across dismissal. Two captures on either side
+agreed within each pair, but between pairs 110,799 pixels changed by up
+to 3/255 per channel in the lower Paper rows. The switcher itself was gone.
+
+The three brush images share a clip. Test the compositing boundary at
+the shared wash instead of each individual image. Keep the existing
+byte-for-byte screenshot assertion. Compare layer counts and rerun
+the deployed check. Proof pending. Orange Web CSS, revert to undo.
