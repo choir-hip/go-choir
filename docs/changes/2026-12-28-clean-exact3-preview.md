@@ -1994,3 +1994,10 @@ rows made columns impossible to follow. Use the shared CSV parser and
 Texture grid for a horizontally scrollable preview. State when only a
 sample fits and keep the original available. Orange. Revert to undo.
 No live private files tested.
+
+Files offered only a download for recordings and movies. Show browser
+media controls for supported originals within the existing 32 MB bound,
+using the same verified attachment read as pictures. Never autoplay,
+pause on focus loss and release the local URL on exit. Keep download
+available when the browser cannot decode the file. Orange. Revert to
+undo. Live private playback unproved.

@@ -75,3 +75,12 @@ export function pictureMime(file:{name:string,bytes:Uint8Array}){
   if(!type||type.mime!==mimeOf(file.name))throw Error('Not a supported picture')
   return type.mime
 }
+
+export function mediaMime(name:string){
+ const kind=kindOf(name,false)
+ if(kind!=='audio'&&kind!=='video')return ''
+ if(/\.aac$/i.test(name))return 'audio/aac'
+ if(/\.flac$/i.test(name))return 'audio/flac'
+ const mime=mimeOf(name)
+ return mime.startsWith(kind+'/')?mime:''
+}

@@ -5,3 +5,4 @@ export function presentPdf(_name:string,_bytes:Uint8Array){throw Error('PDF disp
 export function presentImage(_name:string,_bytes:Uint8Array,_mime:string){throw Error('Image display requires a platform viewer')}
 // A host without inline raster slots keeps the chapter's alternative text.
 export function presentPlates():string[]{return []}
+export function presentMedia(_name:string,_bytes:Uint8Array,_mime:string){throw Error('Media requires a platform player')}

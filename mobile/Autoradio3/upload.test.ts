@@ -97,3 +97,12 @@ test('preview only known raster signatures under matching names',()=>{
   expect(()=>pictureMime({name,bytes})).toThrow()
  expect(()=>pictureMime({name:'diagram.png',bytes:new TextEncoder().encode('<svg></svg>')})).toThrow()
 })
+
+import {mediaMime} from './upload.ts'
+test('media previews select only supported media containers',()=>{
+ expect(mediaMime('clip.MOV')).toBe('video/quicktime')
+ expect(mediaMime('clip.WAV')).toBe('audio/wav')
+ expect(mediaMime('Demo.aac')).toBe('audio/aac')
+ expect(mediaMime('Demo.flac')).toBe('audio/flac')
+ for(const name of ['movie.mov.html','html','file.svg','file.pdf','x.m3u8','unknown'])expect(mediaMime(name)).toBe('')
+})
