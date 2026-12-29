@@ -442,3 +442,20 @@ func TestBootRestoreSwapCrashMatrixPreservesOriginalOrCompleteNewStateAndPartiti
 		})
 	}
 }
+
+func TestRestoreRecoveryRefusesOpenHandle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	db, err := choirstore.OpenFresh(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	journal := choirstore.StateDBPath(path) + ".restore-swap.json"
+	if err := os.WriteFile(journal, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = materializeProjectionBaseIfNeeded(context.Background(), path, "computer", "https://example.invalid", func(context.Context) (string, error) { t.Fatal("queried host"); return "", nil }, db)
+	if err == nil || !strings.Contains(err.Error(), "closed store") {
+		t.Fatalf("attempted recovery under open handle: %v", err)
+	}
+}

@@ -292,6 +292,9 @@ func TestLostCatalogRebuildIsVerifiedAndIdentical(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rebuilt.Close()
+	if err := rebuilt.TapeCoverageStatus(ctx, ident.ComputerID, 3, hex64('c')); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("record-only rebuild claimed tape coverage: %v", err)
+	}
 	after, err := rebuilt.LookupPage(ctx, testAuth(ident), ident, 0, 10, 3, hex64('c'))
 	if err != nil {
 		t.Fatal(err)
@@ -516,5 +519,19 @@ func TestOpenRefusesUnknownCatalogBeforeMutation(t *testing.T) {
 				t.Error("catalog changed during refusal")
 			}
 		})
+	}
+}
+
+func TestRebuildRefusesOrphanWAL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	if err := os.WriteFile(path+"-wal", []byte("orphan"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Rebuild(context.Background(), path, &fakeVerifier{}, nil, nil, true)
+	if c != nil {
+		c.Close()
+	}
+	if err == nil {
+		t.Fatal("installed catalog over orphan WAL")
 	}
 }

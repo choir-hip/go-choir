@@ -49,3 +49,23 @@ func TestGuestTxTrajectoryIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestTxInboxReadsStagedReceiptAndHead(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	tx := s.BeginGuestTx(inboxTestOwner, inboxTestComputer)
+	for i, id := range []string{"one", "one", "two"} {
+		req := types.CommitInboxRecordsRequest{OwnerID: inboxTestOwner, ComputerID: inboxTestComputer, CommandID: id, Records: []types.CommitmentRecord{inboxNote(id, "research:doc", "texture:doc")}}
+		req.CommandDigest, _ = ComputeCommitInboxRecordsDigest(req)
+		r, err := tx.CommitInboxRecords(ctx, req)
+		if err != nil || len(r.Records) != 1 || r.Records[0].InboxSeq != []int64{1, 1, 2}[i] {
+			t.Fatalf("command %d: %+v %v", i, r, err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := s.InboxHead(ctx, inboxTestOwner, inboxTestComputer, "texture:doc"); err != nil || h != 2 {
+		t.Fatalf("head %d: %v", h, err)
+	}
+}

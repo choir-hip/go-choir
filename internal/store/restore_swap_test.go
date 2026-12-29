@@ -267,3 +267,82 @@ func TestRestoreSwapRefusesOrphanBackup(t *testing.T) {
 		t.Fatal("changed orphan backup or started swap")
 	}
 }
+
+func TestRestoreSwapOrphanPartitionWithLiveState(t *testing.T) {
+	path, _, parts, _, _, _ := restoreSwapFixture(t)
+	staged, next := stageRestoreSwap(t, path)
+	backup := parts + restoreSwapPartitionsBackupSuffix
+	if err := os.Rename(parts, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := SwapRestoredStore(RestoreSwapConfig{StorePath: path, StagingState: staged, StagingPartitions: next}); err == nil {
+		t.Fatal("discarded orphan partitions")
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRestoreSwapCatalogFollowsCommit(t *testing.T) {
+	for _, phase := range []string{"installed-partitions", "committed", "success"} {
+		t.Run(phase, func(t *testing.T) {
+			path, state, _, _, _, _ := restoreSwapFixture(t)
+			staged, next := stageRestoreSwap(t, path)
+			catalog := filepath.Join(filepath.Dir(state), "history-catalog.db")
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				if err := os.WriteFile(catalog+suffix, []byte("old lineage"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := SwapRestoredStore(RestoreSwapConfig{StorePath: path, StagingState: staged, StagingPartitions: next, StepHook: func(step string) error {
+				if step == phase {
+					return errors.New("crash")
+				}
+				return nil
+			}})
+			if phase == "success" && err != nil {
+				t.Fatal(err)
+			}
+			if phase != "success" && err == nil {
+				t.Fatal("missed crash")
+			}
+			if _, err := RecoverRestoreSwap(path); err != nil {
+				t.Fatal(err)
+			}
+			for _, suffix := range []string{"", "-wal", "-shm"} {
+				_, err := os.Stat(catalog + suffix)
+				if phase == "installed-partitions" && err != nil {
+					t.Fatal(err)
+				}
+				if phase != "installed-partitions" && !os.IsNotExist(err) {
+					t.Fatalf("stale catalog component %q after commit", suffix)
+				}
+			}
+		})
+	}
+}
+
+func TestRestoreSwapCleanupErrorKeepsJournal(t *testing.T) {
+	path, state, _, _, _, _ := restoreSwapFixture(t)
+	staged, next := stageRestoreSwap(t, path)
+	err := SwapRestoredStore(RestoreSwapConfig{StorePath: path, StagingState: staged, StagingPartitions: next, StepHook: func(step string) error {
+		if step == "committed" {
+			if err := os.Mkdir(staged, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(staged, "block"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	}})
+	if err == nil || !RestoreSwapPending(path) {
+		t.Fatalf("cleanup failure lost journal at %s: %v", state, err)
+	}
+	if err := os.Rename(staged, staged+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if handled, err := RecoverRestoreSwap(path); err != nil || !handled || RestoreSwapPending(path) {
+		t.Fatalf("cleanup retry: %v %v", handled, err)
+	}
+}

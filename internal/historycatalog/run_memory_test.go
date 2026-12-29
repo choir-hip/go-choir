@@ -50,3 +50,18 @@ func TestLegacyCatalogWithoutRunMemoryMarkerIsIncompleteNotEmpty(t *testing.T) {
 		t.Fatalf("legacy catalog agent run memory lookup = %v, want ErrIncomplete", err)
 	}
 }
+
+func TestRetirementKeepPolicyPerOperation(t *testing.T) {
+	step := TapeStep{Sequence: 1, OpCount: 2, EventDigest: hex64('a')}
+	a := RunMemoryRetireRecord{TapeSeq: 1, RunID: "a", KeepKinds: []string{"pin"}, EventDigest: step.EventDigest}
+	b := a
+	b.RunID = "b"
+	b.KeepKinds = nil
+	if err := validateRunMemoryBatch(step, nil, []RunMemoryRetireRecord{a, b}, true); !errors.Is(err, ErrConflict) {
+		t.Fatalf("inconsistent op policy: %v", err)
+	}
+	b.OpIndex = 1
+	if err := validateRunMemoryBatch(step, nil, []RunMemoryRetireRecord{a, b}, true); err != nil {
+		t.Fatal(err)
+	}
+}
