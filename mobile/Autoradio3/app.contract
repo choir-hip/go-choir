@@ -615,20 +615,20 @@ component App:
   state duration = 0
   state narrator = "heart" persist
   state cutVoice = "heart"
-  state appearanceOpen = false
+  state settingsPane = "Settings"
+  derive appearanceOpen = settingsPane == "Appearance"
+  derive accountOpen = settingsPane == "Account"
+  derive voicesOpen = settingsPane == "Voice"
   action showAppearance:
-    appearanceOpen = true
+    settingsPane = "Appearance"
   action settingsHome:
     stopSample()
-    appearanceOpen = false
-    voicesOpen = false
-    accountOpen = false
+    settingsPane = "Settings"
     deletionOwner = ""
     addressInput = ""
 
   state settingsOpen = false
   resource lights = titleDabs(theme.paper, theme.muted) when desktop as shape TitleDab[] else empty()
-  state accountOpen = false
   state addressInput = ""
   mutation account as shape AccountResult
   derive accountBusy = pending(channelReply) || composing || outstanding.length > 0 || savingAddress != "" || draft != "" || uncertainAsk || pending(response) || pending(approvalReply) || pending(receipt) || pending(stagedMail) || pending(extracted) || pending(uploaded) || pending(commandResult) || pending(computerReceipt)
@@ -681,11 +681,11 @@ component App:
     closingRoute = true
     finishLinkRoute()
     showSettings()
-    accountOpen = true
+    settingsPane = "Account"
   action toggleAccount:
     if !accountOpen:
       accountRequest("check")
-    accountOpen = !accountOpen
+    settingsPane = "Account"
   state asking = false
   state expandedAsk = false
   state draftOwner = ""
@@ -749,7 +749,7 @@ component App:
     exitThreads()
     asking = false
     showSettings()
-    accountOpen = true
+    settingsPane = "Account"
   action resumeChat(thread: string, computer: string):
     if mayResume && browseBound && conversations.ticket == threadTicket && computer == confirmedComputer && thread != "":
       exitThreads()
@@ -763,8 +763,9 @@ component App:
       asking = true
       expandedAsk = false
   action pickSource:
-    let article = frontWindow == "reader" && identityOk && !pending(resolved) && !failed(resolved) && revisionUrl != ""
-    let programme = frontWindow == "home" && hasTrack && !isVideo
+    let contextWindow = exposed.filter(a => a != "Settings").at(-1) ?? ""
+    let article = contextWindow == "reader" && identityOk && !pending(resolved) && !failed(resolved) && revisionUrl != ""
+    let programme = contextWindow == "home" && hasTrack && !isVideo
     sourceVisit = sourceVisit + 1
     sourceAddress = article ? revisionUrl : (programme ? current.route : "")
     sourceTitle = article ? articleTitle : (programme ? current.title : "")
@@ -787,9 +788,13 @@ component App:
       accountRequest("check")
       if draft == "" && question == "" && resumedThread == "" && askDesk == "autoradio":
         pickSource()
-    if !desktop && settingsOpen:
-      settingsHome()
-      settingsOpen = false
+    if frontWindow == "Settings":
+      if desktop:
+        minimizeWindow("Settings")
+        focusRequested = false
+      else:
+        settingsHome()
+        settingsOpen = false
     asking = true
   action hideAsk:
     exitThreads()
@@ -1009,14 +1014,13 @@ component App:
   action texturesTileSize(width: number, height: number):
     texturesTileWidth = width
   resource texturesTile = fieldLayers(texturesPaint, texturesTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && texturesTileWidth > 0 as shape FieldLayer[] else empty()
-  state voicesOpen = false
   state sampleVisit = 0
   state sampling = false
   state sampleError = false
   action sampleFailed(message: string):
     sampleError = true
     stopSample()
-  derive sampleKey = sampling && frontWindow == "Settings" && settingsOpen && !playing && page.visibilityState != "hidden" ? `${narratorId}|${sampleVisit}` : ""
+  derive sampleKey = sampling && !trayOpen && frontWindow == "Settings" && settingsOpen && !playing && page.visibilityState != "hidden" ? `${narratorId}|${sampleVisit}` : ""
   resource sample = voicePreview(narratorId, sampleKey) as shape VerifiedCut else empty()
   action stopSample:
     sampling = false
@@ -1572,11 +1576,11 @@ component App:
       if appEntry == "settings":
         showSettings()
         if entryTarget == "account":
-          accountOpen = true
+          settingsPane = "Account"
         elif entryTarget == "appearance":
           showAppearance()
         elif entryTarget == "voice":
-          voicesOpen = true
+          settingsPane = "Voice"
       elif entryArea == "Choir Desk":
         launchDesk()
       elif entryArea != "":
@@ -2020,6 +2024,7 @@ component App:
 
   action showLauncher:
     closeWindow("Settings")
+    focusRequested = false
     trayOpen = true
     trayVisit = trayVisit + 1
     searchChosen = false
@@ -2133,7 +2138,7 @@ component App:
     chosenPalette = value
 
   action toggleVoices:
-    voicesOpen = !voicesOpen
+    settingsPane = "Voice"
 
   action chooseVoice(value: string):
     sampleError = false
@@ -3326,7 +3331,7 @@ component App:
 
         if deskOpen:
           DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
-            column testId="desk-scroll" overflow-y=(desktop ? "auto" : "visible") width="100%" max-width=720 margin="0px auto" height="100%" padding=(desktop ? "47px 12px 5px" : "5px 12px") box-sizing="border-box" gap=4:
+            column navigationKey=deskSection testId="desk-scroll" overflow-y=(desktop ? "auto" : "visible") width="100%" max-width=720 margin="0px auto" height="100%" padding=(desktop ? "47px 12px 5px" : "5px 12px") box-sizing="border-box" gap=4:
               if !desktop:
                 row width="100%" align-items="center":
                   text "Choir Desk" font-family="system-ui" font-size=24 color=theme.fg flex=1
@@ -3423,8 +3428,8 @@ component App:
               LibraryPane(fileActive=(frontWindow == visit.address && !trayOpen && !asking), radioPlaying=playing, pauseRadio=togglePlay, coats=deskCoats, measure=deskSize, second=theme.accent2, signIn=openSignIn, claim=claimWindowControl, dismiss=dismissWindow, readClass=theme.read, launch=launchPrivate, desktop=desktop, playTake=playTake, takePlaying=takePlaying, takeFailed=takeFailed, control=changeComputer, controlling=pending(computerReceipt), requestKey=computerTicket, resultState=(failed(computerReceipt) ? "unknown" : (computerReceipt?.state ?? "")), readStory=readActivityStory, compose=composeMail, approve=requestApproval, mailing=(requesting || pending(approvalReply) || composing), approvals=approvals, extract=extract, extracting=pending(extracted), copyKey=(visit.area == copyArea && currentOwner == copyOwner && confirmedComputer == copyComputer ? copyKey : ""), copyId=(extracted?.id ?? ""), uploadFile=uploadFile, busyUpload=pending(uploaded), destination=destination, outcome=(failed(uploaded) ? "failed" : (uploaded?.state ?? "")), web=(page.platform == "web"), newDoc=newDocument, write=writeDraft, forget=removeDraft, closeVisit=closeWindow, clearance=(desktop ? 12 : viewport.keyboardHeight + max(76, barFieldH) + 12), pages=drafts, sending=(savingAddress == visit.address), editing=(visit.area == "Takes" && recordingKey != "" ? "Takes" : (visit.area == "Mail" && composing && mailBound && visit.owner == mailOwner && visit.computer == mailComputer) ? "Mail" : ""), visit=visit, save=saveVisit, owner=currentOwner, computer=confirmedComputer, checking=checkingScope, check=checkBrowser, area=visit.area, ink=theme.fg, accent=theme.accent, muted=theme.muted, paper=theme.paper2)
 
         if settingsOpen:
-          DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Settings", title=(appearanceOpen ? "Appearance" : accountOpen ? "Account" : voicesOpen ? "Voice" : "Settings"), desktop=desktop, active=(frontWindow == "Settings"), shown=(desktop || frontWindow == "Settings"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
-            scroll testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(desktop ? 0 : viewport.keyboardHeight > 0 ? viewport.keyboardHeight : max(76, barFieldH)) margin-bottom=(desktop || viewport.keyboardHeight > 0 ? "0px" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") background-color=theme.paper:
+          DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Settings", title=settingsPane, desktop=desktop, active=(frontWindow == "Settings"), shown=(desktop || frontWindow == "Settings"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            scroll navigationKey=settingsPane testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(desktop ? 0 : viewport.keyboardHeight > 0 ? viewport.keyboardHeight : max(76, barFieldH)) margin-bottom=(desktop || viewport.keyboardHeight > 0 ? "0px" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") background-color=theme.paper:
               column width="100%" max-width=680 margin="0 auto" padding=(desktop ? "48px 8px 20px" : "max(6px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom))") box-sizing="border-box":
                 if !desktop:
                   row width="100%" align-items="center" gap=12 padding="0 12px" box-sizing="border-box":
@@ -3432,7 +3437,7 @@ component App:
                       button "‹ Settings" testId="settings-back" press=settingsHome color=theme.accent appearance="none" min-height=44
                     else:
                       button "‹ Apps" testId="launcher-back" press=showLauncher color=theme.accent appearance="none" min-height=44
-                    text (appearanceOpen ? "Appearance" : accountOpen ? "Account" : voicesOpen ? "Voice" : "Settings") role="heading" aria-level=1 font-size=19 font-weight=600 flex=1 text-align="center" color=theme.fg
+                    text settingsPane role="heading" aria-level=1 font-size=19 font-weight=600 flex=1 text-align="center" color=theme.fg
                     button "Done" aria-keyshortcuts="Escape" font-weight=600 press=dismissWindow("Settings") testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
                 if accountOpen:
                   column width="100%" flex-shrink=0:
@@ -4165,7 +4170,7 @@ component DeskWindow(backSettings: action(), quietInk: string, lights: TitleDab[
       if desktop:
         row testId="window-title" inert=(!active) position="absolute" left=0 right=0 top=0 height=42 z-index=2 align-items="center" padding-left=6 --window-paper=paper:
           for kind in ["close", "minimize", "maximize"] key=kind:
-            button focus=claim testId=(kind == "maximize" ? `zoom-${address}` : `${kind}-${address}`) aria-label=(kind == "close" ? `Close ${title}` : kind == "minimize" ? `Minimize ${title}` : zoomed ? "Restore window" : "Maximize window") press=control(kind) appearance="none" width=28 height=42 padding=0 flex-shrink=0:
+            button focus=claim aria-keyshortcuts=(active && address == "Settings" && kind == "close" ? "Escape" : "") testId=(kind == "maximize" ? `zoom-${address}` : `${kind}-${address}`) aria-label=(kind == "close" ? `Close ${title}` : kind == "minimize" ? `Minimize ${title}` : zoomed ? "Restore window" : "Maximize window") press=control(kind) appearance="none" width=28 height=42 padding=0 flex-shrink=0:
               row width=28 height=42 align-items="center" justify-content="center" pointer-events="none":
                 svg width=20 height=20 viewBox="0 0 20 20" pointer-events="none":
                   for coat in lights.filter(c => c.kind == kind) key=coat.id:
@@ -4406,7 +4411,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
       text "This draft belongs to another computer. Switch back to resume." color=muted
       button (discarding ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" appearance="none" press=discard disabled=sending color=accent min-height=44
     elif !bound || editing != visit.address:
-      column testId="workspace-scroll" overflow-y=(desktop ? "auto" : "visible") flex=1 width="100%" min-height=0 gap=4 margin-bottom=clearance max-width=720 margin-left="auto" margin-right="auto":
+      column navigationKey=keyNow testId="workspace-scroll" overflow-y=(desktop ? "auto" : "visible") flex=1 width="100%" min-height=0 gap=4 margin-bottom=clearance max-width=720 margin-left="auto" margin-right="auto":
         if !desktop && area != "Takes" && !bound && editing != visit.address:
           row width="100%" align-items="center":
             text area font-weight=600 font-size=21 color=ink flex=1
