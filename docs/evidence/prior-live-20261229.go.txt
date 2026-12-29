@@ -1,0 +1,96 @@
+package platform
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/types"
+)
+
+func TestPriorLiveSource(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openTestPlatformStore(t)
+	og := NewObjectGraphStore(s)
+	const url = "https://example.com/reused"
+	var want []string
+	for i := 0; i < 43; i++ {
+		o := testCapture(t, "a", "one", fmt.Sprintf("prior-%d", i), "Report", url, time.Unix(1700000000+int64(i), 0))
+		if _, err := og.InsertObjectIfAbsent(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 {
+			want = append([]string{o.CanonicalID}, want...)
+			continue
+		}
+		stmt := "UPDATE og_objects SET "
+		switch i % 6 {
+		case 0:
+			stmt += "tombstone=true"
+		case 1:
+			stmt += "superseded_by='other'"
+		case 2:
+			stmt += "computer_id='two'"
+		case 3:
+			stmt = "DELETE FROM og_objects"
+		case 4:
+			stmt += `metadata='{"labels":42}'`
+		case 5:
+			stmt += `metadata='{"labels":["` + types.LabelOwnerPrivatePrefix + `capture"]}'`
+		}
+		if _, err := s.corpus().ExecContext(ctx, stmt+" WHERE canonical_id=?", o.CanonicalID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, page := range []string{url, url + "/unknown"} {
+		for _, prefix := range []bool{true, false} {
+			limit := ""
+			if prefix {
+				limit = fmt.Sprintf("LIMIT %d", defaultRelatedTuning().MaxSiblings)
+			}
+			rows, err := s.corpus().QueryContext(ctx, `WITH ranked AS (
+ SELECT capture_id,fetched_at,owner_id,computer_id FROM proj_capture_index
+ WHERE owner_id=? AND computer_id=? AND canonical_key=?
+ ORDER BY fetched_at DESC NULLS LAST,capture_id `+limit+`)
+ SELECT r.capture_id,o.metadata FROM ranked r JOIN og_objects o
+ ON o.canonical_id=r.capture_id AND o.owner_id=r.owner_id AND o.computer_id=r.computer_id
+ WHERE NOT o.tombstone AND COALESCE(o.superseded_by,'')=''
+ ORDER BY r.fetched_at DESC NULLS LAST,r.capture_id`, "a", "one", captureURLKey(page))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			scanned := 0
+			for rows.Next() {
+				var id string
+				var meta []byte
+				if err := rows.Scan(&id, &meta); err != nil {
+					t.Fatal(err)
+				}
+				scanned++
+				labels, valid := captureMetadataLabels(meta)
+				if !valid || labels.OwnerPrivate() || captureMetadataIsOwnerPrivate(meta) {
+					continue
+				}
+				got = append(got, id)
+				if len(got) == defaultRelatedTuning().MaxSiblings {
+					break
+				}
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			rows.Close()
+			t.Logf("same=%t prefix=%t scanned=%d eligible=%d", page == url, prefix, scanned, len(got))
+			var expected []string
+			if page == url && !prefix {
+				expected = want
+			}
+			if !slices.Equal(got, expected) {
+				t.Fatalf("got %v want %v", got, expected)
+			}
+		}
+	}
+}
