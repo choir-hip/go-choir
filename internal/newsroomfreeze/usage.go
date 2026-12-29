@@ -1,6 +1,7 @@
 package newsroomfreeze
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -78,16 +79,69 @@ func stripModelSeparators(s string) string {
 	return s
 }
 
+// lookupExactProviderInLLMCost resolves (provider, model) strictly against
+// internal/llmcost.KnownModels() rows for that EXACT provider. Unlike
+// llmcost.LookupProviderPricing, it NEVER falls back cross-provider to another
+// vendor's pricing row (e.g. opencode-go/deepseek-v4.1-flash will NOT silently
+// borrow deepseek/deepseek-v4.1-flash, and chatgpt/gpt-6-luna will NOT borrow
+// openai/gpt-6-luna).
+func lookupExactProviderInLLMCost(provider, model string) (llmcost.ModelPricing, bool) {
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	mod := normalizeModelForLookup(prov, model)
+	if prov == "" || mod == "" {
+		return llmcost.ModelPricing{}, false
+	}
+	var own []llmcost.ModelPricing
+	for _, p := range llmcost.KnownModels() {
+		if strings.ToLower(strings.TrimSpace(p.Provider)) == prov {
+			own = append(own, p)
+		}
+	}
+	if len(own) == 0 {
+		return llmcost.ModelPricing{}, false
+	}
+	for _, p := range own {
+		if normalizeModelForLookup(prov, p.Model) == mod {
+			return p, true
+		}
+	}
+	var best llmcost.ModelPricing
+	bestLen := -1
+	for _, p := range own {
+		key := normalizeModelForLookup(prov, p.Model)
+		if strings.HasPrefix(mod, key) && len(key) > bestLen {
+			best = p
+			bestLen = len(key)
+		}
+	}
+	if bestLen >= 0 {
+		return best, true
+	}
+	normMod := stripModelSeparators(mod)
+	bestLen = -1
+	for _, p := range own {
+		key := stripModelSeparators(normalizeModelForLookup(prov, p.Model))
+		if key != "" && strings.HasPrefix(normMod, key) && len(key) > bestLen {
+			best = p
+			bestLen = len(key)
+		}
+	}
+	if bestLen >= 0 {
+		return best, true
+	}
+	return llmcost.ModelPricing{}, false
+}
+
 // UnresolvedActiveCatalogModels returns every active model in
-// internal/modelcatalog.SupportedModels() that has no approved rate in
-// internal/llmcost. No rate is invented; calls to these models fail closed
-// until internal/llmcost adds an approved row.
+// internal/modelcatalog.SupportedModels() that has no approved EXACT-PROVIDER
+// rate in internal/llmcost. No cross-provider fallback and no invented rate is
+// used; calls to these models fail closed until internal/llmcost adds an
+// approved row for that exact provider.
 func UnresolvedActiveCatalogModels() []UnresolvedCatalogModel {
 	seen := map[string]bool{}
 	var out []UnresolvedCatalogModel
 	for _, m := range modelcatalog.SupportedModels() {
-		lookupMod := normalizeModelForLookup(m.Provider, m.ID)
-		if _, ok := llmcost.LookupProviderPricing(m.Provider, lookupMod); ok {
+		if _, ok := lookupExactProviderInLLMCost(m.Provider, m.ID); ok {
 			continue
 		}
 		prov := strings.ToLower(strings.TrimSpace(m.Provider))
@@ -101,7 +155,7 @@ func UnresolvedActiveCatalogModels() []UnresolvedCatalogModel {
 			Provider:    prov,
 			ModelID:     mod,
 			DisplayName: strings.TrimSpace(m.DisplayName),
-			Reason:      "absent_from_internal_llmcost_no_invented_rate",
+			Reason:      "absent_from_internal_llmcost_for_exact_provider_no_invented_rate",
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -114,12 +168,13 @@ func UnresolvedActiveCatalogModels() []UnresolvedCatalogModel {
 }
 
 // DefaultAuthorizedCostSchedule builds the comparable authorized price schedule
-// exclusively from existing approved repository sources:
+// exclusively from existing approved repository sources with EXACT-PROVIDER
+// matching (zero cross-provider fallback, zero invented rates):
 //  1. Every pricing row in internal/llmcost.KnownModels().
 //  2. Every active model in internal/modelcatalog.SupportedModels() whose
-//     (provider, id) resolves through internal/llmcost.LookupProviderPricing
-//     using gateway Bedrock prefix normalization (no invented rates). Any
-//     active model absent from internal/llmcost is explicitly listed in
+//     (provider, id) resolves to an exact-provider row in internal/llmcost
+//     using gateway Bedrock prefix/separator normalization. Any active model
+//     lacking an exact-provider row is explicitly listed in
 //     UnresolvedActiveModels (never silently dropped and never invented).
 //  3. Local host EmbeddingGemma 2 served as "embeddinggemma-2"
 //     (internal/embedder/embedder.go:28-30,166; nix/embedder.nix:60) pinned to
@@ -155,19 +210,17 @@ func DefaultAuthorizedCostSchedule() CostSchedule {
 		addEntry(p.Provider, p.Model, p, basis)
 	}
 
-	// Ensure active modelcatalog models routed via a provider alias (e.g.
-	// opencode-go/deepseek-v4.1-flash or bedrock/us.anthropic.claude-sonnet-4-6)
-	// carry an explicit provider-scoped row sourced directly from llmcost.
-	// Models absent from llmcost are recorded explicitly in UnresolvedActiveModels.
+	// Add explicit rows for active modelcatalog models that resolve on their
+	// EXACT provider in internal/llmcost (no cross-provider fallback).
 	for _, m := range modelcatalog.SupportedModels() {
-		lookupMod := normalizeModelForLookup(m.Provider, m.ID)
-		p, ok := llmcost.LookupProviderPricing(m.Provider, lookupMod)
+		p, ok := lookupExactProviderInLLMCost(m.Provider, m.ID)
 		if !ok {
 			continue
 		}
-		basis := "modelcatalog_via_llmcost_list_rate"
+		lookupMod := normalizeModelForLookup(m.Provider, m.ID)
+		basis := "modelcatalog_via_llmcost_exact_provider_list_rate"
 		if p.InputPerMillion == 0 && p.OutputPerMillion == 0 && p.CachedInputPerMillion == 0 && p.CacheWrite5mPerMillion == 0 && p.CacheWrite1hPerMillion == 0 {
-			basis = "modelcatalog_via_llmcost_free_tier"
+			basis = "modelcatalog_via_llmcost_exact_provider_free_tier"
 		}
 		addEntry(m.Provider, lookupMod, p, basis)
 	}
@@ -184,7 +237,7 @@ func DefaultAuthorizedCostSchedule() CostSchedule {
 	}
 
 	norm, err := normalizeCostSchedule(CostSchedule{
-		ScheduleID:             "choir-authorized-llmcost-catalog-v3",
+		ScheduleID:             "choir-authorized-llmcost-exact-provider-v4",
 		Entries:                entries,
 		UnresolvedActiveModels: UnresolvedActiveCatalogModels(),
 	})
@@ -192,6 +245,16 @@ func DefaultAuthorizedCostSchedule() CostSchedule {
 		panic(err)
 	}
 	return norm
+}
+
+// DefaultAuthorizedCostScheduleSHA256 returns the canonical SHA-256 of
+// DefaultAuthorizedCostSchedule() (including Entries and UnresolvedActiveModels).
+func DefaultAuthorizedCostScheduleSHA256() string {
+	raw, err := json.Marshal(DefaultAuthorizedCostSchedule())
+	if err != nil {
+		panic(err)
+	}
+	return sha256Hex(raw)
 }
 
 func lookupScheduleEntry(cs CostSchedule, provider, model string) (PriceEntry, bool) {
@@ -389,16 +452,19 @@ func cleanIncidentRefs(incidentID string, refs []string) []string {
 	return out
 }
 
-// AccountUsage produces a K27 N0 acceptance-eligible UsageReport by verifying
-// manifest+intake, validating full cost, retry, failure, latency, backlog,
-// decision-stage linkage, and per-day monitoring coverage for one arm,
-// deduplicating shared work once in order-independent fashion, preserving
-// zero-publication day overhead, and reconstructing the blind-verified
-// denominator directly from blindInputs. It refuses nil blindInputs so a
-// missing-denominator report can never masquerade as an acceptance artifact.
+// AccountUsage verifies manifest+intake, full cost, retry, failure, latency,
+// backlog, decision-stage linkage, and per-day monitoring coverage for one arm,
+// deduplicates shared work once in order-independent fashion, preserves
+// zero-publication day overhead, and reconstructs the blind-verified
+// denominator directly from blindInputs. It refuses nil blindInputs.
+//
+// IMPORTANT: Offline AccountUsage alone NEVER asserts AcceptanceEligible=true.
+// Only the single acceptance boundary (EvaluateAcceptance) with certified
+// holdout, audited decisions on the same ledger, and independent external
+// custody anchors can attest acceptance eligibility.
 func AccountUsage(manifest Manifest, canonicalIntake []byte, ledger UsageLedger, blindInputs *BlindLabelInputs) (UsageReport, error) {
 	if blindInputs == nil {
-		return UsageReport{}, fmt.Errorf("acceptance usage report requires verified blind label inputs and custody precommitments (use AccountUsageDiagnostic for non-acceptance raw totals)")
+		return UsageReport{}, fmt.Errorf("usage report with denominator requires verified blind label inputs and custody precommitments (use AccountUsageDiagnostic for denominator-free diagnostic totals)")
 	}
 	return accountUsageInternal(manifest, canonicalIntake, ledger, blindInputs)
 }
@@ -422,8 +488,8 @@ func accountUsageInternal(manifest Manifest, canonicalIntake []byte, ledger Usag
 		return UsageReport{}, fmt.Errorf("usage ledger manifest_sha256 %q does not match manifest %q", ledger.ManifestSHA256, manifest.ManifestSHA256)
 	}
 	armID := strings.TrimSpace(ledger.ArmID)
-	if armID == "" {
-		return UsageReport{}, fmt.Errorf("usage ledger arm_id is required")
+	if armID == "" || armID != ledger.ArmID {
+		return UsageReport{}, fmt.Errorf("usage ledger arm_id must be non-empty without whitespace padding")
 	}
 	if err := ValidateSourceCoverage(ledger.SourceCoverage); err != nil {
 		return UsageReport{}, err
@@ -558,16 +624,23 @@ func accountUsageInternal(manifest Manifest, canonicalIntake []byte, ledger Usag
 	var totals UsageTotals
 
 	for i, rec := range ledger.Records {
-		if strings.TrimSpace(rec.RecordID) == "" {
-			return UsageReport{}, fmt.Errorf("usage record %d: missing record_id", i)
+		recID := strings.TrimSpace(rec.RecordID)
+		if recID == "" || recID != rec.RecordID {
+			return UsageReport{}, fmt.Errorf("usage record %d: record_id %q must be non-empty without whitespace padding", i, rec.RecordID)
 		}
-		if seenRecordID[rec.RecordID] {
-			return UsageReport{}, fmt.Errorf("duplicate usage record_id %q", rec.RecordID)
+		if seenRecordID[recID] {
+			return UsageReport{}, fmt.Errorf("duplicate usage record_id %q", recID)
 		}
-		seenRecordID[rec.RecordID] = true
+		seenRecordID[recID] = true
 
-		if strings.TrimSpace(rec.ArmID) != armID {
-			return UsageReport{}, fmt.Errorf("usage record %q arm_id %q != ledger arm_id %q", rec.RecordID, rec.ArmID, armID)
+		if rec.ArmID != armID {
+			return UsageReport{}, fmt.Errorf("usage record %q arm_id %q != ledger arm_id %q", recID, rec.ArmID, armID)
+		}
+		if strings.TrimSpace(rec.DecisionID) != rec.DecisionID {
+			return UsageReport{}, fmt.Errorf("usage record %q decision_id %q has whitespace padding", recID, rec.DecisionID)
+		}
+		if strings.TrimSpace(rec.EditionID) != rec.EditionID {
+			return UsageReport{}, fmt.Errorf("usage record %q edition_id %q has whitespace padding", recID, rec.EditionID)
 		}
 		if !validStages[rec.Stage] {
 			return UsageReport{}, fmt.Errorf("usage record %q: unknown stage %q", rec.RecordID, rec.Stage)
@@ -881,7 +954,8 @@ func accountUsageInternal(manifest Manifest, canonicalIntake []byte, ledger Usag
 	}
 	return UsageReport{
 		Schema:                      UsageReportSchema,
-		AcceptanceEligible:          true,
+		AcceptanceEligible:          false,
+		NonAcceptanceReason:         "offline_bundle_not_externally_anchored_use_evaluate_acceptance",
 		Scope:                       manifest.Scope,
 		ManifestSHA256:              manifest.ManifestSHA256,
 		CostScheduleSHA256:          manifest.CostScheduleSHA256,
