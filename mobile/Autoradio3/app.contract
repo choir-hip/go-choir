@@ -859,11 +859,16 @@ component App:
         nav = replace(nav, path("shows"))
       else:
         nav = push(nav, path("shows"))
+      raiseWindow(address)
+    else:
+      activateWindow(address)
     closeMenu()
-    activateWindow(address)
   action activateWindow(address: string):
-    if address == "reader" && !readerOpen && readerPage != "":
-      routeReader(readerPage, readerClipVersion)
+    if address == "reader" && !readerOpen:
+      if readerPage != "":
+        routeReader(readerPage, readerClipVersion)
+      else:
+        nav = push(nav, path("reader"))
     raiseWindow(address)
   action openMatch(address: string):
     if address.startsWith("pub:"):
