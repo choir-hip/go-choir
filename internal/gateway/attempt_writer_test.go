@@ -1,0 +1,150 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestAttemptBlockedWriter(t *testing.T) {
+	now := time.Now()
+	stub := &payStub{status: 200, body: `{"ok":true}`}
+	tr, req := payTransport(t, stub, &now)
+	gate := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(gate) })
+	defer unblock()
+	j := startJournal(tr.receipts.path, 2, func(_ string, _ []byte, _ int64) error { <-gate; return nil })
+	tr.attempts = j
+	done := make(chan error, 1)
+	go func() {
+		for range 3 {
+			if _, err := tr.Decide(context.Background(), "fixture", req); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("diagnostics stalled provider")
+	}
+	h := NewMultiHandlerWithRateLimit(NewIdentityRegistry(time.Hour), nil, nil)
+	h.attempts = j
+	w := httptest.NewRecorder()
+	h.HandleHealth(w, httptest.NewRequest("GET", "/health", nil))
+	var health gatewayHealthResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &health); err != nil || health.AttemptWriter == nil || health.AttemptWriter.Lost == 0 {
+		t.Fatal("missing health loss", err)
+	}
+	s := j.snapshot()
+	if stub.calls != 3 || s.Last != 6 || s.Lost == 0 || s.WritesOK || s.Closed {
+		t.Fatal(stub.calls, s)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if j.close(ctx) != context.Canceled {
+		t.Fatal("close must respect deadline")
+	}
+	unblock()
+	if j.close(t.Context()) == nil {
+		t.Fatal("overflow certified")
+	}
+	if s = j.snapshot(); !s.Closed || s.WritesOK || s.Last != s.Lost+s.Synced {
+		t.Fatal(s)
+	}
+}
+
+func TestAttemptCloseRace(t *testing.T) {
+	j := newAttemptJournal(filepath.Join(t.TempDir(), "legacy"))
+	var wg sync.WaitGroup
+	c := j.start("inference", "c", "d", "r", "", "p", "m")
+	for range 32 {
+		wg.Go(func() { _ = j.close(t.Context()) })
+		wg.Go(func() { j.start("inference", "c", "d", "r", "", "p", "m").finish(nil, context.Canceled) })
+	}
+	wg.Wait()
+	c.finish(nil, context.Canceled)
+	s := j.snapshot()
+	if !s.Closed || s.WritesOK || s.AfterClose == 0 || j.close(t.Context()) == nil {
+		t.Fatal(s)
+	}
+}
+
+func TestAttemptBoundedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal")
+	if err := appendBounded(path, []byte("prior\n"), 6); err != nil {
+		t.Fatal(err)
+	}
+	if appendBounded(path, []byte("new\n"), 6) == nil {
+		t.Fatal("over limit")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "prior\n" {
+		t.Fatal(err, string(data))
+	}
+}
+
+func TestAttemptIndependentBounds(t *testing.T) {
+	h := new(Handler)
+	h.SetInferenceJournal(&JevTransport{receipts: newJevReceiptWriter(filepath.Join(t.TempDir(), "legacy"))})
+	j := h.attempts
+	j.start("inference", "c", "d", "r", "", "p", "m").finish(nil, context.Canceled)
+	if err := h.CloseInferenceJournal(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(j.path + ".writers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	var start, end JournalBounds
+	if dec.Decode(&start) != nil || dec.Decode(&end) != nil || start.Closed || !end.Closed || !end.WritesOK || end.WriterID != start.WriterID || end.First != 1 || end.Last != 2 || end.Synced != 2 {
+		t.Fatal(start, end)
+	}
+}
+
+func TestAttemptInventoryFailure(t *testing.T) {
+	for _, fail := range []int{1, 2} {
+		n := 0
+		j := startJournal(filepath.Join(t.TempDir(), "legacy"), 8, func(path string, data []byte, limit int64) error {
+			if strings.HasSuffix(path, ".writers") {
+				n++
+				if n == fail {
+					return os.ErrPermission
+				}
+			}
+			return appendBounded(path, data, limit)
+		})
+		j.start("inference", "c", "d", "r", "", "p", "m").finish(nil, context.Canceled)
+		if j.close(t.Context()) == nil {
+			t.Fatal("missing bounds accepted")
+		}
+		s := j.snapshot()
+		if s.StorageErrors != 1 || s.Synced != 2 || s.WritesOK {
+			t.Fatal(s)
+		}
+	}
+}
+
+func TestAttemptSharedFileCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shared")
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() { _ = appendBounded(path, []byte("row\n"), 12) })
+	}
+	wg.Wait()
+	if data, err := os.ReadFile(path); err != nil || string(data) != "row\nrow\nrow\n" {
+		t.Fatal(err, string(data))
+	}
+}

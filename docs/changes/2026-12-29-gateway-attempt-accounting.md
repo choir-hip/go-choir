@@ -7,7 +7,8 @@ What: Record admissions, retries, failures, queue and provider timing,
 selected and served models and observed usage in a private host journal.
 Include Anthropic relay Messages dispatches. Hash unrecognized diagnostic
 names, clear retry fields and ignore Jev error metadata. Index guest run
-evidence only for attribution. See the
+evidence only for attribution. A bounded diagnostic worker batches appends,
+reports writer bounds and losses, and seals after HTTP drain. See the
 [producer contract](../reference/system1/our-usage.md#gateway-attempt-journal-producer-contract-2026-12-29).
 
 Why: Successful distributions and completed guest progress omit failed work
@@ -15,9 +16,10 @@ and host scoring. See the [failure list](../problems/gateway-attempt-coverage-20
 
 Proof: Local stub counts in claim 20261229T1433Z-gateway-attempts.
 Relay claim 20261229T1446Z-relay-attempts checks the existing usage counters.
+Claim 20261229T1500Z-attempt-writer covers a stalled sink and queue overflow.
 Production volume, fsync latency, retention and window completeness not proved.
 
-Replaced: Inferring attempt counts from success-only evidence. Existing
+Replaced: Synchronous diagnostic writes and inferring attempt counts from success-only evidence. Existing
 billing, authorization, breaker, credential and required receipt paths remain.
 
-Undo: Revert the producer commit and preserve existing journal files.
+Undo: Revert the writer change to restore synchronous diagnostics or revert the producer series and preserve existing journal files.

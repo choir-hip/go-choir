@@ -414,12 +414,45 @@ distribution file retains its original semantics. Never export it as usage.
   on one run prevents attribution. A run match is contextual, never proof
   of an individual decision. Never add guest, shadow meter, distribution or
   paid-budget totals to these attempts. Exclude private data before export.
-- Reject incomplete coverage on gaps, duplicates, torn lines, unmatched
-  admissions, write errors, missing required fields or absent independent
-  window boundaries. An entire missing writer or lost tail can escape local
-  detection. Writes sync per row, log failures and preserve provider results.
-  BenchmarkAttemptJournal measured 17.9 ms per two-row call on disposable
-  Mac storage (100 sequential iterations, 2026-12-29), including open, append,
-  sync and close. Each retry adds one row. Keep admission durable before
-  dispatch and measure staging tail latency and deadline effects before
-  accepting a window. No backfill, rotation or production coverage is claimed.
+
+### Attempt writer boundaries
+
+One process writer owns one segment. The receipt schema and file name stay
+unchanged. The request goroutine assigns a sequence and offers an immutable
+row to a 2,048-row queue without waiting for space. One worker appends and
+syncs batches of up to 128 rows or on a 100 ms tick. These storage budgets
+never govern model admission. At overflow only diagnostic rows are lost.
+A crash may lose queued rows, including admissions. An open writer cannot
+certify a window. Required Jev distribution writes remain synchronous.
+
+- GET /health exposes `attempt_writer` independently of the receipt file,
+  even while storage stalls. `last` counts all offers before sealing, including
+  overflow. `synced` counts acknowledged rows. `lost` includes dropped,
+  unencodable and unacknowledged rows. A failed sync can leave visible bytes.
+  `last - synced - lost` is pending. Health readiness does not depend on this.
+- The worker writes opening and closing JournalBounds JSON lines to
+  `inference-attempts.jsonl.writers` and logs a separate open and close
+  acknowledgement. After HTTP drain, call
+  `h.CloseInferenceJournal(ctx)` once before reading. It seals the sequence
+  interval, drains accepted rows and waits for the close acknowledgement.
+  A deadline abandons the wait only. A later caller can wait again.
+  A seal racing an outstanding call invalidates coverage. Later offers count
+  as `after_close` outside the sealed interval and cannot extend it.
+- Require an independent inventory of process lifetimes, matching writer
+  IDs, both sidecar records and a positive close acknowledgement (successful
+  API return or matching gateway close log). A visible close line alone
+  cannot attest its own sync. Require `closed`, `writes_ok`, no outstanding
+  calls, losses, storage errors or late offers and `synced == last`. Reject
+  unknown tails, missing writers, torn lines, gaps or duplicate sequences.
+  Bounds are inclusive [1,last] across all computers. Last 0 means empty.
+  Single-computer export requires independently validated segmentation
+  before filtering. No open-writer or production window proof is implied.
+- Diagnostic data and bounds stop growing at 512 MiB and 8 MiB respectively.
+  Cooperating processes lock each size check and append. A batch that would
+  exceed the budget fails as a whole. No truncation or deletion occurs.
+  Archive closed evidence externally before capacity is exhausted. There is
+  no automatic rotation. These local budgets need production sizing.
+- BenchmarkAttemptJournal measured 2.36 microseconds per pair of offers on
+  temporary Mac storage (100 calls, 2026-12-29), excluding asynchronous disk
+  work and final drain. The earlier synchronous path took 17.9 ms per pair.
+  Production throughput and tail latency remain unmeasured.

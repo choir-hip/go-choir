@@ -319,3 +319,19 @@ func validUsage(r gateway.AttemptReceipt) bool {
 	}
 	return false
 }
+
+// ClosedBounds checks a nonempty writer interval. The caller must obtain
+// closeAcknowledged independently (successful drain or matching close log)
+// and account for all writers before selecting a computer's segment.
+func ClosedBounds(open, closed gateway.JournalBounds, closeAcknowledged bool) (Bounds, error) {
+	if !closeAcknowledged || !validID(open.WriterID) || open.Opened.IsZero() ||
+		open != (gateway.JournalBounds{WriterID: open.WriterID, Opened: open.Opened, First: 1}) ||
+		closed.WriterID != open.WriterID || !closed.Opened.Equal(open.Opened) ||
+		closed.Sealed == nil || closed.Sealed.Before(open.Opened) ||
+		!closed.Closed || !closed.WritesOK || closed.First != 1 || closed.Last == 0 ||
+		closed.Synced != closed.Last || closed.Lost != 0 || closed.AfterClose != 0 ||
+		closed.Outstanding != 0 || closed.StorageErrors != 0 {
+		return Bounds{}, invalid
+	}
+	return Bounds{WriterID: closed.WriterID, First: closed.First, Last: closed.Last, WritesOK: true}, nil
+}
