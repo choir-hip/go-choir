@@ -263,6 +263,8 @@ export async function workspaceCheck(page,base){
   await id('minimize-Mail').click()
   await open('files')
   await id('item-Files-0').waitFor()
+  const filesPage=id('frame-Files').getByTestId('workspace-scroll')
+  assert.ok(await filesPage.evaluate(el=>el.getBoundingClientRect().top-el.closest('[data-testid="frame-Files"]').getBoundingClientRect().top<3))
   await open('textures')
   await id('item-Textures-1').click()
   await id('frame-document-1').getByText('Extracted pages',{exact:true}).waitFor()

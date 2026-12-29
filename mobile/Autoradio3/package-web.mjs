@@ -183,8 +183,15 @@ export function scopedHTML(input) {
 @container (min-width:980px){
   [data-testid="paper-stories"]:has([data-testid="paper-story-3"]){grid-template-columns:repeat(3,minmax(0,1fr))}
 }
-[data-testid="window-title"]{background:linear-gradient(to bottom,color-mix(in srgb,var(--window-paper) 82%,transparent),color-mix(in srgb,var(--window-paper) 64%,transparent) 62%,transparent);text-shadow:0 0 4px var(--window-paper)}
-[data-testid^="frame-"]:has(>[data-testid="window-title"]) :is([data-testid="settings-page"],[data-testid="paper-page"],[data-testid="reader-page"],[data-testid="shows-page"],[data-testid="radio-page"]){scroll-padding-top:46px}
+/* Feather the moving page beneath the title. The glaze cannot intercept clicks. */
+[data-testid="window-title"]{text-shadow:0 0 4px var(--window-paper)}
+[data-testid="window-title"]::before{content:"";position:absolute;inset:0 0 -14px;z-index:-1;pointer-events:none;background:color-mix(in srgb,var(--window-paper) 82%,transparent);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);mask-image:linear-gradient(#000 25px,#000c 32px,#0003 46px,transparent)}
+[data-testid="window-title"] button:hover svg{filter:brightness(1.15)}
+[data-testid^="frame-"]:has(>[data-testid="window-title"]) :is([data-testid="settings-page"],[data-testid="paper-page"],[data-testid="reader-page"],[data-testid="shows-page"],[data-testid="radio-page"],[data-testid="workspace-scroll"],[data-testid="desk-scroll"]){scroll-padding-top:46px}
+/* Desktop lists scroll their tools with the content. Editors and media retain their own viewport. */
+[data-testid="window-title"]~* [data-testid="workspace-scroll"]:has([data-testid="workspace-list"]){margin-top:-48px;padding-top:48px}
+[data-testid="window-title"]~* :is([data-testid="workspace-list"],[data-testid="desk-reading"]){flex:none!important;overflow:visible!important}
+[data-testid="window-title"]~* [data-testid="workspace-scroll"]:has([data-testid="workspace-list"])>*{flex-shrink:0}
 [data-testid^="frame-"]{z-index:var(--frame-depth)!important}
 [data-testid="typed-prose"]>*,[data-testid="file-prose"] *,[data-testid^="reader-block-"]>*{display:inline!important;font-family:inherit;white-space:pre-wrap}
 /* Full ground, including the projection outside the content box. A
