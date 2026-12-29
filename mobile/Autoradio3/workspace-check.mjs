@@ -214,6 +214,7 @@ export async function workspaceCheck(page,base){
    }
    if(p==='/api/files/Notes/Picture.png')return r.fulfill({body:png,headers:{'content-disposition':'attachment; filename="Picture.png"'}})
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
+   if(p.endsWith('/One.md'))return r.fulfill({body:'- Private text [Harbour](https://example.invalid/port) and [blocked](javascript:foo)'})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
    if(!responses[p])return r.abort()
    return r.fulfill({json:responses[p]})
@@ -357,6 +358,10 @@ export async function workspaceCheck(page,base){
   await id('item-Files-0').click()
   await id('item-Files-0').filter({hasText:'One.md'}).click()
   await id('body-Files').filter({hasText:'Private text'}).waitFor()
+  const prose=id('body-Files')
+  assert.equal((await prose.innerText()).split('Harbour').length,2)
+  assert.equal(await prose.locator('a').count(),1)
+  assert.equal(await prose.locator('a').getAttribute('href'),'https://example.invalid/port')
   await id('back-Files').click()
   await id('item-Files-0').filter({hasText:'One.md'}).waitFor()
   await id('item-Files-1').filter({hasText:'Picture.png'}).click()

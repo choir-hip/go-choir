@@ -1671,3 +1671,8 @@ Use a content-sized reply, retain context removal for follow-ups and
 restore Exact 2's notice before passkey creation. Orange layout, unchanged
 account and delivery APIs. Revert the presentation change to undo. Test
 the notice destinations, typography, short replies and small-screen bounds.
+
+The document reader still charged for the player twice, and a Markdown
+link appeared once in the paragraph and again below it. Reserve the measured
+space once, render validated HTTPS links inline and keep unsafe labels
+inert. Test a mixed bullet with one real link and one unsafe destination.

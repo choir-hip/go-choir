@@ -19,21 +19,24 @@ import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,th
 
 import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
 
-type Preview={kind:string,text:string,level:number,href:string}
+type Preview={runs?:{text:string,href:string}[],kind:string,text:string,level:number,href:string}
 function markdown(source:string):Preview[]{
   const output:Preview[]=[]
   for(const block of mdBlocks(source)){
     const {kind,level}=block
     const parts=kind==='code'?[]:inlineParts(block.text,'p')
-    const text=kind==='code'?block.text:kind==='table'?block.rows.map(row=>row.join('  |  ')).join('\n'):
-      (block.marker?block.marker+' ':'')+parts.map(p=>p.text).join('')
-    output.push({kind,level,text,href:''})
-    for(const part of parts)if(part.kind==='link'){
-      try{
-        const url=new URL(part.href)
-        if(url.protocol==='https:'&&!url.username&&!url.password)output.push({kind:'link',level:0,text:part.text+' · '+url.host,href:url.href})
-      }catch{/* Preserve the label as text. */}
-    }
+    const runs=parts.map(part=>{
+      if(part.kind==='link'){
+        try{
+          const url=new URL(part.href)
+          if(url.protocol==='https:'&&!url.username&&!url.password)return {text:part.text,href:url.href}
+        }catch{/* Preserve the label as text. */}
+      }
+      return {text:part.text,href:''}
+    })
+    if(block.marker)runs.unshift({text:block.marker.trimEnd()+' ',href:''})
+    const text=kind==='code'?block.text:kind==='table'?block.rows.map(row=>row.join('  |  ')).join('\n'):runs.map(p=>p.text).join('')
+    output.push({kind,level,text,href:'',runs:kind!=='table'&&runs.some(p=>p.href)?runs:[]})
   }
   return output
 }

@@ -226,7 +226,8 @@ type AskResult = { state: string, answer: string, computer: string, thread: stri
 type Writing = { address: string, owner: string, computer: string, doc: string, base: string, words: string, synced: string, problem: string, leave: string }
 type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
 type LibraryItem = { key: string, title: string, detail: string, snippet: string, stamp: string, unread: bool }
-type LibraryBlock = { kind: string, level: number, text: string, href: string }
+type ProseRun = {text:string, href:string}
+type LibraryBlock = { runs:ProseRun[], kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
 type RecordingView = { key: string, state: string, url: string }
 type Passage = { text: string, selected: bool, shortened: bool, visit: number }
@@ -3227,9 +3228,9 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                 for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
                   button (name == "inbox" ? "Inbox" : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) min-width=44 aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
           if area != "Mail" && listing.rows.length > 8 && listing.body == "":
-            input type="search" input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
+            input type="search" focus=claim input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
           if listing.slot != "":
-            column flex=1 min-height=0 width="100%" padding-bottom=120 box-sizing="border-box":
+            column flex=1 min-height=0 width="100%" padding-bottom=8 box-sizing="border-box":
               box testId=listing.slot width="100%" flex=1 min-height=0
               if !showPdf:
                 button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
@@ -3237,7 +3238,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                   text "Could not download this file." color=muted
           else:
             scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
-              column width="100%" gap=8 padding-bottom=160 max-width=720 margin="0px auto":
+              column width="100%" gap=8 padding-bottom=18 max-width=720 margin="0px auto":
                 if (web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:")) || (listing.preview.length > 0 && listing.body != ""):
                   row width="100%" align-items="center" gap=18 flex-wrap="wrap":
                     if listing.preview.length > 0 && listing.body != "":
@@ -3257,7 +3258,14 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                 if listing.preview.length > 0 && !showingSource:
                   column width="100%" max-width=720 gap=14 testId=`body-${area}`:
                     for part, i in listing.preview key=i:
-                      if part.kind == "h":
+                      if part.runs.length > 0:
+                        box display="block" width="100%" class=readClass font-size=(part.kind == "h" ? (part.level == 1 ? 28 : 22) : 18) font-weight=(part.kind == "h" ? 700 : 400) line-height=1.55 color=(part.kind == "quote" ? muted : ink) overflow-wrap="anywhere":
+                          for fragment, j in part.runs key=j:
+                            if fragment.href == "":
+                              text fragment.text
+                            else:
+                              link fragment.text href=fragment.href target="_blank" rel="noopener noreferrer" color=accent
+                      elif part.kind == "h":
                         text part.text class=readClass role="heading" aria-level=part.level color=ink font-size=(part.level == 1 ? 28 : 22) font-weight=700 overflow-wrap="anywhere"
                       elif part.kind == "link":
                         link href=part.href target="_blank" rel="noopener noreferrer" color=accent:

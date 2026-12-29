@@ -112,10 +112,12 @@ test('Markdown preview keeps literal source, code and tables and emits only safe
  const {run}=fixture({'/api/files/a.md?disposition=inline':new Response(source)})
  const page=await run('a','c','Files','file:/a.md')
  expect(page.body).toBe(source)
- expect(page.preview.map(b=>b.kind)).toEqual(['h','li','quote','code','table','p','link'])
+ expect(page.preview.map(b=>b.kind)).toEqual(['h','li','quote','code','table','p'])
  expect(page.preview[3].text).toBe('# literal')
  expect(page.preview[4].text).toContain('1')
- expect(page.preview.at(-1)?.href).toBe('https://example.org/story')
+ const runs=page.preview.at(-1)?.runs??[]
+ expect(runs.filter(r=>r.href).map(r=>r.href)).toEqual(['https://example.org/story'])
+ expect(runs.map(r=>r.text).join('')).toBe(page.preview.at(-1)?.text)
 })
 test('chat follows the returned after cursor and refuses a mismatched thread',async()=>{
  const target={kind:'desk',slug:'autoradio'}
