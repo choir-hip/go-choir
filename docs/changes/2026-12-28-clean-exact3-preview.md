@@ -905,3 +905,12 @@ story moved from y 326.83 to 386.83 with no change in scroll position.
 Wait for the independent player and its Paper actions before taking the
 baseline. Keep byte equality, the painted-open control and the five-second
 dismissal check unchanged.
+
+The focus transfer had coupled three things. Route history identifies
+the reader, window order identifies the interactive pane, and the last
+explicit action owns keyboard focus. A queue action in a raised Paper
+pane must win even when Reader owns history. Suppress deferred focus
+for that visit and clear suppression when Paper leaves the foreground.
+On narrow Browse, return through history to the retained Paper instead
+of raising a hidden pane beneath another route. Desktop Browse keeps
+Reader open. Verify the route, two window counts and the focused row.

@@ -909,7 +909,7 @@ component App:
     radioHidden = false
     raiseWindow("home")
     closeMenu()
-    if !desktop && (paperOpen || readerOpen):
+    if !desktop && (paperOpen || readerOpen || showsOpen):
       returnToRadio()
 
   action launchPaper:
@@ -1093,8 +1093,8 @@ component App:
         if immediate:
           startAt(index + 1, otherUpcoming.length)
         tracks = reordered
-        if paperOpen:
-          paperActionEntry = fromPaper ? -1 : paperEntryId
+        if frontWindow == "paper":
+          paperActionEntry = paperEntryId
           returnFocus = false
           focusRequested = false
         focus(focusTarget)
@@ -1140,7 +1140,9 @@ component App:
     order = recency.filter(name => name != "paper").concat(["paper"])
     closedPaper = 0
     paperActionEntry = -1
-    if visitingPaper:
+    if visitingPaper && !desktop && !paperOpen:
+      nav = back(nav)
+    elif visitingPaper:
       focusRequested = true
     elif readerOpen:
       nav = replace(nav, path("paper"))
@@ -1310,9 +1312,14 @@ component App:
     paperOrigin = page
     openReader(page, 0)
 
+  action releasePaperFocus:
+    paperActionEntry = -1
+  task paperLeft when paperActionEntry != -1 && (!paperOpen || frontWindow != "paper"):
+    after(1, releasePaperFocus)
+
   action enterPaper:
     fromPaper = true
-    if !returnFocus && paperActionEntry != paperEntryId:
+    if frontWindow == "paper" && !returnFocus && paperActionEntry != paperEntryId:
       focus("paper-radio")
     paperActionEntry = -1
 
