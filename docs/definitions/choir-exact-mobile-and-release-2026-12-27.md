@@ -87,9 +87,9 @@ stations:
   - {id: M0, name: Capture baseline and edit Autoradio 1 spec, scope: Compare Exact 2 journeys and known defects on matched devices against docs/design/autoradio-1.md, class: yellow, review: none, depends_on: [], carrier: docs/design/autoradio-1.md, status: working}
   - {id: M1, name: Mobile connection, scope: Minimal clean Exact 3 app and upstream controls on iOS and Android, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
   - {id: M2, name: Future capability tests, scope: Minimal isolated article/inbox capability probes on disposable mock fixtures only; record shared/native split, mocks and deviations; findings are engineering lessons in EXACT.md, not a product Texture model or Autoradio 1 design, class: orange, review: one seat, depends_on: [], carrier: docs/evidence/exact3-carrier-2026-12-27/README.md, status: working}
-  - {id: M3, name: Parity and decision, scope: Verify desktop windowed mode and every clean client workflow against the M0 baseline and record blockers, class: red, review: two seats, depends_on: [M0, M2], carrier: none, status: pending}
-  - {id: M3.5, name: Exact 3 takes over choir.news, scope: Replace Svelte and Exact 2 Web with the clean root build and retire the adapter preview, class: red, review: two seats, depends_on: [M3], carrier: none, status: pending}
-  - {id: M4, name: Release polish, scope: Polish current workflows on live choir.news and verify signed mobile upgrades, class: red, review: two seats, depends_on: [M3.5], carrier: none, status: pending}
+  - {id: M3, name: Parity and decision, scope: Verify desktop windowed mode and every clean client workflow against the M0 baseline and record blockers, class: red, review: one seat, depends_on: [M0, M2], carrier: none, status: pending}
+  - {id: M3.5, name: Exact 3 takes over choir.news, scope: Replace Svelte and Exact 2 Web with the clean root build and retire the adapter preview, class: red, review: one seat, depends_on: [M3], carrier: none, status: pending}
+  - {id: M4, name: Release polish, scope: Polish current workflows on live choir.news and verify signed mobile upgrades, class: red, review: one seat, depends_on: [M3.5], carrier: none, status: pending}
   - {id: M5, name: iOS 1.2, scope: Pinned Exact 2 with rotating Mesm voices through TestFlight and App Store acceptance and live smoke, class: red, review: one seat, depends_on: [], carrier: docs/ship/release-workflow.md, status: working}
   - {id: M6, name: Android Play, scope: Play test track through public listing and live smoke, class: red, review: one seat, depends_on: [M4], carrier: none, status: pending}
 decisions_for_the_owner:
@@ -99,6 +99,10 @@ decisions_for_the_owner:
     options: [retain Exact 2, separately authorize fork]
     default: Preserve the existing service and report the blocker. No automatic switch of scope.
 owner_rulings:
+  - on: 2026-12-29
+    decision: One independent DeepSeek reviewer across K26
+    said: 'stop doubling up the deepseek reviewers. one review is fine. the point is to stay focused on the big picture: cutover to exact3 keeping the aesthetic constant'
+    read_as: Use one non-author DeepSeek review per change and recheck blockers.
   - on: 2026-12-28
     decision: One independent reviewer for M5
     said: 'dont worry about the 2 reviewer mandate. 1 reviewer is fine for most stuff'
@@ -177,7 +181,7 @@ Use the [full release inventory](../design/autoradio-1.md#release-inventory) as 
 
 | Area | Evidence and open work |
 |---|---|
-| Simplex | Live `f8a653298f` at `/exact3/`. Chromium on desktop Paper returned to the same 1440 × 530 pixels with no exit copy at five seconds when the queue had loaded. The first comparison caught queue insertion. Keep resize, Safari and phone checks open. |
+| Simplex | Live `621a5aca77` at `/exact3/`. Chromium on desktop Paper returned to the same 1440 × 530 pixels with no exit copy at five seconds when the queue had loaded. The first comparison caught queue insertion. Keep resize, Safari and phone checks open. |
 | Windows | Browser fixtures cover pointer movement and resizing, focus and saved frames. The owner dropped keyboard adjustment and the Keep control. Restore open documents, independent history, selection, scroll, drafts and account boundaries. |
 | Shows | Fixtures cover search plumbing, following, queueing, unavailable media and seeking after reload. Verify real publishers, video, feeds, sync and account changes. |
 | Account and Settings | Intercepted passkey and sign-out flow only. A local Web sample played after narrator selection and left the paused story intact. Verify registration, recovery, switching, real credentials, offline return, onboarding, model settings and live voice previews. |
@@ -187,7 +191,7 @@ Use the [full release inventory](../design/autoradio-1.md#release-inventory) as 
 | Mail | Fixtures cover Inbox, subject grouping within a page, HTML as text, compose, reply, outbound attachments, drafts and requesting approval. Verify live. Finish inbound downloads, approval review, delivery confirmation and interrupted drafts. |
 | Takes | Build permissions, recording, review, discard, submission, reporting, blocking and moderation. |
 | Library and computer | Activity fixtures cover event pages, opening a document and returning from a public story. Verify live. Complete packages, Computers, Health, Live and Choir Desk with existing access boundaries. |
-| Radio, Paper and public Web | Check arbitrary queue drops and public source expansion live. Prove full playback, personal edition, topics, revisions, share, nested returns, public landing, history, bookmarks and script-free HTML. Keep legacy clients until M3 acceptance, then M3.5, live polish and mobile releases. |
+| Radio, Paper and public Web | Live Chromium moved queue row two to five, expanded the first Distrobox citation and folded it in place. Prove full playback, personal edition, topics, revisions, share, nested returns, public landing, history, bookmarks and script-free HTML. Keep legacy clients until M3 acceptance, then M3.5, live polish and mobile releases. |
 
 - **Simplex and Rothko.** On desktop Paper, open and close with the same mark repeatedly. Verify the rendered tray and its exit copy disappear and the page accepts input. Check actual pixels for sharp rectangles during dismissal and resize. Preserve Exact 2 motion and shared field mathematics.
 - **[Desktop windowed mode](../design/autoradio-1.md#phone-web-and-windows).** Open two documents beside a draft. Move, resize, raise, close and restore windows. Verify independent addresses, revisions, history, scroll, selection, caret and focus across narrow and wide layouts. Test account isolation and unsaved work. Keep Simplex reachable after the last close, with no automatic tiling. Closing Radio pauses and minimizes it. Reopening restores queue and position. Other windows leave playback alone.
