@@ -59,13 +59,36 @@ async function fixturePage(context) {
 
 const browser = await chromium.launch({ headless: true });
 try {
+  {
+    const context = await browser.newContext({viewport:{width:390,height:844}})
+    const page = await fixturePage(context)
+    let listener='one'
+    await page.route('**/auth/session', r=>r.fulfill({json:{authenticated:true,user:{id:listener,email:'listener@example.invalid'}}}))
+    await page.route('**/api/platform/podcast-clips**',r=>r.fulfill({json:{clips:[],generated_at:''}}))
+    const bare='/pub/texture/shore'
+    await page.route('**/api/platform/publications/front**',r=>r.fulfill({json:{sections:[{id:'science',label:'Science'}],stories:[{title:'Along the shore',dek:'Morning report',latest_revision:1,route:{bare,permalink:bare+'/v1'}}]}}))
+    await page.goto(base+prefix+'/paper?edition=mine')
+    const id=name=>page.getByTestId(name)
+    await id('paper-choose-topics').click({timeout:4000})
+    await id('topic-text').fill('Sailing')
+    await id('topics-done').click()
+    await id('edition-empty').waitFor({timeout:4000})
+    await page.reload()
+    await id('edition-empty').waitFor({timeout:4000})
+    check(await page.getByText('Sailing',{exact:true}).count()===1,'personal front survives reload for the listener')
+    listener='two'
+    await page.reload()
+    await id('paper-choose-topics').waitFor({timeout:4000})
+    check(!await page.getByText('Sailing',{exact:true}).count(),'a new listener sees no previous topics')
+    await context.close()
+  }
   // Exercise the public summary path with a failed clip catalogue and real Heart assets.
   {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await fixturePage(context);
     const stories = Array.from({length:18}, (_, i) => {
       const bare = '/pub/texture/summary-' + i;
-      return {title:'Report ' + i, dek:'A local library is staying open later this evening.', latest_revision:1, route:{bare, permalink:bare+'/v1'}};
+      return {sections:i===3?['science']:[],title:'Report ' + i, dek:'A local library is staying open later this evening.', latest_revision:1, route:{bare, permalink:bare+'/v1'}};
     });
     // Sections have their own results, including rows outside the radio feed.
     let failedOnce=false
@@ -417,7 +440,7 @@ try {
       const metrics=await page.getByTestId('radio-heard-0').evaluate(row=>{
         const button=row.querySelector('button'), r=row.getBoundingClientRect(), b=button.getBoundingClientRect()
         const caption=button.querySelector('[data-testid="heard-kind-0"]')
-        return {fits:!caption && !/Summary|Headline/.test(button.innerText),height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.width-r.width)<1,
+        return {fits:!caption && !/Summary|Headline/.test(button.innerText),height:r.height,hit:b.height,inside:b.left>=0 && b.right<=innerWidth && Math.abs(b.width+52-r.width)<1 && row.querySelectorAll('button').length===2,
           name:button.getAttribute('aria-label'),border:getComputedStyle(row).borderTopWidth,
           pane:row.parentElement.clientHeight,count:row.parentElement.children.length}
       })
@@ -527,6 +550,22 @@ try {
     check(!await page.getByTestId('paper-read-0').count(),'retry can distinguish empty section from failure')
     await page.getByTestId('section-front').click()
     await page.getByTestId('paper-read-14').waitFor({timeout:5000})
+    const personalRequests=[]
+    page.on('request',req=>{if(req.url().includes('/publications/front?'))personalRequests.push(req.url())})
+    await page.getByTestId('paper-mine').click()
+    await page.getByTestId('paper-choose-topics').click()
+    await page.getByTestId('topic-science').click()
+    await page.getByTestId('topics-done').click()
+    await page.getByTestId('paper-read-0').filter({hasText:'Report 3'}).waitFor({timeout:3000})
+    check(!personalRequests.length && !await page.getByTestId('paper-read-1').count(),'My edition matches secondary sections locally')
+    await page.getByTestId('paper-edit-edition').click()
+    await page.getByTestId('topic-science').click()
+    await page.getByTestId('topic-text').fill('Chess')
+    await page.getByTestId('topic-add').click()
+    await page.getByTestId('topics-done').click()
+    await page.getByTestId('edition-empty').waitFor()
+    check(!page.url().includes('Chess') && await page.getByTestId('paper-read-14').count(),'no matches keeps the front and topic out of URL')
+    await page.getByTestId('section-front').click()
     for(const reader of [false,true]){
       await page.getByTestId('section-tech_ai').click()
       await page.getByTestId('paper-older').click()
@@ -624,6 +663,24 @@ try {
         }, seconds, {timeout: 3000});
         await transport('backward');
         await at(0);
+        const originalViewport=page.viewportSize()
+        for(const width of [320,390]){
+          await page.setViewportSize({width,height:844})
+          await page.waitForFunction(()=>document.querySelector('[data-testid="radio-transport"]').offsetHeight<=50,null,{timeout:2500})
+          check(await page.getByTestId('radio-transport').evaluate(el=>el.scrollWidth<=el.clientWidth && el.querySelectorAll('button').length===5),'single transport row at '+width)
+        }
+        await page.setViewportSize(originalViewport)
+        const scrub=page.getByTestId('radio-scrub')
+        await scrub.scrollIntoViewIfNeeded()
+        const rect=await scrub.boundingBox()
+        await page.mouse.move(rect.x+8,rect.y+12)
+        await page.mouse.down()
+        await page.mouse.move(rect.x+8+rect.width/3,rect.y+12,{steps:10})
+        await page.mouse.up()
+        await at(10)
+        check(ranges===1,'drag seeks inside the paused clip without another fetch')
+        await transport('backward')
+        await at(0)
         await transport('forward');
         await at(15);
         await transport('forward');
@@ -680,6 +737,12 @@ try {
     await page.locator('[data-testid="radio-onair-cta"]').click();
     await page.waitForSelector('[data-testid="reader-failed"]', { timeout: 5000 });
     check(await page.locator('[data-testid="reader-title"]').count() === 0, 'mismatched story is refused');
+    await page.getByTestId('close-reader').click()
+    await page.getByTestId('radio-axis-next').click()
+    const priorTitle=await page.getByTestId('radio-heard-play-0').getAttribute('aria-label')
+    await page.getByTestId('radio-heard-play-0').click({timeout:4000})
+    await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]').textContent!=='Later' && document.querySelector('audio')?.currentTime>0.05,null,{timeout:8000})
+    check(priorTitle.includes(await page.getByTestId('radio-onair-title').innerText()),'Heard replays the named clip')
     // Fail if Paper substitutes the listing summary for a queued excerpt,
     // preloads media, or loses a headline-only row during a low-queue refresh.
     frontRows.push({...story,title:'Headline only',route:{bare:'/pub/texture/short',permalink:'/pub/texture/short/v1'}})

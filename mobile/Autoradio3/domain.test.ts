@@ -278,3 +278,16 @@ test('a source field takes its color from the same host and quotation as Exact 2
  expect(coats.at(-1)?.ink).toBe(expected.body)
  expect(coats.at(-1)?.width).toBeGreaterThan(350)
 })
+
+import { personalFront } from './app.ts';
+test('edition uses secondary sections, entities and synonyms without changing the front', () => {
+  const rows=['One','Two','Three'].map((t,i)=>front(1,'/pub/texture/r'+i,t).stories[0])
+  const feed={sections:[{id:'science',label:'Science'}],stories:[
+    {...rows[0],sections:['science']},{...rows[1],entities:[{id:'n',label:'NASA'}]},rows[2]]}
+  const mine=personalFront(feed,['Science','Space'])
+  expect(mine.rows.map(r=>r.title)).toEqual(['One','Two'])
+  expect(mine.state).toBe('ready')
+  expect(personalFront(feed,[]).state).toBe('nopicks')
+  expect(personalFront(feed,['Chess']).state).toBe('nomatch')
+  expect(feed.stories.length).toBe(3)
+})

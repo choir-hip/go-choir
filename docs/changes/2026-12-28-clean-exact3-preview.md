@@ -1683,3 +1683,24 @@ build. Open them without sign-in or computer resources, with a reading
 column and links to the other documents. Compare all visible paragraphs
 with the current public sources and test both trailing-slash forms. Orange
 preview routes only. Revert this change to undo. Root cutover remains open.
+
+My edition (orange, revert this change). The new Paper strip omitted the
+personal front. Failure cases are a section filter that misses secondary
+sections or entities, no matches hiding the front, topic leakage into URLs
+or other accounts, and changing the radio queue. Reuse the Exact 2 matcher
+on the current public front. Keep preferences local and clear on a change
+of listener. No notebook write or server-side topic search.
+
+Radio and Paper density (orange, revert). Neon observed the speed control
+wrapping on playback, clipped queue titles and Heard lacking replay. The
+existing progress line also lacks Exact 2's relative drag. Test at 320 and
+390, seek without resuming or fetching, replay a previously heard clip and
+retain story access. Keep verified cut and upcoming queue boundaries.
+
+Browser fixtures matched one of eighteen stories by secondary section and
+kept the general front for unmatched topics. Reload restored topics for
+the same listener and cleared them for another. A one-third drag over a
+paused 30-second clip reached 10.03 seconds without another media request.
+The transport stayed one row at 320 and 390 pixels and Heard replayed the
+named clip. Public Radio makes no promise of a personalized audio queue.
+Device and production checks remain open.
