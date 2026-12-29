@@ -1958,3 +1958,12 @@ type choices as one exclusive run kind. Resolve weight, slant and fixed
 pitch independently from both block and spans, and exercise computed
 styles on marked text inside a code block and inline code. Presentation
 only (orange). Revert to undo.
+
+A legacy browser disconnect could also cross a cookie change. Red.
+Echo the authenticated owner on a non-cacheable status read, and carry
+that identity from the rendered status through confirmation. Refuse a
+missing or mismatched browser expectation before revoking anything.
+Older web builds need reload after rollout. App keys retain their own
+identity. Redemption already checks completion owner and binding.
+Drop late channel errors on shelf changes. No change to grants or custody.
+Test the cookie transition with a fixture. Undo by reverting.

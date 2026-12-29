@@ -201,3 +201,24 @@ func TestYouTubeScopedWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestYouTubeCookieDisconnectUsesDisplayedOwner(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("{}")) }))
+	defer srv.Close()
+	h, priv := opinionTestHandler(t, srv.URL, srv.URL)
+	call := func(method, path, user, expected string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "https://choir.news/api/platform/youtube/"+path, strings.NewReader("{}"))
+		r.AddCookie(&http.Cookie{Name: "choir_access", Value: issueTestAccessJWT(priv, user)})
+		r.Header.Set("Content-Type", "application/json")
+		if expected != "" {
+			r.Header.Set("X-Choir-Expected-Owner", expected)
+		}
+		w := httptest.NewRecorder()
+		h.HandleAPI(w, r)
+		return w
+	}
+	owner := call("GET", "status", "first", "").Header().Get("X-Choir-YouTube-Owner")
+	if owner != "first" || call("POST", "disconnect", "second", owner).Code != 409 || call("POST", "disconnect", "first", "").Code != 409 || call("POST", "disconnect", "first", owner).Code != 200 {
+		t.Fatal("disconnect must match the owner of the displayed status")
+	}
+}

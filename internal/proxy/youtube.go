@@ -85,7 +85,7 @@ func (h *Handler) HandlePlatformYouTube(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// A cookie change must not retarget a confirmation made in another account.
-	if scoped && r.Header.Get("X-Choir-Expected-Owner") != authResult.UserID {
+	if (scoped || route == "disconnect" && authResult.AuthMethod == "cookie") && r.Header.Get("X-Choir-Expected-Owner") != authResult.UserID {
 		writeJSON(w, http.StatusConflict, errorResponse{Error: "account changed"})
 		return
 	}
@@ -124,6 +124,9 @@ func (h *Handler) HandlePlatformYouTube(w http.ResponseWriter, r *http.Request) 
 		log.Printf("proxy: youtube %s: corpusd unavailable", route)
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "youtube service unavailable"})
 		return
+	}
+	if route == "status" && status == http.StatusOK && authResult.AuthMethod == "cookie" {
+		w.Header().Set("X-Choir-YouTube-Owner", authResult.UserID)
 	}
 	relayJSON(w, status, raw)
 }

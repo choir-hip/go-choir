@@ -59,7 +59,7 @@ export async function getText(path: string, query: Query = {}): Promise<string> 
 }
 
 /** A JSON reply and the server's own clock (the `Date` header, as epoch milliseconds; null when it sent none). */
-export type Reply = { body: unknown; serverTime: number | null; raw: string };
+export type Reply = { youtubeOwner?: string; body: unknown; serverTime: number | null; raw: string };
 
 /** GET a public route. Throws on a transport error, a status outside 200 to 299 or a body that is not JSON. */
 export async function getJSON(path: string, query: Query = {}, timeoutMs?: number): Promise<Reply> {
@@ -721,7 +721,8 @@ export async function authedJSON(path: string, opts: Authed = {}): Promise<Reply
   if (raw !== '') { try { body = JSON.parse(raw); } catch { throw new Error(`${path} answered a body that is not JSON`); } }
   const date = r.headers.get('date');
   const parsed = date ? Date.parse(date) : NaN;
-  return { body, serverTime: Number.isFinite(parsed) ? parsed : null, raw };
+  const youtubeOwner = r.headers.get('X-Choir-YouTube-Owner');
+  return { body, serverTime: Number.isFinite(parsed) ? parsed : null, raw, ...(youtubeOwner ? { youtubeOwner } : {}) };
 }
 
 /** The whole answer as text, whatever its type (the programme route's event stream, read when it has ended: Exact's `exactStream` is not shown to take a POST, docs/reference/exact/gaps.md 36). */

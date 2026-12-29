@@ -430,7 +430,7 @@ const sources: Sources = {
   youtubeHandle: ([text]) => youtubeHandle(text),
   youtubeConfirm: () => youtubeConfirm(),
   youtubeCancel: () => youtubeCancel(),
-  youtubeDisconnect: () => youtubeDisconnect(),
+  youtubeDisconnect: ([owner]) => youtubeDisconnect(owner),
   podcastShow: ([address, tick, nowId, rev], _store, storage) => podcastShow({ address, tick, nowId, rev }, storage),
   podcastEpisode: ([address, find, tick, nowId, nowClip, nowStart, nowElapsed, nowDuration, rev], _store, storage) =>
     podcastEpisode({ address, find, tick, nowId, nowClip, nowStart, nowElapsed, nowDuration, rev }, storage),

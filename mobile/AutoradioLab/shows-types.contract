@@ -50,6 +50,7 @@ shape ShowsPlayAck
 
 // Slice 1c, the live YouTube account (shows-youtube.ts youtubeStatus, youtubeSubscriptions, youtubePlaylists, youtubePlaylistItems and the connect acts).
 shape ShowsYtStatus
+  owner: string
   state: string
   message: string
   channelTitle: string

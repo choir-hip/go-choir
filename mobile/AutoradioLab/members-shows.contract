@@ -166,7 +166,7 @@ members Autoradio
     send ytAccountAck = youtubeCancel()
   action ytDisconnect
     ytAckEpoch = ytAccountEpoch
-    send ytAccountAck = youtubeDisconnect()
+    send ytAccountAck = youtubeDisconnect(ytStatus.owner)
   // A connect opens Google's page in the system browser (the one address the app opens outside itself, checked in shows-youtube-model.ts authorizeOk); every answer raises the refresh.
   action afterYtAccount
     if ytAckFresh and ytAccountOpen != ""

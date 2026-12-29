@@ -1563,6 +1563,8 @@ component App:
   state channelStep = ""
   state channelReturn = ""
   state changingChannel = false
+  state channelTick = -1
+  state channelOwner = ""
   action holdReturn(value: string):
     channelReturn = value
   action dismissChannel:
@@ -1575,6 +1577,8 @@ component App:
     channelStep = "remove"
   action submitChannel(op: string):
     if !changingChannel && videoActive && showsTab == "YouTube" && currentOwner != "":
+      channelTick = videoTick
+      channelOwner = currentOwner
       changingChannel = true
       send channelReply = changeChannel(currentOwner, op, channelReturn, videoTick)
       channelReturn = ""
@@ -1582,7 +1586,7 @@ component App:
     after(1, finishChannel)
   action finishChannel:
     changingChannel = false
-    if failed(channelReply):
+    if failed(channelReply) && channelTick == videoTick && channelOwner == currentOwner && showsTab == "YouTube":
       channelStep = "unknown"
     elif (channelReply?.owner ?? "") == currentOwner && (channelReply?.tick ?? -1) == videoTick:
       channelStep = (channelReply?.step ?? "")

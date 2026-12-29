@@ -633,7 +633,7 @@ describe('L1 the connection, in every state', () => {
   test('connected: the channel and the two dates, no id and no token', async () => {
     answer = () => ({ status: 200, body: connectedStatus });
     const v = await S.youtubeStatus(tabArgs('playlists'));
-    expect(v).toEqual({ state: 'connected', message: '', channelTitle: 'Synthetic Channel', connectedAt: '2026-12-19', expiresAt: '2027-01-18', pendingTitle: '' });
+    expect(v).toEqual({ owner: '', state: 'connected', message: '', channelTitle: 'Synthetic Channel', connectedAt: '2026-12-19', expiresAt: '2027-01-18', pendingTitle: '' });
     expect(JSON.stringify(v)).not.toMatch(/UC123/);
   });
   test('not asked off the tabs that read it (Latest, YouTube, Playlists, Subscriptions) and the list page, or off the Shows home', async () => {
@@ -904,6 +904,17 @@ describe('L4 connecting', () => {
 
 describe('L5 disconnecting', () => {
   beforeEach(reset);
+  test('disconnect carries the identity supplied with the visible channel', async () => {
+    const requests: Headers[]=[]
+    globalThis.fetch=(async (_url,init)=>{
+      requests.push(new Headers(init?.headers))
+      return Response.json(requests.length===1?connectedStatus:{disconnected:true},{headers:{'X-Choir-YouTube-Owner':'listener'}})
+    }) as typeof fetch
+    const view=await S.youtubeStatus(tabArgs('youtube'))
+    expect(view.owner).toBe('listener')
+    await S.youtubeDisconnect(view.owner)
+    expect(requests.at(-1)?.get('X-Choir-Expected-Owner')).toBe('listener')
+  })
   test('the lists leave memory first, then `{}` is posted, and the next read asks the server again', async () => {
     answer = () => ({ status: 200, body: { items: [pl(1)] } });
     await S.youtubePlaylists(listArgs('playlists')); expect(hits.length).toBe(1);
@@ -991,7 +1002,7 @@ describe('L7 the pages, and the native hook', () => {
     const m = src('members-shows.contract');
     expect(m).toContain('resource ytStatus = youtubeStatus(pg.top, showsTab, ytAuthTick, ytAcctKey)');
     expect(m).toMatch(/resource ytSubs = youtubeSubscriptions\(pg\.top, showsTab, ytStatus\.state == "connected"/);
-    expect(m).toMatch(/action ytDisconnect\n\s+ytAckEpoch = ytAccountEpoch\n\s+send ytAccountAck = youtubeDisconnect\(\)/);
+    expect(m).toMatch(/action ytDisconnect\n\s+ytAckEpoch = ytAccountEpoch\n\s+send ytAccountAck = youtubeDisconnect\(ytStatus\.owner\)/);
     expect(m).toMatch(/openURL\(ytAccountOpen\)/);
     expect(m).toMatch(/action showsAxisJump\(index: number\)\n\s+let n = min\(max\(index, 0\), 4\)/);
     expect(m).toMatch(/action showsAxisJump[\s\S]*?ytSubsPages = 1/);

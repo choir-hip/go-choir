@@ -133,8 +133,8 @@ export async function youtubeSubmit(text: string): Promise<SubmitAck> {
 const SIGNED_OUT = 'Sign in to connect YouTube.';
 
 /** What the Shows page reads about the connection. */
-export type YtStatusView = { state: YtState; message: string; channelTitle: string; connectedAt: string; expiresAt: string; pendingTitle: string };
-const noStatus = (state: YtState, message = ''): YtStatusView => ({ state, message, channelTitle: '', connectedAt: '', expiresAt: '', pendingTitle: '' });
+export type YtStatusView = { owner: string; state: YtState; message: string; channelTitle: string; connectedAt: string; expiresAt: string; pendingTitle: string };
+const noStatus = (state: YtState, message = ''): YtStatusView => ({ owner: '', state, message, channelTitle: '', connectedAt: '', expiresAt: '', pendingTitle: '' });
 
 type Pending = { handle: string; binding: string; channelId: string; channelTitle: string };
 let started: { binding: string; gen: number } | null = null;     // the session binding of a connect begun here (memory only)
@@ -147,16 +147,16 @@ const inflight = new Map<string, Promise<unknown>>();
 /** Memory only: every cached answer, the binding and the pending channel. Called by `forget` (sign-out wipe) and by Disconnect. */
 function forgetLive(): void { started = null; pending = null; ended = ''; caches.clear(); inflight.clear(); }
 
-type Called = { ok: true; body: Record<string, unknown> } | { ok: false; fail: YtFailure; dropped: boolean };
+type Called = { ok: true; owner: string; body: Record<string, unknown> } | { ok: false; fail: YtFailure; dropped: boolean };
 
-async function call(route: string, opts: { method?: 'GET' | 'POST'; query?: Record<string, string>; body?: unknown } = {}): Promise<Called> {
+async function call(route: string, opts: { owner?: string; method?: 'GET' | 'POST'; query?: Record<string, string>; body?: unknown } = {}): Promise<Called> {
   const g = accountGeneration(), mine = epoch;
   try {
-    const r = await authedJSON(YT_BASE + route, { method: opts.method ?? 'GET', query: opts.query, body: opts.body });
+    const r = await authedJSON(YT_BASE + route, { method: opts.method ?? 'GET', query: opts.query, body: opts.body, headers: opts.owner ? { 'X-Choir-Expected-Owner': opts.owner } : undefined });
     if (g !== accountGeneration() || mine !== epoch) return { ok: false, fail: { state: 'signed_out', message: SIGNED_OUT, code: '' }, dropped: true };
     const b = r.body;
     if (typeof b !== 'object' || b === null || Array.isArray(b)) return { ok: false, fail: failureOf(0, 'bad', false), dropped: false };
-    return { ok: true, body: b as Record<string, unknown> };
+    return { ok: true, owner: r.youtubeOwner ?? '', body: b as Record<string, unknown> };
   } catch (e) {
     const dropped = g !== accountGeneration() || mine !== epoch;
     if (isSignedOut(e)) {
@@ -190,7 +190,7 @@ export async function youtubeStatus(a: { address: string; tab: string; tick: num
   if (!st.configured) { forgetLive(); return noStatus('not_configured', failureOf(503, 'not_configured').message); }
   if (st.connected) {
     ended = '';
-    return { state: 'connected', message: '', channelTitle: st.channelTitle, connectedAt: dateOf(st.connectedAt), expiresAt: dateOf(st.expiresAt), pendingTitle: '' };
+    return { owner: c.owner, state: 'connected', message: '', channelTitle: st.channelTitle, connectedAt: dateOf(st.connectedAt), expiresAt: dateOf(st.expiresAt), pendingTitle: '' };
   }
   caches.clear();
   if (ended === 'revoked' || ended === 'expired') return { ...noStatus(ended, failureOf(401, ended === 'revoked' ? 'youtube_revoked' : 'youtube_expired').message), pendingTitle };
@@ -357,9 +357,9 @@ export async function youtubeConfirm(): Promise<YtAck> {
 export async function youtubeCancel(): Promise<YtAck> { pending = null; started = null; return ack('cancelled', 'Nothing was connected.'); }
 
 /** Disconnect: the view is emptied first; the server then revokes at Google, deletes the grant and every saved copy. */
-export async function youtubeDisconnect(): Promise<YtAck> {
+export async function youtubeDisconnect(owner = ''): Promise<YtAck> {
   forgetLive();
-  const r = await call('disconnect', { method: 'POST', body: {} });
+  const r = await call('disconnect', { owner, method: 'POST', body: {} });
   if (!r.ok) return r.dropped ? ack('') : ack('error', r.fail.state === 'disconnected' ? 'YouTube is not connected.' : `YouTube could not be disconnected just now. ${r.fail.message} Your YouTube lists were removed from this screen; tap Disconnect again.`);
   return ack('disconnected', 'YouTube is disconnected. Google was told to end the connection and Choir deleted what it had saved.');
 }
