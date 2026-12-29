@@ -154,3 +154,11 @@ dropped incident mapping or duplicate publication order could change what
 a later revision updates. Require the saved indexes to agree with the
 publication creation order, including siblings. Test cloned guest stores
 with an altered final delta. This is an offline recovery boundary only.
+
+### Revision targets after reopen
+
+The engine indexes and the desk's revision pointer are two copies of the same
+opening decision. At 95b3792ae the former were checked in isolation. A desk
+could direct a revision to another valid story even with intact indexes.
+Test swapped and missing desk targets, divergent publication lists, wrong beats,
+and invalid siblings on cold reopen. Sibling openings have distinct incidents.

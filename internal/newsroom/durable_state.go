@@ -488,8 +488,8 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 		e.research[k] = &cp
 	}
 	e.researchOrder = append([]string(nil), s.ResearchOrder...)
-	// Replay the same index assignments as publication creation. Siblings
-	// have separate documents and the last opening owns the incident link.
+	// Each incident opens one publication. A sibling is an earlier
+	// publication on the same beat belonging to a different incident.
 	if len(s.PublicationOrder) != len(s.Publications) {
 		return fmt.Errorf("durable newsroom: incomplete publication order")
 	}
@@ -500,6 +500,15 @@ func (e *Engine) restoreEngineSnapshot(s *durableEngineSnapshot) error {
 		v := s.Publications[id]
 		if id == "" || v == nil || v.PublicationID != id || e.publications[id] != nil {
 			return fmt.Errorf("durable newsroom: missing or duplicate publication %q", id)
+		}
+		if v.IncidentID == "" || e.storyByIncident[v.IncidentID] != nil {
+			return fmt.Errorf("durable newsroom: missing or duplicate publication incident for %q", id)
+		}
+		if v.SiblingOf != "" {
+			older := e.publications[v.SiblingOf]
+			if older == nil || older.BeatID != v.BeatID {
+				return fmt.Errorf("durable newsroom: invalid sibling for %q", id)
+			}
 		}
 		if v.DocID == "" || e.storiesByDoc[v.DocID] != nil || s.StoriesByDoc[v.DocID] != id {
 			return fmt.Errorf("durable newsroom: invalid document link for publication %q", id)

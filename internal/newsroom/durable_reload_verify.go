@@ -450,6 +450,20 @@ func verifyRestoredLineage(e *Engine, saved *durableEngineSnapshot) error {
 			return fmt.Errorf("durable newsroom: story_by_incident references missing incident %q", incID)
 		}
 	}
+	// Revisions use the desk pointer directly, independently of the engine indexes.
+	for id, inc := range e.incidents {
+		pub := e.storyByIncident[id]
+		if pub == nil {
+			if inc.publicationID != "" || len(inc.publicationIDs) != 0 {
+				return fmt.Errorf("durable newsroom: unpublished incident %q has a revision target", id)
+			}
+			continue
+		}
+		if pub.BeatID != inc.beatID || pub.BeatSlug != inc.beatSlug ||
+			inc.publicationID != pub.PublicationID || len(inc.publicationIDs) != 1 || inc.publicationIDs[0] != pub.PublicationID {
+			return fmt.Errorf("durable newsroom: inconsistent revision target for incident %q", id)
+		}
+	}
 	for capID, capSt := range e.captures {
 		if capSt == nil {
 			continue

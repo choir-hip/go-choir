@@ -108,3 +108,13 @@ duplicate publication order. The four cases failed before the change and
 the full uncached newsroom and replay CLI tests passed afterward on Go
 1.26.10. This protects offline checkpoint recovery only. Discard the
 unpublished candidate to undo. No data rewrite or live proof.
+
+### Cold revision routing
+
+Five disposable cold opens accepted divergent revision pointers, missing targets,
+wrong publication lists, a foreign beat or a forward sibling. The offline reader
+now checks both sides of the opening decision before admitting a revision.
+One publication belongs to one incident, and siblings point to earlier stories on
+the same beat. Both uncached newsroom and replay suites passed on Go 1.26.10.
+Red checkpoint change. No new authority, learning rule or live activation.
+Discard the candidate to undo. Legacy divergent records require investigation.
