@@ -45,3 +45,5 @@ of queue membership, including publication ID, version ID, revision,
 permalink and stable part. Use distinct hashes for the correction.
 Cold edition replay, withdrawal, private reorder and native clients
 remain unproved. No API, layout or deployment change.
+
+2026-12-29 — [Shared K27 replay](../evidence/k26-front-replay-2026-12-29.md) reproduced the unpinned open in both Web engines. The second row of edition-2 opened the corrected edition-3 lead.
