@@ -2145,3 +2145,10 @@ Files and Imported documents showed raster pictures only at fit size, leaving
 small print hard to read. Check enlargement, two-axis scrolling, return to fit,
 and object URL cleanup on Back. The zoom belongs to the mounted picture.
 Orange viewer change, yellow browser check. Revert the viewer change to undo.
+
+Shows could retain an episode while the address still named the previous
+window after a close and reopen. Multiple fixes to special-case adjacent
+history entries missed the same invariant. Opening, raising and restoring
+Shows must share one navigation decision. Check the address at every
+transition including a nonadjacent reopen, and preserve the underlying
+Paper window. Orange routing change. Revert to undo.

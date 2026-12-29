@@ -890,12 +890,14 @@ component App:
   derive dockPages = extraTiles.filter(a => a == frontWindow).concat(extraTiles.filter(a => a != frontWindow))
   derive dockLabels = dockPages.map(name => LauncherPage(address=name, title=(name == "shows" ? "Shows" : name == "reader" ? articleTitle : (match openApps.filter(p => p.address == name).at(0) { case some(p) => p.title, case none => name }))))
   action resumePage(address: string):
-    if address == "shows" && top(nav).name == "home":
+    if address == "shows" && top(nav).name != "shows":
       let prior = match stack(nav).at(-2) { case some(entry) => entry.name, case none => "" }
-      if prior == "shows":
+      if top(nav).name == "home" && prior == "shows":
         nav = back(nav)
-      elif homeId != top(nav).id:
+      elif top(nav).name == "home" && homeId != top(nav).id:
         nav = replace(nav, path("shows"))
+      else:
+        nav = push(nav, path("shows"))
     closeMenu()
     raiseWindow(address)
   action openMatch(address: string):
@@ -1845,16 +1847,8 @@ component App:
     else:
       showQuery = showText.trim()
   action launchShows:
-    if showsOpen:
-      resumePage("shows")
-    else:
-      openShows()
-  action openShows:
-    closeMenu()
-    raiseWindow("shows")
     closedShows = 0
-    if showsEntryId == 0:
-      nav = push(nav, path("shows"))
+    resumePage("shows")
   action selectShow(url: string, title: string):
     feed = url
     showTitle = title
