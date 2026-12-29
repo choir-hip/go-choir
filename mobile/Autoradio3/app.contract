@@ -514,8 +514,7 @@ component App:
   derive launcherHits = listings.filter(item => queryText != "" && item.title.toLowerCase().includes(queryText))
   state trayOpen = false
   state trayFading = false
-  state trayFirstFrame = -1
-  state trayZeroFrame = false
+  resource fadedVisit = trayPaintedOut(trayVisit) when trayFading && page.platform == "web" as shape number else empty()
   state trayVisit = 0
   derive trayVisible = trayOpen || trayFading
   state trayClosedAt = -1000
@@ -731,26 +730,20 @@ component App:
     voicesOpen = false
 
   action finishFade:
-    // CSS starts at style resolution. Start counting on the first frame
-    // and leave the fully transparent frame mounted through paint.
     if trayFading && !trayOpen:
-      if trayFirstFrame < 0:
-        trayFirstFrame = performanceNow()
-      elif trayZeroFrame:
-        trayFading = false
-        resetLauncher()
-      elif performanceNow() >= trayFirstFrame + trayFadeMs:
-        trayZeroFrame = true
+      trayFading = false
+      resetLauncher()
 
-  task retireTray when trayFading:
-    every(frame, finishFade)
+  // Only a matching Web paint observation can retire the Web sheet.
+  task retireWebTray when trayFading && page.platform == "web" && !pending(fadedVisit) && fadedVisit == trayVisit:
+    after(1, finishFade)
+  task retireNativeTray when trayFading && page.platform != "web":
+    after(trayFadeMs, finishFade)
 
   action closeMenu:
     // Animate the live field and retire it from shared state. A renderer
     // copy can outlive its animation and duplicate the SVG mask IDs.
     if trayOpen:
-      trayFirstFrame = -1
-      trayZeroFrame = false
       trayFading = true
     trayClosedAt = performanceNow()
     trayOpen = false

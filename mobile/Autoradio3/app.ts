@@ -280,3 +280,22 @@ export function pageCoats(paper: string, paper2: string, inks: string, reduced: 
   if (reduced || !groundTones(palette).brushed) return [];
   return brushPaint(`${paper}|${paper2}|ground`, palette).coats;
 }
+
+// The static Web projector exposes no transitionend action. Only the host
+// knows when the compositor has actually reached zero opacity. Report that
+// observation to the owning visit. A reversal cancels the old observer.
+export async function trayPaintedOut(visit:number):Promise<number>{
+  if(typeof document==='undefined')return visit
+  const frame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
+  await frame()
+  const sheet=document.querySelector<HTMLElement>('[data-testid="appearance-menu"]')
+  if(!sheet)return visit
+  while(sheet.isConnected && sheet.inert){
+    if(Number(getComputedStyle(sheet).opacity)===0){
+      await frame()
+      return visit
+    }
+    await frame()
+  }
+  return -1
+}

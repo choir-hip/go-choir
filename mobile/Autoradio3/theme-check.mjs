@@ -60,6 +60,15 @@ try {
    const copies=await page.locator('[data-exact-leaving], [data-testid="appearance-menu"]').count()
    console.log('Paper dismissal', {copies,identical:after.equals(before)})
    check(copies===0 && after.equals(before),'desktop Paper pixels restored after Simplex dismissal')
+   for(let i=0;i<4;i++){
+     await id('bar-mark').click()
+     await id('appearance-menu').waitFor()
+     await page.waitForTimeout(320)
+     await observeExit()
+     await id('bar-mark').click()
+     await id('appearance-menu').waitFor({state:'detached'})
+     await checkExit()
+   }
    await page.setViewportSize({width:390,height:844})
  }
  await page.goto(base)

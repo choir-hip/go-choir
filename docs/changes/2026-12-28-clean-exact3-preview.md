@@ -790,3 +790,11 @@ The sheet now reverses a CSS transition from its displayed opacity, leaves
 the restored bar in flow, and stays mounted through the first completed
 frame. The regression checks transitionend at zero opacity, including slow
 and reduced motion, before checking the settled pixels.
+
+The release rehearsal for fc763dd8c1 disproved frame counting as a
+completion signal. On repeated 1440 × 900 Chromium dismissals a connected
+frame at 0.134 or 0.261 opacity was followed by removal and transitioncancel.
+The Web projector has no transitionend action. Observe computed opacity on
+the retained sheet and return its visit to Exact after a zero frame. A
+reopened visit cannot be retired by an older result. Native keeps authored
+timing. The release check now repeats same-mark dismissal four more times.

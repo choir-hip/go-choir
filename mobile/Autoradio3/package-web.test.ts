@@ -50,8 +50,8 @@ test('the tray receives Exact 2 rise and fade keyframes and timings at staging',
   const source=fs.readFileSync(path.join(import.meta.dir,'../AutoradioLab/transitions.contract'),'utf8')
   const tray=staged.split('\n').find((line:string)=>line.includes('testId="appearance-menu"'))
   expect(tray).not.toContain('-exact-exit-animation')
-  expect(staged).toContain('every(frame, finishFade)')
-  expect(staged).toContain('trayFirstFrame + (reduced ? 120 : 200)')
+  expect(staged).toContain('fadedVisit == trayVisit')
+  expect(staged).toContain('after((reduced ? 120 : 200), finishFade)')
   for(const name of ['tRiseIn','tRiseOut','tFadeIn','tFadeOut']){
    const frame=source.split('keyframes '+name+'\n')[1].split('\n')[0]
    expect(staged).toContain('keyframes '+name+':\n'+frame)
