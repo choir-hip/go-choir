@@ -2160,3 +2160,7 @@ Give the grid its natural height where possible, expose dock paging and
 page position, and let Shows tabs wrap. Explain fixed palettes beside the
 mode control. Check scroll bounds and navigation in Chromium. Orange view
 changes with yellow tests. Revert this patch to undo.
+With the keyboard up, reserve space for the prompt and pagination, let
+only the app list scroll and put away the dock. Check at 320 × 290 visible.
+Native admission on the prepared app rejects dynamic SVG loops and view
+boxes on both iOS and Android. The web checks do not prove native readiness.

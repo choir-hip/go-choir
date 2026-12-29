@@ -537,6 +537,17 @@ try {
    return max>0 && last.right<=innerWidth && last.left>=0 && last.width>=44
  }),'narrow dock scrolls to Textures without overflowing the page')
  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid=launcher-scroll]');return s.scrollHeight<=s.clientHeight+1})
+ await id('launcher-search').focus()
+ await page.evaluate(()=>{
+   Object.defineProperty(visualViewport,'height',{configurable:true,value:innerHeight-278})
+   visualViewport.dispatchEvent(new Event('resize'))
+ })
+ await id('launcher-dock').waitFor({state:'hidden'})
+ for(const name of ['launcher-search','launcher-next','bar-now']){
+   assert.ok(await id(name).evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0 && r.bottom<=visualViewport.height && r.height>=40}),name)
+ }
+ await page.evaluate(()=>{delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'))})
+ await id('launcher-dock').waitFor()
  await id('launcher-dock').evaluate(el=>el.scrollLeft=0)
  await page.setViewportSize({width:390,height:667})
  await page.waitForFunction(()=>{const s=document.querySelector('[data-testid=launcher-scroll]');return s.scrollHeight<=s.clientHeight+1})
