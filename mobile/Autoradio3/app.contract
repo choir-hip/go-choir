@@ -1386,6 +1386,7 @@ component App:
     else:
       privateWindows = privateWindows.map(v => v.address == next.address ? next : v)
   action clearVisits:
+    maximized = maximized.filter(a => privateWindows.filter(v => v.address == a).length == 0)
     drafts = []
     privateWindows = privateWindows.filter(v => v.address == v.area).map(v => LibraryVisit(slot=v.slot, label="", address=v.address, generation=0, area=v.area, owner=currentOwner, computer="", trail=[]))
   task changedComputerOwner when !pending(account) && ((account?.state ?? "") == "out" || currentOwner != "") && privateWindows.filter(v => v.owner != currentOwner).length > 0:
@@ -1443,6 +1444,12 @@ component App:
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   state minimized: string[] = []
   state maximized: string[] = []
+  derive staleZoom = privateWindows.filter(v => confirmedComputer != "" && v.computer != "" && v.computer != confirmedComputer).map(v => v.address)
+  derive liveZoom = maximized.filter(a => visibleAddresses.indexOf(a) >= 0 && staleZoom.indexOf(a) < 0)
+  action pruneZoom:
+    maximized = liveZoom
+  task forgetClosedZoom when liveZoom.length != maximized.length:
+    after(1, pruneZoom)
   action toggleZoom(address: string):
     if maximized.indexOf(address) >= 0:
       maximized = maximized.filter(a => a != address)
@@ -1472,7 +1479,7 @@ component App:
       deskOpen = remembered?.desk ?? false
       order = remembered?.order ?? []
       minimized = remembered?.minimized ?? []
-      maximized = (remembered?.maximized ?? []).filter(a => a != "home" && a != "paper" && a != "shows" && a != "reader" || stack(nav).filter(e => e.name == a).length > 0)
+      maximized = remembered?.maximized ?? []
     remembered = none
   task restoreLayout when layoutStarted && !layoutReady && !pending(remembered):
     after(1, finishLayout)

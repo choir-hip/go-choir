@@ -102,6 +102,18 @@ export async function desktopCheck(page, base) {
   await id('bar-mark').click()
   await id('menu-radio').click()
   await id('move-home').waitFor()
+  await page.goto(base)
+  const launchPaper=async()=>{
+    await id('bar-mark').click()
+    await id('menu-paper').click()
+    await id('move-paper').waitFor()
+  }
+  await launchPaper()
+  await id('zoom-paper').click()
+  await page.goBack()
+  await id('frame-paper').waitFor({state:'detached'})
+  await launchPaper()
+  await id('size-paper').waitFor()
   console.log('ok desktop move, resize, focus, restoration, last close and reopen')
 }
 
