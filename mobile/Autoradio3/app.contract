@@ -3019,10 +3019,6 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
       submitted = words
       sending = true
       send written = commitDocument(owner, computer, documentId, parentId, "", words)
-  task pauseWriting when sheet && dirty && !sending && problem == "" key=editSerial:
-    after(850, persist)
-  task flushWriting when sheet && dirty && !sending && problem == "" && (closing || leave != ""):
-    after(1, persist)
   action settle:
     if sending && !pending(written):
       sending = false
@@ -3037,8 +3033,6 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
         problem = resultCode
         leave = ""
         protect(visit.address, true)
-  task answered when sending && !pending(written):
-    after(1, settle)
   action retryEdit:
     if problem == "conflict" && reviewReady:
       parentId = listing.base
@@ -3081,8 +3075,6 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
           previousItem()
       else:
         protect(visit.address, false)
-  task leaveWhenClean when sheet && !dirty && !sending && problem == "" && (closing || leave != "" || protectedDraft):
-    after(1, finishWriting)
   action goBack:
     leave = "back"
   action closeSheet:
@@ -3096,9 +3088,8 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   action focusBlank:
     if isNew && bound && !editingHere:
       focus(`writing-${visit.address}`)
-  task openedBlank when isNew && bound && !editingHere:
-    after(1, focusBlank)
   view:
+    WritingTimers(sheet=sheet, dirty=dirty, sending=sending, problem=problem, editSerial=editSerial, closing=closing, leave=leave, protectedDraft=protectedDraft, isNew=isNew, bound=bound, editingHere=editingHere, waiting=pending(written), persist=persist, settle=settle, finishWriting=finishWriting, focusBlank=focusBlank)
     if sheet:
       column width="100%" flex=1 min-height=0 max-width=720 margin="0px auto" padding-bottom=clearance box-sizing="border-box" testId=`body-${area}`:
         row width="100%" gap=14 align-items="center" flex-shrink=0:
@@ -3369,3 +3360,22 @@ component Transcript(tag: string, turns: LibraryBlock[], desk: string, ink: stri
             text turn.text class=readClass white-space="pre-wrap" overflow-wrap="anywhere" font-size=18 line-height=1.5 color=ink
         else:
           text turn.text white-space="pre-wrap" overflow-wrap="anywhere" text-align=(turn.kind == "user" ? "right" : "left") width="100%" font-size=(turn.kind == "user" ? 16 : 13) color=muted
+
+
+component WritingTimers(sheet: bool, dirty: bool, sending: bool, problem: string, editSerial: number, closing: bool, leave: string, protectedDraft: bool, isNew: bool, bound: bool, editingHere: bool, waiting: bool, persist: action(), settle: action(), finishWriting: action(), focusBlank: action()):
+  state focused = false
+  action firstFocus:
+    focused = true
+    focusBlank()
+  task pauseWriting when sheet && dirty && !sending && problem == "" key=editSerial:
+    after(850, persist)
+  task flushWriting when sheet && dirty && !sending && problem == "" && (closing || leave != ""):
+    after(1, persist)
+  task answered when sending && !waiting:
+    after(1, settle)
+  task leaveWhenClean when sheet && !dirty && !sending && problem == "" && (closing || leave != "" || protectedDraft):
+    after(1, finishWriting)
+  task openedBlank when !focused && isNew && bound && !editingHere:
+    after(1, firstFocus)
+  view:
+    box display="none"
