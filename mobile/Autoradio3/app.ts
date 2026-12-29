@@ -454,7 +454,15 @@ export function folderOrder(rows:LibraryRow[],order:string,descending:boolean,ti
   const items=new Map(rows.map(row=>[row.key,row]))
   return {ticket,rows:sortEntries(entries,sortKey(order),descending).map(entry=>items.get(entry.path)!)}
 }
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{crumbs:{name:string,path:string}[],unreadCount:number,structured:boolean,panels:Panel[],slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:LibraryRow[]}>{
+// Recheck both identities on explicit reveal. No message HTML enters Contract state.
+export async function originalMail(owner:string,computer:string,key:string,ticket:string):Promise<{ticket:string,slot:string}>{
+  if(!owner||!computer||!key.startsWith('message:'))throw Error('No message')
+  let slot=''
+  await workspace(fetch,browserOrigin(),undefined,html=>{slot=presentOriginal(html)})(owner,computer,'Mail',key)
+  if(!slot)throw Error('No formatted message')
+  return {ticket,slot}
+}
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{hasOriginal:boolean,crumbs:{name:string,path:string}[],unreadCount:number,structured:boolean,panels:Panel[],slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:LibraryRow[]}>{
   try{
     const view=await workspace(fetch,browserOrigin(),presentPlates)(owner,computer,area,key)
     let slot=''
@@ -488,9 +496,9 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
     }
     const crumbs=key.startsWith('folder:')&&(area==='Files'||area==='Imported documents')
       ? crumbsOf(key.slice(7)).slice(area==='Files'?0:1) : []
-    return {...view,crumbs,unreadCount:view.unreadCount??0,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({canCopy:false,bytes:0,modified:0,format:'',terms:'',attached:false,snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
+    return {...view,hasOriginal:view.hasOriginal??false,crumbs,unreadCount:view.unreadCount??0,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({canCopy:false,bytes:0,modified:0,format:'',terms:'',attached:false,snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
   }
-  catch{return {crumbs:[],unreadCount:0,structured:false,panels:[],slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+  catch{return {hasOriginal:false,crumbs:[],unreadCount:0,structured:false,panels:[],slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
 
 import {writeDocument} from './write.ts'
@@ -498,7 +506,7 @@ export async function commitDocument(owner:string,computer:string,doc:string,bas
   return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
 }
 
-import {chooseFile,offerDownload,presentPdf,presentImage,presentMedia,presentPlates} from './upload-host.ts'
+import {chooseFile,offerDownload,presentPdf,presentImage,presentMedia,presentPlates,presentOriginal} from './upload-host.ts'
 import {upload,downloadOriginal,pdfBytes,pictureMime,mediaMime} from './upload.ts'
 export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
   const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
