@@ -138,6 +138,32 @@ func (s *Store) captureReadinessTableExists(ctx context.Context) bool {
 	return exists
 }
 
+// PurgeCaptureReadinessOwner deletes capture_readiness rows owned by userID.
+// Uses unqualified to_regclass resolution matching captureReadinessDDL/search_path
+// and propagates catalog lookup errors rather than silently skipping purge.
+func (s *Store) PurgeCaptureReadinessOwner(ctx context.Context, userID string) (int64, error) {
+	if s == nil {
+		return 0, nil
+	}
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return 0, nil
+	}
+	var reg *string
+	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, captureReadinessTable).Scan(&reg); err != nil {
+		return 0, fmt.Errorf("check %s: %w", captureReadinessTable, err)
+	}
+	if reg == nil {
+		return 0, nil
+	}
+	res, err := s.corpus().ExecContext(ctx, `DELETE FROM capture_readiness WHERE owner_id = ?`, userID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 // CaptureReadinessWriteErrors returns the count of capture_readiness write
 // failures observed by this process (non-blocking telemetry health signal).
 func (s *Store) CaptureReadinessWriteErrors() int64 {
@@ -552,6 +578,7 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 			q = `SELECT ` + idExpr + ` AS capture_id,
 					` + ownerExpr + ` AS owner_id,
 					` + compExpr + ` AS computer_id,
+					cr.capture_id IS NOT NULL AS has_readiness,
 					COALESCE(cr.owner_private, FALSE) AS cr_private,
 					COALESCE(o.metadata, '') AS raw_metadata,
 					CASE
@@ -605,6 +632,7 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 			}
 			args = append(args, batchSize)
 			q = `SELECT o.canonical_id, o.owner_id, o.computer_id,
+					FALSE AS has_readiness,
 					FALSE AS cr_private,
 					COALESCE(o.metadata, '') AS raw_metadata,
 					'` + CaptureObjectStateLive + `' AS object_state,
@@ -628,17 +656,18 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 		for rows.Next() {
 			scanned++
 			var (
-				r          CaptureReadinessRecord
-				crPrivate  bool
-				rawMeta    string
-				ingestedAt sql.NullTime
-				readyAt    sql.NullTime
-				lastSeenAt sql.NullTime
-				hasVec     bool
+				r            CaptureReadinessRecord
+				hasReadiness bool
+				crPrivate    bool
+				rawMeta      string
+				ingestedAt   sql.NullTime
+				readyAt      sql.NullTime
+				lastSeenAt   sql.NullTime
+				hasVec       bool
 			)
 			if err := rows.Scan(
 				&r.CaptureID, &r.OwnerID, &r.ComputerID,
-				&crPrivate, &rawMeta, &r.ObjectState,
+				&hasReadiness, &crPrivate, &rawMeta, &r.ObjectState,
 				&ingestedAt, &r.IngestedSource,
 				&readyAt, &r.ReadyReason, &r.ReadySource,
 				&r.ReadyModel, &r.ReadyErrorClass,
@@ -675,9 +704,11 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 				t := readyAt.Time.UTC()
 				r.ReadyAt = &t
 				r.ReadyStatus = ObservationStatusObserved
-			case hasVec || r.OwnerPrivate || r.ObjectState != CaptureObjectStateLive:
-				// Already vectorized, private, or no longer live without a host
-				// readiness observation: report explicitly missing (never waiting).
+			case !hasReadiness || hasVec || r.OwnerPrivate || r.ObjectState != CaptureObjectStateLive:
+				// Absent capture_readiness row (historic unembedded capture
+				// predating this seam), already vectorized, private, or no
+				// longer live without a host readiness observation: report
+				// explicitly missing (never conflate absence with waiting).
 				r.ReadyStatus = ObservationStatusMissing
 			default:
 				r.ReadyStatus = ObservationStatusWaiting
