@@ -7,8 +7,8 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 // Exact 2 groups actions on a shared Ground. Only independent surfaces
 // without a Contract PaintedField need their own host drawing.
 // A selectable row is one field, including any accessory controls.
-const lists=['item-','latest-episode-','show-','subscription-','followed-','transcript-line','skill-','notebook-line-','launcher-hit','theme-','voice-','computer-','chapter-']
-const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="voice-menu"]):not([data-testid="computer-refresh"])').join(',')+',button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
+const lists=['item-','latest-episode-','show-','subscription-','followed-','transcript-line','skill-','notebook-line-','switch-member-','launcher-hit','theme-','voice-','computer-','chapter-']
+const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="voice-menu"]):not([data-testid="computer-refresh"])').join(',')+',button[data-testid^="package-"]:not([data-testid="package-confirm"]),button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
 const queueSelector='[data-testid^="radio-next-"]:has(>button[data-testid^="radio-next-play-"]),[data-testid^="radio-heard-"]:has(>button)'
 const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="file-actions"],[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
 // Keep the whole projection inside the column. Only paint extends past
@@ -17,7 +17,7 @@ function listField(seed:string,w:number,h:number,gap:number){
   const {reach}=fieldBrush(w,h)
   const room=Math.ceil(reach)
   const ground=groundPaint(seed+'|'+w+'x'+h+'~'+room+'x'+room)
-  return {ground,outset:(ground.bleed+room+gap/2)+'px 0px'}
+  return {ground,feather:reach/2,outset:(ground.bleed+room+gap/2)+'px 0px'}
 }
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
@@ -66,7 +66,10 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+g.fullWidth+' '+g.fullHeight+'" preserveAspectRatio="none">'
     // Tint the entire stack once. A darker undercoat on just the outer
     // paths would draw a rim on top of the adjoining field.
-    if(list)svg+='<g opacity="'+(sample?1:0.84)+'">'
+    if(field){
+      svg+='<filter id="feather"><feGaussianBlur stdDeviation="'+field.feather+'"/></filter>'
+      svg+='<g filter="url(#feather)" opacity="'+(sample?1:0.84)+'">'
+    }
     for(const c of g.coats){
       const color=list?body:c.role==='body'?body:c.role==='halo'?halo:under
       svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'

@@ -3417,7 +3417,7 @@ component App:
                     button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=44 color=theme.accent
             elif voicesOpen:
               scroll width="100%" flex=1 min-height=0:
-                column testId="voices-field" gap=8 width="100%" padding=16 box-sizing="border-box":
+                column testId="voices-field" gap=0 width="100%" padding=16 box-sizing="border-box":
                   if sampleKey != "" && pending(sample):
                     text "Preparing sample…" role="status" color=theme.muted
                   elif sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == ""))):
@@ -3665,7 +3665,7 @@ component App:
 
 
                   elif activeQuery != "":
-                    column width="100%" gap=4 position="relative" z-index=0 padding="6px 14px" box-sizing="border-box":
+                    column width="100%" gap=0 position="relative" z-index=0 padding="6px 14px" box-sizing="border-box":
                       PaintedField(tag="launcher-hits-card", layers=gridLayers, measure=gridSize, body=theme.paper2)
                       for hit in launcherHits key=hit.address:
                         button testId="launcher-hit" press=openMatch(hit.address) appearance="none" min-height=48 width="100%" text-align="left":
