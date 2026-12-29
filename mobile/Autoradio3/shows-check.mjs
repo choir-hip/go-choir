@@ -59,20 +59,41 @@ export async function showsCheck(page,base){
   wav.writeUInt32LE(8000,24);wav.writeUInt32LE(16000,28)
   wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34)
   wav.write('data',36);wav.writeUInt32LE(wav.length-44,40)
+  const ranges=[]
   await page.route(media,r=>{
-    const start=Number(r.request().headers().range?.match(/bytes=(\d+)/)?.[1]??0)
-    return r.fulfill({status:206,headers:{'accept-ranges':'bytes','content-range':`bytes ${start}-${wav.length-1}/${wav.length}`,'access-control-allow-origin':'*'},contentType:'audio/wav',body:wav.subarray(start)})
+    const range=r.request().headers().range
+    ranges.push(range??'full')
+    const headers={'accept-ranges':'bytes','access-control-allow-origin':'*'}
+    const parts=range?.match(/^bytes=(\d*)-(\d*)$/)
+    if(!parts)return r.fulfill({status:200,headers,contentType:'audio/wav',body:wav})
+    const start=parts[1]?Number(parts[1]):Math.max(0,wav.length-Number(parts[2]))
+    const end=parts[1]&&parts[2]?Math.min(wav.length-1,Number(parts[2])):wav.length-1
+    if(start>end)return r.fulfill({status:416,headers:{...headers,'content-range':'bytes */'+wav.length}})
+    return r.fulfill({status:206,headers:{...headers,'content-range':`bytes ${start}-${end}/${wav.length}`},contentType:'audio/wav',body:wav.subarray(start,end+1)})
   })
   await id('play-episode').click()
-  await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>0.2)
-  await page.evaluate(()=>document.querySelector('audio').currentTime=8)
-  await page.waitForFunction(()=>document.querySelector('audio').currentTime>8.4)
+  await page.waitForFunction(()=>{
+    const a=document.querySelector('audio')
+    return a&&!a.paused&&a.currentTime>0.2&&a.duration===20&&a.seekable.length&&a.seekable.end(0)>=9
+  },null,{timeout:8000})
+  const seek=await page.evaluate(async()=>{
+    const a=document.querySelector('audio')
+    const done=new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('seek did not complete, readyState '+a.readyState)),8000)
+      a.addEventListener('seeked',()=>{clearTimeout(timer);resolve(a.currentTime)},{once:true})
+    })
+    a.currentTime=8
+    return done
+  })
+  assert.ok(seek>=8&&seek<9)
+  await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>8.4,null,{timeout:8000})
+  console.log('episode seek',seek,ranges)
   await page.reload()
   await id('followed-0').click()
   await id('show-episode-0').click()
   assert.equal(await id('play-episode').innerText(),'Resume')
   await id('play-episode').click()
-  await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>=8)
+  await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>=8,null,{timeout:6000})
   console.log('ok episode audio advances, reload stays silent, Resume seeks to saved position')
   console.log('ok Shows opens inside Exact, follows, restores, queues without playing and surfaces missing media')
  }finally{
