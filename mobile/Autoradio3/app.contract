@@ -3066,7 +3066,10 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   derive parentId = record.base
   derive dirty = editingHere && (record.doc == "" ? words.trim() != "" : words != record.synced)
   derive protectedDraft = dirty || sending || problem != ""
-  derive reviewReady = !listing.error && listing.ticket == ticket && listing.doc == record.doc && listing.base != "" && listing.base != parentId
+  state checkedGeneration = -1
+  derive checkedHead = bound && record.doc != "" && !listing.error && listing.ticket == ticket && listing.doc == record.doc
+  derive retryUnchanged = problem == "unknown" && checkedHead && checkedGeneration == visit.generation && listing.base == parentId
+  derive reviewReady = checkedHead && listing.base != "" && listing.base != parentId
   action changeText(value: string):
     if sheet:
       discarding = false
@@ -3074,9 +3077,11 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
   derive reviewing = problem == "unknown" || problem == "conflict"
   action checkWriting:
     if bound && reviewing && record.doc != "" && !sending:
+      checkedGeneration = visit.generation + 1
       save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history), false)
   action retryEdit:
-    if reviewing && reviewReady && bound:
+    if reviewing && (reviewReady || retryUnchanged) && bound:
+      checkedGeneration = -1
       write(Writing(address=visit.address, owner=owner, computer=computer, doc=record.doc, base=listing.base, words=words, synced=listing.body, problem="", leave=""))
     elif problem != "conflict" && problem != "unknown":
       changeText(words)
@@ -3128,6 +3133,8 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
               row gap=16:
                 if reviewing && record.doc != "":
                   button "Check latest" testId="check-writing" press=checkWriting color=accent min-height=44 appearance="none"
+                if retryUnchanged:
+                  button "Retry" testId="retry-checked" press=retryEdit color=accent min-height=44 appearance="none"
                 if !reviewing:
                   button "Retry" press=retryEdit color=accent min-height=44 appearance="none"
                 button (discarding ? "Discard draft" : "Discard…") press=discard testId="discard-writing" color=accent min-height=44 appearance="none"

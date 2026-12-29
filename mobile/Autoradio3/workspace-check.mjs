@@ -11,7 +11,7 @@ export async function workspaceCheck(page,base){
  await printing.close()
  const attached={id:'file1',filename:'note.txt',size_bytes:4,status:'staged',sha256:'a'.repeat(64)}
  const wouldWarn=()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})))
- let loseRead=false,lateWrites=0
+ let loseRead=false,lateWrites=0,abortedWrites=0
  let pdfReads=0
  let wakes=0
  let saves=0,approvals=0
@@ -122,6 +122,13 @@ export async function workspaceCheck(page,base){
      return r.abort()
    }
    if(p==='/api/texture/documents/n/revisions'&&r.request().method()==='POST'){
+     if(r.request().postDataJSON().content==='Recover this note'){
+       assert.equal(r.request().postDataJSON().parent_revision_id,'late')
+       if(++abortedWrites===1)return r.abort()
+       responses['/api/texture/documents/n'].document.current_revision_id='retry'
+       const revision=responses['/api/texture/revisions/retry']={doc_id:'n',revision_id:'retry',parent_revision_id:'late',content:'Recover this note'}
+       return r.fulfill({status:201,json:revision})
+     }
      if(r.request().postDataJSON().content==='Delayed confirmation'){
        lateWrites++
        assert.equal(r.request().postDataJSON().parent_revision_id,'next')
@@ -406,6 +413,15 @@ export async function workspaceCheck(page,base){
   assert.equal(await wouldWarn(),false)
   assert.equal(lateWrites,1)
   assert.equal(await active.getByTestId('texture-source').evaluate(el=>el.value),'Delayed confirmation')
+  await type(active.getByTestId('texture-source'),'Recover this note')
+  await active.getByTestId('texture-state').filter({hasText:'unconfirmed'}).waitFor()
+  assert.equal(await id('retry-checked').count(),0)
+  await active.getByTestId('check-writing').click()
+  await active.getByTestId('retry-checked').waitFor()
+  assert.equal(abortedWrites,1)
+  await active.getByTestId('retry-checked').click()
+  await active.getByTestId('texture-state').filter({hasText:'Saved'}).waitFor()
+  assert.equal(abortedWrites,2)
   await open('imported')
   await id('item-Imported documents-0').click()
   await id('body-Imported documents').filter({hasText:'Private text'}).waitFor()
@@ -550,7 +566,7 @@ export async function workspaceCheck(page,base){
   await id('item-Files-1').filter({hasText:'Large.md'}).click()
   await id('frame-Files').getByText('Could not open this item.',{exact:false}).waitFor()
   assert.equal(await id('body-Files').count(),0)
-  responses['/api/texture/revisions/late']={revision:{doc_id:'other',revision_id:'r',content:'Wrong body'}}
+  responses['/api/texture/revisions/retry']={revision:{doc_id:'other',revision_id:'r',content:'Wrong body'}}
   await open('notebook')
   await id('private-changed-My notebook').click()
   await id('frame-My notebook').getByText('Could not open this item.',{exact:false}).waitFor()

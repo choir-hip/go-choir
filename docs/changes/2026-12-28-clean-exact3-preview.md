@@ -1656,3 +1656,10 @@ its Exact 2 anchor. Use the public snapshot or its public reference quote,
 never a display excerpt as the seed. Verify the computed SVG body pigment.
 Pending window focus could also override a user's first control selection.
 Let actual controls cancel it. Orange client presentation only. Revert to undo.
+
+An aborted revision POST left Check latest unable to recover an unchanged
+parent. Allow a deliberate Retry after a new, matching scoped GET for
+unknown delivery only. Never retry an unidentified create or reinterpret a
+lifecycle conflict. The existing expected parent or expect_empty remains
+mandatory and allow_rebase stays off. Red, same authority. Verify aborted
+and committed cases separately. Revert this recovery change to undo.
