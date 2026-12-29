@@ -235,10 +235,6 @@ func (p *Planner) planWithInventory(kind, target string, life storagelifecycle.L
 	// unknown holds, lifecycle named readers, then caller additions. A kind
 	// with no audited inventory fails closed instead of being assumed safe.
 	effective := map[string]Reader{}
-	knownByName := map[string]Reader{}
-	for _, r := range inventory {
-		knownByName[r.Name] = r
-	}
 	add := func(r Reader) {
 		if r.Name == "" {
 			return
@@ -280,12 +276,8 @@ func (p *Planner) planWithInventory(kind, target string, life storagelifecycle.L
 		if _, known := effective[name]; known {
 			continue
 		}
-		if r, ok := knownByName[name]; ok {
-			r.Kind = kind
-			add(r)
-		} else {
-			add(Reader{Name: name, Kind: kind, State: ReaderUnknown, Reason: "named lifecycle reader has no audited retirement support"})
-		}
+		// Only the inventory for this kind can attest to reader support.
+		add(Reader{Name: name, Kind: kind, State: ReaderUnknown, Reason: "named lifecycle reader has no audited retirement support for this kind"})
 	}
 	for _, r := range inputReaders {
 		r.Name = strings.TrimSpace(r.Name)
@@ -307,11 +299,6 @@ func (p *Planner) planWithInventory(kind, target string, life storagelifecycle.L
 				r.Kind = existing.Kind
 				effective[r.Name] = r
 			}
-			continue
-		}
-		if _, audited := knownByName[r.Name]; audited {
-			r.Kind = kind
-			add(r)
 			continue
 		}
 		if r.State == ReaderSupported {

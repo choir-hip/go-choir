@@ -173,6 +173,31 @@ func TestAllowedPlanRequiresAuditedSupportedInventoryAndDeletesNothing(t *testin
 	// receipt; the test proves the Execute branch without weakening production
 	// inventory.
 	inventory := []Reader{{Name: "proven.reader", Kind: "test.proven", State: ReaderSupported}}
+	// A proof for another kind cannot authorize this reader here.
+	for _, via := range []string{"caller", "lifecycle"} {
+		t.Run(via, func(t *testing.T) {
+			foreign := Reader{Name: "other.reader", Kind: "other.kind", State: ReaderSupported}
+			inv := append([]Reader{foreign}, inventory...)
+			current := life
+			var readers []Reader
+			if via == "caller" {
+				readers = []Reader{{Name: foreign.Name, State: ReaderSupported}}
+				inv[0].State = ReaderLive
+			} else {
+				current.HistoricalReaders = []string{foreign.Name}
+			}
+			got, err := planner.planWithInventory("test.proven", "n1", current, readers, inv)
+			if err != nil || got.Allowed {
+				t.Fatalf("cross-kind support allowed=%v err=%v", got.Allowed, err)
+			}
+			for _, hold := range got.ReaderHolds {
+				if hold.Name == foreign.Name && hold.State == ReaderUnknown {
+					return
+				}
+			}
+			t.Fatalf("missing unknown reader hold: %+v", got.ReaderHolds)
+		})
+	}
 	plan, err := planner.executeWithInventory("test.proven", "n1", life, nil, inventory)
 	if err != nil || !plan.Allowed || plan.ReceiptDigest == "" {
 		t.Fatalf("proven execute = %+v err=%v", plan, err)
