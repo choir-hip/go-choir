@@ -100,11 +100,8 @@ func exampleDecisions() []ModelDecision {
 	}
 }
 
-func TestAuditDecisionsValidAndUsageLinkage(t *testing.T) {
-	m, canon := loadDevFixtureManifest(t)
-	decisions := exampleDecisions()
-
-	ledger := &UsageLedger{
+func exampleDecisionUsage(m Manifest) *UsageLedger {
+	return &UsageLedger{
 		Schema:         UsageLedgerSchema,
 		ManifestSHA256: m.ManifestSHA256,
 		ArmID:          "candidate",
@@ -135,8 +132,11 @@ func TestAuditDecisionsValidAndUsageLinkage(t *testing.T) {
 			},
 		},
 	}
+}
 
-	audit, err := AuditDecisions(m, canon, decisions, ledger)
+func TestAuditDecisionsValidAndUsageLinkage(t *testing.T) {
+	m, canon := loadDevFixtureManifest(t)
+	audit, err := AuditDecisions(m, canon, exampleDecisions(), exampleDecisionUsage(m))
 	if err != nil {
 		t.Fatalf("AuditDecisions failed: %v", err)
 	}
@@ -157,111 +157,74 @@ func TestAuditDecisionsValidAndUsageLinkage(t *testing.T) {
 func TestAuditDecisionsRefusesViolations(t *testing.T) {
 	m, canon := loadDevFixtureManifest(t)
 
-	// Private reader preference field in raw JSON must be refused by strict parser.
 	if _, err := ParseDecisionsJSON([]byte(`[{"id":"f1","desk":"front","reader_taste":"sports"}]`)); err == nil {
 		t.Fatal("ParseDecisionsJSON accepted unknown private preference field reader_taste")
 	}
 
 	cases := []struct {
 		name   string
-		mutate func([]ModelDecision) []ModelDecision
+		mutate func([]ModelDecision, *UsageLedger) []ModelDecision
 	}{
-		{
-			name: "cites_future_capture",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[0].Basis = []string{"cap-geo-3"}
-				return d
-			},
-		},
-		{
-			name: "unknown_desk",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[0].Desk = "reader"
-				return d
-			},
-		},
-		{
-			name: "borrows_other_desk_memory",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[2].Previous = "f1"
-				return d
-			},
-		},
-		{
-			name: "probability_out_of_range",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[2].P = 1.1
-				return d
-			},
-		},
-		{
-			name: "silent_prior_lead_drop",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[2].Nominate = []string{"arena"}
-				d[3].Order = []string{"arena"}
-				d[3].Omitted = map[string]string{}
-				return d
-			},
-		},
-		{
-			name: "settle_on_old_evidence",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[3].Settle["f1"] = Settlement{Outcome: "met", Witness: "cap-geo-1"}
-				return d
-			},
-		},
-		{
-			name: "settle_other_desk_forecast",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[3].Settle["s1"] = Settlement{Outcome: "met", Witness: "cap-geo-2"}
-				return d
-			},
-		},
-		{
-			name: "miss_without_witness",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[3].Settle["f1"] = Settlement{Outcome: "miss", Witness: ""}
-				return d
-			},
-		},
-		{
-			name: "decision_after_edition_closed",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[3].Edition = 0
-				return d
-			},
-		},
-		{
-			name: "unfinished_edition_pending_beat",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				return d[:3]
-			},
-		},
-		{
-			name: "unlinked_usage_when_ledger_provided",
-			mutate: func(d []ModelDecision) []ModelDecision {
-				d[0].UsageIDs = []string{"u-does-not-exist"}
-				return d
-			},
-		},
-	}
+		{name: "cites_future_capture", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[0].Basis = []string{"cap-geo-3"}; return d }},
+		{name: "unknown_desk", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[0].Desk = "reader"; return d }},
+		{name: "borrows_other_desk_memory", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[2].Previous = "f1"; return d }},
+		{name: "probability_out_of_range", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[2].P = 1.1; return d }},
+		{name: "silent_prior_lead_drop", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision {
+			d[2].Nominate = []string{"arena"}
+			d[3].Order = []string{"arena"}
+			d[3].Omitted = map[string]string{}
+			return d
+		}},
+		{name: "settle_on_old_evidence", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[3].Settle["f1"] = Settlement{Outcome: "met", Witness: "cap-geo-1"}; return d }},
+		{name: "settle_other_desk_forecast", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[3].Settle["s1"] = Settlement{Outcome: "met", Witness: "cap-geo-2"}; return d }},
+		{name: "miss_without_witness", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[3].Settle["f1"] = Settlement{Outcome: "miss", Witness: ""}; return d }},
+		{name: "decision_after_edition_closed", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[3].Edition = 0; return d }},
+		{name: "unfinished_edition_pending_beat", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { return d[:3] }},
+		{name: "unlinked_usage_when_ledger_provided", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[0].UsageIDs = []string{"u-does-not-exist"}; return d }},
 
-	ledger := &UsageLedger{
-		Schema:         UsageLedgerSchema,
-		ManifestSHA256: m.ManifestSHA256,
-		ArmID:          "candidate",
-		Records: []UsageRecord{
-			{RecordID: "u-s1", ArmID: "candidate", OccurredAt: "2026-12-27T12:29:00Z", Stage: StageBeatDecision, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5", ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusSucceeded, Attempt: 1, InputTokens: 100, OutputTokens: 20, LatencyMS: 100},
-			{RecordID: "u-f1", ArmID: "candidate", OccurredAt: "2026-12-27T12:29:30Z", Stage: StageFrontDecision, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5", ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusSucceeded, Attempt: 1, InputTokens: 100, OutputTokens: 20, LatencyMS: 100},
-			{RecordID: "u-s2", ArmID: "candidate", OccurredAt: "2026-12-27T12:39:00Z", Stage: StageBeatDecision, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5", ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusSucceeded, Attempt: 1, InputTokens: 100, OutputTokens: 20, LatencyMS: 100},
-			{RecordID: "u-f2", ArmID: "candidate", OccurredAt: "2026-12-27T12:39:30Z", Stage: StageFrontDecision, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5", ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusSucceeded, Attempt: 1, InputTokens: 100, OutputTokens: 20, LatencyMS: 100},
-		},
+		// Secondary #2 regression: cross-edition pending nomination (beat at edition 0, front skips to edition 1).
+		{name: "cross_edition_pending_nomination_refused", mutate: func(d []ModelDecision, u *UsageLedger) []ModelDecision {
+			d[1].Edition = 1
+			d[1].Due = "2026-12-27T13:20:00Z"
+			u.Records[1].EditionID = "edition-2"
+			return d[:2]
+		}},
+
+		// Blocker #8 regressions: cross-decision hijacking, cross-edition mismatch, duplicate usage ID, pre-window usage, mixed ArmID.
+		{name: "usage_hijacked_across_decisions", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision {
+			d[0].UsageIDs = []string{"u-s2"}
+			d[2].UsageIDs = []string{"u-s1"}
+			return d
+		}},
+		{name: "usage_duplicate_in_same_decision", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision {
+			d[0].UsageIDs = []string{"u-s1", "u-s1"}
+			return d
+		}},
+		{name: "usage_shared_across_two_decisions", mutate: func(d []ModelDecision, u *UsageLedger) []ModelDecision {
+			u.Records[0].DecisionID = ""
+			u.Records[0].EditionID = ""
+			d[2].UsageIDs = []string{"u-s1", "u-s2"}
+			return d
+		}},
+		{name: "usage_edition_mismatch", mutate: func(d []ModelDecision, u *UsageLedger) []ModelDecision {
+			u.Records[0].EditionID = "edition-2"
+			return d
+		}},
+		{name: "usage_before_window_start", mutate: func(d []ModelDecision, u *UsageLedger) []ModelDecision {
+			u.Records[0].OccurredAt = "2026-12-27T11:49:59Z"
+			return d
+		}},
+		{name: "usage_mixed_arm_id", mutate: func(d []ModelDecision, u *UsageLedger) []ModelDecision {
+			u.Records[0].ArmID = "other-arm"
+			return d
+		}},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			d := tc.mutate(exampleDecisions())
-			if _, err := AuditDecisions(m, canon, d, ledger); err == nil {
+			u := exampleDecisionUsage(m)
+			d := tc.mutate(exampleDecisions(), u)
+			if _, err := AuditDecisions(m, canon, d, u); err == nil {
 				t.Fatalf("expected AuditDecisions to refuse %s", tc.name)
 			}
 		})

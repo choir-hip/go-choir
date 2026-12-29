@@ -23,6 +23,10 @@ const (
 
 	PrivacySanitizedPublic = "sanitized_public_only"
 
+	// Per-day monitoring states distinguishing quiet days from missing monitoring.
+	MonitoringObserved = "observed"
+	MonitoringMissing  = "missing"
+
 	// Work stages required by K27 Decision Protocol.
 	StageCaptureMatching = "capture_matching"
 	StageBeatDecision    = "beat_decision"
@@ -53,6 +57,14 @@ type FreezeScope struct {
 	Environment string `json:"environment"`
 	ComputerID  string `json:"computer_id"`
 	OwnerScope  string `json:"owner_scope"`
+}
+
+// DayMonitoringStatus records whether intake or usage monitoring was healthy
+// on one UTC day, separating quiet days (0 events while observed) from gaps.
+type DayMonitoringStatus struct {
+	Day    string `json:"day"`
+	Status string `json:"status"`
+	Notes  string `json:"notes,omitempty"`
 }
 
 // BeatSpec identifies a participating newsroom beat.
@@ -114,28 +126,45 @@ type CostSchedule struct {
 	Entries    []PriceEntry `json:"entries"`
 }
 
-// IntakeStream is the canonical, sanitized intake input to FreezeIntake.
-type IntakeStream struct {
-	Schema        string            `json:"schema"`
-	Scope         FreezeScope       `json:"scope"`
-	WindowClass   string            `json:"window_class"`
-	WindowStart   string            `json:"window_start"`
-	WindowEnd     string            `json:"window_end"`
-	BaselineSHA   string            `json:"baseline_sha,omitempty"`
-	PrivacyStatus string            `json:"privacy_status"`
-	JudgeVersions map[string]string `json:"judge_versions"`
-	ModelVersions map[string]string `json:"model_versions"`
-	Beats         []BeatSpec        `json:"beats"`
-	CostSchedule  CostSchedule      `json:"cost_schedule"`
-	Arrivals      []ArrivalRecord   `json:"arrivals"`
-	Editions      []EditionCutoff   `json:"editions"`
+// LabelRubric pins the development-window rubric parameters, minimum
+// informative sample, minimum independent labelers per item, allowed sections,
+// and uncertainty method BEFORE either arm sees the holdout.
+type LabelRubric struct {
+	RubricVersion        string   `json:"rubric_version"`
+	MinInformativeSample int      `json:"min_informative_sample"`
+	MinLabelersPerItem   int      `json:"min_labelers_per_item"`
+	AllowedSections      []string `json:"allowed_sections"`
+	UncertaintyMethod    string   `json:"uncertainty_method,omitempty"`
 }
 
-// DayCoverage summarizes arrivals and cutoffs on one UTC day in the window.
+// IntakeStream is the canonical, sanitized intake input to FreezeIntake.
+type IntakeStream struct {
+	Schema        string                `json:"schema"`
+	Scope         FreezeScope           `json:"scope"`
+	WindowClass   string                `json:"window_class"`
+	WindowStart   string                `json:"window_start"`
+	WindowEnd     string                `json:"window_end"`
+	BaselineSHA   string                `json:"baseline_sha,omitempty"`
+	PrivacyStatus string                `json:"privacy_status"`
+	JudgeVersions map[string]string     `json:"judge_versions"`
+	ModelVersions map[string]string     `json:"model_versions"`
+	Beats         []BeatSpec            `json:"beats"`
+	CostSchedule  CostSchedule          `json:"cost_schedule"`
+	Rubric        LabelRubric           `json:"rubric"`
+	DayMonitoring []DayMonitoringStatus `json:"day_monitoring"`
+	Arrivals      []ArrivalRecord       `json:"arrivals"`
+	Editions      []EditionCutoff       `json:"editions"`
+}
+
+// DayCoverage summarizes arrivals, cutoff visibility, monitoring state, and
+// editions on one UTC day in the window.
 type DayCoverage struct {
-	Day          string `json:"day"`
-	ArrivalCount int    `json:"arrival_count"`
-	EditionCount int    `json:"edition_count"`
+	Day                 string `json:"day"`
+	MonitoringStatus    string `json:"monitoring_status"`
+	QuietDay            bool   `json:"quiet_day"`
+	ArrivalCount        int    `json:"arrival_count"`
+	VisibleArrivalCount int    `json:"visible_arrival_count"`
+	EditionCount        int    `json:"edition_count"`
 }
 
 // ManifestEdition records evaluator-only metadata for one frozen edition cutoff.
@@ -153,26 +182,31 @@ type ManifestEdition struct {
 }
 
 // Manifest is the sealed, hash-verified K27 N0 freeze record. It preserves
-// original clocks and scope in offline hashes without exposing capture content.
+// original clocks, scope, frozen rubric, and cost schedule in offline hashes
+// without exposing capture content.
 type Manifest struct {
-	Schema             string            `json:"schema"`
-	Scope              FreezeScope       `json:"scope"`
-	WindowClass        string            `json:"window_class"`
-	WindowStart        string            `json:"window_start"`
-	WindowEnd          string            `json:"window_end"`
-	BaselineSHA        string            `json:"baseline_sha,omitempty"`
-	PrivacyStatus      string            `json:"privacy_status"`
-	JudgeVersions      map[string]string `json:"judge_versions"`
-	ModelVersions      map[string]string `json:"model_versions"`
-	Beats              []BeatSpec        `json:"beats"`
-	CostSchedule       CostSchedule      `json:"cost_schedule"`
-	CostScheduleSHA256 string            `json:"cost_schedule_sha256"`
-	InputSHA256        string            `json:"input_sha256"`
-	TotalDeliveries    int               `json:"total_deliveries"`
-	DistinctCaptures   int               `json:"distinct_captures"`
-	DayCoverage        []DayCoverage     `json:"day_coverage"`
-	Editions           []ManifestEdition `json:"editions"`
-	ManifestSHA256     string            `json:"manifest_sha256"`
+	Schema                      string            `json:"schema"`
+	Scope                       FreezeScope       `json:"scope"`
+	WindowClass                 string            `json:"window_class"`
+	WindowStart                 string            `json:"window_start"`
+	WindowEnd                   string            `json:"window_end"`
+	BaselineSHA                 string            `json:"baseline_sha,omitempty"`
+	PrivacyStatus               string            `json:"privacy_status"`
+	JudgeVersions               map[string]string `json:"judge_versions"`
+	ModelVersions               map[string]string `json:"model_versions"`
+	Beats                       []BeatSpec        `json:"beats"`
+	CostSchedule                CostSchedule      `json:"cost_schedule"`
+	CostScheduleSHA256          string            `json:"cost_schedule_sha256"`
+	Rubric                      LabelRubric       `json:"rubric"`
+	RubricSHA256                string            `json:"rubric_sha256"`
+	InputSHA256                 string            `json:"input_sha256"`
+	TotalDeliveries             int               `json:"total_deliveries"`
+	DistinctCaptures            int               `json:"distinct_captures"`
+	TotalVisibleCaptures        int               `json:"total_visible_captures"`
+	LateAvailableAfterWindowEnd int               `json:"late_available_after_window_end"`
+	DayCoverage                 []DayCoverage     `json:"day_coverage"`
+	Editions                    []ManifestEdition `json:"editions"`
+	ManifestSHA256              string            `json:"manifest_sha256"`
 }
 
 // CutCapture is one capture exposed to a model-driven desk at a frozen cutoff.
@@ -247,8 +281,12 @@ type DecisionAudit struct {
 }
 
 // ArmStoryItem is one arm's output item at an edition cutoff before blinding.
+// StoryID carries continuing publication identity across editions (defaults to
+// ItemKey when omitted) so cross-edition revisions are distinguished from
+// redundant duplicate story openings.
 type ArmStoryItem struct {
 	ItemKey        string   `json:"item_key"`
+	StoryID        string   `json:"story_id,omitempty"`
 	PlacementRank  int      `json:"placement_rank"`
 	IsLead         bool     `json:"is_lead"`
 	PrimarySection string   `json:"primary_section"`
@@ -268,7 +306,7 @@ type ArmEditionOutput struct {
 }
 
 // BlindItem is what an independent labeler sees: zero arm, placement, score,
-// model, desk, or trajectory metadata.
+// model, desk, story_id, or trajectory metadata.
 type BlindItem struct {
 	BlindItemID   string   `json:"blind_item_id"`
 	EditionID     string   `json:"edition_id"`
@@ -279,22 +317,27 @@ type BlindItem struct {
 }
 
 // BlindPacket is handed to independent labelers. It carries no arm or
-// placement data and is ordered solely by salted blind_item_id.
+// placement data, binds the pre-frozen rubric, and is ordered solely by salted
+// blind_item_id.
 type BlindPacket struct {
 	Schema         string      `json:"schema"`
 	Scope          FreezeScope `json:"scope"`
 	ManifestSHA256 string      `json:"manifest_sha256"`
+	Rubric         LabelRubric `json:"rubric"`
+	RubricSHA256   string      `json:"rubric_sha256"`
 	Items          []BlindItem `json:"items"`
 	PacketSHA256   string      `json:"packet_sha256"`
 }
 
-// UnblindKeyEntry maps one blind_item_id back to its arm and placement. Kept
-// sealed apart from BlindPacket until all disputes are resolved.
+// UnblindKeyEntry maps one blind_item_id back to its arm, continuing story
+// identity, and placement. Kept sealed apart from BlindPacket (0600) until all
+// disputes are resolved.
 type UnblindKeyEntry struct {
 	BlindItemID    string `json:"blind_item_id"`
 	ArmID          string `json:"arm_id"`
 	EditionID      string `json:"edition_id"`
 	ItemKey        string `json:"item_key"`
+	StoryID        string `json:"story_id"`
 	PlacementRank  int    `json:"placement_rank"`
 	IsLead         bool   `json:"is_lead"`
 	PrimarySection string `json:"primary_section"`
@@ -309,13 +352,6 @@ type UnblindKey struct {
 	SaltSHA256     string            `json:"salt_sha256"`
 	Entries        []UnblindKeyEntry `json:"entries"`
 	KeySHA256      string            `json:"key_sha256"`
-}
-
-// LabelRubric pins the development-window rubric parameters before scoring.
-type LabelRubric struct {
-	RubricVersion        string   `json:"rubric_version"`
-	MinInformativeSample int      `json:"min_informative_sample"`
-	AllowedSections      []string `json:"allowed_sections"`
 }
 
 // BlindLabel is one independent annotator's blind judgment of one BlindItem.
@@ -352,8 +388,8 @@ type DisputeResolution struct {
 	FalseMerge               *bool    `json:"false_merge,omitempty"`
 }
 
-// BlindLabelSubmission bundles the rubric, blind labels, and pre-unblinding
-// dispute resolutions.
+// BlindLabelSubmission bundles the pre-frozen rubric, blind labels, and
+// pre-unblinding dispute resolutions.
 type BlindLabelSubmission struct {
 	PacketSHA256 string              `json:"packet_sha256"`
 	UnblindedAt  string              `json:"unblinded_at"`
@@ -362,38 +398,55 @@ type BlindLabelSubmission struct {
 	Resolutions  []DisputeResolution `json:"resolutions,omitempty"`
 }
 
+// BlindLabelInputs groups the raw verified blinding artifacts passed into
+// AccountUsage so per-incident denominators are reconstructed directly via
+// AuditBlindLabels rather than trusting a pre-computed report JSON.
+type BlindLabelInputs struct {
+	Packet     BlindPacket
+	Key        UnblindKey
+	Submission BlindLabelSubmission
+}
+
 // ArmLabelMetrics aggregates purely factual counts derived from independent
 // blind labels after valid unblinding. No synthetic importance formula is used.
 type ArmLabelMetrics struct {
-	ArmID                    string `json:"arm_id"`
-	PublicationsCount        int    `json:"publications_count"`
-	DistinctIncidentsCovered int    `json:"distinct_incidents_covered"`
-	RedundantOpenings        int    `json:"redundant_openings"`
-	FalseMergeFlags          int    `json:"false_merge_flags"`
-	LeadWorthyTotal          int    `json:"lead_worthy_total"`
-	LeadWorthyInTop10        int    `json:"lead_worthy_in_top_10"`
-	PrimarySectionMatches    int    `json:"primary_section_matches"`
-	PrimarySectionErrors     int    `json:"primary_section_errors"`
-	CitationSupportedCount   int    `json:"citation_supported_count"`
-	CitationUnsupportedCount int    `json:"citation_unsupported_count"`
-	MissingObservations      int    `json:"missing_observations"`
+	ArmID                             string `json:"arm_id"`
+	PublicationsCount                 int    `json:"publications_count"`
+	DistinctIncidentsPublished        int    `json:"distinct_incidents_published"`
+	DistinctCorrectlyCoveredIncidents int    `json:"distinct_correctly_covered_incidents"`
+	RedundantOpenings                 int    `json:"redundant_openings"`
+	SameEditionDuplicateOpenings      int    `json:"same_edition_duplicate_openings"`
+	FalseMergeFlags                   int    `json:"false_merge_flags"`
+	LeadWorthyIncidentsCovered        int    `json:"lead_worthy_incidents_covered"`
+	LeadWorthyIncidentsInTop10        int    `json:"lead_worthy_incidents_in_top_10"`
+	LeadWorthyCorrectlyCoveredInTop10 int    `json:"lead_worthy_correctly_covered_in_top_10"`
+	PrimarySectionMatches             int    `json:"primary_section_matches"`
+	PrimarySectionErrors              int    `json:"primary_section_errors"`
+	CitationSupportedCount            int    `json:"citation_supported_count"`
+	CitationUnsupportedCount          int    `json:"citation_unsupported_count"`
+	MissingObservations               int    `json:"missing_observations"`
 }
 
-// LabelAuditReport is the output of AuditBlindLabels.
+// LabelAuditReport is the sealed output of AuditBlindLabels.
 type LabelAuditReport struct {
-	Schema              string                     `json:"schema"`
-	Scope               FreezeScope                `json:"scope"`
-	ManifestSHA256      string                     `json:"manifest_sha256"`
-	PacketSHA256        string                     `json:"packet_sha256"`
-	RubricVersion       string                     `json:"rubric_version"`
-	InformativeSample   int                        `json:"informative_sample"`
-	MinRequiredSample   int                        `json:"min_required_sample"`
-	SampleAdequate      bool                       `json:"sample_adequate"`
-	DisputesTotal       int                        `json:"disputes_total"`
-	DisputesResolved    int                        `json:"disputes_resolved"`
-	UnresolvedDisputes  int                        `json:"unresolved_disputes"`
-	MissingObservations int                        `json:"missing_observations"`
-	Arms                map[string]ArmLabelMetrics `json:"arms"`
+	Schema                     string                     `json:"schema"`
+	Scope                      FreezeScope                `json:"scope"`
+	ManifestSHA256             string                     `json:"manifest_sha256"`
+	PacketSHA256               string                     `json:"packet_sha256"`
+	RubricSHA256               string                     `json:"rubric_sha256"`
+	RubricVersion              string                     `json:"rubric_version"`
+	InformativeSample          int                        `json:"informative_sample"`
+	MinRequiredSample          int                        `json:"min_required_sample"`
+	MinLabelersRequired        int                        `json:"min_labelers_required"`
+	MinLabelersPerItemObserved int                        `json:"min_labelers_per_item_observed"`
+	TotalLeadWorthyIncidents   int                        `json:"total_lead_worthy_incidents"`
+	SampleAdequate             bool                       `json:"sample_adequate"`
+	DisputesTotal              int                        `json:"disputes_total"`
+	DisputesResolved           int                        `json:"disputes_resolved"`
+	UnresolvedDisputes         int                        `json:"unresolved_disputes"`
+	MissingObservations        int                        `json:"missing_observations"`
+	Arms                       map[string]ArmLabelMetrics `json:"arms"`
+	ReportSHA256               string                     `json:"report_sha256"`
 }
 
 // SourceCoverage declares whether each required production telemetry source
@@ -442,12 +495,13 @@ type UsageRecord struct {
 
 // UsageLedger is the complete usage input for one arm over a frozen manifest.
 type UsageLedger struct {
-	Schema         string          `json:"schema"`
-	ManifestSHA256 string          `json:"manifest_sha256"`
-	ArmID          string          `json:"arm_id"`
-	SourceCoverage SourceCoverage  `json:"source_coverage"`
-	BacklogSamples []BacklogSample `json:"backlog_samples"`
-	Records        []UsageRecord   `json:"records"`
+	Schema         string                `json:"schema"`
+	ManifestSHA256 string                `json:"manifest_sha256"`
+	ArmID          string                `json:"arm_id"`
+	SourceCoverage SourceCoverage        `json:"source_coverage"`
+	DayMonitoring  []DayMonitoringStatus `json:"day_monitoring"`
+	BacklogSamples []BacklogSample       `json:"backlog_samples"`
+	Records        []UsageRecord         `json:"records"`
 }
 
 // UsageTotals holds aggregated call, token, spend, retry, failure, and latency stats.
@@ -464,6 +518,7 @@ type UsageTotals struct {
 	OutputTokens           int64   `json:"output_tokens"`
 	TotalTokens            int64   `json:"total_tokens"`
 	SpendUSD               float64 `json:"spend_usd"`
+	TotalLatencyMS         int64   `json:"total_latency_ms"`
 	FailedTokens           int64   `json:"failed_tokens"`
 	FailedSpendUSD         float64 `json:"failed_spend_usd"`
 	UnattributedCalls      int     `json:"unattributed_calls"`
@@ -474,10 +529,12 @@ type UsageTotals struct {
 	LatencyMaxMS           int64   `json:"latency_max_ms"`
 }
 
-// DayUsage reports all usage, overhead, latency, and backlog on one UTC day,
-// including days with zero publications.
+// DayUsage reports all usage, overhead, monitoring status, latency, and backlog
+// on one UTC day, including quiet or zero-publication days.
 type DayUsage struct {
 	Day                string                `json:"day"`
+	MonitoringStatus   string                `json:"monitoring_status"`
+	ZeroUsageObserved  bool                  `json:"zero_usage_observed"`
 	Calls              int                   `json:"calls"`
 	SucceededCalls     int                   `json:"succeeded_calls"`
 	FailedCalls        int                   `json:"failed_calls"`
@@ -487,6 +544,7 @@ type DayUsage struct {
 	OutputTokens       int64                 `json:"output_tokens"`
 	TotalTokens        int64                 `json:"total_tokens"`
 	SpendUSD           float64               `json:"spend_usd"`
+	TotalLatencyMS     int64                 `json:"total_latency_ms"`
 	LatencyP50MS       int64                 `json:"latency_p50_ms"`
 	LatencyP95MS       int64                 `json:"latency_p95_ms"`
 	LatencyMaxMS       int64                 `json:"latency_max_ms"`
@@ -496,7 +554,7 @@ type DayUsage struct {
 	ByStage            map[string]StageUsage `json:"by_stage"`
 }
 
-// StageUsage aggregates calls, tokens, spend, retries, and failures for one stage.
+// StageUsage aggregates calls, tokens, spend, retries, failures, and latency for one stage.
 type StageUsage struct {
 	Stage          string  `json:"stage"`
 	Calls          int     `json:"calls"`
@@ -507,22 +565,43 @@ type StageUsage struct {
 	OutputTokens   int64   `json:"output_tokens"`
 	TotalTokens    int64   `json:"total_tokens"`
 	SpendUSD       float64 `json:"spend_usd"`
+	TotalLatencyMS int64   `json:"total_latency_ms"`
 	LatencyP50MS   int64   `json:"latency_p50_ms"`
 	LatencyP95MS   int64   `json:"latency_p95_ms"`
 }
 
-// IncidentUsage aggregates direct and shared-once work attributed to an incident.
-type IncidentUsage struct {
-	IncidentID        string   `json:"incident_id"`
-	DirectCalls       int      `json:"direct_calls"`
-	DirectTokens      int64    `json:"direct_tokens"`
-	DirectSpendUSD    float64  `json:"direct_spend_usd"`
-	SharedWorkIDs     []string `json:"shared_work_ids,omitempty"`
-	SharedWorkPrimary []string `json:"shared_work_primary,omitempty"`
+// SharedWorkUsage represents one deduplicated shared work item counted once
+// across all referencing incidents in order-independent fashion.
+type SharedWorkUsage struct {
+	SharedWorkID        string   `json:"shared_work_id"`
+	Stage               string   `json:"stage"`
+	Calls               int      `json:"calls"`
+	FailedCalls         int      `json:"failed_calls"`
+	RetryCalls          int      `json:"retry_calls"`
+	TotalTokens         int64    `json:"total_tokens"`
+	SpendUSD            float64  `json:"spend_usd"`
+	TotalLatencyMS      int64    `json:"total_latency_ms"`
+	ReferencedIncidents []string `json:"referenced_incidents,omitempty"`
 }
 
-// PerIncidentSummary divides FULL totals (including overhead and failed work)
-// by the blind-verified count of distinct correctly covered incidents.
+// IncidentUsage aggregates unshared direct work (including latency) attributed
+// exclusively to one incident, plus sorted references to shared work counted
+// once in UsageReport.SharedWork.
+type IncidentUsage struct {
+	IncidentID           string   `json:"incident_id"`
+	DirectCalls          int      `json:"direct_calls"`
+	DirectTokens         int64    `json:"direct_tokens"`
+	DirectSpendUSD       float64  `json:"direct_spend_usd"`
+	DirectLatencyTotalMS int64    `json:"direct_latency_total_ms"`
+	DirectLatencyP50MS   int64    `json:"direct_latency_p50_ms"`
+	DirectLatencyP95MS   int64    `json:"direct_latency_p95_ms"`
+	DirectLatencyMaxMS   int64    `json:"direct_latency_max_ms"`
+	SharedWorkIDs        []string `json:"shared_work_ids,omitempty"`
+}
+
+// PerIncidentSummary divides FULL totals (including overhead, shared work
+// counted once, retries, failed work, and latency) by the blind-verified count
+// of distinct correctly covered incidents.
 type PerIncidentSummary struct {
 	DistinctCorrectlyCoveredIncidents int     `json:"distinct_correctly_covered_incidents"`
 	Calls                             float64 `json:"calls"`
@@ -532,6 +611,12 @@ type PerIncidentSummary struct {
 	OutputTokens                      float64 `json:"output_tokens"`
 	TotalTokens                       float64 `json:"total_tokens"`
 	SpendUSD                          float64 `json:"spend_usd"`
+	TotalLatencyMS                    float64 `json:"total_latency_ms"`
+	CallLatencyP50MS                  int64   `json:"call_latency_p50_ms"`
+	CallLatencyP95MS                  int64   `json:"call_latency_p95_ms"`
+	CallLatencyMaxMS                  int64   `json:"call_latency_max_ms"`
+	MaxBacklogDepth                   int     `json:"max_backlog_depth"`
+	QueueWaitP95MS                    int64   `json:"queue_wait_p95_ms"`
 }
 
 // UsageReport is the complete, auditable output of AccountUsage.
@@ -544,6 +629,7 @@ type UsageReport struct {
 	Days                        []DayUsage            `json:"days"`
 	ByStage                     map[string]StageUsage `json:"by_stage"`
 	Totals                      UsageTotals           `json:"totals"`
+	SharedWork                  []SharedWorkUsage     `json:"shared_work,omitempty"`
 	PerIncident                 []IncidentUsage       `json:"per_incident,omitempty"`
 	PerCorrectlyCoveredIncident *PerIncidentSummary   `json:"per_correctly_covered_incident,omitempty"`
 }
