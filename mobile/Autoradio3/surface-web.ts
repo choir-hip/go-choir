@@ -7,10 +7,10 @@ import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 // Exact 2 groups actions on a shared Ground. Only independent surfaces
 // without a Contract PaintedField need their own host drawing.
 // A selectable row is one field, including any accessory controls.
-const lists=['item-','latest-episode-','show-','subscription-','followed-','video-row-','transcript-line','skill-','notebook-line-','launcher-hit','theme-','voice-','computer-','chapter-']
+const lists=['item-','latest-episode-','show-','subscription-','followed-','transcript-line','skill-','notebook-line-','launcher-hit','theme-','voice-','computer-','chapter-']
 const rowSelector=lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="voice-menu"])').join(',')+',button[data-testid="settings-appearance"],button[data-testid="account-open"],[data-testid="settings-page"] button[data-testid^="menu-"]:not([data-testid="menu-close"]):not([data-testid="menu-done"])'
 const queueSelector='[data-testid^="radio-next-"]:has(>button[data-testid^="radio-next-play-"]),[data-testid^="radio-heard-"]:has(>button)'
-const selector=queueSelector+','+rowSelector+','+'[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
+const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="mail-fields"],[data-testid="account-field"],[data-testid="voices-field"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
 let dispose:undefined|(()=>void)
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean){
   dispose?.()
@@ -43,7 +43,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const tint=sample?groundTones(palette):tones
     const key=seed+'|'+w+'x'+h+'|'+palette.paper
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
-    const card=row||el.matches(queueSelector)||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
+    const card=row||tag.startsWith('shelf-entry-')||el.matches(queueSelector)||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
     const g=groundPaint(seed+'|'+w+'x'+h)
     const body=card?palette.paper2:paper
     const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
@@ -133,13 +133,34 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
   }
 }
 
-// Exact has no embedded video provider control. Limit the iframe to an
-// explicit selection in the visible Shows slot. Leave navigation to Exact.
+// Exact has no embedded video provider control. Limit the iframe to the
+// selected video in the Autoradio queue. Leave navigation to Exact.
 let stopPlayer:(()=>void)|undefined
-export function mountVideo(src:string){
+let player:{key:string, control:(play:boolean)=>void}|undefined
+export function mountVideo(src:string,playing:boolean,sequence:number){
+  const key=src+'|'+sequence
+  if(player?.key===key){player.control(playing);return}
   stopPlayer?.()
   if(!src)return
   let frame:HTMLIFrameElement|undefined
+  const origin='https://www.youtube.com'
+  const send=(event:string,func='',args:string[]=[])=>frame?.contentWindow?.postMessage(JSON.stringify({event,func,args}),origin)
+  let desired=playing
+  const control=(play:boolean)=>{
+    desired=play
+    send('command',play?'playVideo':'pauseVideo')
+  }
+  player={key,control}
+  const receive=(event:MessageEvent)=>{
+    if(event.origin!==origin||!frame?.isConnected||event.source!==frame.contentWindow)return
+    let payload
+    try{payload=JSON.parse(event.data)}catch{return}
+    if(payload?.event==='onReady'){control(desired);return}
+    if(payload?.event!=='onStateChange')return
+    const action=payload.info===0?'ended':payload.info===1?'started':payload.info===2?'paused':''
+    if(action)document.querySelector<HTMLButtonElement>('[data-testid="youtube-'+action+'"]')?.click()
+  }
+  window.addEventListener('message',receive)
   const attach=()=>{
     const slot=document.querySelector<HTMLElement>('[data-testid="video-slot"]')
     if(!slot||frame)return
@@ -148,12 +169,27 @@ export function mountVideo(src:string){
     frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen'
     frame.referrerPolicy='strict-origin-when-cross-origin'
     frame.style.cssText='border:0;width:100%;height:100%;display:block'
-    frame.src=src
+    frame.onload=()=>{
+      send('listening')
+      send('command','addEventListener',['onStateChange'])
+      send('command','addEventListener',['onReady'])
+      control(desired)
+    }
+    const link=new URL(src)
+    link.searchParams.set('origin',location.origin)
+    link.searchParams.set('autoplay',desired?'1':'0')
+    frame.src=link.href
     ;(slot.shadowRoot??slot.attachShadow({mode:'open'})).replaceChildren(frame)
     observer.disconnect()
   }
   const observer=new MutationObserver(attach)
   observer.observe(document.documentElement,{childList:true,subtree:true})
-  stopPlayer=()=>{observer.disconnect();frame?.remove();stopPlayer=undefined}
+  stopPlayer=()=>{
+    window.removeEventListener('message',receive)
+    observer.disconnect()
+    frame?.remove()
+    player=undefined
+    stopPlayer=undefined
+  }
   attach()
 }

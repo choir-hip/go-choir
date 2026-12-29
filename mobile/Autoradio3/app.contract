@@ -793,7 +793,7 @@ component App:
       expandedAsk = false
   action pickSource:
     let article = frontWindow == "reader" && identityOk && !pending(resolved) && !failed(resolved) && revisionUrl != ""
-    let programme = frontWindow == "home" && hasTrack
+    let programme = frontWindow == "home" && hasTrack && !isVideo
     sourceVisit = sourceVisit + 1
     sourceAddress = article ? revisionUrl : (programme ? current.route : "")
     sourceTitle = article ? articleTitle : (programme ? current.title : "")
@@ -1517,7 +1517,8 @@ component App:
   task leaveEntry when appEntry != "" && openedEntry == top(nav).id && (appEntry == "settings" ? !trayOpen : visibleAddresses.filter(a => a == entryArea).length == 0):
     after(1, clearEntry)
   action routeWindow:
-    if top(nav).name == "shows":
+    if top(nav).name == "shows" && shelfEntry != top(nav).id:
+      shelfEntry = top(nav).id
       let tab = searchParam(top(nav), "tab")
       if tab == "Latest" || tab == "YouTube" || tab == "Playlists" || tab == "Subscriptions" || tab == "Podcasts":
         selectShelf(tab)
@@ -1611,6 +1612,7 @@ component App:
         nav = back(nav)
       else:
         returnToRadio()
+  state shelfEntry = -1
   state shelfOwner = ""
   resource recentEpisodes = followedEpisodes(following, showsOpen && feed == "" && showsTab == "Latest") as shape RecentEpisodes else empty()
   action openRecent(item: LatestItem):
@@ -1622,8 +1624,6 @@ component App:
   state videoList = ""
   state videoPages: string[] = []
   state videoTick = 0
-  state videoId = ""
-  state videoStart = 0
   state videoOwner = ""
   state videoProblem = ""
   task forgetShelf when !pending(account) && showsTab != "Podcasts" && shelfOwner != currentOwner:
@@ -1633,11 +1633,44 @@ component App:
   derive videoActive = shelfOwner == currentOwner && showsOpen && feed == "" && showsTab != "Podcasts" && page.visibilityState != "hidden" && !pending(account)
   derive videoCursor = videoPages.at(-1) ?? ""
   resource videos = listVideos(currentOwner, showsTab, videoTerm, videoList, videoCursor, videoTick) when videoActive as shape VideoShelf else empty()
-  derive visibleVideo = videoActive && frontWindow == "shows" && !trayOpen && videoOwner == currentOwner && !playing && videoId != ""
-  resource watchLink = presentVideo(visibleVideo ? videoId : "", videoStart) as shape string else empty()
-  action closeVideo:
-    videoId = ""
-    videoStart = 0
+  derive isVideo = current.record.startsWith("youtube:")
+  derive videoBound = videoOwner != "" && videoOwner == currentOwner && !pending(account)
+  derive visibleVideo = isVideo && playSeq > 0 && videoBound && !radioHidden && page.visibilityState != "hidden" && status != "Finished" && status != "Failed" && !policyOpen
+  resource watchLink = presentVideo(visibleVideo ? current.record.slice(8) : "", current.start, playing, playSeq) as shape string else empty()
+  action videoStarted:
+    if visibleVideo:
+      playing = true
+      onPlay()
+  action videoPaused:
+    if visibleVideo:
+      playing = false
+      status = "Paused"
+  action videoEnded:
+    if visibleVideo:
+      advance(true)
+  action revealPlayer:
+    radioHidden = false
+    raiseWindow("home")
+    scrollBy("radio-scroll", 0, -100000)
+  task revealPlayingVideo when isVideo && playing && videoBound key=audioKey:
+    after(1, revealPlayer)
+  action forgetVideos:
+    if !pending(account) && videoOwner != currentOwner:
+      let before = tracks.slice(0, index).filter(t => !t.record.startsWith("youtube:"))
+      let remainingTracks = tracks.filter(t => !t.record.startsWith("youtube:"))
+      if isVideo:
+        playing = false
+        sounded = false
+        status = "Ready"
+        elapsed = 0
+        duration = 0
+        playSeq = 0
+      index = min(before.length, max(0, remainingTracks.length - 1))
+      tracks = remainingTracks
+      heard = heard.filter(t => !t.record.startsWith("youtube:"))
+      videoOwner = ""
+  task clearVideos when videoOwner != "" && !pending(account) && videoOwner != currentOwner:
+    after(1, forgetVideos)
   mutation channelReply as shape ChannelReply
   state channelStep = ""
   state channelReturn = ""
@@ -1673,7 +1706,6 @@ component App:
         dismissChannel()
   action selectShelf(tab: string):
     dismissChannel()
-    closeVideo()
     shelfOwner = currentOwner
     showsTab = tab
     videoTerm = ""
@@ -1684,12 +1716,22 @@ component App:
   action holdVideoText(text: string):
     videoText = text
     videoProblem = ""
-  action watchVideo(id: string, start: number):
-    if playing:
-      togglePlay()
-    videoOwner = currentOwner
-    videoId = id
-    videoStart = start
+  action watchVideo(id: string, title: string, start: number, now: bool):
+    if videoActive && currentOwner != "" && id != "" && (videoOwner == "" || videoOwner == currentOwner):
+      videoOwner = currentOwner
+      let key = "youtube:" + id
+      let item = Track(imageUrl="", imageAlt="", imageCredit="", id=key, title=title, dek="", route="", clipVersion=0, articleRevision=0, show="YouTube", episodeTitle="", quote="", record=key, start=start, end=0, durationSeconds=0)
+      if now:
+        stopSample()
+        if current.id == key:
+          retryTrack()
+        else:
+          addEpisode(item, true)
+        revealPlayer()
+        if homeId < 0:
+          nav = push(nav, path("home"))
+      elif current.id != key && upcoming.filter(t => t.id == key).length == 0:
+        addEpisode(item, false)
   mutation submission as shape VideoInput
   state submitting = false
   action submitVideo:
@@ -1701,7 +1743,7 @@ component App:
     submitting = false
     if videoActive && showsTab == "YouTube" && !failed(submission):
       if (submission?.id ?? "") != "":
-        watchVideo((submission?.id ?? ""), (submission?.start ?? 0))
+        watchVideo((submission?.id ?? ""), "YouTube video", (submission?.start ?? 0), true)
       elif (submission?.query ?? "") != "":
         videoTerm = (submission?.query ?? "")
         videoPages = []
@@ -1720,11 +1762,9 @@ component App:
     videoPages = videoPages.slice(0, videoPages.length - 1)
   action reloadVideos:
     videoTick = videoTick + 1
-  task stopHiddenVideo when videoId != "" && (!showsOpen || frontWindow != "shows" || playing || (!pending(account) && videoOwner != currentOwner)):
-    after(1, closeVideo)
   action chooseVideo(item: VideoRow):
     if item.video != "":
-      watchVideo(item.video, 0)
+      watchVideo(item.video, item.title, 0, true)
     elif item.id != "":
       openVideoList(item.id)
   state showText = ""
@@ -1772,6 +1812,11 @@ component App:
     else:
       showQuery = showText.trim()
   action launchShows:
+    if showsOpen:
+      resumePage("shows")
+    else:
+      openShows()
+  action openShows:
     closeMenu()
     raiseWindow("shows")
     closedShows = 0
@@ -1822,9 +1867,9 @@ component App:
   derive hasTrack = current.id != ""
   derive radioLoading = !seeded && !failed(front) && !failed(prepared) && (!sourceReady || pending(prepared) || prepared.length > 0)
   derive audioKey = `${current.id}|${playSeq}`
-  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && (playing || playSeq > 0) as shape VerifiedCut else empty()
-  derive cutReady = hasTrack && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
-  derive cutFailed = hasTrack && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
+  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
+  derive cutReady = hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
+  derive cutFailed = hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
   derive clipLength = fullEpisode && duration > 0 ? duration : cutReady && !fullEpisode ? cut.seconds : max(0, current.end - current.start)
   derive clampedElapsed = min(clipLength, max(0, elapsed))
   derive remaining = max(0, clipLength - clampedElapsed)
@@ -2215,7 +2260,7 @@ component App:
 
   action removeUpcoming(at: number, story: Track):
     if at >= 0 && at < upcoming.length && trackAt(upcoming, at).id == story.id:
-      if !story.record.startsWith("episode:"):
+      if !story.record.startsWith("episode:") && !story.record.startsWith("youtube:"):
         removedRoutes = removedRoutes.concat([story.route])
       if upcoming.length == 1:
         browseFocus = true
@@ -2467,7 +2512,9 @@ component App:
       nav = reset(nav, path("home"))
 
   action details(story: Track):
-    if story.record.startsWith("episode:"):
+    if story.record.startsWith("youtube:"):
+      launchShows()
+    elif story.record.startsWith("episode:"):
       selectShow(story.route, story.show)
       episodeID = story.id
       launchShows()
@@ -2659,17 +2706,27 @@ component App:
                       column width="100%" padding=(wide ? 34 : 16) gap=8 min-height=396 box-sizing="border-box":
                         if current.record != "" && current.show != "":
                           text current.show.toUpperCase() font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.3 color=theme.accent testId="radio-onair-kind"
-                        button press=details(current) testId="radio-onair-cta" id="read-story" aria-label=(fullEpisode ? `Episode: ${current.title}` : `Read story: ${current.title}`) appearance="none" width="100%" min-height=44:
-                          row width="100%" gap=8 align-items="center" min-height=48:
-                            text current.title id=`track-${current.clipVersion}-${current.articleRevision}` class=theme.read font-size=(wide ? 30 : 22) font-weight=700 line-height=1.18 line-clamp=2 flex=1 min-width=0 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
-                            text "›" font-size=22 color=theme.muted aria-hidden=true
-                        // Progress line and transport
-                        column width="100%" height=44 justify-content="center" gap=6 resize=measureScrub pan=dragPosition panrelease=dropPosition pancancel=cancelPosition touch-action="pan-y" testId="radio-scrub" aria-label="Playback position":
-                          box width="100%" height=3 background-color=theme.rule border-radius=2 overflow="hidden":
-                            box height=3 width=(scrubSeq == playSeq && duration > 0 ? `${scrubAt * 100 / duration}%` : progressPct) background-color=theme.accent testId="radio-progress"
-                          row width="100%" justify-content="space-between":
-                            text clock(scrubSeq == playSeq ? scrubAt : clampedElapsed) font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-elapsed"
-                            text (clipLength > 0 ? `−${clock(scrubSeq == playSeq ? max(0, clipLength - scrubAt) : remaining)}` : "–:––") font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-remaining"
+                        if isVideo:
+                          text current.title class=theme.read font-size=22 font-weight=700 color=theme.fg
+                          if visibleVideo:
+                            box testId="video-slot" width="100%" height=min(390, (viewport.width - 68) * 0.5625)
+                            button "Started" testId="youtube-started" display="none" press=videoStarted
+                            button "Paused" testId="youtube-paused" display="none" press=videoPaused
+                            button "Ended" testId="youtube-ended" display="none" press=videoEnded
+                            if watchLink != "":
+                              link "Watch on YouTube ↗" href=watchLink target="_blank" rel="noopener noreferrer" color=theme.accent
+                        else:
+                          button press=details(current) testId="radio-onair-cta" id="read-story" aria-label=(fullEpisode ? `Episode: ${current.title}` : `Read story: ${current.title}`) appearance="none" width="100%" min-height=44:
+                            row width="100%" gap=8 align-items="center" min-height=48:
+                              text current.title id=`track-${current.clipVersion}-${current.articleRevision}` class=theme.read font-size=(wide ? 30 : 22) font-weight=700 line-height=1.18 line-clamp=2 flex=1 min-width=0 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
+                              text "›" font-size=22 color=theme.muted aria-hidden=true
+                          // Progress line and transport
+                          column width="100%" height=44 justify-content="center" gap=6 resize=measureScrub pan=dragPosition panrelease=dropPosition pancancel=cancelPosition touch-action="pan-y" testId="radio-scrub" aria-label="Playback position":
+                            box width="100%" height=3 background-color=theme.rule border-radius=2 overflow="hidden":
+                              box height=3 width=(scrubSeq == playSeq && duration > 0 ? `${scrubAt * 100 / duration}%` : progressPct) background-color=theme.accent testId="radio-progress"
+                            row width="100%" justify-content="space-between":
+                              text clock(scrubSeq == playSeq ? scrubAt : clampedElapsed) font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-elapsed"
+                              text (clipLength > 0 ? `−${clock(scrubSeq == playSeq ? max(0, clipLength - scrubAt) : remaining)}` : "–:––") font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-remaining"
 
                         row width="100%" align-items="center" gap=(scrubWidth < 310 ? 0 : 4) justify-content="space-between" testId="radio-transport":
                           if cutReady && duration > 0 && status != "Finished" && status != "Failed":
@@ -2692,10 +2749,11 @@ component App:
                                 path d="M3 3L14 10L3 17Z M14 3H17V17H14Z"
                               if scrubWidth >= 310 || !cutReady:
                                 text "Next" font-family="system-ui" font-size=15 font-weight=600 color=theme.fg aria-hidden=true
-                          button press=toggleSpeed aria-expanded=speedOpen testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
-                            text `${shownRate}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
+                          if !isVideo:
+                            button press=toggleSpeed aria-expanded=speedOpen testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
+                              text `${shownRate}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
 
-                        if speedOpen:
+                        if speedOpen && !isVideo:
                           row gap=6 width="100%" align-items="center" testId="radio-speed-drawer":
                             button "−" press=changeRate(speed - 0.05) disabled=(speed <= 0.5) appearance="none" aria-label="Slower" testId="radio-speed-down" width=44 height=44 color=theme.fg font-size=22
                             column flex=1 min-width=0 height=44 justify-content="center" resize=rateSize pan=dragRate panrelease=commitRate pancancel=cancelRate touch-action="pan-y" testId="radio-speed-slider" aria-label="Drag to change playback speed":
@@ -2712,7 +2770,7 @@ component App:
                         if current.quote != "":
                           text current.quote class=theme.read font-size=(wide ? 19 : 17) line-height=1.54 color=theme.fg testId="radio-onair-sentence"
 
-                        if status == "Starting":
+                        if status == "Starting" && !isVideo:
                           text "Starting playback…" font-family="system-ui" font-size=13 color=theme.muted role="status" testId="radio-starting"
                         if status == "Failed":
                           row gap=10 align-items="center" width="100%":
@@ -2819,18 +2877,11 @@ component App:
                           if !desktop:
                             button "×" aria-label="Close Shows" focus=claimWindowControl id="shows-close" press=leaveShows min-width=44 min-height=44 font-size=23 appearance="none" color=theme.accent
                       if feed == "":
-                        if videoId == "":
-                          scroll testId="shows-tabs" width="100%" overflow-y="hidden" overflow-x="auto" scrollbar-width="none" flex-shrink=0:
-                            row gap=16 width="max-content":
-                              for tab in ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"] key=tab:
-                                button tab testId=`shows-${tab}` press=selectShelf(tab) focus=claimWindowControl aria-pressed=(tab == showsTab) min-height=44 white-space="nowrap" appearance="none" color=(showsTab == tab ? theme.accent : theme.muted)
-                        if videoId != "":
-                          button "‹ Back" testId="video-back" press=closeVideo min-height=44 appearance="none" color=theme.accent
-                          if visibleVideo:
-                            box testId="video-slot" width="100%" height=min(400, (viewport.width - 36) * 0.5625)
-                            if watchLink != "":
-                              link "Watch on YouTube ↗" href=watchLink target="_blank" rel="noopener noreferrer" color=theme.accent
-                        elif showsTab != "Podcasts":
+                        scroll testId="shows-tabs" width="100%" overflow-y="hidden" overflow-x="auto" scrollbar-width="none" flex-shrink=0:
+                          row gap=16 width="max-content":
+                            for tab in ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"] key=tab:
+                              button tab testId=`shows-${tab}` press=selectShelf(tab) focus=claimWindowControl aria-pressed=(tab == showsTab) min-height=44 white-space="nowrap" appearance="none" color=(showsTab == tab ? theme.accent : theme.muted)
+                        if showsTab != "Podcasts":
                           if showsTab == "YouTube" && channelStep == "" && !changingChannel:
                             row width="100%" gap=10 align-items="center":
                               input type="search" testId="video-query" value=videoText input=holdVideoText placeholder="Search or paste a YouTube link" aria-label="Search or paste a YouTube link" font-size=17 min-height=44 color=theme.fg min-width=0 flex=1
@@ -2896,11 +2947,14 @@ component App:
                               if videos.stale:
                                 button "Older results · Refresh" press=reloadVideos min-height=44 appearance="none" color=theme.accent
                               for entry, i in videos.rows key=i:
-                                button appearance="none" press=chooseVideo(entry) testId=`video-row-${i}` width="100%" min-height=48 disabled=(entry.id == "" && entry.video == ""):
-                                  column align-items="start" width="100%" gap=5 padding="8px 0":
-                                    text entry.title class=theme.read font-size=19 font-weight=600 color=theme.fg text-align="left"
-                                    if entry.detail != "":
-                                      text entry.detail font-size=14 color=theme.muted text-align="left"
+                                row width="100%" align-items="center" gap=8 testId=`shelf-entry-${i}`:
+                                  button appearance="none" press=chooseVideo(entry) testId=`video-row-${i}` flex=1 min-width=0 min-height=48 disabled=(entry.id == "" && entry.video == ""):
+                                    column align-items="start" width="100%" gap=5 padding="8px 0":
+                                      text entry.title class=theme.read font-size=19 font-weight=600 color=theme.fg text-align="left"
+                                      if entry.detail != "":
+                                        text entry.detail font-size=14 color=theme.muted text-align="left"
+                                  if entry.video != "":
+                                    button (upcoming.filter(t => t.id == "youtube:" + entry.video).length > 0 ? "Queued" : current.id == "youtube:" + entry.video ? (playing ? "On air" : "Queued") : "Queue") press=watchVideo(entry.video, entry.title, 0, false) testId=`video-queue-${i}` appearance="none" min-height=44 min-width=56 color=theme.accent
                               row width="100%" gap=16:
                                 if videoPages.length > 0:
                                   button "Previous" press=previousVideos min-height=44 appearance="none" color=theme.accent

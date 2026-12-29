@@ -564,9 +564,9 @@ export async function listVideos(owner:string,tab:string,query:string,list:strin
 export function videoChoice(words:string){
  return videoInput(words)
 }
-export function presentVideo(id:string,start:number){
+export function presentVideo(id:string,start:number,playing:boolean,sequence:number){
  const src=embedUrl(id,start,true)
- mountVideo(src??'')
+ mountVideo(src??'',playing,sequence)
  return watchUrl(id,start)??''
 }
 
