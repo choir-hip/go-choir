@@ -362,22 +362,14 @@ func (s *Service) PurgeAccountData(ctx context.Context, userID string, computerI
 		n, _ := res.RowsAffected()
 		c.ProjectionRows[table] = n
 	}
-	// Scrub owner_id/computer_id from embedding_usage_records (which carries
-	// zero raw private content) so account deletion leaves zero owner-keyed
-	// rows without erasing host-side embedding cost/invocation accounting.
-	if err := s.store.FlushEmbeddingUsage(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("embedding_usage_records flush: %w", err))
+	// Scrub owner_id/computer_id from embedding_usage_records and detach
+	// owner rows from embedding_usage_scopes (including async-queued and
+	// in-flight calls) so account deletion leaves zero owner-keyed rows
+	// without erasing host-side embedding cost/invocation accounting.
+	if n, err := s.store.PurgeEmbeddingUsageOwner(ctx, userID); err != nil {
+		errs = append(errs, fmt.Errorf("embedding_usage_records: %w", err))
 	} else {
-		var reg *string
-		if err := s.store.corpus().QueryRowContext(ctx, `SELECT to_regclass($1)::text`, "public.embedding_usage_records").Scan(&reg); err == nil && reg != nil {
-			res, err := s.store.corpus().ExecContext(ctx, `UPDATE embedding_usage_records SET owner_id = '', computer_id = '' WHERE owner_id = ?`, userID)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("embedding_usage_records: %w", err))
-			} else {
-				n, _ := res.RowsAffected()
-				c.ProjectionRows["embedding_usage_records"] = n
-			}
-		}
+		c.ProjectionRows["embedding_usage_records"] = n
 	}
 
 	// 4. The person's synced documents. A published piece carries its own text
