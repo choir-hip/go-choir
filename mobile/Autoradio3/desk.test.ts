@@ -98,3 +98,18 @@ test('mixed reading preserves reference markers, grid cells and chart annotation
  expect(prose[1].runs.map(r=>r.text).join('')).toContain('[1]')
  expect(JSON.stringify(read('v4 visualizations'))).toContain('Batch landed')
 })
+
+test('mixed marks and public evidence stay attached to the visible block',()=>{
+ const ref={source_entity_id:'one'}, secret={source_entity_id:'secret'}
+ const nodes=[{type:'paragraph',content:['strong','emphasis','code'].map(type=>({type:'text',text:type,marks:[{type}]}))},
+ {type:'claims',id:'c',rows:[{claim:'True',verdict:'supported',refs:[ref]},{claim:'Hidden',verdict:'unsupported',refs:[secret]}]},chart]
+ const rows=documentPanels('choir.texture_doc.v4',nodes,true)
+ expect(rows[0].runs.map(r=>r.kind)).toEqual(['strong','emph','code'])
+ expect(rows[1].runs.map(r=>r.source)).toEqual(['one'])
+ expect(rows[2].runs.map(r=>r.source)).toEqual(['src_paper'])
+ expect(JSON.stringify(rows)).not.toContain('secret')
+ const entities=[{...ref,target:{uri:'https://example.invalid/one'},display:{title:'Source'}},{...secret,target:{uri:'javascript:void(0)'}}]
+ const owner=documentPanels('choir.texture_doc.v4',nodes,false,entities)
+ expect(owner[1].runs[0].url).toBe('https://example.invalid/one')
+ expect(owner[2].runs[0].url).toBe('')
+})

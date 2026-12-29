@@ -88,7 +88,7 @@ export async function liveDesk(request:typeof fetch,origin:string,owner:string){
 }
 
 
-import {spanText,genericText,scenarioView,corpusImageURL,publicView,toTyped,typedText,v4View,V2_SCHEMA,V4_SCHEMA,type Obj,type TypedBlock,type V4ViewOut} from '../AutoradioLab/texture-v2.ts'
+import {refsOfBlock,spanText,genericText,scenarioView,corpusImageURL,publicView,toTyped,typedText,v4View,V2_SCHEMA,V4_SCHEMA,type Obj,type TypedBlock,type V4ViewOut} from '../AutoradioLab/texture-v2.ts'
 function visualPanels(section:string,{charts,graphs,scenes}:Pick<V4ViewOut,'charts'|'graphs'|'scenes'>){
  const rows:Panel[]=[]
    for(const chart of charts){
@@ -125,7 +125,7 @@ function visualPanels(section:string,{charts,graphs,scenes}:Pick<V4ViewOut,'char
  return rows
 }
 
-export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean):Panel[]{
+export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean,entities:unknown=[]):Panel[]{
  if((schema!==V2_SCHEMA&&schema!==V4_SCHEMA)||!Array.isArray(nodes))return []
  const raw=nodes.filter((n):n is Obj=>!!n&&typeof n==='object'&&!Array.isArray(n))
  const content=visibleToAll?publicView(raw):raw
@@ -141,20 +141,35 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean)
  const figures=new Map(visualPanels('',v4View(typed,'')).map(p=>[p.block,p]))
  const rows:Panel[]=[]
  const numbers=new Map<string,number>()
+ const links=new Map<string,{title:string,url:string}>()
+ if(!visibleToAll&&Array.isArray(entities))for(const entity of entities){
+   const id=entity?.source_entity_id,uri=entity?.target?.uri
+   if(typeof id!=='string'||!id||typeof uri!=='string')continue
+   try{
+     const target=new URL(uri)
+     if(target.protocol!=='https:'||target.username||target.password)continue
+     const label=entity.display?.title||entity.display?.label
+     links.set(id,{title:typeof label==='string'&&label.trim()?label:target.hostname,url:target.href})
+   }catch{/* Source without a web destination. */}
+ }
  function inline(row:Panel,kind:string,text:string,source=''){
    if(source){
      if(row.runs.at(-1)?.source===source)return
      if(!numbers.has(source))numbers.set(source,numbers.size+1)
      text='['+numbers.get(source)+']'
    }
-   if(text)row.runs.push({kind,text,source,title:'',url:'',excerpt:''})
+   if(text)row.runs.push({kind,text,source,title:'',url:'',excerpt:'',...links.get(source)})
  }
  function prose(n:Obj,row:Panel,depth=0){
    if(depth>20)return
    const attrs=n.attrs as Obj|undefined
    if(n.type==='source_ref'&&typeof attrs?.source_entity_id==='string')inline(row,'ref','',attrs.source_entity_id)
    if(n.type==='hard_break')inline(row,'text','\n')
-   if(typeof n.text==='string')inline(row,'text',n.text)
+   if(typeof n.text==='string'){
+     const marks=Array.isArray(n.marks)?n.marks.map(m=>m?.type):[]
+     const italic=marks.some(m=>m==='emphasis'||m==='em'||m==='italic')
+     inline(row,marks.includes('code')?'code':marks.includes('strong')?(italic?'boldItalic':'strong'):italic?'emph':'text',n.text)
+   }
    if(Array.isArray(n.content))n.content.forEach((child,i)=>{
      if(!child||typeof child!=='object')return
      if(i&&['list_item','paragraph'].includes(child.type))inline(row,'text','\n')
@@ -184,10 +199,14 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean)
      rows.push(row)
      continue
    }
+   function attribute(row:Panel,refs:{source_entity_id:string}[]){
+     for(const id of new Set(refs.map(r=>r.source_entity_id)))if(id)inline(row,'ref','',id)
+     return row
+   }
    const figure=figures.get(b.id)
-   if(figure){rows.push(figure);continue}
+   if(figure){rows.push(attribute(figure,refsOfBlock(b)));continue}
    if(b.claims){
-     for(const r of b.claims.rows)rows.push({...panel('','claim',r.claim,[r.verdict,r.as_of].filter(Boolean).join(' · ')),block:b.id,section:r.id})
+     for(const r of b.claims.rows)rows.push(attribute({...panel('','claim',r.claim,[r.verdict,r.as_of].filter(Boolean).join(' · ')),block:b.id,section:r.id},r.refs))
      continue
    }
    const row=panel('',b.type,'',typedText(b))
@@ -213,7 +232,7 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean)
      row.detail=''
      row.items=b.timeline.events.map((e,i)=>({id:String(i),target:'',focus:[],label:[e.at,e.status,e.resolves_by].filter(Boolean).join(' · '),value:'',detail:e.text}))
    }
-   rows.push(row)
+   rows.push(attribute(row,refsOfBlock(b)))
  }
  return rows
 }
@@ -224,7 +243,7 @@ export function evaluatePanel(model:string,values:{key:string,value:number}[]){
 
 function displayScenario({params,outs}:ReturnType<typeof scenarioView>){
  return {
-   params:params.map(({key,name,text,unit,down,up,atMin,atMax,moved})=>({key,name,text,unit,down,up,atMin,atMax,moved})),
+   params:params.map(({key,name,text,unit,down,up,atMin,atMax,moved,assumption,sourced,entity})=>({key,name,text,unit,down,up,atMin,atMax,moved,assumption,sourced,entity})),
    outs:outs.map(({name,text,unit,ok,error})=>({name,text,unit,ok,error})),
  }
 }

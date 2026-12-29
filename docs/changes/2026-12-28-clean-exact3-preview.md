@@ -1930,3 +1930,9 @@ reversion does not cancel a deletion someone has already scheduled.
 Check Settings for hidden controls with Tab while an account keyboard
 is present. The dock is conditionally absent already. Use the bar's same
 safe-area allowance for the page bottom and mark the collapsed bar inert.
+
+DeepSeek found missing marks, references outside prose, scenario provenance
+and private source actions. Keep the public visibility filter ahead of
+attribution. Verify private HTTPS targets, reject credentials and unsafe
+schemes, preserve distinct source numbers and avoid hidden claim refs.
+No new requests on render. Undo by reverting.

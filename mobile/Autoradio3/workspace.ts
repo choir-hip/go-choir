@@ -148,7 +148,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
       }
       if(rev.body_doc && rev.body_doc.schema!=='choir.texture_doc.v1'){
         result.structured=true
-        result.panels=documentPanels(rev.body_doc.schema,rev.body_doc.doc?.content,false)
+        result.panels=documentPanels(rev.body_doc.schema,rev.body_doc.doc?.content,false,rev.source_entities)
         if(!result.panels.length)result.body=rev.content
         return
       }

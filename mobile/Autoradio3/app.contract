@@ -264,7 +264,7 @@ type PanelBar = { x: number, y: number, w: number, h: number }
 type PanelLine = { d: string }
 type PanelDot = { x: number, y: number }
 type Choice = { key: string, value: number }
-type Variable = { key: string, name: string, text: string, unit: string, down: number, up: number, atMin: bool, atMax: bool, moved: bool }
+type Variable = { key: string, name: string, text: string, unit: string, down: number, up: number, atMin: bool, atMax: bool, moved: bool, assumption: bool, sourced: bool, entity: string }
 type Prediction = { name: string, text: string, unit: string, ok: bool, error: string }
 type Projection = { model: string, params: Variable[], outs: Prediction[] }
 type Forecast = { params: Variable[], outs: Prediction[] }
@@ -3499,7 +3499,9 @@ component DocumentBlock(predictions: Projection[], adjust: action(string, number
             for prediction in predictions.filter(p => p.model == item.model).concat([Projection(model="", params=item.initial.params, outs=item.initial.outs)]).slice(0, 1) key=prediction.model:
               for v in prediction.params key=v.key:
                 row width="100%" align-items="center" gap=4:
-                  text `${v.name} · ${v.text} ${v.unit}` flex=1 min-width=0 color=ink
+                  column flex=1 min-width=0 gap=2:
+                    text `${v.name} · ${v.text} ${v.unit}` color=ink
+                    text (v.assumption ? "Assumption" : v.sourced ? "Sourced" : "Input") color=muted font-size=12
                   button "−" press=adjust(v.key, v.down) disabled=v.atMin aria-label=`Decrease ${v.name}` appearance="none" color=accent min-height=44 min-width=44
                   button "+" testId="scenario-up" press=adjust(v.key, v.up) disabled=v.atMax aria-label=`Increase ${v.name}` appearance="none" color=accent min-height=44 min-width=44
               for out, i in prediction.outs key=i:
@@ -3507,17 +3509,19 @@ component DocumentBlock(predictions: Projection[], adjust: action(string, number
               button "Reset" testId="scenario-reset" press=defaults(item.block) disabled=(prediction.params.filter(v => v.moved).length == 0) appearance="none" min-height=44 color=accent
         elif item.kind == "horizontal_rule":
           text "·   ·   ·" width="100%" text-align="center" color=muted
-        elif item.runs.length > 0:
+        elif item.kind != "para" && item.kind != "paragraph" && item.kind != "heading" && item.kind != "bullet_list" && item.kind != "ordered_list" && item.kind != "code_block" && item.kind != "blockquote":
+          TexturePanel(block=item, highlight=point, focusIds=highlights, seed=`document-panel-${n}`, coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
+        if item.runs.length > 0:
           box testId="typed-prose" width="100%" display="block" class=readClass font-size=(item.kind == "heading" ? 23 : 18) font-weight=(item.kind == "heading" ? 700 : 400) color=ink line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere" padding-left=(item.kind == "blockquote" ? 16 : 0) box-sizing="border-box":
             for run, j in item.runs key=j:
               if run.url != "":
                 button run.text press=cite(j) aria-expanded=(expanded == j) appearance="none" color=accent font-size=14 testId="typed-citation"
               elif run.source != "" || run.kind == "date":
                 text run.text font-size=14 color=muted font-family="system-ui"
-              elif item.kind == "code_block":
+              elif item.kind == "code_block" || run.kind == "code":
                 text run.text font-family="ui-monospace" font-size=15
               else:
-                text run.text font-weight=(run.kind == "strong" || item.kind == "heading" ? 700 : run.kind == "entity" ? 600 : 400) font-style=(run.kind == "emph" || item.kind == "blockquote" ? "italic" : "normal")
+                text run.text font-weight=(run.kind == "strong" || run.kind == "boldItalic" || item.kind == "heading" ? 700 : run.kind == "entity" ? 600 : 400) font-style=(run.kind == "emph" || run.kind == "boldItalic" || item.kind == "blockquote" ? "italic" : "normal")
           for run, j in item.runs key=j:
             if run.url != "" && expanded == j:
               column position="relative" z-index=0 width="100%" padding=16 margin-top=18 gap=8 box-sizing="border-box" testId="typed-source":
@@ -3526,8 +3530,7 @@ component DocumentBlock(predictions: Projection[], adjust: action(string, number
                 if run.excerpt != "":
                   text run.excerpt class=readClass font-size=17 color=ink line-height=1.5
                 link "Open source ↗" href=run.url target="_blank" rel="noopener noreferrer" color=accent
-        else:
-          TexturePanel(block=item, highlight=point, focusIds=highlights, seed=`document-panel-${n}`, coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
+
 
 component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: string[], seed: string, coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string):
   state selected = -1

@@ -566,6 +566,6 @@ export async function storyPanels(schema:string,bare:string,permalink:string,rev
   return rows
 }
 
-export function projection(models:string[],values:{key:string,value:number}[]):{rows:{model:string,params:{key:string,name:string,text:string,unit:string,down:number,up:number,atMin:boolean,atMax:boolean,moved:boolean}[],outs:{name:string,text:string,unit:string,ok:boolean,error:string}[]}[]}{
+export function projection(models:string[],values:{key:string,value:number}[]):{rows:{model:string,params:{key:string,name:string,text:string,unit:string,down:number,up:number,atMin:boolean,atMax:boolean,moved:boolean,assumption:boolean,sourced:boolean,entity:string}[],outs:{name:string,text:string,unit:string,ok:boolean,error:string}[]}[]}{
   return {rows:models.map(model=>({model,...evaluatePanel(model,values)}))}
 }

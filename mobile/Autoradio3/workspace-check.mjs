@@ -362,7 +362,7 @@ export async function workspaceCheck(page,base){
   await id('texture-chart').filter({hasText:'Temperature'}).waitFor()
   await id('texture-chart').getByText('Morning').click()
   await id('desk-expanded').waitFor()
-  assert.ok(await id('typed-prose').evaluate(el=>el.offsetHeight<40))
+  assert.ok(await id('typed-prose').filter({hasText:'short'}).evaluate(el=>el.offsetHeight<40))
   assert.ok(await id('typed-grid').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
   await id('scenario-up').click()
   await id('scenario-output').filter({hasText:'6 km'}).waitFor()
@@ -410,11 +410,14 @@ export async function workspaceCheck(page,base){
   assert.ok(await notebook.evaluate(el=>el.clientHeight>550 && !el.innerText.includes('# Notebook')))
   responses['/api/texture/documents'].documents.push({doc_id:'weather',title:'Weather'})
   responses['/api/texture/documents/weather']={doc_id:'weather',title:'Weather',current_revision_id:'degrees'}
-  responses['/api/texture/revisions/degrees']={doc_id:'weather',revision_id:'degrees',body_doc:diagram,content:'Fallback'}
+  responses['/api/texture/revisions/degrees']={doc_id:'weather',revision_id:'degrees',source_entities:[{source_entity_id:'src_paper',target:{kind:'web_url',uri:'https://example.invalid/report'},display:{title:'Weather report'}}],body_doc:diagram,content:'Fallback'}
   await open('textures')
   await id('item-Textures-1').click()
   await id('body-Textures').getByTestId('texture-chart').getByText('Evening').waitFor()
   assert.equal(await id('body-Textures').getByTestId('texture-source').count(),0)
+  await id('body-Textures').getByTestId('typed-citation').first().click()
+  assert.equal(await id('typed-source').locator('a').getAttribute('href'),'https://example.invalid/report')
+  await id('typed-source').getByText('Weather report').waitFor()
   responses['/api/texture/documents'].documents.pop()
   await id('back-Textures').click()
   await id('item-Textures-0').click()
