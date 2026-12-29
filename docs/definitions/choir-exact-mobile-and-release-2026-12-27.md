@@ -210,6 +210,12 @@ withdrawal and a private reorder. No reader action should commission a new
 global edition. Preserve the identity of a story independently of audio
 queue membership. Keep editorial scores separate from layout assessments.
 
+Preview 050814803b passed the intercepted A/B correction replay in both
+Web engines. The actual public page also matched 100 ordered entries and
+opened the displayed lead v2 in both. Cold edition replay and native parity
+remain open. Keep the [performance baseline](../evidence/k26-ui-perf-2026-12-29.md)
+beside the visual control when changing how rows mount.
+
 Use the [App Modules study](../design/exact-3-app-modules-2026-12-29.md)
 to distinguish trusted host operations from author code. A checked-in
 layout with new data proves projection only. Before claiming programmable

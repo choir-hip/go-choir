@@ -2517,7 +2517,14 @@ The old package failed the pinned request assertion. On the new package
 Chromium and WebKit opened A, the private selection from A and B with
 the expected versions and refused withdrawal and substitution. The
 private selection made no new front request. The offline regressions
-and 168 unit tests passed. Deployed proof pending.
+and 168 unit tests passed. Preview 050814803b passed the first deployed
+frontCheck using intercepted editions in Chromium and WebKit. A separate
+public check matched 100 rows and opened the lead at v2 with focus restored.
+
+The first post-deploy health gate timed out on both public checks and
+the next on the front. The VM stayed ready with over 4 GiB available.
+Two further unchanged gates passed with fresh stories and no open alerts
+without a restart. The cause remains unresolved. Disk warned at 86.3%.
 
 Review found that Simplex still sent a bare front hit and could restore
 focus to the Radio link after reopening a recent revision. Carry the
@@ -2531,3 +2538,11 @@ returns a version ID but no numeric pin. For a matching route use the
 displayed title and version label instead of attributing a later snippet
 to that revision. Other archive entries still open by their own route.
 Check the phrase case with a newer title and snippet in the archive.
+
+### Measure Web UI work across both Exact clients
+
+Add a developer-only [benchmark](../../scripts/bench-exact-ui.mjs) and
+[results](../evidence/k26-ui-perf-2026-12-29.md) to supplement bundle
+budgets. Local Chromium and WebKit runs show earlier lead display in the
+median and higher Exact 3 idle script cost in Chromium. No runtime or
+device change. Revert this measurement change to remove it.
