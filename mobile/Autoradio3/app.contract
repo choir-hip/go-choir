@@ -290,7 +290,8 @@ type GridCell = { text: string, numeric: bool, date: string }
 type GridLine = { cells: GridCell[] }
 type DeskRow = { runs: DocumentRun[], grid: GridLine[], initial: Forecast, model: string, image: string, alt: string, block: string, section: string, kind: string, title: string, detail: string, items: PanelItem[], edges: PanelEdge[], bars: PanelBar[], lines: PanelLine[], dots: PanelDot[] }
 type DeskPage = { rows: DeskRow[], stale: bool, measured: string, generation: number }
-type LibraryPage = { unreadCount: number, structured: bool, panels: DeskRow[], envelope: string, slot: string, reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
+type FolderCrumb = { name: string, path: string }
+type LibraryPage = { crumbs: FolderCrumb[], unreadCount: number, structured: bool, panels: DeskRow[], envelope: string, slot: string, reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type MemberRow = { id: string, email: string, active: bool }
 type MemberList = { owner: string, tick: number, rows: MemberRow[] }
 type AccountResult = { state: string, owner: string, message: string }
@@ -4072,6 +4073,11 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
   action changeChapter(key: string):
     if bound && listing.ticket == ticket && keyNow.startsWith("chapter:"):
       save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1).concat([key])), false)
+  action ancestor(index: number):
+    if directory && bound && listing.ticket == ticket && index >= 0 && index < listing.crumbs.length - 1:
+      let trail = listing.crumbs.slice(1, index + 1).map(part => "folder:" + part.path)
+      save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=trail), false)
+      endFind()
   action previousItem:
     save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history.slice(0, history.length - 1)), false)
     endFind()
@@ -4174,7 +4180,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
       text "This draft belongs to another computer. Switch back to resume." color=muted
       button (discarding ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" appearance="none" press=discard disabled=sending color=accent min-height=44
     elif !bound || editing != visit.address:
-      column flex=1 width="100%" min-height=0 gap=4 margin-bottom=clearance:
+      column flex=1 width="100%" min-height=0 gap=4 margin-bottom=clearance max-width=720 margin-left="auto" margin-right="auto":
         if !desktop && area != "Takes" && !bound && editing != visit.address:
           row width="100%" align-items="center":
             text area font-weight=600 font-size=21 color=ink flex=1
@@ -4253,11 +4259,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
               row width="max-content" gap=16:
                 for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
                   button (name == "inbox" ? (listing.unreadCount > 0 ? `Inbox ${listing.unreadCount}` : "Inbox") : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) min-width=44 aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
-          if directory && listing.rows.length > 1:
-            row width="100%" align-items="center" justify-content="space-between":
-              for field in ["name", "modified", "size", "kind"] key=field:
-                button ((field == "modified" ? "Modified" : field == "size" ? "Size" : field == "kind" ? "Kind" : "Name") + (orderingNow == field ? (hasOrder && descending ? " ↓" : " ↑") : "")) testId=`order-${field}` focus=claim press=orderBy(field) appearance="none" min-width=44 min-height=44 font-size=14 color=(orderingNow == field ? accent : muted)
-          if area != "Mail" && listing.rows.length > 8 && listing.body == "":
+          if !directory && area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" focus=claim input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
           if listing.slot != "":
             column flex=1 min-height=0 width="100%" padding-bottom=8 box-sizing="border-box":
@@ -4271,6 +4273,22 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
           else:
             scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
               column width="100%" gap=8 padding-bottom=18 max-width=720 margin="0px auto":
+                if directory && listing.crumbs.length > 1:
+                  scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
+                    row width="max-content" align-items="center" gap=8:
+                      for part, i in listing.crumbs key=part.path:
+                        if i > 0:
+                          text "›" color=muted
+                        if i == listing.crumbs.length - 1:
+                          text part.name color=ink font-size=14
+                        else:
+                          button part.name testId=`crumb-${i}` appearance="none" focus=claim press=ancestor(i) color=accent min-height=44 min-width=44 font-size=14
+                if directory && listing.rows.length > 0:
+                  input type="search" testId="files-search" focus=claim input=filterRows value=search aria-label="Search this folder" placeholder="Search this folder" min-height=44 width="100%" box-sizing="border-box" font-size=17 background-color=paper color=ink
+                if directory && listing.rows.length > 1:
+                  row width="100%" align-items="center" justify-content="space-between":
+                    for field in ["name", "modified", "size", "kind"] key=field:
+                      button ((field == "modified" ? "Modified" : field == "size" ? "Size" : field == "kind" ? "Kind" : "Name") + (orderingNow == field ? (hasOrder && descending ? " ↓" : " ↑") : "")) testId=`order-${field}` focus=claim press=orderBy(field) appearance="none" min-width=44 min-height=44 font-size=14 color=(orderingNow == field ? accent : muted)
                 if web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:"):
                   row width="100%" align-items="center" gap=18 flex-wrap="wrap":
                     if keyNow.toLowerCase().endsWith(".pdf") && !showPdf:
@@ -4360,6 +4378,19 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                   else:
                     button testId=`item-${area}-${n}` press=openItem(row.key) width="100%" min-height=54 appearance="none":
                       row width="100%" align-items="center" gap=10:
+                        if directory:
+                          svg viewBox="0 0 24 24" width=23 height=23 fill="none" stroke=(row.key.startsWith("folder:") ? accent : muted) stroke-width=1.6 stroke-linecap="round" stroke-linejoin="round" aria-hidden=true:
+                            if row.key.startsWith("folder:"):
+                              path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
+                            elif row.format == "Image":
+                              path d="M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4"
+                              circle cx=16 cy=9 r=1.5
+                            elif row.format == "Audio":
+                              path d="M3 12h3l2-6 4 13 4-15 2 8h3"
+                            elif row.format == "Table":
+                              path d="M3 4h18v16H3z M3 9h18 M3 14h18 M10 9v11"
+                            else:
+                              path d="M5 3h9l5 5v13H5z M14 3v5h5 M9 12h6 M9 16h6"
                         column flex=1 min-width=0 gap=4 align-items="flex-start":
                           text row.title class=readClass color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2 overflow-wrap="anywhere"
                           if directory && row.modified > 0:
