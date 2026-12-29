@@ -114,6 +114,10 @@ try {
       const bare = '/pub/texture/summary-' + i;
       return {sections:i===3?['science']:[],title:'Report ' + i, dek:'A local library is staying open later this evening.', latest_revision:1, route:{bare, permalink:bare+'/v1'}};
     });
+    // Report 1 spans drag, removal, delayed Reader, pause, resume and Paper.
+    // A five-second utterance can end mid-journey, legitimately changing
+    // the source before the same-track assertions. Keep real playback.
+    stories[1].dek += ' The reading room will stay open until ten on weekdays throughout the winter. Students can reserve a desk on arrival. The new schedule starts on Monday and continues through March.'
     // Sections have their own results, including rows outside the radio feed.
     let failedOnce=false
     const sections=[{id:'tech_ai',label:'Technology'},{id:'science',label:'Science'}]

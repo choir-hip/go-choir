@@ -2226,3 +2226,8 @@ Replace Permalink at the article foot with a single Share disclosure.
 Its actions replace the same row and leave the reading area unobscured.
 Check the long article, dismissal and exact revision payloads.
 Orange navigation, yellow checks. Undo by reverting the change.
+
+The same-track test raced a 5.1-second narration. Three runs stopped
+at resume, Back and section selection. A probe measured 2.28 seconds
+already played before the second navigation sequence. Give that fixture
+a longer spoken summary. Retain real audio, timeouts and identity checks.
