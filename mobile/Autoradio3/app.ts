@@ -314,3 +314,10 @@ import {writeDocument} from './write.ts'
 export async function commitDocument(owner:string,computer:string,doc:string,base:string,title:string,words:string):Promise<{state:string,revision:string,id:string}>{
   return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
 }
+
+import {chooseFile} from './upload-host.ts'
+import {upload} from './upload.ts'
+export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
+  const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
+  return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
+}

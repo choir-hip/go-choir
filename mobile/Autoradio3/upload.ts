@@ -1,0 +1,47 @@
+// The final move is no-replace, even when another client races the list.
+import {workspace} from './workspace.ts'
+import {validName,encodePath,kindOf,maxBytes,join} from '../AutoradioLab/files-model.ts'
+import {FOLDER,kindOfName,uniqueName} from '../AutoradioLab/imported-model.ts'
+export function upload(request:typeof fetch,origin:string){
+  return async(owner:string,computer:string,area:string,folder:string,file:File|null)=>{
+    const result=(state:string)=>({state})
+    if(!file)return result('cancelled')
+    const safe=(name:string)=>validName(name)&&!name.includes('\\')
+    if(!owner||!computer||!safe(file.name)||!folder.startsWith('/')||folder!=='/'&&!folder.slice(1).split('/').every(safe))return result('invalid')
+    if(area!=='Files'&&(area!=='Imported documents'||!kindOfName(file.name)||folder!==FOLDER&&!folder.startsWith(FOLDER+'/')))return result('invalid')
+    if(file.size>maxBytes(kindOf(file.name,false)))return result('large')
+    const verify=()=>workspace(request,origin)(owner,computer,'scope','')
+    const call=(method:string,path:string,body?:File|string)=>request(origin+'/api/files'+encodePath(path),{
+      credentials:'include',redirect:'error',cache:'no-store',method,body,signal:AbortSignal.timeout(120000),
+      headers:{'X-Choir-Computer':computer,'Content-Type':method==='PUT'?'application/octet-stream':'application/json'}
+    })
+    let staged=false
+    try{
+      await verify()
+      let list=await call('GET',folder)
+      if(list.status===404&&area==='Imported documents'&&folder===FOLDER){
+        await verify()
+        const made=await call('POST',folder)
+        if(!made.ok&&made.status!==409)return result('failed')
+        list=await call('GET',folder)
+      }
+      if(!list.ok)return result('failed')
+      const entries=await list.json()
+      if(!Array.isArray(entries))return result('failed')
+      const names=new Set<string>(entries.map(e=>e.name))
+      const name=uniqueName(file.name,names)
+      const temp='upload-'+crypto.randomUUID()+'.part'
+      if(!safe(name)||names.has(temp)||temp===name||join(folder,name)==='/System/model-policy.toml')return result('invalid')
+      await verify()
+      staged=true
+      const path=join(folder,temp)
+      const put=await call('PUT',path,file)
+      if(!put.ok||(await put.json()).status!=='updated')return result('check')
+      await verify()
+      const move=await call('PATCH',path,JSON.stringify({move_to:join(folder,name)}))
+      if(!move.ok||(await move.json()).status!=='moved')return result('check')
+      await verify()
+      return result('done')
+    }catch{return result(staged?'check':'failed')}
+  }
+}
