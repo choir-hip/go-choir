@@ -767,7 +767,7 @@ try {
    await page.setViewportSize(priorSize)
    await page.waitForFunction(()=>[0,1].every(i=>document.querySelector('[data-testid=radio-next-'+i+']')?.hasAttribute('data-rothko')))
    const fields=await Promise.all([0,1].map(i=>id('radio-next-'+i).evaluate(el=>decodeURIComponent(getComputedStyle(el).borderImageSource))))
-   check(fields[0]!==fields[1] && fields.every(svg=>svg.includes('data-list-wash')), 'queue stories have individual pigmented fields')
+   check(fields[0]!==fields[1] && fields.every(svg=>svg.includes('mask="url(#blend)"') && svg.includes('opacity="0.32"')), 'queue stories have individual pigmented fields')
    check(await id('radio-next-0').evaluate(first=>{
      const next=document.querySelector('[data-testid=radio-next-1]')
      const a=first.getBoundingClientRect(), b=next.getBoundingClientRect()
