@@ -1973,3 +1973,11 @@ Radio navigation. Exercise section retention, minimized cues, a drag out
 of zoom and a drag from the background. Separate raising retained windows
 from navigating to the front page. Give each new app a staggered position,
 quiet inactive controls and the Reader its headline. Orange. Revert to undo.
+
+The fresh Paper launcher retained the old front after desktop Radio
+stopped destroying windows. Restore a minimized Paper unchanged, but
+release the retained feed on explicit front-page launch. Stories also
+lost the publication image and credit, and a widened Paper remained a
+single narrow list. Exercise the shared artwork parser, one-column phone
+and wider editorial rows, and the existing queue refill regression.
+Orange. Revert to undo. Live imagery unproved.

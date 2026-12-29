@@ -4,10 +4,12 @@ import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts'
 // resolved canonical render model is reduced to display blocks. No protocol
 // or domain model lives here; the source, revision and blocks stay Choir's.
 
+import { storyImage } from '../AutoradioLab/artwork.ts';
 import { buildMine, parseList, rankStories, sections } from '../AutoradioLab/paper-model.ts';
 
 type FrontRoute = { bare: string; permalink: string };
 type FrontStory = {
+  image_url?: string | null; image_alt?: string | null; image_provenance?: unknown;
   title: string;
   dek: string;
   section?: string | null;
@@ -29,6 +31,11 @@ export function paperSections(feed: FrontFeed): PaperSection[] {
 
 export function paperStories(feed: FrontFeed): Track[] {
   return prepareQueue(feed, { generated_at: '', clips: [] });
+}
+
+function picture(story: FrontStory) {
+  const art = storyImage(story.image_url, story.image_alt, story.image_provenance);
+  return {imageUrl:art?.url??'',imageAlt:art?.alt??'',imageCredit:art?.credit??''};
 }
 
 export function personalFront(feed: FrontFeed, topics: string[]): { state: string; rows: Track[] } {
@@ -55,6 +62,7 @@ type Clip = {
 type ClipFeed = { generated_at: string; clips: Clip[] };
 
 type Track = {
+  imageUrl: string; imageAlt: string; imageCredit: string;
   id: string;
   title: string;
   dek: string;
@@ -115,6 +123,7 @@ function prepareClips(front: FrontFeed, clips: ClipFeed): Track[] {
     byStory.delete(route);
     used.add(clip.clip_id);
     tracks.push({
+      ...picture(story),
       id: clip.clip_id,
       title: story.title || clip.story.title,
       dek: story.dek || "",
@@ -270,7 +279,7 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
       rows.push(clip);
       continue;
     }
-    rows.push({id:'summary:' + route, title:story.title, dek:story.dek || '', route,
+    rows.push({...picture(story),id:'summary:' + route, title:story.title, dek:story.dek || '', route,
       clipVersion:0, articleRevision:story.latest_revision || 0, show:'Autopaper',
       episodeTitle:story.dek ? 'Story summary' : 'Headline', quote:story.dek || '',
       record:'', start:0, end:0, durationSeconds:0});
@@ -404,7 +413,8 @@ export async function findShows(query:string,active:boolean):Promise<{title:stri
   return directory(query,active)
 }
 export async function showEpisodes(feed:string):Promise<{rows:Track[],summary:string,author:string}>{
-  return episodes(feed)
+  const shelf=await episodes(feed)
+  return {...shelf, rows:shelf.rows.map(row=>({...row,imageUrl:"",imageAlt:"",imageCredit:""}))}
 }
 
 import {browserOrigin,webAccount,selectedPassage} from './account-host.ts'

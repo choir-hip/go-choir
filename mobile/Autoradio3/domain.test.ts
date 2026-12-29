@@ -292,3 +292,15 @@ test('edition uses secondary sections, entities and synonyms without changing th
   expect(personalFront(feed,['Chess']).state).toBe('nomatch')
   expect(feed.stories.length).toBe(3)
 })
+
+import {paperStories} from './app.ts'
+test('Paper aligns artwork with the story route, retains provenance and rejects invalid sources',()=>{
+ const a=front(4,'/pub/texture/first').stories[0]
+ const b=front(5,'/pub/texture/second').stories[0]
+ const rows=paperStories({stories:[
+  {...a,image_url:'javascript:bad'},
+  {...b,image_url:'https://choir.news/picture',image_alt:'Canal',image_provenance:{creator:'Studio',license:'CC BY'}}
+ ]})
+ expect(rows[0].imageUrl).toBe('')
+ expect(rows[1]).toMatchObject({imageUrl:'https://choir.news/picture',imageAlt:'Canal',imageCredit:'Photo: Studio · CC BY'})
+})

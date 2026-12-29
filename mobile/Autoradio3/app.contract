@@ -12,7 +12,11 @@ type FrontRoute = {
 type FrontEntity = { id: string, label: string }
 type Edition = { state: string, rows: Track[] }
 
+type ImageCredit = { creator: string?, license: string?, source_url: string?, label: string?, ai_generated: bool? }
 type FrontStory = {
+  image_url: string?,
+  image_alt: string?,
+  image_provenance: ImageCredit?,
   updated_at: string?,
   version_count: number?,
   prominence: number?,
@@ -106,6 +110,9 @@ type PaperChoice = {
 }
 
 type Track = {
+  imageUrl: string,
+  imageAlt: string,
+  imageCredit: string,
   id: string,
   title: string,
   dek: string,
@@ -333,11 +340,11 @@ fn clock(seconds: number) -> string:
 fn trackAt(tracks: Track[], at: number) -> Track:
   match tracks.at(at) {
     case some(track) => track,
-    case none => Track(id="", title="", dek="", route="", clipVersion=0, articleRevision=0, show="", episodeTitle="", quote="", record="", start=0, end=0, durationSeconds=0)
+    case none => Track(imageUrl="", imageAlt="", imageCredit="", id="", title="", dek="", route="", clipVersion=0, articleRevision=0, show="", episodeTitle="", quote="", record="", start=0, end=0, durationSeconds=0)
   }
 
 fn summaryOf(item: Track) -> Track:
-  Track(id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
+  Track(imageUrl="", imageAlt="", imageCredit="", id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
 
 fn choiceAt(rows: PaperChoice[], at: number) -> PaperChoice:
   match rows.at(at) {
@@ -831,7 +838,7 @@ component App:
     elif address == "home":
       launchRadio()
     elif address == "paper":
-      launchPaper()
+      visitPaper()
     elif address == "shows":
       launchShows()
     elif visibleAddresses.filter(a => a == address).length > 0:
@@ -873,15 +880,24 @@ component App:
   action sourceSize(width: number, height: number):
     sourceWidth = width
     sourceHeight = height
+  state leadWidth = 0
+  state leadHeight = 0
+  action leadSize(width: number, height: number):
+    leadWidth = width
+    leadHeight = height
+  state rowWidth = 0
+  action rowSize(width: number, height: number):
+    if rowWidth != width:
+      rowWidth = width
   state cardWidth = 0
   action cardSize(width: number, height: number):
     if cardWidth != width:
       cardWidth = width
   resource sourceLayers = sourcePaint(sourceTarget, sourceQuote, sourceWidth, sourceHeight, theme.id, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && citation != "" && sourceWidth > 0 && sourceHeight > 0 as shape FieldLayer[] else empty()
-  resource leadLayers = fieldLayers("front-page", cardWidth, 228, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
-  resource paperRowLayers = fieldLayers("paper-row", cardWidth, 168, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
-  resource prefsLayers = fieldLayers("preferences", min(viewport.width - 48, 648), 160, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && min(viewport.width - 48, 648) > 0 as shape FieldLayer[] else empty()
-  resource toolsLayers = fieldLayers("computer", min(viewport.width - 48, 648), 252, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && min(viewport.width - 48, 648) > 0 as shape FieldLayer[] else empty()
+  resource leadLayers = fieldLayers("front-page", leadWidth, leadHeight, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && leadWidth > 0 && leadHeight > 0 as shape FieldLayer[] else empty()
+  resource paperRowLayers = fieldLayers("paper-row", rowWidth, 188, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && rowWidth > 0 as shape FieldLayer[] else empty()
+  resource prefsLayers = fieldLayers("preferences", cardWidth, 160, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
+  resource toolsLayers = fieldLayers("computer", cardWidth, 252, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when colorField && cardWidth > 0 as shape FieldLayer[] else empty()
   resource queueLayers = fieldLayers("radio-queue-card", queueW, queueH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && queueW > 0 && queueH > 0 as shape FieldLayer[] else empty()
   derive noticeMessage = "Sign in to ask Autoradio."
   state launchW = 0
@@ -1833,17 +1849,24 @@ component App:
     elif !desktop && (paperOpen || readerOpen || showsOpen):
       returnToRadio()
 
+  action visitPaper:
+    if desktop && visitingPaper && closedPaper == 0 && (!firstFront || mineOpen || minimized.indexOf("paper") >= 0):
+      resumePage("paper")
+    else:
+      launchPaper()
   action restorePaper:
     if desktop && visitingPaper && closedPaper == 0:
       resumePage("paper")
     else:
       launchPaper()
   action paperRadio:
-    if desktop && !radioHidden && visibleAddresses.indexOf("home") >= 0:
+    if desktop:
+      radioHidden = false
       raiseWindow("home")
     else:
       launchRadio()
   action launchPaper:
+    retainedFront = []
     closedPaper = 0
     raiseWindow("paper")
     // Explicit paper:front is distinct from Back to the retained section.
@@ -2854,9 +2877,9 @@ component App:
               if e.name == "paper" && e.id == paperEntryId:
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
                   column width="100%" align-items="center" padding="6px 18px 144px" overflow-x="clip" box-sizing="border-box":
-                    column width="100%" max-width=760 gap=8:
-                      row width="100%" align-items="center" justify-content="space-between":
-                        text "AUTOPAPER" class=theme.read font-size=24 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
+                    column width="100%" max-width=1140 gap=8 testId="paper-edition":
+                      row testId="paper-mast" width="100%" align-items="center" justify-content="space-between":
+                        text "AUTOPAPER" display=(desktop ? "none" : "block") class=theme.read font-size=24 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
                         button "Radio" id="paper-radio" press=paperRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none" focus=claimWindowControl
                       scroll testId="paper-sections" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                         row width="max-content" gap=18 align-items="center":
@@ -2895,20 +2918,28 @@ component App:
                         text "There are no stories here right now." font-family="system-ui" color=theme.muted
                         button "Refresh" appearance="none" press=reloadListings min-height=44
                       else:
-                        for story, n in listings key=story.route:
-                          column width="100%" position="relative" z-index=0 padding="14px 14px" margin-bottom=30 gap=4 box-sizing="border-box":
-                            if colorField:
-                              PaintedField(tag=`paper-field-${n}`, layers=(n == 0 ? leadLayers : paperRowLayers), measure=cardSize, body="transparent")
-                            button id=`front-${story.route}` press=readFront(story.route) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
-                              column width="100%" align-items="start" gap=6 padding="0" box-sizing="border-box":
-                                text story.title class=theme.read font-size=(n == 0 ? 25 : 20) font-weight=700 color=theme.fg text-align="left" line-height=1.18
-                                if story.dek != "":
-                                  text story.dek class=theme.read font-size=17 color=theme.muted text-align="left" line-height=1.4 line-clamp=3
-                            if seeded && hasTrack && choiceAt(choices, n).route == story.route && choiceAt(choices, n).next != "":
-                              row gap=12 align-items="center":
-                                if choiceAt(choices, n).play != "":
-                                  button "Play" aria-label=`${choiceAt(choices, n).play} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, true) testId=`paper-play-${n}` min-height=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent2
-                                button (choiceAt(choices, n).disabled ? choiceAt(choices, n).next : "Play next") aria-label=`${choiceAt(choices, n).next} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, false) testId=`paper-queue-${n}` disabled=choiceAt(choices, n).disabled min-height=44 appearance="none" font-family="system-ui" font-size=14 color=(choiceAt(choices, n).disabled ? theme.muted : theme.accent) opacity=1
+                        column width="100%" testId="paper-stories" gap=8:
+                          for story, n in listings key=story.route:
+                            column testId=`paper-story-${n}` width="100%" position="relative" z-index=0 padding="14px 14px" margin-bottom=30 gap=4 box-sizing="border-box":
+                              if colorField:
+                                if n == 0:
+                                  PaintedField(tag="paper-field-0", layers=leadLayers, measure=leadSize, body="transparent")
+                                else:
+                                  PaintedField(tag=`paper-field-${n}`, layers=paperRowLayers, measure=rowSize, body="transparent")
+                              button id=`front-${story.route}` press=readFront(story.route) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
+                                column width="100%" align-items="start" gap=6 padding="0" box-sizing="border-box":
+                                  text story.title class=theme.read font-size=(n == 0 ? (leadWidth > 850 ? 36 : leadWidth > 540 ? 30 : 25) : 20) font-weight=700 color=theme.fg text-align="left" line-height=1.18
+                                  if story.imageUrl != "":
+                                    image story.imageUrl testId=`paper-art-${n}` width="100%" height=(n == 0 ? 224 : 164) object-fit="contain" aria-label=story.imageAlt
+                                    if story.imageCredit != "":
+                                      text story.imageCredit font-family="system-ui" font-size=13 color=theme.muted text-align="left"
+                                  if story.dek != "":
+                                    text story.dek class=theme.read font-size=17 color=theme.muted text-align="left" line-height=1.4 line-clamp=3
+                              if seeded && hasTrack && choiceAt(choices, n).route == story.route && choiceAt(choices, n).next != "":
+                                row gap=12 align-items="center":
+                                  if choiceAt(choices, n).play != "":
+                                    button "Play" aria-label=`${choiceAt(choices, n).play} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, true) testId=`paper-play-${n}` min-height=44 min-width=44 appearance="none" font-family="system-ui" font-size=14 color=theme.accent2
+                                  button (choiceAt(choices, n).disabled ? choiceAt(choices, n).next : "Play next") aria-label=`${choiceAt(choices, n).next} · ${story.title}` press=queueFromPaper(story, `front-${story.route}`, false) testId=`paper-queue-${n}` disabled=choiceAt(choices, n).disabled min-height=44 min-width=44 appearance="none" font-family="system-ui" font-size=14 color=(choiceAt(choices, n).disabled ? theme.muted : theme.accent) opacity=1
 
                       if !listingBusy && !listingError && nextPage != "" && nextPage != paperCursor:
                         button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
@@ -3348,7 +3379,7 @@ component App:
                             LauncherIcon(slug="radio", name="Autoradio", tint=theme.accent, ink=theme.fg)
                           button press=launchPrivate("My notebook") appearance="none" aria-label="My notebook" testId="menu-notebook" flex=1 min-width=0:
                             LauncherIcon(slug="notebook", name="My notebook", tint=theme.accent, ink=theme.fg)
-                          button appearance="none" press=launchPaper aria-label="Paper" testId="menu-paper" flex=1 min-width=0:
+                          button appearance="none" press=visitPaper aria-label="Paper" testId="menu-paper" flex=1 min-width=0:
                             LauncherIcon(slug="paper", name="Paper", tint=theme.accent, ink=theme.fg)
                         row width="100%" align-items="center":
                           button press=launchPrivate("Textures") appearance="none" aria-label="Textures" testId="menu-textures" flex=1 min-width=0:
