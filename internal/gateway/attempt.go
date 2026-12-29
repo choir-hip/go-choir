@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/modelcatalog"
 	"github.com/yusefmosiah/go-choir/internal/provider"
 )
@@ -101,7 +102,14 @@ var publicAttemptNames = func() map[string]bool {
 		names[m.ID] = true
 		names[m.Provider] = true
 	}
-	for _, name := range []string{jevModel, anthropicDefaultModel, "anthropic", "openrouter", "host", "texture", "management", "research", "engineering", "mail", "autoradio", "front_importance", "event_layer", "desk_cast_judge", "desk_mcp", "inert_judge", "oped_gate", "subcall_judge", "support_judge"} {
+	// Only platform-defined desks have public names. App registrations
+	// can reflect the private contents of an individual computer.
+	for _, name := range deskmanifest.Names() {
+		if d, ok := deskmanifest.Lookup(name); ok && (d.Kind == deskmanifest.KindSystem || d.Kind == deskmanifest.KindRole) {
+			names[name] = true
+		}
+	}
+	for _, name := range []string{jevModel, anthropicDefaultModel, "anthropic", "openrouter", "host", "mail", "autoradio", "front_importance", "event_layer", "desk_cast_judge", "desk_mcp", "inert_judge", "oped_gate", "subcall_judge", "support_judge"} {
 		names[name] = true
 	}
 	return names

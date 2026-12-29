@@ -38,3 +38,9 @@ blocked-sink regression failed before removal and the gateway and exporter
 race suites passed afterwards. This red correction changes diagnostic
 visibility only. It adds no authority, model calls or exceptions to the
 owner budget. Revert the correction to undo. Staging remains unproved.
+
+CI 52624535722 found a copied list of desk names. Six built-in names,
+including front and beat, were missing. Attempt identifiers now use the
+system and role entries from the registry. App registrations add no
+public names. The desk name gate, uncached gateway and gatewayusage
+tests and vet passed locally. Revert this gateway change to undo it.

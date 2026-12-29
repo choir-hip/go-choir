@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/provider"
 )
 
@@ -344,5 +345,19 @@ func TestAttemptRelayErrorEvent(t *testing.T) {
 	r := readAttempts(t, rh.h.attempts)[1]
 	if w.Code != 200 || r.HTTPStatus != 200 || r.Status != "failed" || r.ErrorClass != "response" || r.InputTokens != nil {
 		t.Fatal(r)
+	}
+}
+
+func TestAttemptBuiltInVocabulary(t *testing.T) {
+	for _, name := range deskmanifest.Names() {
+		d, ok := deskmanifest.Lookup(name)
+		if ok && (d.Kind == deskmanifest.KindSystem || d.Kind == deskmanifest.KindRole) && identifier(name) != name {
+			t.Errorf("missing built-in desk %q", name)
+		}
+	}
+	for _, name := range []string{"app:private", "untrusted-label"} {
+		if identifier(name) != "sha256:"+sha256Digest([]byte(name)) {
+			t.Fatal("private label appeared in clear")
+		}
 	}
 }

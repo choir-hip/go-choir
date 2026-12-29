@@ -43,3 +43,11 @@ egress. Host accounting includes reported failed usage under the existing
 cap. This assessment depends on a6edccdaab protecting diagnostic names
 and bc46088390 removing anonymous writer details. Do not ship the
 intermediate commits alone. Production drain evidence remains outstanding.
+
+### Registry drift in attempt labels
+
+Landing Gates in CI 52624535722 found four copied desk names in attempt.go.
+The static list predates the front desk and beat role. Check every built-in
+system and role name against the manifest. Never promote installed app names
+or arbitrary request labels to public vocabulary. This is a red gateway
+accounting change. No new authority or exceptions. Revert to undo it.
