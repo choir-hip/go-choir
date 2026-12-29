@@ -80,3 +80,11 @@ test('only complete original file downloads reach the host for the same account'
   expect(reads).toBe(['escape','foreign'].includes(mode)?0:1)
  }
 })
+
+import {pdfBytes} from './upload.ts'
+test('original page view requires a PDF header and PDF file name',()=>{
+ const pdf=new TextEncoder().encode('%PDF-1.4\n')
+ expect(pdfBytes({name:'notes.PDF',bytes:pdf})).toBe(pdf)
+ expect(()=>pdfBytes({name:'other.html',bytes:pdf})).toThrow()
+ expect(()=>pdfBytes({name:'bad.pdf',bytes:new TextEncoder().encode('<html>')})).toThrow()
+})

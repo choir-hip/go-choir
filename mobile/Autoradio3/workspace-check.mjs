@@ -4,7 +4,12 @@ import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
 export async function workspaceCheck(page,base){
  const id=name=>page.getByTestId(name)
+ const printing=await page.context().newPage()
+ await printing.setContent('<h1>Original pages</h1>')
+ const pdf=await printing.pdf()
+ await printing.close()
  const attached={id:'file1',filename:'note.txt',size_bytes:4,status:'staged',sha256:'a'.repeat(64)}
+ let pdfReads=0
  let wakes=0
  let saves=0,approvals=0
  const delay=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
@@ -147,7 +152,10 @@ export async function workspaceCheck(page,base){
      approvals++
      return r.fulfill({status:202,json:{status:'sent'}})
    }
-   if(p==='/api/files/Imported documents/Zine.pdf')return r.fulfill({body:'%PDF-1.7',headers:{'content-disposition':'attachment; filename="Zine.pdf"'}})
+   if(p==='/api/files/Imported documents/Zine.pdf'){
+     pdfReads++
+     return r.fulfill({body:pdf,headers:{'content-disposition':'attachment; filename="Zine.pdf"'}})
+   }
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('.md'))return r.fulfill({body:'Private text'})
    if(!responses[p])return r.abort()
@@ -311,6 +319,18 @@ export async function workspaceCheck(page,base){
   await id('back-Imported documents').click()
   await id('item-Imported documents-0').filter({hasText:'First Chapter'}).waitFor()
   await id('back-Imported documents').click()
+  await id('item-Imported documents-1').click()
+  assert.equal(pdfReads,0)
+  await id('pdf-pages').click()
+  const viewer=page.locator('iframe[title="Zine.pdf"]')
+  await viewer.waitFor()
+  const pdfUrl=await viewer.getAttribute('src')
+  assert.match(pdfUrl,/^blob:https:\/\/choir.news\//)
+  assert.equal(await page.evaluate(async url=>(await fetch(url)).headers.get('content-type'),pdfUrl),'application/pdf')
+  assert.equal(pdfReads,1)
+  await id('back-Imported documents').click()
+  await viewer.waitFor({state:'detached'})
+  assert.equal(await page.evaluate(async url=>fetch(url).then(()=>true,()=>false),pdfUrl),false)
   await id('item-Imported documents-1').click()
   const downloaded=page.waitForEvent('download')
   await id('download-original').click()

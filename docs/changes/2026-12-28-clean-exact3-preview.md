@@ -1463,3 +1463,11 @@ attachment. Download completion on the user's filesystem is unknown.
 Review caught native media limits being applied to a Web memory download.
 Reject declared and streamed excess at the shared Web memory limit, including
 for PDF and video. Test both sizes before handing bytes to the browser.
+
+### PDF pages
+
+Orange. A PDF may have no extractable text. Reuse the verified download
+and the browser's own PDF display only on explicit request. Check no early
+file read, header and size refusal, no document creation, correct type, and
+URL disposal on Back. Keep download and Texture extraction separate. Revert
+the PDF display action to restore the download and text paths alone.

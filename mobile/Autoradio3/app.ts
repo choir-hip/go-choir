@@ -409,8 +409,8 @@ export async function commitDocument(owner:string,computer:string,doc:string,bas
   return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
 }
 
-import {chooseFile,offerDownload} from './upload-host.ts'
-import {upload,downloadOriginal} from './upload.ts'
+import {chooseFile,offerDownload,presentPdf} from './upload-host.ts'
+import {upload,downloadOriginal,pdfBytes} from './upload.ts'
 export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
   const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
   return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
@@ -464,4 +464,9 @@ export async function saveOriginal(owner:string,computer:string,area:string,key:
     offerDownload(file.name,file.bytes)
     return {state:'offered'}
   }catch(error){return {state:error instanceof RangeError?'large':'failed'}}
+}
+
+export async function showPages(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{slot:string,ticket:string}>{
+  const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
+  return {slot:presentPdf(file.name,pdfBytes(file)),ticket}
 }

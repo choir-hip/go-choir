@@ -226,6 +226,7 @@ type LibraryItem = { key: string, title: string, detail: string }
 type LibraryBlock = { kind: string, level: number, text: string, href: string }
 type CopyResult = { id: string }
 type RecordingView = { key: string, state: string, url: string }
+type PdfPage = { slot: string, ticket: string }
 type UploadResult = { state: string }
 type WriteResult = { state: string, revision: string, id: string }
 type ApprovalVisit = { owner: string, id: string, version: string, status: string }
@@ -2893,6 +2894,11 @@ component DeskWindow(drag: WindowRect, preview: action(WindowRect), cancel: acti
           text "◢" color=accent font-size=14 pointer-events="none"
 
 component LibraryPane(launch: action(string), desktop: bool, playTake: action(string), takePlaying: string, takeFailed: string, control: action(string, string), controlling: bool, requestKey: string, resultState: string, readStory: action(string, string), compose: action(string, string, string), approve: action(string, string), mailing: bool, approvals: ApprovalVisit[], extract: action(string, string), extracting: bool, copyKey: string, copyId: string, uploadFile: action(string, string, string), busyUpload: bool, destination: string, outcome: string, web: bool, resume: action(string, string), available: bool, edit: action(string, string, string, string, string), editing: string, visit: LibraryVisit, save: action(LibraryVisit, bool), owner: string, computer: string, checking: bool, check: action(), area: string, ink: string, accent: string, muted: string, paper: string):
+  state requestedPages = ""
+  derive showPdf = web && bound && requestedPages == ticket && keyNow.startsWith("file:") && keyNow.toLowerCase().endsWith(".pdf")
+  resource pages = showPages(owner, computer, area, keyNow, ticket) when showPdf as shape PdfPage else empty()
+  action openPages:
+    requestedPages = ticket
   mutation original as shape UploadResult
   state originalTicket = ""
   action download:
@@ -2963,6 +2969,8 @@ component LibraryPane(launch: action(string), desktop: bool, playTake: action(st
           text "Could not open this item. Check your connection and computer, then refresh." color=ink
         else:
           if web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:"):
+            if keyNow.toLowerCase().endsWith(".pdf") && !showPdf:
+              button "View pages" testId="pdf-pages" press=openPages appearance="none" min-height=44 color=accent
             button (pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
             if originalTicket == ticket && !pending(original) && (original?.state ?? "") == "large":
               text "This file is too large to download in this browser." color=muted
@@ -3001,6 +3009,13 @@ component LibraryPane(launch: action(string), desktop: bool, playTake: action(st
             button (showingSource ? "Reading view" : "Markdown source") testId=`source-${area}` press=toggleSource min-height=44 color=accent appearance="none"
           scroll width="100%" flex=1 min-height=0 navigationKey=keyNow:
             column width="100%" gap=8 padding-bottom=180:
+              if showPdf:
+                if failed(pages):
+                  text "Could not open these pages. Download the original or open the text instead." color=muted
+                elif pending(pages) || pages.ticket != ticket:
+                  text "Opening pages…" color=muted
+                else:
+                  box testId=pages.slot width="100%" height=520
               if listing.preview.length > 0 && !showingSource:
                 column width="100%" max-width=720 gap=14 testId=`body-${area}`:
                   for part, i in listing.preview key=i:

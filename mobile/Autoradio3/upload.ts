@@ -63,3 +63,8 @@ export async function downloadOriginal(request:typeof fetch,origin:string,owner:
   await verify()
   return {name,bytes}
 }
+
+export function pdfBytes(file:{name:string,bytes:Uint8Array<ArrayBuffer>}){
+  if(!/\.pdf$/i.test(file.name)||!/^%PDF-\d\.\d/.test(new TextDecoder().decode(file.bytes.subarray(0,8))))throw Error('Not a PDF')
+  return file.bytes
+}
