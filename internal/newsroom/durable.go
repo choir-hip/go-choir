@@ -594,7 +594,7 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 		if e.batchIndexCount < uint64(len(e.interruptedBatches)) {
 			return fmt.Errorf("durable newsroom: batch_index_count %d smaller than interrupted_batches count %d", e.batchIndexCount, len(e.interruptedBatches))
 		}
-	} else if e.processedBatches > 0 && len(e.processedIDs) == 0 && len(e.interruptedBatches) == 0 {
+	} else if e.processedBatches > len(e.processedIDs)+len(e.interruptedBatches) {
 		return fmt.Errorf("durable newsroom: checkpoint has %d processed batches without batch_index_root or legacy processed_batch_ids", e.processedBatches)
 	}
 
@@ -629,7 +629,7 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 			}
 		}
 		// Hydrate interrupted capture/source identities for already-recorded
-		// interrupted batches via O(|interruptedBatches|) point lookups,
+		// interrupted batches via one intent read and one index walk each,
 		// cross-checking against the authenticated batch index when active.
 		priorInterrupted := make([]InterruptedBatchRecord, 0, len(e.interruptedBatches))
 		for _, ib := range e.interruptedBatches {
@@ -664,6 +664,9 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 			}
 			if rec == nil {
 				return fmt.Errorf("durable newsroom: missing retained intent record %s for interrupted batch %s", ib.InputRecordID, ib.ID)
+			}
+			if e.batchIndexRoot != "" && (rec.Inbox != expInbox || rec.InboxSeq != expSeq || rec.RecordID != ib.InputRecordID) {
+				return fmt.Errorf("durable newsroom: indexed batch %q changed intent position", ib.ID)
 			}
 			intent, err := verifyBatchIntentRecord(*rec, e.sc.OwnerID, e.sc.ComputerID, ib.ID, expInbox, expSeq, expInbox != "")
 			if err != nil {
@@ -719,20 +722,25 @@ func (e *Engine) recoverDurableState(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if rec.Inbox == wantIntentInbox && rec.InboxSeq > e.intentInboxSeq {
-			e.intentInbox = wantIntentInbox
-			e.intentInboxSeq = rec.InboxSeq
-			changed = true
-		}
 		if e.batchIndexRoot != "" {
 			if entry, found, _, err := lookupBatchIndexEntry(ctx, e.guest, e.sc.OwnerID, e.sc.ComputerID, e.batchIndexRoot, intent.BatchID); err != nil {
 				return err
 			} else if found {
+				// A sequenced tail contains only unseen IDs. Legacy full scans
+				// may encounter indexed records, but only at their bound position.
+				if wasSequencedStore || !entry.matchesIntentPosition(rec) {
+					return fmt.Errorf("durable newsroom: indexed batch %q reappeared at %q/%d", intent.BatchID, rec.Inbox, rec.InboxSeq)
+				}
 				if entry.BatchDigest != "" && entry.BatchDigest != intent.BatchDigest {
 					return fmt.Errorf("newsroom batch %q conflicts with already accepted content", intent.BatchID)
 				}
 				continue
 			}
+		}
+		if rec.Inbox == wantIntentInbox && rec.InboxSeq > e.intentInboxSeq {
+			e.intentInbox = wantIntentInbox
+			e.intentInboxSeq = rec.InboxSeq
+			changed = true
 		}
 		_, interrupted := e.interruptedBatches[intent.BatchID]
 		if interrupted || !e.processedIDs[intent.BatchID] {

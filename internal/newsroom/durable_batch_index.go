@@ -808,3 +808,8 @@ func parseStrictPositiveVersionRef(raw string) (uint64, error) {
 	}
 	return v, nil
 }
+
+// Empty inbox and sequence zero are an exact position for legacy records.
+func (entry durableBatchIndexEntry) matchesIntentPosition(rec types.CommitmentRecord) bool {
+	return entry.InputRecordID != "" && rec.RecordID == entry.InputRecordID && rec.Inbox == entry.IntentInbox && rec.InboxSeq == entry.IntentInboxSeq
+}

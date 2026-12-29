@@ -1322,9 +1322,9 @@ func TestDurableFixedActiveSetConstantAnchorBytesAndLinearCumulativeGrowth(t *te
 // Quantifies retained interrupted-batch point reads and decoded intent bytes
 // separately from clean no-crash fixtures:
 //   - Axis A: increasing retained interrupted batches I in {0, 1, 4, 8, 16} ->
-//     O(I) point reads and O(I) intent excerpt bytes on cold reopen.
+//     O(I) intent reads plus one index walk per interruption and O(I) excerpt bytes on cold reopen.
 //   - Axis B: fixed I = 4 retained interrupted batches while clean no-op ticks
-//     grow N in {16, 64, 128} -> constant interrupted point reads/bytes and
+//     grow N in {16, 64, 128} -> constant intent reads/bytes and
 //     constant hot anchor bytes (0 B/tick growth).
 func TestDurableRetainedInterruptedBatchPointReadCostScaling(t *testing.T) {
 	ctx := context.Background()
@@ -1426,6 +1426,10 @@ func TestDurableRetainedInterruptedBatchPointReadCostScaling(t *testing.T) {
 		if m.BatchIntentsListed != 0 {
 			t.Fatalf("AxisA I=%d uncommitted intents_listed=%d, want 0", interrupted, m.BatchIntentsListed)
 		}
+		if m.InterruptedIndexReads < interrupted || (interrupted == 0 && m.InterruptedIndexReads != 0) {
+			t.Fatalf("I=%d index reads=%d", interrupted, m.InterruptedIndexReads)
+		}
+		t.Logf("I=%d retained index node reads=%d", interrupted, m.InterruptedIndexReads)
 		if m.InterruptedBatchIntentsRead != interrupted {
 			t.Fatalf("AxisA I=%d interrupted_reads=%d, want %d", interrupted, m.InterruptedBatchIntentsRead, interrupted)
 		}
@@ -1467,6 +1471,10 @@ func TestDurableRetainedInterruptedBatchPointReadCostScaling(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AxisB N=%d measure: %v", cleanTicks, err)
 		}
+		if m.InterruptedIndexReads < 4 {
+			t.Fatal("missing retained index reads")
+		}
+		t.Logf("N=%d retained index node reads=%d", cleanTicks, m.InterruptedIndexReads)
 		if m.InterruptedBatchIntentsRead != 4 {
 			t.Fatalf("AxisB N=%d interrupted_reads=%d, want constant 4", cleanTicks, m.InterruptedBatchIntentsRead)
 		}

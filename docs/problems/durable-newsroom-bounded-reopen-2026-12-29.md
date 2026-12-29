@@ -339,12 +339,12 @@ dropped independent checkpoint binding for both moved surfaces:
   deleted or severely lagging `editorial.db` (`cur.HeadSequence < anchorCursor.HeadSequence`)
   walks the unbroken historical delta chain `V..2` to replay every committed
   projection event. Ordinary reopen and single-batch projection crashes stay `O(1)`.
-- **Retained crash-interrupted batch point reads and inline records (`O(I)`):**
+- **Retained interruptions (one index walk and one intent read each):**
   On clean no-crash stores (`I = 0`), cold reopen performs `0` interrupted-batch
   point reads (`0 B`). Each crash-interrupted batch retained in
   `e.interruptedBatches` adds `1` point read (`GetCommitmentRecord` by
   `InputRecordID`, `~645 B` decoded intent excerpt for a 1-capture batch, `O(I)`
-  total) on every subsequent cold reopen to hydrate `e.interruptedCaptures`,
+  total) plus one root-to-leaf index walk on every subsequent cold reopen to hydrate `e.interruptedCaptures`,
   plus `~288 B` inline per `InterruptedBatchRecord` inside `durableEngineSnapshot`
   (independent of clean tick count `N`, verified flat across `N = 16, 64, 128`).
   Separating `InterruptedBatches` / `interruptedCaptures` into an archive or
@@ -384,3 +384,27 @@ A tail check and a full-read check leave a third path. The next projection
 update rehashes the table and can endorse a lost prefix before a full read.
 Require the pre-insert event identity set to reproduce the held cursor during
 the same transaction, including when events arrive out of order.
+
+### Recovery review of the first indexed candidate
+
+Three paths interpreted missing information differently. Recovery accepted
+a legacy list containing only interruptions as complete, an indexed ID
+could appear again in the unseen tail, and a migrated unsequenced record
+could acquire a position. The checkpoint must determine the entire known
+identity set and each indexed position before advancing any cursor.
+Refuse incomplete legacy coverage rather than rebuilding from mutable
+rows. Also count the index nodes read for retained interruptions separately
+from the backing intent reads. Reproduce with a committed batch plus an
+interruption, a moved accepted intent and the retained-history cost fixture.
+
+The 6bb500b742 format was an intermediate lane experiment. It is absent
+from origin/main at be11389ede. Do not upgrade a separated store whose
+checkpoint lacks evidence for processed IDs or its nonempty no-op chain.
+Recreate disposable fixtures from source. Preserve any non-disposable
+store for verified offline recovery. The supported legacy path carries
+inline identities and no-ops forward.
+
+The regression suite measured 0, 3, 12, 23 and 45 additional index node
+reads at 0, 1, 4, 8 and 16 interruptions respectively. At four retained
+interruptions and 16, 64 and 128 clean ticks it measured 12, 12 and 13
+additional node reads. Earlier constant counts measure only intent reads.

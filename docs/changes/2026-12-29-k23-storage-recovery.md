@@ -243,3 +243,11 @@ Uncached local newsroom, editorial, worldmachine and replay suites passed
 on the combined archive and audit tree. No staging or production-scale
 proof. Before activation revert the change. After writing the new format
 keep a compatible reader and preserve the original guest state.
+
+Recovery now refuses incomplete legacy identity counts and previously
+indexed IDs in the uncommitted tail before advancing the cursor. Migrated
+unsequenced intents must stay unsequenced. All three regression cases
+failed before the correction and the full uncached newsroom suite passed
+afterwards. Metrics include retained-interruption index walks separately.
+The unreleased separated format without checkpoint evidence has no
+automatic migration. Same red boundary and rollback as above.
