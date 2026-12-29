@@ -2321,3 +2321,8 @@ Use Reader navigation for a dock return, preserve the clip and reading place,
 and dismiss older retained visits together when closing the single Reader.
 Verify address, Back, reload, window retention and close. Browser proof pending.
 Orange client change, yellow checks. Revert to undo.
+
+After browser Back to Shows, pressing the background Reader on the first
+build exposed a remounted scroller at zero in Chromium and WebKit. Use the
+same activation on direct presses and dock returns. Keep pointer drag on
+the original frame until release so its target remains mounted.
