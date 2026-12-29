@@ -3,6 +3,7 @@ package newsroom
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -330,7 +331,8 @@ func (e *Engine) acceptedSelections() map[string]ReconciliationRecord {
 	// A publication may have a sibling on the same incident. Keep both
 	// decisions by publication, not just the last nomination per incident.
 	f := e.front
-	if f.selectedByPublication == nil {
+	if f.selectedByPublication == nil || f.indexedReconciliations > len(f.reconciliations) {
+		f.indexedReconciliations = 0
 		f.selectedByPublication = make(map[string]ReconciliationRecord)
 	}
 	for _, rec := range f.reconciliations[f.indexedReconciliations:] {
@@ -574,7 +576,8 @@ func (e *Engine) reconcileNomination(nom NominationRecord, at time.Time) {
 		rec.Action, rec.Reason = action, reason
 		e.front.reconciliations = append(e.front.reconciliations, rec)
 		// Reconcile overlapping nominations once per pair of incidents.
-		for _, other := range e.front.latestByIncident {
+		for _, otherID := range slices.Sorted(maps.Keys(e.front.latestByIncident)) {
+			other := e.front.latestByIncident[otherID]
 			if other.IncidentID == nom.IncidentID {
 				continue
 			}

@@ -170,6 +170,11 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 			return Scenario{}, fmt.Errorf("beat %q has no topic entities or tags", slug)
 		}
 	}
+	for _, b := range sc.Beats {
+		if i := strings.LastIndexByte(b.Slug, '/'); i >= 0 && !seenBeats[b.Slug[:i]] {
+			return Scenario{}, fmt.Errorf("missing parent for %s", b.Slug)
+		}
+	}
 	for i := range sc.Policies {
 		sc.Policies[i].Slug = strings.ToLower(strings.TrimSpace(sc.Policies[i].Slug))
 		if !seenBeats[sc.Policies[i].Slug] {
@@ -614,7 +619,7 @@ func (bs *batchState) queueQuestions(c *captureState, d Delivery, at time.Time) 
 		return
 	}
 	bs.questions = append(bs.questions, pendingQuestion{
-		deliveryID: d.DeliveryID, captureID: c.captureID, incidentID: c.incidentID,
+		sourceID: d.SourceID, deliveryID: d.DeliveryID, captureID: c.captureID, incidentID: c.incidentID,
 		deskID: c.beatID, deskSlug: c.beatSlug, at: at, questionKeys: fresh,
 		reason: "capture evidence raised an open question for the beat desk",
 	})
@@ -769,7 +774,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 		OriginPublisher: d.Publisher,
 		Mentions:        d.Entities,
 		Metadata: map[string]string{
-			"url":          d.URL,
+			"url":          normalizeURL(d.URL),
 			"available_at": availableAt.Format(time.RFC3339Nano),
 			"delivery_id":  d.DeliveryID,
 		},
@@ -1406,7 +1411,6 @@ func deliveryDigest(d Delivery) string {
 	// Content identity for duplicate/conflict detection; delivery and observed
 	// timestamps are excluded so an identical redelivery is a duplicate.
 	payload := struct {
-		SourceID  string   `json:"source_id,omitempty"`
 		CaptureID string   `json:"capture_id"`
 		Publisher string   `json:"publisher"`
 		URL       string   `json:"url"`
@@ -1415,7 +1419,7 @@ func deliveryDigest(d Delivery) string {
 		Entities  []string `json:"entities"`
 		Kind      string   `json:"kind"`
 	}{
-		SourceID: d.SourceID, CaptureID: d.CaptureID, Publisher: d.Publisher, URL: normalizeURL(d.URL),
+		CaptureID: d.CaptureID, Publisher: d.Publisher, URL: normalizeURL(d.URL),
 		Title: d.Title, Body: d.Body, Entities: normalizeStrings(d.Entities),
 		Kind: d.Kind,
 	}

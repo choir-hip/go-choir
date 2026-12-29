@@ -195,3 +195,27 @@ Uncached newsroom and CLI suites, focused race tests and vet passed
 locally. The control receipt stdout SHA-256 is
 `4349fe559c18867af85f38465b3cd2673ab6d2f807613bc3ac3eb847f8e070f0`.
 CI and production benefit remain unproved. Revert and regenerate fixtures.
+
+### Separate desk responsibilities from beat membership
+
+Supersedes the v3 receipt and v2 archive claims above. Standalone v2
+scenarios replay into v4 receipts and v3 archives. Regenerate old
+disposable archives from the scenario. Resume refuses older formats.
+Control stdout SHA-256 is
+`092768b77be959aeb40d7b625abb1737107e7bb1b8235ea6303574fa7e813419`.
+
+Research records the responsible actor separately from the working beat
+and the question. Repeated delivery can bring a new question from another
+feed without changing the original witness. Each subsequent requester
+gets an addressed reuse reply. The first shared cast can see each
+participant's earlier reporting. Background links use the new context
+citation kind. Existing supporting transclusions retain their meaning.
+The front receives category nominations before ranking and exclusions.
+A missing parent is refused at intake. Truncated history no longer panics.
+
+Both adjacent windows must have a matching graph proposal. Retagged copies
+count once. One shared run can block multiple verticals but incurs its
+cost once. The fixture does not measure live queue capacity, allocate
+compute or alter the live topic graph. Uncached newsroom, world-machine
+and replay CLI tests passed locally. CI and deployed proof remain open.
+Revert and regenerate offline receipts and archives for rollback.

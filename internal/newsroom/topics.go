@@ -47,29 +47,84 @@ func (e *Engine) topicSplits(snap *worldmachine.Snapshot, at time.Time) []TopicS
 	if start.Before(e.sc.Start) {
 		return nil
 	}
-	var out []TopicSplit
-	for _, p := range worldmachine.DetectBeatSplits(snap, at, worldmachine.BeatSplitOptions{}) {
-		if e.desks[p.ParentDeskID] == nil {
+	if snap == nil {
+		return nil
+	}
+	// Route each annotation, but count an original report at most once
+	// towards forming a new vertical. First arrival wins, then source ID.
+	view := *snap
+	view.Sources = make(map[string]worldmachine.Source)
+	first := map[string]string{}
+	for _, c := range e.captures {
+		d := c.delivery
+		key := shaHex(mustJSON([]string{d.Publisher, normalizeURL(d.URL), d.Title, d.Body, d.Kind}))
+		src, ok := snap.Sources[c.sourceID]
+		if !ok {
 			continue
+		}
+		if old, ok := first[key]; ok {
+			prior := snap.Sources[old]
+			if prior.ArrivedAt.Before(src.ArrivedAt) || (prior.ArrivedAt.Equal(src.ArrivedAt) && old < src.ID) {
+				continue
+			}
+		}
+		first[key] = src.ID
+	}
+	for _, id := range first {
+		view.Sources[id] = snap.Sources[id]
+	}
+	previous := map[string]worldmachine.BeatSplitProposal{}
+	for _, p := range worldmachine.DetectBeatSplits(&view, mid, worldmachine.BeatSplitOptions{}) {
+		previous[p.ProposedEntityID] = p
+	}
+	var out []TopicSplit
+	for _, p := range worldmachine.DetectBeatSplits(&view, at, worldmachine.BeatSplitOptions{}) {
+		prior, ok := previous[p.ProposedEntityID]
+		if !ok || prior.ParentDeskID != p.ParentDeskID || e.desks[p.ParentDeskID] == nil {
+			continue
+		}
+		// Count the work on the actual reports supporting this proposal,
+		// rather than incidental mentions of a co-occurring entity.
+		supporting := map[string]bool{}
+		for _, id := range prior.SourceIDs {
+			supporting[id] = true
+		}
+		for _, id := range p.SourceIDs {
+			supporting[id] = true
 		}
 		s := TopicSplit{Parent: p.ParentDeskID, Child: p.ProposedEntityID, At: at, Evidence: p.Evidence}
 		for _, r := range e.research {
-			if r.TopicDeskID != p.ParentDeskID || len(r.Requests) == 0 || r.StartedAt.After(at) {
+			// Each subscribing vertical sees one dependency. The run still
+			// incurs cost only once, including when two desks ask together.
+			if r.Status == "interrupted_by_restart" {
 				continue
 			}
-			c := e.captures[r.Requests[0].CaptureID]
-			if c == nil || len(sharedStrings(c.delivery.Entities, p.TopicEntities)) == 0 {
+			var joined time.Time
+			for _, req := range r.Requests {
+				if req.DeskID != p.ParentDeskID || req.At.After(at) {
+					continue
+				}
+				if r.CompletedAt != nil && req.At.After(*r.CompletedAt) {
+					continue
+				}
+				c := e.captures[req.CaptureID]
+				if c != nil && supporting[c.sourceID] {
+					joined = req.At
+					break
+				}
+			}
+			if !joined.After(start) {
 				continue
 			}
-			if r.StartedAt.After(mid) {
+			if joined.After(mid) {
 				s.Current.Started++
-			} else if r.StartedAt.After(start) {
+			} else {
 				s.Previous.Started++
 			}
-			if r.Status == "pending" {
+			if r.Status == "pending" || (r.Status == "completed" && !r.Sufficient) {
 				s.Pending++
 			}
-			if t := r.CompletedAt; t != nil && !t.After(at) {
+			if t := r.CompletedAt; r.Sufficient && t != nil && !t.After(at) {
 				if t.After(mid) {
 					s.Current.Finished++
 				} else if t.After(start) {
@@ -84,7 +139,7 @@ func (e *Engine) topicSplits(snap *worldmachine.Snapshot, at time.Time) []TopicS
 	return out
 }
 
-// BeatReport groups exact selections in editorial order. The fixture
+// BeatReport groups nominations before the front ranks or omits them. The fixture
 // parent retains every selected child item and its original score.
 type BeatReport struct {
 	DeskID     string          `json:"desk_id"`
