@@ -43,7 +43,7 @@ export async function workspaceCheck(page,base){
   '/api/texture/revisions/v2':{doc_id:'n',revision_id:'v2',version_number:2,content:'Previous text'},
   '/api/email/aliases':{aliases:[{address:'me@example.invalid'}]},
   '/api/email/messages':{unread:5,messages:[{id:'m',subject:'A note',snippet:'First note'},{id:'r',subject:'Re: A note',snippet:'Second note'}]},
-  '/api/email/messages/m':{message:{id:'m',subject:'A note',from_address:'sender@example.invalid'},text_body:'Plain message',html_body:'<img src=x onerror="window.bad=true">'}
+  '/api/email/messages/m':{message:{id:'m',subject:'A note',from_address:'sender@example.invalid'},text_body:'Plain message\n\n> Older reply\n\nLast paragraph',recipients:{cc:[{address:'desk@example.invalid'}]},html_body:'<img src=x onerror="window.bad=true">'}
  }
  const freshText='Fresh document\n\n**With a body** and [link](https://example.invalid/hello)'
  const firstSent=delay(),acknowledge=delay()
@@ -600,6 +600,14 @@ export async function workspaceCheck(page,base){
   await id('item-Mail-0').filter({hasText:'First note'}).click()
   await id('body-Mail').filter({hasText:'Plain message'}).waitFor()
   assert.equal(await page.evaluate(()=>!!window.bad),false)
+  await id('mail-envelope').filter({hasText:'Cc desk@example.invalid'}).waitFor()
+  await id('body-Mail').getByText('Last paragraph').waitFor()
+  const older=id('body-Mail').getByText('Older reply',{exact:true})
+  assert.equal(await older.count(),0)
+  await id('mail-quote-1').click()
+  await older.waitFor()
+  await id('mail-quote-1').click()
+  await older.waitFor({state:'detached'})
   await id('mail-envelope').filter({hasText:'sender@example.invalid'}).waitFor()
   await id('reply-mail').click()
   await page.setViewportSize({width:320,height:440})
