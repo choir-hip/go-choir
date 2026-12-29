@@ -43,7 +43,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const [face,quiet,primary,secondary,onPrimary,positive,negative]=sampleInks.split(';')
     const palette=sample?{...theme,id:tag.slice(6),paper:swatch('paper',paper),paper2:swatch('paper',paper2),fg:face,muted:quiet,accent:primary,accent2:secondary,onAccent:onPrimary,success:positive,danger:negative}:theme
     const tint=sample?groundTones(palette):tones
-    const key=seed+'|'+w+'x'+h+'|'+palette.paper+'|'+sampleInks
+    const key=seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
     const card=row||tag.startsWith('shelf-entry-')||el.matches(queueSelector)||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
     const g=groundPaint(seed+'|'+w+'x'+h)

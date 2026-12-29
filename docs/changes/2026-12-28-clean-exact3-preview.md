@@ -2129,3 +2129,7 @@ Keep the player at 16 by 9 inside its own window. Label YouTube details
 as video navigation, put actions inside the row paint, and show the actual
 default palette and fixed scheme in Appearance. Covered by the Shows and
 theme checks. Revert these presentation changes to undo.
+
+Palette samples now bind both ground colors. Download feedback follows the
+selected file as well as the directory visit. A refused Markdown download
+must not show an error on the next PDF. Revert these bindings to undo.
