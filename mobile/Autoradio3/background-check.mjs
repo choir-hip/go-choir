@@ -6,9 +6,13 @@ export async function installSessionProbe(page){
   await page.evaluate(()=>{
     if(!window.transport){
       window.transport={}
-      const media=navigator.mediaSession
-      const set=media.setActionHandler.bind(media)
-      media.setActionHandler=(name,fn)=>{set(name,fn);window.transport[name]=fn}
+      // WebKit can discard navigator's unreferenced MediaSession wrapper.
+      const prototype=Object.getPrototypeOf(navigator.mediaSession)
+      const set=prototype.setActionHandler
+      prototype.setActionHandler=function(name,fn){
+        set.call(this,name,fn)
+        window.transport[name]=fn
+      }
     }
     if(!navigator.audioSession)Object.defineProperty(navigator,'audioSession',{configurable:true,value:{type:'auto'}})
   })
@@ -37,6 +41,23 @@ export async function checkBackground(page,title,paused=false){
 }
 
 export async function checkTransport(page){
+  try{
+    await page.evaluate(()=>{
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'})
+      Object.defineProperty(document,'hidden',{configurable:true,value:true})
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await interruptedPlayer(page)
+  }finally{
+    await page.evaluate(()=>{
+      delete document.visibilityState
+      delete document.hidden
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+  }
+}
+
+async function interruptedPlayer(page){
   const player=await page.getByTestId('radio-audio').elementHandle()
   // An interruption can pause the element without sending a button action.
   const position=await player.evaluate(a=>{a.pause();return a.currentTime})
