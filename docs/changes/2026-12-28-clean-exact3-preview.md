@@ -1583,3 +1583,11 @@ revert for prior behavior. No account or message transport changes.
 
 Signal, Chrome Pastel and Liquid Metal now share the Rothko serif stack
 for reading. Keep UI labels and actions in system sans across all themes.
+
+On the rebuilt shell at 7e123dd0a2, Safari in iOS 27.3 Simulator at
+75% kept the same scale and 536 CSS pixel width through focus. The outer
+scroll offset stayed zero. The prompt ended at 502 of 512 available CSS
+pixels, leaving only its usual 10 pixel field inset. The signed-in phone
+path and a physical iPhone remain unproved. The original image fixture
+decoded 120 by 80 pixels and verified URL revocation on Back, and the
+PDF slot shrank with the available window height.
