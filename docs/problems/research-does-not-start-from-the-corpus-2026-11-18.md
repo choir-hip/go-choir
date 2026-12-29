@@ -468,3 +468,10 @@ schema version. Reconciliation must retain the beat's actual judgment,
 refuse future, nonfinite or stale selections, and distinguish an update
 to an older sibling from the opening of another account. Test that after
 acceptance mutating a nomination map cannot change a recorded selection.
+
+The replay Texture writer looks for related publications only on v1.
+A correction can drop an existing transclusion, and the research cast
+itself contains only a capture. Exercise a follow-up question on a
+correction. Require the cast to cite the previous revision, exclude
+future evidence, and retain relevant sibling context in the update.
+Test stale sibling updates independently from shared incident identity.

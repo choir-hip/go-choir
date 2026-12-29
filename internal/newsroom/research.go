@@ -36,6 +36,9 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 	byKey := map[string][]pendingQuestion{}
 	var keyOrder []string
 	for _, pq := range bs.questions {
+		if e.captures[pq.captureID] == nil || e.incidents[pq.incidentID] == nil {
+			return fmt.Errorf("question lacks capture or incident")
+		}
 		for _, key := range pq.questionKeys {
 			key = strings.ToLower(strings.TrimSpace(key))
 			if key == "" {
@@ -85,7 +88,9 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 				e.attachResearchRunToIncident(req.IncidentID, req.DeskEntityID, req.QuestionKey, run.ID)
 			}
 			if run.Status == "pending" && hasFixture {
-				e.completeResearchRun(run, fixture, bs.at)
+				if err := e.completeResearchRun(run, fixture, bs.at); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -111,7 +116,9 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 		e.research[key] = run
 		e.researchOrder = append(e.researchOrder, key)
 		if hasFixture {
-			e.completeResearchRun(run, fixture, bs.at)
+			if err := e.completeResearchRun(run, fixture, bs.at); err != nil {
+				return err
+			}
 		} else {
 			obID := walkID("obligation", inquiryKind, key)
 			ob := Obligation{
@@ -140,6 +147,40 @@ func (e *Engine) processResearchRequests(ctx context.Context, bs *batchState) er
 	return nil
 }
 
+// priorReporting selects exact revisions visible at the decision. A shared
+// investigation can link verticals. Shared entities alone only supply
+// context inside a beat. Neither establishes independent corroboration.
+func (e *Engine) priorReporting(inc *incidentState, key string, at time.Time) []RevisionRecord {
+	var prior []RevisionRecord
+	for _, id := range e.publicationOrder {
+		pub := e.publications[id]
+		if pub == nil {
+			continue
+		}
+		other := e.incidents[pub.IncidentID]
+		if other == nil {
+			continue
+		}
+		related := other == inc || (other.beatID == inc.beatID && len(sharedStrings(inc.entities, other.entities)) > 0) || len(sharedStrings(inc.researchIDs, other.researchIDs)) > 0
+		if !related && key != "" {
+			if run := e.research[key]; run != nil {
+				related = containsString(other.researchIDs, run.ID)
+			}
+		}
+		if !related {
+			continue
+		}
+		for i := len(pub.Revisions) - 1; i >= 0; i-- {
+			rev := pub.Revisions[i]
+			if !rev.PublishedAt.After(at) {
+				prior = append(prior, rev)
+				break
+			}
+		}
+	}
+	return prior
+}
+
 func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pendingQuestion, at time.Time) ResearchRequest {
 	question := fixture.Question
 	if question == "" {
@@ -155,24 +196,37 @@ func (e *Engine) newResearchRequest(key string, fixture ResearchFixture, pq pend
 	source := e.captures[pq.captureID].delivery
 	sourceID := source.SourceID
 	if sourceID == "" {
-		sourceID = source.Publisher
+		sourceID = "publisher:" + source.Publisher
+	}
+	var prior []string
+	for _, rev := range e.priorReporting(e.incidents[pq.incidentID], key, at) {
+		prior = append(prior, rev.RevisionID)
 	}
 	return ResearchRequest{
-		SourceID:      sourceID,
-		ID:            reqID,
-		DeskID:        pq.deskID,
-		DeskEntityID:  pq.deskID,
-		IncidentID:    pq.incidentID,
-		CaptureID:     pq.captureID,
-		QuestionKey:   key,
-		Question:      question,
-		At:            pq.at,
-		Reason:        reason,
-		Justification: justification,
+		PriorRevisionIDs: prior,
+		SourceID:         sourceID,
+		ID:               reqID,
+		DeskID:           pq.deskID,
+		DeskEntityID:     pq.deskID,
+		IncidentID:       pq.incidentID,
+		CaptureID:        pq.captureID,
+		QuestionKey:      key,
+		Question:         question,
+		At:               at,
+		Reason:           reason,
+		Justification:    justification,
 	}
 }
 
-func (e *Engine) completeResearchRun(run *ResearchRun, fixture ResearchFixture, at time.Time) {
+func (e *Engine) completeResearchRun(run *ResearchRun, fixture ResearchFixture, at time.Time) error {
+	if len(run.Casts) != len(run.Requests) {
+		return fmt.Errorf("research %s has unmatched requests", run.ID)
+	}
+	for i, req := range run.Requests {
+		if run.Casts[i].RecordID != fmt.Sprintf(inquiryKind+":cast:%s:%d", req.ID, i+1) {
+			return fmt.Errorf("research %s has mismatched cast", run.ID)
+		}
+	}
 	run.Status = "completed"
 	run.CompletedAt = timePtr(at)
 	run.Answer = fixture.Answer
@@ -193,6 +247,7 @@ func (e *Engine) completeResearchRun(run *ResearchRun, fixture ResearchFixture, 
 	if obID := walkID("obligation", inquiryKind, run.QuestionKey); e.openObligations[obID].ID != "" {
 		delete(e.openObligations, obID)
 	}
+	return nil
 }
 
 func (e *Engine) noteOpenQuestion(req ResearchRequest, run *ResearchRun, status string) {
@@ -273,7 +328,7 @@ func newResearchCastRecord(req ResearchRequest, seq int) types.CommitmentRecord 
 		Addressee:   fixtureResearchActor,
 		// The actor is shared. Separate topic inboxes carry independent work.
 		Inbox: fixtureResearchActor + ":" + shaHex([]byte(req.QuestionKey)), SenderInbox: req.DeskEntityID,
-		EvidenceRefs: []string{req.CaptureID},
+		EvidenceRefs: append([]string{req.CaptureID}, req.PriorRevisionIDs...),
 		SubjectRefs: map[string]string{
 			"source_id": req.SourceID, "question_key": req.QuestionKey, "incident_id": req.IncidentID,
 		},
