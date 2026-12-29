@@ -146,7 +146,7 @@ export async function revisionCheck(page,base){
     await id('reader-share').filter({hasText:'Share'}).waitFor()
     await id('reader-page').evaluate(e=>e.scrollTop=500)
     assert.ok(await id('reader-page').evaluate(e=>e.scrollTop>400))
-    for(const name of ['reader-close','reader-share','reader-copy-link','reader-copy-text']){
+    for(const name of ['reader-close','reader-share','reader-copy-link','reader-copy-text','reader-versions']){
       const b=await id(name).boundingBox()
       assert.ok(b.y>=0 && b.y<60 && b.height>=44 && b.x>=0 && b.x+b.width<=320)
     }
@@ -161,13 +161,13 @@ export async function revisionCheck(page,base){
     await id('reader-step-1').click()
     await id('reader-title').filter({hasText:'Edition 1'}).waitFor()
     assert.equal(new URL(page.url()).searchParams.get('page'),bare+'/v1')
-    assert.equal(await id('reader-step-3').count(),0)
     await id('reader-versions').click()
+    assert.equal(await id('reader-step-3').count(),0)
     await id('reader-step-2').waitFor()
     await id('reader-step-4').click()
     await id('reader-title').filter({hasText:'Edition 4'}).waitFor()
-    assert.equal(await id('reader-step-3').count(),0)
     await id('reader-versions').click()
+    assert.equal(await id('reader-step-3').count(),0)
     await id('reader-step-2').click()
     await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
     await page.waitForFunction(()=>document.querySelector('[data-testid=reader-page]').scrollTop>400)
