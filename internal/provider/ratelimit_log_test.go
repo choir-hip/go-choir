@@ -239,8 +239,18 @@ func TestRateLimitSiteChatGPTLogsThe401AndTheRetry(t *testing.T) {
 	p.httpClient = srv.Client()
 	p.auth.refreshURL = refreshServer.URL
 	p.auth.httpClient = refreshServer.Client()
-	if _, err := p.Call(context.Background(), LLMRequest{Messages: rlReq().Messages, MaxTokens: 64}); err != nil {
+	var statuses []int
+	ctx := WithInferenceAttempts(context.Background(), func(model string) func(int) {
+		if model != "gpt-6-luna" {
+			t.Fatal(model)
+		}
+		return func(status int) { statuses = append(statuses, status) }
+	})
+	if _, err := p.Call(ctx, LLMRequest{Messages: rlReq().Messages, MaxTokens: 64}); err != nil {
 		t.Fatal(err)
+	}
+	if len(statuses) != 2 || statuses[0] != 401 || statuses[1] != 200 {
+		t.Fatalf("inference only, got %v", statuses)
 	}
 	rlWant(t, cap, "chatgpt", "gpt-6-luna", 401)
 	rlWant(t, cap, "chatgpt", "gpt-6-luna", 200)

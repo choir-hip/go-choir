@@ -110,7 +110,7 @@ func (p *RiverProvider) call(ctx context.Context, req LLMRequest, onChunk func(S
 	}
 
 	log.Printf("provider: river call model=%s stream=%t reasoning=%s", logModel(modelID), req.Stream, logModel(body.ReasoningEffort))
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("river: http call: %w", err)
 	}

@@ -48,6 +48,7 @@ const JudgmentScopeOpedGate = "oped_gate"
 // JevTransport calls OpenRouter's Decisions alpha endpoint without exposing
 // the provider credential to VM guests.
 type JevTransport struct {
+	attempts   *attemptJournal
 	enabled    bool
 	apiKey     string
 	httpClient *http.Client
@@ -102,10 +103,26 @@ func (t *JevTransport) Enabled() bool {
 
 // Decide returns the exact successful OpenRouter response body. In particular,
 // answer probability distributions are neither selected nor normalized here.
-func (t *JevTransport) Decide(ctx context.Context, computerID string, request JudgmentRequest) ([]byte, error) {
+func (t *JevTransport) Decide(ctx context.Context, computerID string, request JudgmentRequest) (result []byte, resultErr error) {
 	if !t.Enabled() {
 		return nil, errJevTransportDisabled
 	}
+	caller, _ := ctx.Value(jevAttemptCaller{}).([2]string)
+	a := t.attempts.start("jev", computerID, caller[0], caller[1], jevSiteFrom(ctx), "openrouter", jevModel)
+	a.row.SelectedModel = jevModel
+	defer func() {
+		// A panic leaves an unmatched admission instead of a false success.
+		if result == nil && resultErr == nil {
+			return
+		}
+		switch resultErr.(type) {
+		case *jevLimitedError:
+			a.row.ErrorClass = "limited"
+		case *upstreamHeldError:
+			a.row.ErrorClass = "held"
+		}
+		a.end(true, resultErr)
+	}()
 	if t.apiKey == "" {
 		return nil, fmt.Errorf("OpenRouter credential is unavailable")
 	}
@@ -120,6 +137,7 @@ func (t *JevTransport) Decide(ctx context.Context, computerID string, request Ju
 	class, _ := judgmentRateScope(request.Scope)
 	desk, run := jevCallerFrom(ctx)
 	release, queued, err := t.limit().acquire(ctx, computerID, class)
+	a.row.QueuedMS = new(queued.Milliseconds())
 	if err != nil {
 		// A refusal at the limiter is a call the logs and the hour summary
 		// must see.
@@ -141,7 +159,7 @@ func (t *JevTransport) Decide(ctx context.Context, computerID string, request Ju
 		return nil, &upstreamHeldError{name: "Jev judgment provider", until: until}
 	}
 	started := time.Now()
-	response, status, err := t.call(ctx, computerID, request)
+	response, status, err := t.call(ctx, computerID, request, a)
 	upstream := time.Since(started)
 	logJevCall(computerID, class, jevSiteFrom(ctx), desk, run, jevRequestBytes(request), len(request.Questions), queued, upstream, status, err)
 	if line := t.stats.observe(time.Now(), upstream, queued, status, err == nil); line != "" {
@@ -152,7 +170,7 @@ func (t *JevTransport) Decide(ctx context.Context, computerID string, request Ju
 
 // call is one upstream request under a held limiter slot. It returns the
 // upstream status (0 when none arrived).
-func (t *JevTransport) call(ctx context.Context, computerID string, request JudgmentRequest) ([]byte, int, error) {
+func (t *JevTransport) call(ctx context.Context, computerID string, request JudgmentRequest, a *attemptCall) ([]byte, int, error) {
 	upstreamRequest, err := json.Marshal(struct {
 		Model     string                     `json:"model"`
 		State     json.RawMessage            `json:"state"`
@@ -174,7 +192,11 @@ func (t *JevTransport) call(ctx context.Context, computerID string, request Judg
 	httpRequest.Header.Set("Content-Type", "application/json")
 	httpRequest.Header.Set("Accept", "application/json")
 
+	done := a.dispatch(jevModel)
 	response, err := t.httpClient.Do(httpRequest)
+	if response != nil {
+		done(response.StatusCode)
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			t.hold.fail(t.clock(), false)
@@ -183,12 +205,14 @@ func (t *JevTransport) call(ctx context.Context, computerID string, request Judg
 	}
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(response.Body, jevTransportMaxBodySize+1))
+	a.row.UpstreamMS = new(time.Since(a.upstream).Milliseconds())
 	if err != nil {
 		return nil, response.StatusCode, fmt.Errorf("read OpenRouter response: %w", err)
 	}
 	if len(body) > jevTransportMaxBodySize {
 		return nil, response.StatusCode, fmt.Errorf("OpenRouter response exceeds transport limit")
 	}
+	a.jevUsage(body)
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		switch code := response.StatusCode; {
 		case isHardUpstreamStatus(code):
@@ -245,6 +269,7 @@ func (t *JevTransport) call(ctx context.Context, computerID string, request Judg
 			Distribution:      json.RawMessage(body),
 		},
 	}); err != nil {
+		a.row.ErrorClass = "receipt"
 		return nil, response.StatusCode, fmt.Errorf("write Jev transport receipt: %w", err)
 	}
 	return body, response.StatusCode, nil
