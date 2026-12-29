@@ -208,22 +208,54 @@ func TestLocalRefusalJournalRoundTrip(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "")
 	t.Setenv("GATEWAY_JEV_RECEIPT_PATH", filepath.Join(dir, "legacy"))
 	tr := gateway.NewJevTransportFromEnv(true)
-	new(gateway.Handler).SetInferenceJournal(tr)
+	h := new(gateway.Handler)
+	h.SetInferenceJournal(tr)
 	start := time.Now().UTC()
 	if _, err := tr.Decide(t.Context(), "fixture", gateway.JudgmentRequest{}); err == nil {
 		t.Fatal("expected local refusal")
+	}
+	if err := h.CloseInferenceJournal(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "inference-attempts.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Discover only the random writer identity. One call on this fresh
-	// writer independently fixes the expected sequence interval to [1,2].
-	var a gateway.AttemptReceipt
-	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&a); err != nil {
+	inventory, err := os.ReadFile(filepath.Join(dir, "inference-attempts.jsonl.writers"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	w := Window{Computer: "fixture", Start: start, End: time.Now().UTC().Add(time.Nanosecond), Writers: []Bounds{{a.WriterID, 1, 2, true}}}
+	var open, closed gateway.JournalBounds
+	dec := json.NewDecoder(bytes.NewReader(inventory))
+	if err := dec.Decode(&open); err != nil {
+		t.Fatal(err)
+	}
+	if err := dec.Decode(&closed); err != nil {
+		t.Fatal(err)
+	}
+	b, err := ClosedBounds(open, closed, true)
+	if err != nil || b.Last != 2 {
+		t.Fatal("expected two acknowledged offers", err)
+	}
+	if _, err := ClosedBounds(open, closed, false); err == nil {
+		t.Fatal("accepted missing close acknowledgement")
+	}
+	for _, change := range []func(*gateway.JournalBounds){
+		func(s *gateway.JournalBounds) { s.Lost++ },
+		func(s *gateway.JournalBounds) { s.AfterClose++ },
+		func(s *gateway.JournalBounds) { s.StorageErrors++ },
+		func(s *gateway.JournalBounds) { s.Synced-- },
+		func(s *gateway.JournalBounds) { s.Outstanding++ },
+		func(s *gateway.JournalBounds) { s.WriterID = other },
+		func(s *gateway.JournalBounds) { s.Sealed = nil },
+	} {
+		bad := closed
+		change(&bad)
+		if _, err := ClosedBounds(open, bad, true); err == nil {
+			t.Fatal("accepted incomplete interval")
+		}
+	}
+	w := Window{Computer: "fixture", Start: start, End: time.Now().UTC().Add(time.Nanosecond), Writers: []Bounds{b}}
 	got, err := Export(bytes.NewReader(raw), w)
 	if err != nil || len(got) != 1 || got[0].Status != "refused" || got[0].Dispatched || got[0].Selected != "" || got[0].CostUSD != "" {
 		t.Fatalf("local refusal round trip: %v", err)

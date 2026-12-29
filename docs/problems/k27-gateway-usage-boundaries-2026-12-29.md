@@ -21,3 +21,8 @@ At a6edccdaab the producer also records relay outcomes, circuit and quota
 refusals and protected desk identifiers. The original verifier's fixed
 vocabulary and raw desk fixture disagree with that contract. Check the
 producer's route and usage source together, including failed Jev responses.
+
+At 75f4a7df62 a request can finish before the diagnostic file exists.
+The earlier round trip failed on that race. Require the independent close
+acknowledgement and matching opening and closing records, including clean
+drain, before deriving a nonempty writer interval.

@@ -186,6 +186,11 @@ func main() {
 	judgments := gateway.NewJevTransportFromEnv(cfg.JevJudgmentsEnabled)
 	handler.SetJevTransport(judgments)
 	handler.SetInferenceJournal(judgments)
+	s.AddShutdownHook(func(ctx context.Context) {
+		if err := handler.CloseInferenceJournal(ctx); err != nil {
+			log.Printf("gateway: attempt journal drain failed: %v", err)
+		}
+	})
 
 	// M22b / C20: wire per-service health checkers so GET /health/{service}
 	// can probe the live host dependencies (gateway.DefaultServiceHealthURLs)

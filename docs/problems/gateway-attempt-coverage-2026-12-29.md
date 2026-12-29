@@ -36,3 +36,14 @@ Test relay JSON, SSE, HTTP errors and unchanged spend, local refusal, untrusted
 metadata, opaque identifiers and an absent retry callback. Measure synchronous
 journal overhead on disposable storage. Preserve authorization, retry and
 billing behavior. No doctrine change. Revert this follow-up for rollback.
+
+## Writer isolation review at a6edccdaab
+
+Red follow-up failure list. The synchronous benchmark spent 17.9 ms per
+pair. A stalled diagnostic disk could consume the Jev deadline or hold up
+relay delivery. A queue can hide lost tails, a crash can leave an open
+writer, a concurrent close can race producers, and unbounded appends can
+consume space needed by the mandatory Jev receipt. Test a blocked sink,
+overflow, concurrent closes, failed appends and retained evidence at capacity.
+Keep provider decisions, Jev transport receipts and charges unchanged.
+Disposable proof only. No doctrine change. Revert the writer change to undo.
