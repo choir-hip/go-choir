@@ -425,11 +425,11 @@ never govern model admission. At overflow only diagnostic rows are lost.
 A crash may lose queued rows, including admissions. An open writer cannot
 certify a window. Required Jev distribution writes remain synchronous.
 
-- GET /health exposes `attempt_writer` independently of the receipt file,
+- Only the in-process `InferenceJournalBounds()` accessor exposes live writer bounds,
   even while storage stalls. `last` counts all offers before sealing, including
   overflow. `synced` counts acknowledged rows. `lost` includes dropped,
   unencodable and unacknowledged rows. A failed sync can leave visible bytes.
-  `last - synced - lost` is pending. Health readiness does not depend on this.
+  `last - synced - lost` is pending. Public GET /health omits writer details.
 - The worker writes an opening and a provisional closing JournalBounds
   line to `inference-attempts.jsonl.writers`. A closing line always has
   `closed=true`, `provisional=true` and `writes_ok=false`. Visible bytes

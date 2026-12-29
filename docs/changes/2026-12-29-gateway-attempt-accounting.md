@@ -31,3 +31,10 @@ Call and Stream responses. The previous error guard dropped both. Failures
 still propagate and do not become successful calls in the served-only
 shadow meter. No new grants, pricing changes or retry. Both local regression
 cases observed zero cost before correction. Staging unproved. Revert to undo.
+
+The public health endpoint omits journal identity, counts and timestamps.
+The host retains in-process writer bounds and independent drain logs. A
+blocked-sink regression failed before removal and the gateway and exporter
+race suites passed afterwards. This red correction changes diagnostic
+visibility only. It adds no authority, model calls or exceptions to the
+owner budget. Revert the correction to undo. Staging remains unproved.

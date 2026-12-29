@@ -26,12 +26,11 @@ const inferenceTimeout = 10 * time.Minute
 
 // HealthResponse is the JSON structure returned by GET /health.
 type gatewayHealthResponse struct {
-	AttemptWriter    *JournalBounds `json:"attempt_writer,omitempty"`
-	Status           string         `json:"status"`
-	Service          string         `json:"service"`
-	Provider         string         `json:"provider"`
-	ActiveIdentities int            `json:"active_identities"`
-	SearchProviders  []string       `json:"search_providers,omitempty"`
+	Status           string   `json:"status"`
+	Service          string   `json:"service"`
+	Provider         string   `json:"provider"`
+	ActiveIdentities int      `json:"active_identities"`
+	SearchProviders  []string `json:"search_providers,omitempty"`
 	// PromptCache is the per-provider cached-input share since the gateway
 	// started: sample it twice and subtract for an hourly ratio.
 	PromptCache map[string]gatewayCacheHealth `json:"prompt_cache,omitempty"`
@@ -321,9 +320,6 @@ func (h *Handler) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		ActiveIdentities: h.registry.ActiveCount(),
 	}
 
-	if h.attempts != nil {
-		resp.AttemptWriter = new(h.attempts.snapshot())
-	}
 	if h.searchClient != nil {
 		resp.SearchProviders = h.searchClient.AvailableProviders()
 	}

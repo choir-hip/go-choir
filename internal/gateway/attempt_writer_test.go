@@ -43,9 +43,9 @@ func TestAttemptBlockedWriter(t *testing.T) {
 	h.attempts = j
 	w := httptest.NewRecorder()
 	h.HandleHealth(w, httptest.NewRequest("GET", "/health", nil))
-	var health gatewayHealthResponse
-	if err := json.Unmarshal(w.Body.Bytes(), &health); err != nil || health.AttemptWriter == nil || health.AttemptWriter.Lost == 0 {
-		t.Fatal("missing health loss", err)
+	var health map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &health); err != nil || w.Code != 200 || health["status"] == nil || health["attempt_writer"] != nil {
+		t.Fatal("invalid public health or disclosed writer diagnostics", err)
 	}
 	s := j.snapshot()
 	if stub.calls != 3 || s.Last != 6 || s.Lost == 0 || s.WritesOK || s.Closed {

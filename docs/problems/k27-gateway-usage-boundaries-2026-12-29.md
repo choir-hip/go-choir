@@ -26,3 +26,10 @@ At 75f4a7df62 a request can finish before the diagnostic file exists.
 The earlier round trip failed on that race. Require the independent close
 acknowledgement and matching opening and closing records, including clean
 drain, before deriving a nonempty writer interval.
+
+Public health and operator evidence serve different callers. The writer
+snapshot introduced in 9ca4d75203 publishes workload counters, identity
+and timing to anonymous health readers. Regression requirement: a blocked
+writer with known losses must keep that evidence in its operator snapshot
+while GET /health omits the entire writer object. No budget, credential,
+drain or dispatch semantics should change.
