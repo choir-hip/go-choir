@@ -20,9 +20,9 @@ func ParseDecisionsJSON(raw []byte) ([]ModelDecision, error) {
 
 // AuditDecisions verifies model-driven continuing beat and front decisions
 // against the frozen manifest and intake stream. It checks per-desk history,
-// cutoff evidence availability, forecast validity, settlement witness timing,
-// accountable omissions, and optional usage-record linkage. It never scores
-// importance or evaluates claim truthfulness.
+// cutoff evidence availability, same-edition closure, forecast validity,
+// settlement witness timing, accountable omissions, and strict 1-to-1
+// usage-record linkage. It never scores importance or evaluates claim truth.
 func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecision, usage *UsageLedger) (DecisionAudit, error) {
 	if err := VerifyManifest(manifest, canonicalIntake); err != nil {
 		return DecisionAudit{}, err
@@ -35,7 +35,7 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 	if err != nil {
 		return DecisionAudit{}, err
 	}
-	norm, arrivedTimes, availTimes, editionTimes, _, err := validateAndNormalizeIntake(stream)
+	norm, arrivedTimes, availTimes, editionTimes, _, winStart, winEnd, err := validateAndNormalizeIntake(stream)
 	if err != nil {
 		return DecisionAudit{}, err
 	}
@@ -57,13 +57,26 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 
 	var usageByID map[string]UsageRecord
 	if usage != nil {
+		if usage.Schema != UsageLedgerSchema {
+			return DecisionAudit{}, fmt.Errorf("usage ledger schema = %q, want %q", usage.Schema, UsageLedgerSchema)
+		}
 		if usage.ManifestSHA256 != manifest.ManifestSHA256 {
 			return DecisionAudit{}, fmt.Errorf("usage ledger manifest_sha256 %q does not match manifest %q", usage.ManifestSHA256, manifest.ManifestSHA256)
 		}
+		armID := strings.TrimSpace(usage.ArmID)
+		if armID == "" {
+			return DecisionAudit{}, fmt.Errorf("usage ledger arm_id is required")
+		}
 		usageByID = make(map[string]UsageRecord, len(usage.Records))
 		for _, rec := range usage.Records {
+			if strings.TrimSpace(rec.RecordID) == "" {
+				return DecisionAudit{}, fmt.Errorf("usage ledger contains record with empty record_id")
+			}
 			if _, dup := usageByID[rec.RecordID]; dup {
 				return DecisionAudit{}, fmt.Errorf("duplicate usage record_id %q", rec.RecordID)
+			}
+			if strings.TrimSpace(rec.ArmID) != armID {
+				return DecisionAudit{}, fmt.Errorf("usage record %q arm_id %q != ledger arm_id %q", rec.RecordID, rec.ArmID, armID)
 			}
 			usageByID[rec.RecordID] = rec
 		}
@@ -98,7 +111,7 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 	var agenda []string
 	lastEdition := -1
 	frontClosedEdition := -1
-	linkedUsage := map[string]bool{}
+	linkedUsageOwner := map[string]string{}
 
 	for i, row := range rows {
 		id := strings.TrimSpace(row.ID)
@@ -106,6 +119,15 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 		if id == "" || desk == "" {
 			return DecisionAudit{}, fmt.Errorf("decision %d: id and desk are required", i)
 		}
+		if row.Edition < lastEdition || row.Edition <= frontClosedEdition {
+			return DecisionAudit{}, fmt.Errorf("decision %q: edition %d is out of order or after edition close", id, row.Edition)
+		}
+		// Edition closure: beat nominations from an earlier edition MUST be reconciled
+		// by front at that edition before advancing to a later edition.
+		if lastEdition >= 0 && row.Edition > lastEdition && len(pending) > 0 {
+			return DecisionAudit{}, fmt.Errorf("decision %q: edition %d advanced with unreconciled pending beat nominations from edition %d", id, row.Edition, lastEdition)
+		}
+
 		isFront := desk == "front"
 		if !isFront {
 			if !beats[desk] {
@@ -120,9 +142,6 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 			strings.TrimSpace(row.Prediction) == "" ||
 			strings.TrimSpace(row.Response) == "" {
 			return DecisionAudit{}, fmt.Errorf("decision %q: change, significance, prediction, and response are required", id)
-		}
-		if row.Edition < lastEdition || row.Edition <= frontClosedEdition {
-			return DecisionAudit{}, fmt.Errorf("decision %q: edition %d is out of order or after edition close", id, row.Edition)
 		}
 		if _, exists := decisions[id]; exists {
 			return DecisionAudit{}, fmt.Errorf("duplicate decision id %q", id)
@@ -277,7 +296,16 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 			if isFront {
 				wantStage = StageFrontDecision
 			}
+			wantEditionID := norm.Editions[row.Edition].EditionID
+			seenRowUID := map[string]bool{}
 			for _, uid := range row.UsageIDs {
+				if seenRowUID[uid] {
+					return DecisionAudit{}, fmt.Errorf("decision %q: duplicate usage_record_id %q", id, uid)
+				}
+				seenRowUID[uid] = true
+				if prevOwner, already := linkedUsageOwner[uid]; already {
+					return DecisionAudit{}, fmt.Errorf("decision %q: usage_record_id %q already claimed by decision %q", id, uid, prevOwner)
+				}
 				rec, ok := usageByID[uid]
 				if !ok {
 					return DecisionAudit{}, fmt.Errorf("decision %q: unknown usage_record_id %q", id, uid)
@@ -285,14 +313,23 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 				if rec.Stage != wantStage {
 					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q has stage %q, want %q", id, uid, rec.Stage, wantStage)
 				}
+				if did := strings.TrimSpace(rec.DecisionID); did != "" && did != id {
+					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q belongs to decision %q", id, uid, did)
+				}
+				if eid := strings.TrimSpace(rec.EditionID); eid != "" && eid != wantEditionID {
+					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q belongs to edition %q, want %q", id, uid, eid, wantEditionID)
+				}
 				recAt, err := parseStrictTime(rec.OccurredAt)
 				if err != nil {
 					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q occurred_at: %w", id, uid, err)
 				}
+				if recAt.Before(winStart) || recAt.After(winEnd) || (norm.WindowClass == WindowHoldout7D && !recAt.Before(winEnd)) {
+					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q occurred_at %s outside window", id, uid, rec.OccurredAt)
+				}
 				if recAt.After(now) {
 					return DecisionAudit{}, fmt.Errorf("decision %q: usage record %q occurred after edition clock %s", id, uid, canonicalTime(now))
 				}
-				linkedUsage[uid] = true
+				linkedUsageOwner[uid] = id
 			}
 		}
 
@@ -312,8 +349,8 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 				if _, ok := decisions[did]; !ok {
 					return DecisionAudit{}, fmt.Errorf("usage record %q references unknown decision_id %q", rec.RecordID, did)
 				}
-				if !linkedUsage[rec.RecordID] {
-					return DecisionAudit{}, fmt.Errorf("usage record %q for decision %q was omitted from decision usage_record_ids", rec.RecordID, did)
+				if owner := linkedUsageOwner[rec.RecordID]; owner != did {
+					return DecisionAudit{}, fmt.Errorf("usage record %q for decision %q was not linked by that decision (linked by %q)", rec.RecordID, did, owner)
 				}
 			}
 		}
@@ -336,6 +373,6 @@ func AuditDecisions(manifest Manifest, canonicalIntake []byte, rows []ModelDecis
 		Agenda:             agenda,
 		Settled:            settled,
 		Open:               open,
-		LinkedUsageRecords: len(linkedUsage),
+		LinkedUsageRecords: len(linkedUsageOwner),
 	}, nil
 }

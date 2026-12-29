@@ -36,6 +36,14 @@ var validHoldoutSourceStatuses = map[string]bool{
 	"read":          true,
 }
 
+// validRelayKinds matches internal/sources/types.go RelayKind.
+var validRelayKinds = map[string]bool{
+	"original":   true,
+	"aggregator": true,
+	"relay":      true,
+	"mixed":      true,
+}
+
 func sha256Hex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
@@ -131,6 +139,138 @@ func ParseIntakeJSON(raw []byte) (IntakeStream, error) {
 	return stream, nil
 }
 
+// ParseManifestJSON strictly decodes a Manifest JSON payload.
+func ParseManifestJSON(raw []byte) (Manifest, error) {
+	var m Manifest
+	if err := decodeStrictJSON(raw, &m); err != nil {
+		return Manifest{}, fmt.Errorf("decode manifest: %w", err)
+	}
+	return m, nil
+}
+
+// ParseUsageLedgerJSON strictly decodes a UsageLedger JSON payload.
+func ParseUsageLedgerJSON(raw []byte) (UsageLedger, error) {
+	var l UsageLedger
+	if err := decodeStrictJSON(raw, &l); err != nil {
+		return UsageLedger{}, fmt.Errorf("decode usage ledger: %w", err)
+	}
+	return l, nil
+}
+
+// ParseArmsJSON strictly decodes an []ArmEditionOutput JSON array.
+func ParseArmsJSON(raw []byte) ([]ArmEditionOutput, error) {
+	var arms []ArmEditionOutput
+	if err := decodeStrictJSON(raw, &arms); err != nil {
+		return nil, fmt.Errorf("decode arm outputs: %w", err)
+	}
+	return arms, nil
+}
+
+// ParseBlindPacketJSON strictly decodes a BlindPacket JSON payload.
+func ParseBlindPacketJSON(raw []byte) (BlindPacket, error) {
+	var p BlindPacket
+	if err := decodeStrictJSON(raw, &p); err != nil {
+		return BlindPacket{}, fmt.Errorf("decode blind packet: %w", err)
+	}
+	return p, nil
+}
+
+// ParseUnblindKeyJSON strictly decodes an UnblindKey JSON payload.
+func ParseUnblindKeyJSON(raw []byte) (UnblindKey, error) {
+	var k UnblindKey
+	if err := decodeStrictJSON(raw, &k); err != nil {
+		return UnblindKey{}, fmt.Errorf("decode unblind key: %w", err)
+	}
+	return k, nil
+}
+
+// ParseLabelAuditJSON strictly decodes a LabelAuditReport JSON payload.
+func ParseLabelAuditJSON(raw []byte) (LabelAuditReport, error) {
+	var r LabelAuditReport
+	if err := decodeStrictJSON(raw, &r); err != nil {
+		return LabelAuditReport{}, fmt.Errorf("decode label audit report: %w", err)
+	}
+	return r, nil
+}
+
+func normalizeRubric(r LabelRubric, isHoldout bool) (LabelRubric, error) {
+	ver := strings.TrimSpace(r.RubricVersion)
+	if ver == "" {
+		return LabelRubric{}, fmt.Errorf("rubric_version is required")
+	}
+	if isHoldout && strings.EqualFold(ver, "development_fixture") {
+		return LabelRubric{}, fmt.Errorf("holdout_7d rubric_version cannot be development_fixture")
+	}
+	if r.MinInformativeSample < 1 {
+		return LabelRubric{}, fmt.Errorf("rubric min_informative_sample must be >= 1")
+	}
+	if r.MinLabelersPerItem < 2 {
+		return LabelRubric{}, fmt.Errorf("rubric min_labelers_per_item must be >= 2 for independent dispute detection")
+	}
+	unc := strings.TrimSpace(r.UncertaintyMethod)
+	if isHoldout && unc == "" {
+		return LabelRubric{}, fmt.Errorf("holdout_7d rubric requires uncertainty_method")
+	}
+	if len(r.AllowedSections) == 0 {
+		return LabelRubric{}, fmt.Errorf("rubric allowed_sections must be non-empty")
+	}
+	seen := map[string]bool{}
+	secs := make([]string, 0, len(r.AllowedSections))
+	for _, s := range r.AllowedSections {
+		sn := strings.ToLower(strings.TrimSpace(s))
+		if sn == "" {
+			return LabelRubric{}, fmt.Errorf("rubric allowed_sections contains empty section")
+		}
+		if !seen[sn] {
+			seen[sn] = true
+			secs = append(secs, sn)
+		}
+	}
+	sort.Strings(secs)
+	return LabelRubric{
+		RubricVersion:        ver,
+		MinInformativeSample: r.MinInformativeSample,
+		MinLabelersPerItem:   r.MinLabelersPerItem,
+		AllowedSections:      secs,
+		UncertaintyMethod:    unc,
+	}, nil
+}
+
+func normalizeDayMonitoring(in []DayMonitoringStatus, wantDays []string) ([]DayMonitoringStatus, map[string]string, error) {
+	byDay := map[string]DayMonitoringStatus{}
+	for i, dm := range in {
+		day := strings.TrimSpace(dm.Day)
+		st := strings.TrimSpace(dm.Status)
+		if day == "" {
+			return nil, nil, fmt.Errorf("day_monitoring[%d]: day is required", i)
+		}
+		if _, dup := byDay[day]; dup {
+			return nil, nil, fmt.Errorf("day_monitoring: duplicate day %q", day)
+		}
+		if st != MonitoringObserved && st != MonitoringMissing {
+			return nil, nil, fmt.Errorf("day_monitoring[%s]: invalid status %q (want %q or %q)", day, st, MonitoringObserved, MonitoringMissing)
+		}
+		byDay[day] = DayMonitoringStatus{Day: day, Status: st, Notes: strings.TrimSpace(dm.Notes)}
+	}
+	if len(byDay) != len(wantDays) {
+		return nil, nil, fmt.Errorf("day_monitoring covers %d day(s), window requires exactly %d UTC day(s)", len(byDay), len(wantDays))
+	}
+	out := make([]DayMonitoringStatus, 0, len(wantDays))
+	statusMap := make(map[string]string, len(wantDays))
+	for _, d := range wantDays {
+		dm, ok := byDay[d]
+		if !ok {
+			return nil, nil, fmt.Errorf("day_monitoring missing required UTC day %s", d)
+		}
+		if dm.Status != MonitoringObserved {
+			return nil, nil, fmt.Errorf("monitoring missing on UTC day %s (distinguished from observed quiet day)", d)
+		}
+		out = append(out, dm)
+		statusMap[d] = dm.Status
+	}
+	return out, statusMap, nil
+}
+
 type legacyScenario struct {
 	Schema     string `json:"schema"`
 	OwnerID    string `json:"owner_id"`
@@ -187,8 +327,13 @@ func LoadIntakeFromNewsroomScenario(raw []byte) (IntakeStream, error) {
 		ownerScope = "development-owner"
 	}
 	beats := make([]BeatSpec, 0, len(sc.Beats))
+	sections := make([]string, 0, len(sc.Beats))
 	for _, b := range sc.Beats {
-		beats = append(beats, BeatSpec{Slug: strings.TrimSpace(b.Slug), Label: strings.TrimSpace(b.Label)})
+		slug := strings.TrimSpace(b.Slug)
+		beats = append(beats, BeatSpec{Slug: slug, Label: strings.TrimSpace(b.Label)})
+		if slug != "" {
+			sections = append(sections, slug)
+		}
 	}
 
 	var arrivals []ArrivalRecord
@@ -278,6 +423,14 @@ func LoadIntakeFromNewsroomScenario(raw []byte) (IntakeStream, error) {
 			})
 		}
 	}
+	days, err := windowUTCDays(start, maxTime, false)
+	if err != nil {
+		return IntakeStream{}, err
+	}
+	monitoring := make([]DayMonitoringStatus, 0, len(days))
+	for _, d := range days {
+		monitoring = append(monitoring, DayMonitoringStatus{Day: d, Status: MonitoringObserved})
+	}
 	return IntakeStream{
 		Schema: IntakeSchema,
 		Scope: FreezeScope{
@@ -293,6 +446,14 @@ func LoadIntakeFromNewsroomScenario(raw []byte) (IntakeStream, error) {
 		ModelVersions: map[string]string{"development_fixture": "none"},
 		Beats:         beats,
 		CostSchedule:  DefaultAuthorizedCostSchedule(),
+		Rubric: LabelRubric{
+			RubricVersion:        "dev-fixture-rubric-v1",
+			MinInformativeSample: 1,
+			MinLabelersPerItem:   2,
+			AllowedSections:      sections,
+			UncertaintyMethod:    "development-wiring-only",
+		},
+		DayMonitoring: monitoring,
 		Arrivals:      arrivals,
 		Editions:      editions,
 	}, nil
@@ -432,61 +593,97 @@ func windowUTCDays(start, end time.Time, holdout bool) ([]string, error) {
 	return days, nil
 }
 
-func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []time.Time, []time.Time, []string, error) {
+func validateRelayKindForSource(sourceStatus, attributionStatus, relayKind string, isHoldout bool) error {
+	rk := strings.TrimSpace(relayKind)
+	if rk != "" {
+		if !validRelayKinds[rk] {
+			return fmt.Errorf("invalid relay_kind %q", relayKind)
+		}
+		return nil
+	}
+	// Empty relay_kind matches internal/sourcegraph/attribution.go:163-191 for
+	// owner_claimed, read, and registered rows with ReasonRelayKindMissing (unknown).
+	if !isHoldout {
+		return nil
+	}
+	switch sourceStatus {
+	case "owner_claimed", "read":
+		return nil
+	case "registered":
+		if attributionStatus == "unknown" {
+			return nil
+		}
+		return fmt.Errorf("registered source with resolved/own attribution requires relay_kind")
+	default:
+		return fmt.Errorf("unexpected source_status %q with empty relay_kind", sourceStatus)
+	}
+}
+
+func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []time.Time, []time.Time, []string, time.Time, time.Time, error) {
 	if in.Schema != IntakeSchema {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("intake schema = %q, want %q", in.Schema, IntakeSchema)
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("intake schema = %q, want %q", in.Schema, IntakeSchema)
 	}
 	scope, err := validateScope(in.Scope)
 	if err != nil {
-		return IntakeStream{}, nil, nil, nil, nil, err
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
 	}
 	if in.WindowClass != WindowHoldout7D && in.WindowClass != WindowDevelopment {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("unknown window_class %q", in.WindowClass)
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("unknown window_class %q", in.WindowClass)
 	}
 	if in.PrivacyStatus != PrivacySanitizedPublic {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("privacy_status = %q, want %q", in.PrivacyStatus, PrivacySanitizedPublic)
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("privacy_status = %q, want %q", in.PrivacyStatus, PrivacySanitizedPublic)
 	}
 	start, err := parseStrictTime(in.WindowStart)
 	if err != nil {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("window_start: %w", err)
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("window_start: %w", err)
 	}
 	end, err := parseStrictTime(in.WindowEnd)
 	if err != nil {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("window_end: %w", err)
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("window_end: %w", err)
 	}
 	if !end.After(start) {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("window_end must be after window_start")
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("window_end must be after window_start")
 	}
 	isHoldout := in.WindowClass == WindowHoldout7D
 	days, err := windowUTCDays(start, end, isHoldout)
 	if err != nil {
-		return IntakeStream{}, nil, nil, nil, nil, err
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
+	}
+
+	normMonitoring, _, err := normalizeDayMonitoring(in.DayMonitoring, days)
+	if err != nil {
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
 	}
 
 	if isHoldout {
 		if !isValidHexSHA(in.BaselineSHA, 40) {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("holdout_7d requires a 40-char lowercase hex baseline_sha")
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("holdout_7d requires a 40-char lowercase hex baseline_sha")
 		}
 		if len(in.JudgeVersions) == 0 {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("holdout_7d requires pinned judge_versions")
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("holdout_7d requires pinned judge_versions")
 		}
 		if len(in.ModelVersions) == 0 {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("holdout_7d requires pinned model_versions")
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("holdout_7d requires pinned model_versions")
 		}
 	}
 	for k, v := range in.JudgeVersions {
 		if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("judge_versions entries must be non-empty")
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("judge_versions entries must be non-empty")
 		}
 	}
 	for k, v := range in.ModelVersions {
 		if strings.TrimSpace(k) == "" || strings.TrimSpace(v) == "" {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("model_versions entries must be non-empty")
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("model_versions entries must be non-empty")
 		}
 	}
 
+	normRubric, err := normalizeRubric(in.Rubric, isHoldout)
+	if err != nil {
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
+	}
+
 	if len(in.Beats) == 0 {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("at least one beat is required")
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("at least one beat is required")
 	}
 	beatSlugs := map[string]bool{}
 	normBeats := make([]BeatSpec, 0, len(in.Beats))
@@ -494,10 +691,10 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 		slug := strings.TrimSpace(b.Slug)
 		label := strings.TrimSpace(b.Label)
 		if slug == "" || label == "" || slug == "front" {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("invalid beat spec %+v", b)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("invalid beat spec %+v", b)
 		}
 		if beatSlugs[slug] {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("duplicate beat slug %q", slug)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("duplicate beat slug %q", slug)
 		}
 		beatSlugs[slug] = true
 		normBeats = append(normBeats, BeatSpec{Slug: slug, Label: label})
@@ -505,17 +702,14 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 
 	cs, err := normalizeCostSchedule(in.CostSchedule)
 	if err != nil {
-		return IntakeStream{}, nil, nil, nil, nil, err
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, err
 	}
 	if len(cs.Entries) == 0 {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("cost_schedule must contain at least one authorized rate")
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("cost_schedule must contain at least one authorized rate")
 	}
 
-	if len(in.Arrivals) == 0 {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("intake stream contains zero arrivals")
-	}
 	if len(in.Editions) == 0 {
-		return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("intake stream contains zero edition cutoffs")
+		return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("intake stream contains zero edition cutoffs")
 	}
 
 	seenDelivery := map[string]bool{}
@@ -527,10 +721,10 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 
 	for i, a := range in.Arrivals {
 		if strings.TrimSpace(a.DeliveryID) == "" {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %d: missing delivery_id", i)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %d: missing delivery_id", i)
 		}
 		if seenDelivery[a.DeliveryID] {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %d: duplicate delivery_id %q", i, a.DeliveryID)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %d: duplicate delivery_id %q", i, a.DeliveryID)
 		}
 		seenDelivery[a.DeliveryID] = true
 
@@ -539,64 +733,64 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 			strings.TrimSpace(a.PublisherKey) == "" ||
 			strings.TrimSpace(a.URL) == "" ||
 			strings.TrimSpace(a.Title) == "" {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: missing required capture provenance", a.DeliveryID)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: missing required capture provenance", a.DeliveryID)
 		}
 		if err := validatePublicURL(a.URL); err != nil {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: %w", a.DeliveryID, err)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: %w", a.DeliveryID, err)
 		}
 		if !a.EvidenceVerified {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: unverified evidence refused (evidence_verified must be true)", a.DeliveryID)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: unverified evidence refused (evidence_verified must be true)", a.DeliveryID)
 		}
 		if a.Labels == nil {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: labels must be explicitly present (fail closed on null/omitted labels)", a.DeliveryID)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: labels must be explicitly present (fail closed on null/omitted labels)", a.DeliveryID)
 		}
 		for _, lbl := range a.Labels {
 			normLbl := strings.ToLower(strings.TrimSpace(lbl))
 			if !allowedPublicLabels[normLbl] {
-				return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: non-public or unverified label %q refused (fail closed)", a.DeliveryID, lbl)
+				return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: non-public or unverified label %q refused (fail closed)", a.DeliveryID, lbl)
 			}
 		}
 		if !a.SearchProvenanceKnown {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: search_provenance_known must be true (fail closed)", a.DeliveryID)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: search_provenance_known must be true (fail closed)", a.DeliveryID)
 		}
 		if a.AttributionStatus != "" && !validVerifiedAttributionStatuses[a.AttributionStatus] {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: unverified or invalid attribution_status %q", a.DeliveryID, a.AttributionStatus)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: unverified or invalid attribution_status %q", a.DeliveryID, a.AttributionStatus)
 		}
 		if isHoldout {
 			if !validVerifiedAttributionStatuses[a.AttributionStatus] {
-				return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: holdout_7d requires verified attribution_status (resolved|unknown|own), got %q", a.DeliveryID, a.AttributionStatus)
+				return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: holdout_7d requires verified attribution_status (resolved|unknown|own), got %q", a.DeliveryID, a.AttributionStatus)
 			}
 			if !validHoldoutSourceStatuses[a.SourceStatus] {
-				return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: holdout_7d requires verified source_status (registered|owner_claimed|read), got %q", a.DeliveryID, a.SourceStatus)
+				return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: holdout_7d requires verified source_status (registered|owner_claimed|read), got %q", a.DeliveryID, a.SourceStatus)
 			}
-			if strings.TrimSpace(a.RelayKind) == "" {
-				return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: holdout_7d requires relay_kind", a.DeliveryID)
-			}
+		}
+		if err := validateRelayKindForSource(a.SourceStatus, a.AttributionStatus, a.RelayKind, isHoldout); err != nil {
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: %w", a.DeliveryID, err)
 		}
 
 		// ArrivedAt and AvailableAt are strictly required; PublishedAt NEVER substitutes for either.
 		arrivedAt, err := parseStrictTime(a.ArrivedAt)
 		if err != nil {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q arrived_at: %w", a.DeliveryID, err)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q arrived_at: %w", a.DeliveryID, err)
 		}
 		availableAt, err := parseStrictTime(a.AvailableAt)
 		if err != nil {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q available_at: %w", a.DeliveryID, err)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q available_at: %w", a.DeliveryID, err)
 		}
 		if arrivedAt.Before(start) || arrivedAt.After(end) {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q arrived_at %s outside window [%s, %s]", a.DeliveryID, a.ArrivedAt, in.WindowStart, in.WindowEnd)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q arrived_at %s outside window [%s, %s]", a.DeliveryID, a.ArrivedAt, in.WindowStart, in.WindowEnd)
 		}
 		if isHoldout && !arrivedAt.Before(end) {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q arrived_at %s must be strictly before holdout window_end %s", a.DeliveryID, a.ArrivedAt, in.WindowEnd)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q arrived_at %s must be strictly before holdout window_end %s", a.DeliveryID, a.ArrivedAt, in.WindowEnd)
 		}
 		if i > 0 && arrivedAt.Before(prevArrived) {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q out of order: %s < %s", a.DeliveryID, a.ArrivedAt, canonicalTime(prevArrived))
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q out of order: %s < %s", a.DeliveryID, a.ArrivedAt, canonicalTime(prevArrived))
 		}
 		prevArrived = arrivedAt
 
 		if a.PublishedAt != "" {
 			if _, err := parseStrictTime(a.PublishedAt); err != nil {
-				return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q published_at: %w", a.DeliveryID, err)
+				return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q published_at: %w", a.DeliveryID, err)
 			}
 		}
 
@@ -609,7 +803,7 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 		ident := identityOf(normA)
 		if prior, exists := seenCapture[normA.CaptureID]; exists {
 			if !equalIdentity(prior, ident) {
-				return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("arrival %q: conflicting content or provenance for capture %q", a.DeliveryID, a.CaptureID)
+				return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %q: conflicting content or provenance for capture %q", a.DeliveryID, a.CaptureID)
 			}
 		} else {
 			seenCapture[normA.CaptureID] = ident
@@ -625,24 +819,24 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 	for i, ed := range in.Editions {
 		id := strings.TrimSpace(ed.EditionID)
 		if id == "" {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("edition %d: missing edition_id", i)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("edition %d: missing edition_id", i)
 		}
 		if seenEdition[id] {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("duplicate edition_id %q", id)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("duplicate edition_id %q", id)
 		}
 		seenEdition[id] = true
 		clock, err := parseStrictTime(ed.Clock)
 		if err != nil {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("edition %q clock: %w", id, err)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("edition %q clock: %w", id, err)
 		}
 		if clock.Before(start) || clock.After(end) {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("edition %q clock %s outside window [%s, %s]", id, ed.Clock, in.WindowStart, in.WindowEnd)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("edition %q clock %s outside window [%s, %s]", id, ed.Clock, in.WindowStart, in.WindowEnd)
 		}
 		if isHoldout && !clock.Before(end) {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("edition %q clock %s must be strictly before holdout window_end %s", id, ed.Clock, in.WindowEnd)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("edition %q clock %s must be strictly before holdout window_end %s", id, ed.Clock, in.WindowEnd)
 		}
 		if i > 0 && !clock.After(editionTimes[i-1]) {
-			return IntakeStream{}, nil, nil, nil, nil, fmt.Errorf("edition %q clock %s is not strictly after previous edition %s", id, ed.Clock, normEditions[i-1].Clock)
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("edition %q clock %s is not strictly after previous edition %s", id, ed.Clock, normEditions[i-1].Clock)
 		}
 		// Preserve original validated edition clock verbatim.
 		normEditions = append(normEditions, EditionCutoff{EditionID: id, Clock: ed.Clock})
@@ -661,10 +855,12 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 		ModelVersions: cloneStringMap(in.ModelVersions),
 		Beats:         normBeats,
 		CostSchedule:  cs,
+		Rubric:        normRubric,
+		DayMonitoring: normMonitoring,
 		Arrivals:      normArrivals,
 		Editions:      normEditions,
 	}
-	return norm, arrivedTimes, availTimes, editionTimes, days, nil
+	return norm, arrivedTimes, availTimes, editionTimes, days, start, end, nil
 }
 
 func cloneStringMap(in map[string]string) map[string]string {
@@ -736,37 +932,59 @@ func buildCutFromNormalized(norm IntakeStream, arrivedTimes, availTimes, edition
 }
 
 // FreezeIntake validates, normalizes, and seals an IntakeStream into a hashed
-// Manifest and canonical intake JSON bytes. Original clocks and scope are
-// preserved in the hashes without exposing capture content in Manifest.
+// Manifest and canonical intake JSON bytes. Original clocks, scope, rubric,
+// and cost schedule are preserved in the hashes without exposing capture
+// content in Manifest. Late-available arrivals remain in the arrival log and
+// are counted separately from cutoff-visible captures.
 func FreezeIntake(in IntakeStream) (Manifest, []byte, error) {
-	norm, arrivedTimes, availTimes, editionTimes, days, err := validateAndNormalizeIntake(in)
+	norm, arrivedTimes, availTimes, editionTimes, days, _, winEnd, err := validateAndNormalizeIntake(in)
 	if err != nil {
 		return Manifest{}, nil, err
 	}
 
+	lastEditionClock := editionTimes[len(editionTimes)-1]
 	dayArrivalCounts := map[string]int{}
+	dayVisibleArrivalCounts := map[string]int{}
 	dayEditionCounts := map[string]int{}
 	distinctCaptures := map[string]bool{}
+	lateAfterEnd := 0
+
 	for i, a := range norm.Arrivals {
 		distinctCaptures[a.CaptureID] = true
-		dayArrivalCounts[arrivedTimes[i].UTC().Format("2006-01-02")]++
+		dayKey := arrivedTimes[i].UTC().Format("2006-01-02")
+		dayArrivalCounts[dayKey]++
+		eff := maxTime(arrivedTimes[i], availTimes[i])
+		if !eff.After(lastEditionClock) {
+			dayVisibleArrivalCounts[dayKey]++
+		}
+		if norm.WindowClass == WindowHoldout7D {
+			if !availTimes[i].Before(winEnd) {
+				lateAfterEnd++
+			}
+		} else if availTimes[i].After(winEnd) {
+			lateAfterEnd++
+		}
 	}
 	for _, t := range editionTimes {
 		dayEditionCounts[t.UTC().Format("2006-01-02")]++
 	}
+
 	coverage := make([]DayCoverage, 0, len(days))
 	for _, d := range days {
 		ac := dayArrivalCounts[d]
+		vac := dayVisibleArrivalCounts[d]
 		ec := dayEditionCounts[d]
-		if norm.WindowClass == WindowHoldout7D {
-			if ac == 0 {
-				return Manifest{}, nil, fmt.Errorf("holdout_7d incomplete: day %s has zero arrivals", d)
-			}
-			if ec == 0 {
-				return Manifest{}, nil, fmt.Errorf("holdout_7d incomplete: day %s has zero edition cutoffs", d)
-			}
+		if norm.WindowClass == WindowHoldout7D && ec == 0 {
+			return Manifest{}, nil, fmt.Errorf("holdout_7d incomplete: day %s has zero edition cutoffs", d)
 		}
-		coverage = append(coverage, DayCoverage{Day: d, ArrivalCount: ac, EditionCount: ec})
+		coverage = append(coverage, DayCoverage{
+			Day:                 d,
+			MonitoringStatus:    MonitoringObserved,
+			QuietDay:            ac == 0,
+			ArrivalCount:        ac,
+			VisibleArrivalCount: vac,
+			EditionCount:        ec,
+		})
 	}
 
 	canonIntake, err := json.Marshal(norm)
@@ -776,6 +994,10 @@ func FreezeIntake(in IntakeStream) (Manifest, []byte, error) {
 	scheduleRaw, err := json.Marshal(norm.CostSchedule)
 	if err != nil {
 		return Manifest{}, nil, fmt.Errorf("marshal cost schedule: %w", err)
+	}
+	rubricRaw, err := json.Marshal(norm.Rubric)
+	if err != nil {
+		return Manifest{}, nil, fmt.Errorf("marshal rubric: %w", err)
 	}
 
 	manifestEditions := make([]ManifestEdition, 0, len(norm.Editions))
@@ -804,23 +1026,27 @@ func FreezeIntake(in IntakeStream) (Manifest, []byte, error) {
 	}
 
 	m := Manifest{
-		Schema:             ManifestSchema,
-		Scope:              norm.Scope,
-		WindowClass:        norm.WindowClass,
-		WindowStart:        norm.WindowStart,
-		WindowEnd:          norm.WindowEnd,
-		BaselineSHA:        norm.BaselineSHA,
-		PrivacyStatus:      norm.PrivacyStatus,
-		JudgeVersions:      cloneStringMap(norm.JudgeVersions),
-		ModelVersions:      cloneStringMap(norm.ModelVersions),
-		Beats:              append([]BeatSpec{}, norm.Beats...),
-		CostSchedule:       norm.CostSchedule,
-		CostScheduleSHA256: sha256Hex(scheduleRaw),
-		InputSHA256:        sha256Hex(canonIntake),
-		TotalDeliveries:    len(norm.Arrivals),
-		DistinctCaptures:   len(distinctCaptures),
-		DayCoverage:        coverage,
-		Editions:           manifestEditions,
+		Schema:                      ManifestSchema,
+		Scope:                       norm.Scope,
+		WindowClass:                 norm.WindowClass,
+		WindowStart:                 norm.WindowStart,
+		WindowEnd:                   norm.WindowEnd,
+		BaselineSHA:                 norm.BaselineSHA,
+		PrivacyStatus:               norm.PrivacyStatus,
+		JudgeVersions:               cloneStringMap(norm.JudgeVersions),
+		ModelVersions:               cloneStringMap(norm.ModelVersions),
+		Beats:                       append([]BeatSpec{}, norm.Beats...),
+		CostSchedule:                norm.CostSchedule,
+		CostScheduleSHA256:          sha256Hex(scheduleRaw),
+		Rubric:                      norm.Rubric,
+		RubricSHA256:                sha256Hex(rubricRaw),
+		InputSHA256:                 sha256Hex(canonIntake),
+		TotalDeliveries:             len(norm.Arrivals),
+		DistinctCaptures:            len(distinctCaptures),
+		TotalVisibleCaptures:        len(alreadyVisible),
+		LateAvailableAfterWindowEnd: lateAfterEnd,
+		DayCoverage:                 coverage,
+		Editions:                    manifestEditions,
 	}
 	mRaw, err := json.Marshal(m)
 	if err != nil {
@@ -830,8 +1056,8 @@ func FreezeIntake(in IntakeStream) (Manifest, []byte, error) {
 	return m, canonIntake, nil
 }
 
-// VerifyManifest recomputes all hashes and verifies that canonicalIntake
-// matches manifest byte-for-byte.
+// VerifyManifest recomputes all hashes from canonicalIntake and verifies that
+// manifest matches the reconstructed canonical intake byte-for-byte.
 func VerifyManifest(manifest Manifest, canonicalIntake []byte) error {
 	if manifest.Schema != ManifestSchema {
 		return fmt.Errorf("manifest schema = %q, want %q", manifest.Schema, ManifestSchema)
@@ -871,17 +1097,19 @@ func VerifyManifest(manifest Manifest, canonicalIntake []byte) error {
 	return nil
 }
 
-// CertifyHoldoutManifest verifies that manifest is a complete, untampered
-// seven-day holdout freeze and refuses development fixtures or incomplete metadata.
-func CertifyHoldoutManifest(manifest Manifest) error {
-	if manifest.Schema != ManifestSchema {
-		return fmt.Errorf("manifest schema = %q, want %q", manifest.Schema, ManifestSchema)
-	}
-	if _, err := validateScope(manifest.Scope); err != nil {
+// CertifyHoldoutManifest reconstructs and verifies manifest against
+// canonicalIntake via VerifyManifest, then enforces complete seven-day holdout
+// invariants (rejecting development fixtures, unmonitored days, missing daily
+// editions, missing rubric/versions, or zero visible captures across editions).
+func CertifyHoldoutManifest(manifest Manifest, canonicalIntake []byte) error {
+	if err := VerifyManifest(manifest, canonicalIntake); err != nil {
 		return err
 	}
 	if manifest.WindowClass != WindowHoldout7D {
 		return fmt.Errorf("manifest window_class %q cannot certify as %s (development fixtures prove wiring only)", manifest.WindowClass, WindowHoldout7D)
+	}
+	if strings.EqualFold(manifest.Scope.Environment, "development_fixture") {
+		return fmt.Errorf("holdout_7d cannot certify scope environment %q", manifest.Scope.Environment)
 	}
 	if manifest.PrivacyStatus != PrivacySanitizedPublic {
 		return fmt.Errorf("manifest privacy_status %q is not %s", manifest.PrivacyStatus, PrivacySanitizedPublic)
@@ -889,54 +1117,46 @@ func CertifyHoldoutManifest(manifest Manifest) error {
 	if !isValidHexSHA(manifest.BaselineSHA, 40) {
 		return fmt.Errorf("manifest baseline_sha is missing or invalid")
 	}
-	if !isValidHexSHA(manifest.ManifestSHA256, 64) || !isValidHexSHA(manifest.InputSHA256, 64) || !isValidHexSHA(manifest.CostScheduleSHA256, 64) {
+	if !isValidHexSHA(manifest.ManifestSHA256, 64) || !isValidHexSHA(manifest.InputSHA256, 64) || !isValidHexSHA(manifest.CostScheduleSHA256, 64) || !isValidHexSHA(manifest.RubricSHA256, 64) {
 		return fmt.Errorf("manifest hashes are incomplete")
-	}
-	unsigned := manifest
-	unsigned.ManifestSHA256 = ""
-	unsignedRaw, err := json.Marshal(unsigned)
-	if err != nil {
-		return fmt.Errorf("marshal manifest for certification check: %w", err)
-	}
-	if got := sha256Hex(unsignedRaw); got != manifest.ManifestSHA256 {
-		return fmt.Errorf("manifest digest mismatch: computed %s, manifest claims %s", got, manifest.ManifestSHA256)
 	}
 	if len(manifest.JudgeVersions) == 0 || len(manifest.ModelVersions) == 0 || len(manifest.CostSchedule.Entries) == 0 {
 		return fmt.Errorf("manifest is missing judge_versions, model_versions, or cost_schedule")
 	}
-	csNorm, err := normalizeCostSchedule(manifest.CostSchedule)
-	if err != nil {
-		return fmt.Errorf("manifest cost_schedule invalid: %w", err)
+	for k := range manifest.JudgeVersions {
+		if strings.EqualFold(strings.TrimSpace(k), "development_fixture") {
+			return fmt.Errorf("holdout_7d cannot certify development_fixture judge version")
+		}
 	}
-	csRaw, err := json.Marshal(csNorm)
-	if err != nil {
-		return fmt.Errorf("marshal cost schedule: %w", err)
+	for k := range manifest.ModelVersions {
+		if strings.EqualFold(strings.TrimSpace(k), "development_fixture") {
+			return fmt.Errorf("holdout_7d cannot certify development_fixture model version")
+		}
 	}
-	if got := sha256Hex(csRaw); got != manifest.CostScheduleSHA256 {
-		return fmt.Errorf("manifest cost_schedule_sha256 mismatch")
+	if _, err := normalizeRubric(manifest.Rubric, true); err != nil {
+		return fmt.Errorf("holdout_7d rubric: %w", err)
 	}
-	start, err := parseStrictTime(manifest.WindowStart)
-	if err != nil {
-		return fmt.Errorf("manifest window_start: %w", err)
+	if len(manifest.Editions) == 0 {
+		return fmt.Errorf("holdout_7d manifest contains zero editions")
 	}
-	end, err := parseStrictTime(manifest.WindowEnd)
-	if err != nil {
-		return fmt.Errorf("manifest window_end: %w", err)
+	if manifest.TotalVisibleCaptures == 0 {
+		return fmt.Errorf("holdout_7d manifest has zero visible captures across all edition cutoffs")
 	}
-	wantDays, err := windowUTCDays(start, end, true)
-	if err != nil {
-		return err
-	}
-	if len(manifest.DayCoverage) != len(wantDays) {
+	if len(manifest.DayCoverage) != 7 {
 		return fmt.Errorf("holdout_7d manifest must cover 7 consecutive UTC days, got %d", len(manifest.DayCoverage))
 	}
-	for i, d := range manifest.DayCoverage {
-		if d.Day != wantDays[i] {
-			return fmt.Errorf("holdout_7d day %d = %q, want consecutive UTC day %q", i, d.Day, wantDays[i])
+	editionSum := 0
+	for _, d := range manifest.DayCoverage {
+		if d.MonitoringStatus != MonitoringObserved {
+			return fmt.Errorf("holdout_7d day %s monitoring_status = %q, want %q", d.Day, d.MonitoringStatus, MonitoringObserved)
 		}
-		if d.ArrivalCount == 0 || d.EditionCount == 0 {
-			return fmt.Errorf("holdout_7d day %s is incomplete (arrivals=%d, editions=%d)", d.Day, d.ArrivalCount, d.EditionCount)
+		if d.EditionCount == 0 {
+			return fmt.Errorf("holdout_7d day %s has zero edition cutoffs", d.Day)
 		}
+		editionSum += d.EditionCount
+	}
+	if editionSum != len(manifest.Editions) {
+		return fmt.Errorf("holdout_7d edition count mismatch: day coverage sum %d != editions %d", editionSum, len(manifest.Editions))
 	}
 	return nil
 }
@@ -951,7 +1171,7 @@ func ProjectCut(manifest Manifest, canonicalIntake []byte, editionIndex int) (De
 	if err != nil {
 		return DeskCut{}, err
 	}
-	norm, arrivedTimes, availTimes, editionTimes, _, err := validateAndNormalizeIntake(stream)
+	norm, arrivedTimes, availTimes, editionTimes, _, _, _, err := validateAndNormalizeIntake(stream)
 	if err != nil {
 		return DeskCut{}, err
 	}
