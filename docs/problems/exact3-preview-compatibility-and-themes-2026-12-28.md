@@ -411,3 +411,10 @@ The 320-point label fits a 182px column. Measuring the uppercase
 summary caption without clamping gave 197px in both browsers despite
 equal scrollWidth and clientWidth. Check the natural width of the
 visible caption and retain the complete accessible name.
+
+### Up next still uses a separate type hierarchy
+
+At ad764c768 the index is right aligned, labels use plain 12px text
+and titles use the article stack. Compare with AutoradioLab/radio.contract.
+Measure narrow rows with three action buttons. Preserve full names,
+excerpt source and duration, keyboard behavior and 44-point targets.

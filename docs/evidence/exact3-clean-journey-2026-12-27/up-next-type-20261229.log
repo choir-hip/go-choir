@@ -1,0 +1,25 @@
+377e509d3e25b50ee526dde115382fd3fcbd1aba143a6abbf0e003d7da31c545  mobile/Autoradio3/app.contract
+1cb769fbf365f676ef344c96fd618e8bb2b9517db0c7f89928e694a9b13353d8  mobile/Autoradio3/regressions.mjs
+Version viewport row [title width,index alignment,numerals,label,case,natural width,title weight,left difference,full title in name]
+Package ad764c768 first failing samples
+147.0.7727.15 320 1 [84,"right","normal","Story summary","none",85.46875,"600",0,true]
+26.4 320 1 [84,"right","normal","Story summary","none",85.46875,"600",0,true]
+Candidate static Web
+147.0.7727.15 320 1 [84,"center","tabular-nums","Summary","uppercase",64.015625,"600",0,true]
+147.0.7727.15 320 2 [84,"center","tabular-nums","Headline","uppercase",62.96875,"600",0,true]
+147.0.7727.15 390 1 [154,"center","tabular-nums","Summary","uppercase",64.015625,"600",0,true]
+147.0.7727.15 390 2 [154,"center","tabular-nums","Headline","uppercase",62.96875,"600",0,true]
+147.0.7727.15 430 1 [194,"center","tabular-nums","Summary","uppercase",64.015625,"600",0,true]
+147.0.7727.15 430 2 [194,"center","tabular-nums","Headline","uppercase",62.96875,"600",0,true]
+26.4 320 1 [84,"center","tabular-nums","Summary","uppercase",64.015625,"600",0,true]
+26.4 320 2 [84,"center","tabular-nums","Headline","uppercase",62.96875,"600",0,true]
+26.4 390 1 [154,"center","tabular-nums","Summary","uppercase",64.015625,"600",0,true]
+26.4 390 2 [154,"center","tabular-nums","Headline","uppercase",62.96875,"600",0,true]
+26.4 430 1 [194,"center","tabular-nums","Summary","uppercase",64.015625,"600",0,true]
+26.4 430 2 [194,"center","tabular-nums","Headline","uppercase",62.96875,"600",0,true]
+ 37 pass
+ 0 fail
+ 213 expect() calls
+Ran 37 tests across 6 files. [2.38s]
+185
+offline fixtures: PASS (live stale-response test excluded)

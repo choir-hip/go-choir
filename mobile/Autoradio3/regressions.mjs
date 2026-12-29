@@ -79,6 +79,10 @@ try {
       for(const n of [0,1]){
         check(await page.getByTestId('radio-next-'+n).evaluate((row,n)=>{
           const r=row.getBoundingClientRect(), buttons=[...row.querySelectorAll('button')]
+          const index=getComputedStyle(buttons[0].previousElementSibling)
+          const kind=row.querySelector('[data-testid="next-kind-'+n+'"]')
+          if(index.textAlign!=='center'||index.fontVariantNumeric!=='tabular-nums'||
+            kind?.textContent!=='Summary'||getComputedStyle(kind).textTransform!=='uppercase') return false
           let edge=r.left
           return r.height===64 && r.right<=innerWidth && buttons.length===(n?4:3) && buttons.every(b=>{
             const t=b.getBoundingClientRect(), left=edge

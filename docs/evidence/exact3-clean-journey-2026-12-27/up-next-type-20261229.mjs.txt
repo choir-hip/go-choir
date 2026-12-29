@@ -1,0 +1,34 @@
+import fs from 'node:fs'
+import path from 'node:path'
+const pnpm=path.join(process.env.FRONTEND,'node_modules/.pnpm')
+const pw=await import(path.join(pnpm,fs.readdirSync(pnpm).find(n=>n.startsWith('playwright@')),'node_modules/playwright/index.mjs'))
+const browser=await pw[process.env.THEME_BROWSER||"chromium"].launch()
+try{
+const p=await browser.newPage({viewport:{width:390,height:844},colorScheme:'dark'})
+if(process.env.STATIC_WEB)await p.route('https://choir.news/exact3/**',r=>r.fulfill({path:path.resolve(process.env.STATIC_WEB,new URL(r.request().url()).pathname.slice(8)||'index.html')}))
+const errors=[]
+p.on('pageerror',e=>errors.push(e.message))
+await p.route('**/api/**',r=>r.fulfill({json:r.request().url().includes('clips')?{clips:[]}:{stories:Array.from({length:18},(_,i)=>({title:'A very long article headline for narrow phones '+i,dek:i===3?'':'Queue fixture',latest_revision:1,route:{bare:'/pub/texture/test-'+i,permalink:'/pub/texture/test-'+i+'/v1'}}))}}))
+await p.goto('https://choir.news/exact3/')
+await p.getByTestId('radio-next-6').waitFor()
+for(const width of [320,390,430]){
+ await p.setViewportSize({width,height:844})
+ for(const n of [1,2]){
+  const m=await p.getByTestId('radio-next-read-'+n).evaluate(b=>{
+   const index=b.previousElementSibling
+   const [kind,title]=[...b.querySelectorAll('*')].filter(el=>!el.childElementCount)
+   const c=kind.cloneNode(true)
+   c.style.cssText+=';position:absolute;width:max-content;white-space:nowrap;-webkit-line-clamp:unset'
+   kind.parentElement.append(c)
+   const natural=c.getBoundingClientRect().width
+   c.remove()
+   return [title.clientWidth,getComputedStyle(index).textAlign,getComputedStyle(index).fontVariantNumeric,
+    kind.textContent,getComputedStyle(kind).textTransform,natural,getComputedStyle(title).fontWeight,
+    Math.abs(kind.getBoundingClientRect().left-title.getBoundingClientRect().left),b.getAttribute('aria-label').includes(title.textContent)]
+  })
+  console.log(browser.version(),width,n,JSON.stringify(m))
+  if(m[1]!=='center'||m[2]!=='tabular-nums'||m[3]!==['Summary','Headline'][n-1]||m[4]!=='uppercase'||m[5]>m[0]+0.5||m[6]!=='600'||m[7]>0.5||!m[8])throw Error('row')
+ }
+}
+if(errors.length)throw Error(errors.join(' / '))
+}finally{await browser.close()}

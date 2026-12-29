@@ -725,3 +725,18 @@ it fits at 320 points. Read still announces “Story summary”.
 The heard-width-20261229 probe logged about 151px in 182px available
 for the public summary sample in both engines. Long podcast names
 can still truncate to one line.
+
+### Use Radio typography for Up next (orange)
+
+Center tabular numbers in the Exact 2 index column. Use the body
+token and semibold serif headline, with an uppercase kind above
+public narration. Keep the preview's separate controls and show
+plus duration for excerpts. At 320 points the second row has 84px
+of text space. Summary fits in 64px where Story summary took 85.5px.
+Long headlines still truncate visually. Read retains the full name.
+
+See up-next-type-20261229.log for Chromium and WebKit at 320, 390
+and 430. Run the adjacent probe as .mjs with FRONTEND, THEME_BROWSER
+and optionally STATIC_WEB. It supplies synthetic stories and checks
+the label width and title alignment. Physical phones remain open.
+Revert and restore the previous exact3 package to undo.

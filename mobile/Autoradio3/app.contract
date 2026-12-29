@@ -1252,11 +1252,14 @@ component App:
                                 button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
                             for item, n in shownRows key=item.id:
                               row width="100%" align-items="center" height=64 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
-                                text `${n + 1}` width=20 font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="right"
-                                button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record == "" ? `Read story: ${item.title}. ${item.episodeTitle}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" flex=1 min-height=44 text-align="left" min-width=0:
+                                text `${n + 1}` width="1.25rem" flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
+                                button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record == "" ? `Read story: ${item.title}. ${item.episodeTitle}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
                                   column width="100%" gap=2 align-items="flex-start":
-                                    text (item.record == "" ? item.episodeTitle : `${item.show} · ${clock(item.end - item.start)}`) font-family="system-ui" font-size=12 width="100%" color=theme.muted line-clamp=1
-                                    text item.title class=theme.read font-size=17 font-weight=600 line-height=1.25 color=theme.fg width="100%" line-clamp=1
+                                    if item.record == "":
+                                      text (item.episodeTitle == "Story summary" ? "Summary" : item.episodeTitle) testId=`next-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=(n == 0 ? theme.accent : theme.muted) line-clamp=1
+                                    else:
+                                      text `${item.show} · ${clock(item.end - item.start)}` font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
+                                    text item.title font-family="ui-serif" font-size="-exact-body" text-align="left" font-weight=600 line-height=1.25 color=theme.fg width="100%" line-clamp=1
                                 row flex-shrink=0 align-items="center":
                                   button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" width=44 height=44 padding=0:
                                     row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
