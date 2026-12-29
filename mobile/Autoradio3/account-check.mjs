@@ -70,6 +70,22 @@ export async function accountCheck(page,base){
   await id('menu-settings').click()
   await id('account-open').click()
   await id('account-address').fill('listener@example.invalid')
+  assert.equal(await id('launcher-dock').count(),0)
+  await page.evaluate(()=>{
+   Object.defineProperty(visualViewport,'height',{configurable:true,value:innerHeight-278})
+   visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await id('bar-mark').waitFor({state:'hidden'})
+  assert.ok(await id('settings-page').evaluate(el=>el.getBoundingClientRect().bottom<=visualViewport.height+1))
+  for(let i=0;i<6;i++){
+   await page.keyboard.press('Tab')
+   assert.ok(await page.evaluate(()=>!document.activeElement.closest('[data-testid=bar-now],[data-testid=launcher-dock]')))
+  }
+  await page.evaluate(()=>{
+   delete visualViewport.height
+   visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await id('bar-mark').waitFor()
   await id('account-login').click()
   await id('account-logout').waitFor()
   assert.equal(finishes,1)

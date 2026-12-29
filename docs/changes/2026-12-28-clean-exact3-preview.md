@@ -1926,3 +1926,7 @@ No new server route, key storage or replay. Prove with intercepted WebAuthn,
 owner changes on both sides of the challenge, reviewer refusal and a lost
 finish reply. No real deletion as a test. Revert UI/client to roll back;
 reversion does not cancel a deletion someone has already scheduled.
+
+Check Settings for hidden controls with Tab while an account keyboard
+is present. The dock is conditionally absent already. Use the bar's same
+safe-area allowance for the page bottom and mark the collapsed bar inert.
