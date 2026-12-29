@@ -39,8 +39,8 @@ func TestDeskRouting(t *testing.T) {
 			t.Fatal("expected one cast per interested beat")
 		}
 		other := e.research["other-question"]
-		if other == nil || len(other.Casts) != 1 || other.Casts[0].Inbox == r.Casts[0].Inbox {
-			t.Fatal("distinct topic needs its own inbox")
+		if other == nil || len(other.Casts) != 1 || other.Casts[0].Inbox != r.Casts[0].Inbox {
+			t.Fatal("same category needs one inbox for distinct questions")
 		}
 		if r.Casts[0].Inbox == "" || r.Casts[0].Inbox != r.Casts[1].Inbox {
 			t.Fatal("shared topic inbox missing")

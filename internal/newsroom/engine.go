@@ -146,6 +146,18 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 		if err != nil {
 			return Scenario{}, fmt.Errorf("beat %d: %w", i, err)
 		}
+		if raw := strings.TrimSpace(sc.Beats[i].ParentBeatSlug); raw != "" {
+			parent, err := worldmachine.NormalizeBeatSlug(raw)
+			if err != nil {
+				return Scenario{}, err
+			}
+			if !strings.Contains(slug, "/") {
+				slug, err = worldmachine.NormalizeBeatSlug(parent + "/" + slug)
+			}
+			if err != nil || worldmachine.NewsroomBeatParentEntityID(worldmachine.NewsroomBeatEntityID(slug)) != worldmachine.NewsroomBeatEntityID(parent) {
+				return Scenario{}, fmt.Errorf("invalid parent for %s", slug)
+			}
+		}
 		if seenBeats[slug] {
 			return Scenario{}, fmt.Errorf("duplicate beat slug %q", slug)
 		}
@@ -1306,6 +1318,13 @@ func (e *Engine) writeLesson(ctx context.Context, lesson LessonRecord, inc *inci
 }
 
 func (e *Engine) emitNomination(ctx context.Context, desk *deskState, nom NominationRecord) error {
+	path, err := e.reportPath(desk.id)
+	if err != nil {
+		return err
+	}
+	nom.OriginDeskID = desk.id
+	nom.ReportPath = path
+	nom.FromDeskID = path[len(path)-2]
 	if _, ok := e.nominationByID[nom.NominationID]; ok {
 		return nil
 	}
