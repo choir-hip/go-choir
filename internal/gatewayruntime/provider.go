@@ -486,6 +486,9 @@ func parseGatewaySSE(body io.Reader, onChunk func(streamChunk)) (*llmResponse, e
 			log.Printf("gateway-runtime: unmarshal stream chunk: %v", err)
 			continue
 		}
+		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
+			return nil, fmt.Errorf("gateway client: stream failed")
+		}
 		if chunk.Type == "error" {
 			return nil, fmt.Errorf("gateway client: stream error: %s", chunk.Delta)
 		}
@@ -710,17 +713,18 @@ type contentToolCall struct {
 }
 
 type streamChunk struct {
-	Type           string       `json:"type"`
-	Delta          string       `json:"delta,omitempty"`
-	ReasoningDelta string       `json:"reasoning_delta,omitempty"`
-	ToolCallDelta  string       `json:"tool_call_delta,omitempty"`
-	ToolCallID     string       `json:"tool_call_id,omitempty"`
-	ToolCallName   string       `json:"tool_call_name,omitempty"`
-	StopReason     string       `json:"stop_reason,omitempty"`
-	Usage          *streamUsage `json:"usage,omitempty"`
-	Index          int          `json:"index,omitempty"`
-	Model          string       `json:"model,omitempty"`
-	ID             string       `json:"id,omitempty"`
+	Error          json.RawMessage `json:"error,omitempty"`
+	Type           string          `json:"type"`
+	Delta          string          `json:"delta,omitempty"`
+	ReasoningDelta string          `json:"reasoning_delta,omitempty"`
+	ToolCallDelta  string          `json:"tool_call_delta,omitempty"`
+	ToolCallID     string          `json:"tool_call_id,omitempty"`
+	ToolCallName   string          `json:"tool_call_name,omitempty"`
+	StopReason     string          `json:"stop_reason,omitempty"`
+	Usage          *streamUsage    `json:"usage,omitempty"`
+	Index          int             `json:"index,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	ID             string          `json:"id,omitempty"`
 }
 
 type streamUsage struct {

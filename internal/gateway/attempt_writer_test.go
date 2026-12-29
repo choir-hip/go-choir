@@ -148,3 +148,33 @@ func TestAttemptSharedFileCap(t *testing.T) {
 		t.Fatal(err, string(data))
 	}
 }
+
+func TestAttemptLateOfferInvalidatesHealth(t *testing.T) {
+	for _, during := range []bool{true, false} {
+		gate, started := make(chan struct{}), make(chan struct{})
+		j := startJournal(filepath.Join(t.TempDir(), "legacy"), 8, func(path string, data []byte, _ int64) error {
+			if strings.HasSuffix(path, ".writers") && strings.Contains(string(data), `"closed":true`) {
+				close(started)
+				<-gate
+			}
+			return nil
+		})
+		done := make(chan error, 1)
+		go func() { done <- j.close(t.Context()) }()
+		<-started
+		if during {
+			j.write(AttemptReceipt{})
+		}
+		close(gate)
+		err := <-done
+		if !during {
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.write(AttemptReceipt{})
+		}
+		if s := j.snapshot(); s.WritesOK || s.AfterClose != 1 {
+			t.Errorf("during=%t inconsistent late offer %+v", during, s)
+		}
+	}
+}
