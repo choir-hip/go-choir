@@ -2283,3 +2283,13 @@ when signed-out Mail was open. The serializer discarded all layout data for
 a sign-in screen. Keep public layout while omitting that screen and continue
 to refuse visits from a previous owner. Check by reloading with both open.
 Revert the signed-out layout change to undo it.
+
+Staging and Paper reached be11389ede together. The first probe during
+refresh timed out, then the normal health check passed after minute seven
+with routing progress and no OOM kills. The separate preview served
+a86e9e329a. On that build, WebKit measured zero gap between stories at
+320, 390 and 430 pixels and opened Reader from the third tested row.
+Chromium and WebKit restored Choir Desk without reopening signed-out Mail.
+The browser check in de17145a49 clears the preceding Desk snapshot before
+opening Mail to prove that a fresh save succeeds. The deployed client ran
+with intercepted private responses. No live member data was used.
