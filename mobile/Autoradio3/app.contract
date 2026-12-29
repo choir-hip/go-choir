@@ -1683,7 +1683,7 @@ component App:
                                 if upcoming.length > 7:
                                   row width="100%" justify-content="flex-end":
                                     button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll min-height=44 appearance="none" font-size="-exact-footnote" font-weight=600 color=theme.accent
-                                list id="radio-next" testId="radio-next-list" appearance="none" virtualized=true estimated-item-height=64 reorderdrop=radioDrop width="100%" height=(shownRows.length * 64) overflow-x="hidden":
+                                list id="radio-next" testId="radio-next-list" listStyle="none" virtualized=true estimated-item-height=64 reorderdrop=radioDrop width="100%" height=(shownRows.length * 64) overflow-x="hidden":
                                   for item, n in shownRows key=item.id:
                                     row width="100%" align-items="center" height=64 gap=8 padding="0px 6px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
                                       text `${n + 1}` width="1.25rem" flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
@@ -1704,7 +1704,7 @@ component App:
                                             svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:
                                               path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
                                         box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${n}` aria-label=`Drag ${item.title} to reorder` width=44 height=44 align-items="center" justify-content="center":
-                                          image "symbol:reorder" width=20 height=20 color=theme.muted
+                                          image "symbol:reorder" alt="" width=20 height=20 color=theme.muted
 
                             column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
                               column width="100%" resize=sizeHeard flex-shrink=0 inert=(!showingHeard) gap=0 min-height=(heard.length == 0 ? 64 : 0) testId="radio-heard-section":
