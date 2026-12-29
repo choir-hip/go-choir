@@ -63,7 +63,7 @@ export async function showsCheck(page,base){
   await page.route(media,r=>{
     const range=r.request().headers().range
     ranges.push(range??'full')
-    const headers={'accept-ranges':'bytes','access-control-allow-origin':'*'}
+    const headers={'access-control-expose-headers':'Content-Range','accept-ranges':'bytes','access-control-allow-origin':'*'}
     const parts=range?.match(/^bytes=(\d*)-(\d*)$/)
     if(!parts)return r.fulfill({status:200,headers,contentType:'audio/wav',body:wav})
     const start=parts[1]?Number(parts[1]):Math.max(0,wav.length-Number(parts[2]))
@@ -71,6 +71,15 @@ export async function showsCheck(page,base){
     if(start>end)return r.fulfill({status:416,headers:{...headers,'content-range':'bytes */'+wav.length}})
     return r.fulfill({status:206,headers:{...headers,'content-range':`bytes ${start}-${end}/${wav.length}`},contentType:'audio/wav',body:wav.subarray(start,end+1)})
   })
+  const [partial,invalid]=await page.evaluate(async url=>{
+    const inspect=async range=>{
+      const r=await fetch(url,{headers:{Range:range},credentials:'omit'})
+      return [r.status,r.headers.get('content-range'),(await r.arrayBuffer()).byteLength]
+    }
+    return [await inspect('bytes=10-19'),await inspect('bytes=500000-')]
+  },media)
+  assert.deepEqual(partial,[206,'bytes 10-19/'+wav.length,10])
+  assert.deepEqual(invalid,[416,'bytes */'+wav.length,0])
   await id('play-episode').click()
   await page.waitForFunction(()=>{
     const a=document.querySelector('audio')
@@ -87,13 +96,17 @@ export async function showsCheck(page,base){
   })
   assert.ok(seek>=8&&seek<9)
   await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>8.4,null,{timeout:8000})
+  const saved=await page.evaluate(()=>document.querySelector('audio').currentTime)
   console.log('episode seek',seek,ranges)
   await page.reload()
   await id('followed-0').click()
   await id('show-episode-0').click()
   assert.equal(await id('play-episode').innerText(),'Resume')
   await id('play-episode').click()
-  await page.waitForFunction(()=>document.querySelector('audio')?.currentTime>=8,null,{timeout:6000})
+  await page.waitForFunction(position=>{
+    const a=document.querySelector('audio')
+    return a&&!a.paused&&a.currentTime>=Math.floor(position)&&a.currentTime<position+1
+  },saved,{timeout:6000})
   console.log('ok episode audio advances, reload stays silent, Resume seeks to saved position')
   console.log('ok Shows opens inside Exact, follows, restores, queues without playing and surfaces missing media')
  }finally{

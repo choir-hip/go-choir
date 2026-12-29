@@ -173,6 +173,10 @@ decisions_for_the_owner:
   options: as drafted; move the vault and backups later; other
   default: as drafted, since being early on these costs less than being late
 owner_rulings:
+- on: 2026-12-29
+  decision: Use DeepSeek for every K26 review
+  said: 'dont use claude but do review everything with deepseek. claude being unavailable is no reason to keep work off of main'
+  read_as: Keep the required number of independent non-author seats. Use separate DeepSeek reviews for both seats where two are required.
 - on: 2026-12-28
   decision: Resume clean Exact 3 at iOS 1.2 submission readiness
   said: 'if its ready to publish you can resume exact 3 now'
