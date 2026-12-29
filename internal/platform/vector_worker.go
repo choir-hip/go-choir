@@ -762,12 +762,12 @@ func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCall
 	}
 	emb := s.store.embedder()
 	allOwners := collectEmbedOwners(baseOpts.OwnerID, baseOpts.ItemScopes)
-	parentInFlight := s.store.beginEmbedUsageInFlight(s.store.clockNow(), allOwners, baseOpts.parentInFlight)
+	parentInFlight, parentStartedAt := s.store.beginEmbedUsageInFlight(allOwners, baseOpts.parentInFlight)
 	defer s.store.finishEmbedUsageInFlight(parentInFlight)
 
 	if emb == nil {
 		unconfOpts := baseOpts
-		unconfOpts.BatchID = newEmbedLedgerID("eb", s.store.clockNow())
+		unconfOpts.BatchID = newEmbedLedgerID("eb", parentStartedAt)
 		unconfOpts.Attempt = 1
 		unconfOpts.parentInFlight = parentInFlight
 		_, uerr := s.store.embedWithUsage(ctx, nil, unconfOpts, inputs)
@@ -777,7 +777,7 @@ func (s *Service) embedInputsBetweenWith(ctx context.Context, baseOpts embedCall
 	for start := 0; start < len(inputs); start += vectorBatch {
 		end := min(start+vectorBatch, len(inputs))
 		batchOpts := baseOpts
-		batchOpts.BatchID = newEmbedLedgerID("eb", s.store.clockNow())
+		batchOpts.BatchID = newEmbedLedgerID("eb", parentStartedAt)
 		batchOpts.Attempt = 1
 		batchOpts.parentInFlight = parentInFlight
 		if len(baseOpts.ItemScopes) == len(inputs) {
@@ -1612,15 +1612,17 @@ func (s *Store) writeCaptureVectorsWithSource(ctx context.Context, rows []captur
 	defer func() { _ = tx.Rollback() }()
 	var readyEvents []captureVectorReadyEvent
 	for _, r := range rows {
-		// Transactionally verify and key-share-lock the live non-private source
-		// capture in og_objects so an in-flight vector batch can never resurrect
-		// a purged, tombstoned, superseded, or newly privatized capture in
-		// vec_captures or capture_readiness.
+		// Transactionally verify and FOR SHARE-lock the live non-private source
+		// capture in og_objects (in sorted canonical_id order) so an in-flight
+		// vector batch serializes against BOTH deletes (FOR UPDATE) AND non-key
+		// metadata/tombstone/superseded_by updates (FOR NO KEY UPDATE from
+		// PutObject/PutBatch), preventing resurrection or privacy races even on
+		// historic uncatalogued captures with no capture_readiness row.
 		var rawMeta string
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(metadata, '') FROM og_objects
 			WHERE canonical_id = ? AND object_kind = ? AND owner_id = ?
 			  AND NOT tombstone AND COALESCE(superseded_by, '') = ''
-			FOR KEY SHARE`,
+			FOR SHARE`,
 			r.ID, string(objectgraph.WebCaptureObjectKind), r.Owner).Scan(&rawMeta); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
