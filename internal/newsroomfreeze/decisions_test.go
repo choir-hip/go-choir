@@ -311,4 +311,24 @@ func TestBlocker3StrictDecisionStageAndDownstreamUsageLinkage(t *testing.T) {
 	if _, err := AuditDecisions(m, canon, exampleDecisions(), uBadEd); err == nil {
 		t.Fatal("AuditDecisions accepted downstream record with unknown EditionID")
 	}
+
+	// 3G: Downstream writing record with empty EditionID occurring before referenced decision's edition window MUST fail.
+	uEarlyDownstream := exampleDecisionUsage(m)
+	uEarlyDownstream.Records = append(uEarlyDownstream.Records, UsageRecord{
+		RecordID: "u-write-too-early", ArmID: "candidate", OccurredAt: "2026-12-27T12:29:45Z",
+		Stage: StageWriting, Provider: "bedrock", RequestedModel: "us.anthropic.claude-haiku-5-5",
+		ServedModel: "us.anthropic.claude-haiku-5-5", Status: StatusSucceeded, Attempt: 1,
+		InputTokens: 2000, OutputTokens: 600, LatencyMS: 900,
+		DecisionID: "s2", EditionID: "",
+	})
+	if _, err := AuditDecisions(m, canon, exampleDecisions(), uEarlyDownstream); err == nil {
+		t.Fatal("AuditDecisions accepted downstream record with empty EditionID preceding referenced edition-1 decision window")
+	}
+
+	// 3H: Whitespace-padded RecordID MUST be refused.
+	uPadded := exampleDecisionUsage(m)
+	uPadded.Records[0].RecordID = " u-s1 "
+	if _, err := AuditDecisions(m, canon, exampleDecisions(), uPadded); err == nil {
+		t.Fatal("AuditDecisions accepted whitespace-padded RecordID")
+	}
 }
