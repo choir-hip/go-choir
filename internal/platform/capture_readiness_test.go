@@ -1,0 +1,485 @@
+package platform
+
+// Failure-list tests for GAP-N0-1 (capture arrival and first-eligibility readiness):
+//   R1 arrival vs availability separation (host ingested_at independent of guest fetched_at/published_at)
+//   R2 first eligibility: vector_stored (worker fast, worker backfill, vector import)
+//   R3 first eligibility: vector_refused (InputRefusedError input_too_large, empty_input, sanitized error_class)
+//   R4 first eligibility: owner_excluded + zero raw private material + fail-closed private filtering
+//   R5 immutability under redelivery, re-embedding, transient failure, tombstone/supersession
+//   R6 never fabricate historic readiness; explicit missing observations; ReconcileCaptureIndex never backfills
+//   R7 ReadyCapture additive fields, host-internal HTTP route authorization, and account purge cleanup
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/embedder"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/sources"
+	"github.com/yusefmosiah/go-choir/internal/types"
+)
+
+func setTestClock(store *Store, start time.Time) *time.Time {
+	now := start.UTC()
+	store.nowFn = func() time.Time { return now }
+	return &now
+}
+
+func TestCaptureReadinessArrivalVsAvailabilityAndImmutability(t *testing.T) { // R1 R2 R5
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	// Guest claims fetched_at 3 hours earlier and published_at 6 hours earlier;
+	// host-observed ingested_at MUST use host clock t0, NOT guest claims.
+	guestFetched := t0.Add(-3 * time.Hour)
+	guestPublished := t0.Add(-6 * time.Hour)
+	ogSvc := objectgraph.NewService(objectgraph.Config{Durable: f.og})
+	item := sourcegraph.CaptureItem{
+		Item: sources.Item{
+			ID:        "item-1",
+			SourceID:  "src-test",
+			Title:     "Port authority opens new freight rail spur",
+			URL:       "https://example.com/rail-spur",
+			Body:      "The port authority opened a new freight rail spur linking the harbor to inland yards.",
+			FetchedAt: guestFetched,
+			Published: guestPublished,
+		},
+	}
+	res, err := sourcegraph.WriteCaptures(ctx, ogSvc, f.svc.captureBodies, []sourcegraph.CaptureItem{item}, sourcegraph.CaptureWriteConfig{
+		OwnerID: readyOwner, ComputerID: readyComputer, Now: t0,
+	})
+	if err != nil || res.New != 1 {
+		t.Fatalf("WriteCaptures: res=%+v err=%v", res, err)
+	}
+	capID := res.CaptureIDs[0]
+
+	// R1: Before vector embedding, ingested_at is observed at t0 and ready_at is NULL (waiting).
+	page, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{capID},
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness before embed: %v", err)
+	}
+	if len(page.Records) != 1 {
+		t.Fatalf("records = %d, want 1", len(page.Records))
+	}
+	rec := page.Records[0]
+	if rec.IngestedAt == nil || !rec.IngestedAt.Equal(t0) {
+		t.Fatalf("ingested_at = %v, want %v (must not use guest fetched_at %v)", rec.IngestedAt, t0, guestFetched)
+	}
+	if rec.IngestedStatus != ObservationStatusObserved || rec.IngestedSource != CaptureIngestSourceWrite {
+		t.Fatalf("ingested status/source = (%q, %q), want (observed, capture_write)", rec.IngestedStatus, rec.IngestedSource)
+	}
+	if rec.ReadyAt != nil || rec.ReadyStatus != ObservationStatusWaiting || rec.AvailabilityStatus != CaptureAvailabilityWaiting {
+		t.Fatalf("expected waiting before embed, got ready_at=%v ready_status=%q availability=%q", rec.ReadyAt, rec.ReadyStatus, rec.AvailabilityStatus)
+	}
+
+	// R5: Transient embedder failure must NOT set ready_at.
+	*clock = t0.Add(2 * time.Minute)
+	f.emb.Down.Store(true)
+	if _, err := f.svc.RunVectorPass(ctx); !errors.Is(err, errEmbedderDown) {
+		t.Fatalf("expected errEmbedderDown, got %v", err)
+	}
+	f.emb.Down.Store(false)
+	page, err = f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{capID},
+	})
+	if err != nil || len(page.Records) != 1 || page.Records[0].ReadyAt != nil {
+		t.Fatalf("transient failure fabricated readiness: %+v err=%v", page.Records, err)
+	}
+
+	// R5: Redelivering the same capture increments redelivery_count without changing ingested_at.
+	*clock = t0.Add(5 * time.Minute)
+	res2, err := sourcegraph.WriteCaptures(ctx, ogSvc, f.svc.captureBodies, []sourcegraph.CaptureItem{item}, sourcegraph.CaptureWriteConfig{
+		OwnerID: readyOwner, ComputerID: readyComputer, Now: *clock,
+	})
+	if err != nil || res2.Repeated != 1 {
+		t.Fatalf("redelivery WriteCaptures: res=%+v err=%v", res2, err)
+	}
+	page, err = f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{capID},
+	})
+	if err != nil || len(page.Records) != 1 {
+		t.Fatalf("ListCaptureReadiness after redelivery: %+v err=%v", page, err)
+	}
+	if page.Records[0].RedeliveryCount != 1 || !page.Records[0].IngestedAt.Equal(t0) {
+		t.Fatalf("redelivery count=%d ingested_at=%v, want count=1 ingested_at=%v", page.Records[0].RedeliveryCount, page.Records[0].IngestedAt, t0)
+	}
+
+	// R2: First vector embed sets ready_at at t1 (> t0), vector_stored, worker_backfill.
+	t1 := t0.Add(10 * time.Minute)
+	*clock = t1
+	if passRes := f.pass(t); passRes.Captures != 1 {
+		t.Fatalf("pass embedded %d captures, want 1", passRes.Captures)
+	}
+	page, err = f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{capID},
+	})
+	if err != nil || len(page.Records) != 1 {
+		t.Fatalf("ListCaptureReadiness after embed: %+v err=%v", page, err)
+	}
+	rec = page.Records[0]
+	if rec.ReadyAt == nil || !rec.ReadyAt.Equal(t1) {
+		t.Fatalf("ready_at = %v, want %v", rec.ReadyAt, t1)
+	}
+	if rec.ReadyStatus != ObservationStatusObserved || rec.ReadyReason != CaptureReadyReasonVectorStored || rec.ReadySource != CaptureReadySourceWorkerBackfill || rec.ReadyModel != embedder.ModelHash {
+		t.Fatalf("unexpected readiness fields: %+v", rec)
+	}
+	if rec.AvailabilityStatus != CaptureAvailabilityReady {
+		t.Fatalf("availability_status = %q, want ready", rec.AvailabilityStatus)
+	}
+
+	// R5: Re-writing vec_captures later MUST NOT overwrite first ready_at.
+	t2 := t0.Add(2 * time.Hour)
+	*clock = t2
+	if err := f.store.writeCaptureVectorsWithSource(ctx, []captureVectorRow{{
+		ID: capID, Owner: readyOwner, Computer: readyComputer, TextSHA: embedder.TextSHA("updated"), Day: t2, Vec: embedder.FakeVector("rail"),
+	}}, CaptureReadySourceVectorImport); err != nil {
+		t.Fatalf("re-write vec_captures: %v", err)
+	}
+	page, err = f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{capID},
+	})
+	if err != nil || len(page.Records) != 1 {
+		t.Fatalf("ListCaptureReadiness after re-embed: %+v err=%v", page, err)
+	}
+	if !page.Records[0].ReadyAt.Equal(t1) || page.Records[0].ReadySource != CaptureReadySourceWorkerBackfill {
+		t.Fatalf("first readiness overwritten: got ready_at=%v source=%q, want %v worker_backfill", page.Records[0].ReadyAt, page.Records[0].ReadySource, t1)
+	}
+
+	// R7: ReadyCapture exposes host-observed ingested_at, ready_at, ready_reason.
+	readyResp := f.ready(t, readyReq(10))
+	if len(readyResp.Ready.Captures) != 1 {
+		t.Fatalf("ready captures = %d, want 1", len(readyResp.Ready.Captures))
+	}
+	rc := readyResp.Ready.Captures[0]
+	if rc.IngestedAt != t0.Format(time.RFC3339Nano) || rc.ReadyAt != t1.Format(time.RFC3339Nano) || rc.ReadyReason != CaptureReadyReasonVectorStored {
+		t.Fatalf("ReadyCapture timestamps = (%q, %q, %q), want (%q, %q, %q)", rc.IngestedAt, rc.ReadyAt, rc.ReadyReason, t0.Format(time.RFC3339Nano), t1.Format(time.RFC3339Nano), CaptureReadyReasonVectorStored)
+	}
+}
+
+func TestCaptureReadinessRefusedAndOwnerExcludedWithZeroPrivateLeak(t *testing.T) { // R3 R4
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	// R3: Empty capture -> vector_refused / empty_input.
+	emptyObj := f.capture(t, readyOwner, readyComputer, "empty-cap", "", "   ", t0.Add(-time.Hour), false)
+	// R3: Oversized capture refused by embedder -> vector_refused / input_too_large.
+	refusedObj := f.capture(t, readyOwner, readyComputer, "big-cap", "Oversized", "SECRET_OVERSIZED_TOKEN_MARKER text body", t0.Add(-time.Hour), false)
+	// R4: Owner-private capture -> immediately owner_excluded at ingest, zero private material stored.
+	privObj := f.capture(t, readyOwner, readyComputer, "priv-cap", "PRIVATE_DIARY_TITLE", "PRIVATE_DIARY_BODY_SENTINEL", t0.Add(-time.Hour), true)
+
+	// Configure embedder that refuses big-cap with raw text in the error message.
+	f.store.SetEmbedder(&refuseOnceEmbedder{
+		inner:   f.emb,
+		match:   "SECRET_OVERSIZED_TOKEN_MARKER",
+		errCode: 500,
+		errMsg:  "input (3000 tokens) is too large to process: SECRET_OVERSIZED_TOKEN_MARKER",
+	})
+
+	t1 := t0.Add(3 * time.Minute)
+	*clock = t1
+	f.pass(t)
+
+	// Default public readiness query MUST exclude privObj!
+	pubPage, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer,
+	})
+	if err != nil {
+		t.Fatalf("public ListCaptureReadiness: %v", err)
+	}
+	byID := map[string]CaptureReadinessRecord{}
+	for _, r := range pubPage.Records {
+		byID[r.CaptureID] = r
+	}
+	if _, leaked := byID[privObj.CanonicalID]; leaked {
+		t.Fatalf("owner_private capture leaked into default public readiness list")
+	}
+	if r, ok := byID[emptyObj.CanonicalID]; !ok || r.ReadyReason != CaptureReadyReasonVectorRefused || r.ReadyErrorClass != CaptureRefusalClassEmptyInput || r.ReadyAt == nil || !r.ReadyAt.Equal(t1) {
+		t.Fatalf("empty capture readiness = %+v (found=%v)", r, ok)
+	}
+	if r, ok := byID[refusedObj.CanonicalID]; !ok || r.ReadyReason != CaptureReadyReasonVectorRefused || r.ReadyErrorClass != CaptureRefusalClassInputTooLarge || r.ReadyAt == nil || !r.ReadyAt.Equal(t1) {
+		t.Fatalf("refused capture readiness = %+v (found=%v)", r, ok)
+	}
+	// Verify raw private/refusal strings NEVER appear in capture_readiness columns.
+	var dump string
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COALESCE(string_agg(
+		capture_id || '|' || owner_id || '|' || computer_id || '|' || ingested_source || '|' || ready_reason || '|' || ready_source || '|' || ready_model || '|' || ready_error_class, E'\n'), '')
+		FROM capture_readiness`).Scan(&dump); err != nil {
+		t.Fatalf("dump capture_readiness: %v", err)
+	}
+	for _, forbidden := range []string{"PRIVATE_DIARY_TITLE", "PRIVATE_DIARY_BODY_SENTINEL", "SECRET_OVERSIZED_TOKEN_MARKER", "owner_private:capture"} {
+		if strings.Contains(dump, forbidden) {
+			t.Fatalf("capture_readiness stored forbidden raw material %q", forbidden)
+		}
+	}
+
+	// IncludePrivate=true (internal diagnostic only) sees owner_excluded at t0, still zero raw material.
+	allPage, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, IncludePrivate: true,
+	})
+	if err != nil {
+		t.Fatalf("IncludePrivate ListCaptureReadiness: %v", err)
+	}
+	var foundPriv *CaptureReadinessRecord
+	for i := range allPage.Records {
+		if allPage.Records[i].CaptureID == privObj.CanonicalID {
+			foundPriv = &allPage.Records[i]
+		}
+	}
+	if foundPriv == nil || !foundPriv.OwnerPrivate || foundPriv.ReadyReason != CaptureReadyReasonOwnerExcluded || foundPriv.AvailabilityStatus != CaptureAvailabilityExcludedPrivate || foundPriv.ReadyAt == nil || !foundPriv.ReadyAt.Equal(t0) {
+		t.Fatalf("private capture readiness = %+v", foundPriv)
+	}
+
+	// R4 fail-closed: a public capture that LATER receives an owner_private label MUST be excluded from public queries.
+	pubToPriv := f.capture(t, readyOwner, readyComputer, "later-priv", "Later private", "initially public text", t0, false)
+	*clock = t0.Add(6 * time.Minute)
+	pubToPriv.Metadata = types.StampMetadataLabels(pubToPriv.Metadata, types.NewLabelSet(types.OwnerPrivateLabel("capture")))
+	if err := f.og.PutObject(ctx, pubToPriv); err != nil {
+		t.Fatalf("update capture to private: %v", err)
+	}
+	pubPage2, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{pubToPriv.CanonicalID},
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness after privatize: %v", err)
+	}
+	if len(pubPage2.Records) != 0 {
+		t.Fatalf("privatized capture leaked into public query: %+v", pubPage2.Records)
+	}
+	privPage2, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{pubToPriv.CanonicalID}, IncludePrivate: true,
+	})
+	if err != nil || len(privPage2.Records) != 1 || privPage2.Records[0].ReadyReason != CaptureReadyReasonOwnerExcluded || !privPage2.Records[0].ReadyAt.Equal(t0.Add(6*time.Minute)) {
+		t.Fatalf("privatized waiting capture readiness = %+v err=%v", privPage2.Records, err)
+	}
+}
+
+func TestCaptureReadinessNeverFabricatesHistoricReadiness(t *testing.T) { // R6
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	// Simulate two historic captures already in og_objects before this seam existed:
+	// 1. histEmbedded already had a vec_captures row (embedded_on = 2026-12-20) and NO capture_readiness row.
+	// 2. histUnembedded had NO vec_captures row and NO capture_readiness row.
+	histEmbedded := f.capture(t, readyOwner, readyComputer, "hist-emb", "Historic embedded", "historic embedded body", t0.Add(-9*24*time.Hour), false)
+	histUnembedded := f.capture(t, readyOwner, readyComputer, "hist-unemb", "Historic unembedded", "historic unembedded body", t0.Add(-8*24*time.Hour), false)
+	// Remove their capture_readiness rows to simulate pre-deploy state.
+	if _, err := f.store.corpus().ExecContext(ctx, `DELETE FROM capture_readiness WHERE capture_id IN (?, ?)`, histEmbedded.CanonicalID, histUnembedded.CanonicalID); err != nil {
+		t.Fatalf("clear readiness for historic simulation: %v", err)
+	}
+	if err := f.store.ensureVectorTables(ctx); err != nil {
+		t.Fatalf("ensureVectorTables: %v", err)
+	}
+	if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO vec_captures (capture_id, owner_id, computer_id, text_sha, day, model, embedding, refused, embedded_on)
+		VALUES (?, ?, ?, ?, '2026-12-20'::date, ?, ?::halfvec(256), '', '2026-12-20'::date)`,
+		histEmbedded.CanonicalID, readyOwner, readyComputer, embedder.TextSHA("historic embedded body"), embedder.ModelHash, vecLiteral(embedder.FakeVector("historic"))); err != nil {
+		t.Fatalf("seed historic vec_captures: %v", err)
+	}
+
+	// ReconcileCaptureIndex MUST NOT backfill capture_readiness.
+	f.store.retrievalState.captureIndexDirty.Store(true)
+	if err := f.store.ReconcileCaptureIndex(ctx); err != nil {
+		t.Fatalf("ReconcileCaptureIndex: %v", err)
+	}
+
+	// Before any new embed: histEmbedded MUST report missing ingestion AND missing readiness (never fabricated from embedded_on or created_at).
+	page, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{histEmbedded.CanonicalID, histUnembedded.CanonicalID},
+	})
+	if err != nil {
+		t.Fatalf("ListCaptureReadiness historic: %v", err)
+	}
+	byID := map[string]CaptureReadinessRecord{}
+	for _, r := range page.Records {
+		byID[r.CaptureID] = r
+	}
+	he := byID[histEmbedded.CanonicalID]
+	if he.IngestedAt != nil || he.IngestedStatus != ObservationStatusMissing || he.ReadyAt != nil || he.ReadyStatus != ObservationStatusMissing || he.AvailabilityStatus != CaptureAvailabilityMissingObservation {
+		t.Fatalf("historic embedded capture fabricated readiness: %+v", he)
+	}
+	if page.MissingObservationCount < 1 {
+		t.Fatalf("MissingObservationCount = %d, want >= 1", page.MissingObservationCount)
+	}
+
+	// Re-writing vec_captures for histEmbedded (which ALREADY had a vec_captures row) MUST NOT fabricate ready_at!
+	*clock = t0.Add(15 * time.Minute)
+	if err := f.store.writeCaptureVectorsWithSource(ctx, []captureVectorRow{{
+		ID: histEmbedded.CanonicalID, Owner: readyOwner, Computer: readyComputer, TextSHA: embedder.TextSHA("historic embedded body"), Day: t0, Vec: embedder.FakeVector("historic2"),
+	}}, CaptureReadySourceWorkerBackfill); err != nil {
+		t.Fatalf("rewrite historic vec_captures: %v", err)
+	}
+	pageAfterRewrite, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{histEmbedded.CanonicalID},
+	})
+	if err != nil || len(pageAfterRewrite.Records) != 1 {
+		t.Fatalf("ListCaptureReadiness after historic rewrite: %+v err=%v", pageAfterRewrite, err)
+	}
+	if pageAfterRewrite.Records[0].ReadyAt != nil || pageAfterRewrite.Records[0].ReadyStatus != ObservationStatusMissing {
+		t.Fatalf("re-embedding historic capture fabricated ready_at: %+v", pageAfterRewrite.Records[0])
+	}
+
+	// First-ever embed of histUnembedded MUST record ready_at=t1 while keeping ingested_at=nil (missing).
+	t1 := t0.Add(20 * time.Minute)
+	*clock = t1
+	f.pass(t)
+	pageAfterEmbed, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{histUnembedded.CanonicalID},
+	})
+	if err != nil || len(pageAfterEmbed.Records) != 1 {
+		t.Fatalf("ListCaptureReadiness histUnembedded: %+v err=%v", pageAfterEmbed, err)
+	}
+	hu := pageAfterEmbed.Records[0]
+	if hu.IngestedAt != nil || hu.IngestedStatus != ObservationStatusMissing {
+		t.Fatalf("histUnembedded fabricated ingested_at: %+v", hu)
+	}
+	if hu.ReadyAt == nil || !hu.ReadyAt.Equal(t1) || hu.ReadyStatus != ObservationStatusObserved || hu.ReadyReason != CaptureReadyReasonVectorStored {
+		t.Fatalf("histUnembedded ready observation wrong: %+v", hu)
+	}
+
+	// ReadyCapture for histEmbedded MUST omit ready_at and ingested_at (empty strings, never fabricated).
+	readyResp := f.ready(t, readyReq(10))
+	for _, rc := range readyResp.Ready.Captures {
+		if rc.CaptureID == histEmbedded.CanonicalID && (rc.IngestedAt != "" || rc.ReadyAt != "") {
+			t.Fatalf("ReadyCapture fabricated timestamps for historic capture: %+v", rc)
+		}
+	}
+}
+
+func TestCaptureReadinessVectorImportRecordsSourceAndHTTPRouteAuthAndPurge(t *testing.T) { // R2 R7
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 13, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	capObj := f.capture(t, readyOwner, readyComputer, "imp-cap", "Import title", "import body text for harbor", t0, false)
+	// Build a 1-row vector import file matching the fake embedder.
+	vec := embedder.FakeVector(embedder.DocumentInput("Import title", "import body text for harbor"))
+	var raw [2 * embedder.Dim]byte
+	for i, x := range vec {
+		binary.LittleEndian.PutUint16(raw[2*i:], float32ToHalfBits(x))
+	}
+	line, _ := json.Marshal(vectorFileRow{
+		Kind: vectorKindCapture, ID: capObj.CanonicalID, Ordinal: 0,
+		TextSHA: embedder.TextSHA("import body text for harbor"), Model: embedder.ModelHash, Dim: embedder.Dim,
+		V: base64.StdEncoding.EncodeToString(raw[:]),
+	})
+	importPath := filepath.Join(t.TempDir(), "import.ndjson")
+	if err := os.WriteFile(importPath, append(line, '\n'), 0o600); err != nil {
+		t.Fatalf("write import file: %v", err)
+	}
+
+	t1 := t0.Add(7 * time.Minute)
+	*clock = t1
+	if _, err := f.svc.ImportVectorFile(ctx, importPath); err != nil {
+		t.Fatalf("ImportVectorFile: %v", err)
+	}
+
+	// Verify HTTP route authorization (R7): non-internal caller gets 403; internal caller gets 200.
+	h := NewHandler(f.svc)
+	srv := server.NewServer("corpusd-test", "0")
+	RegisterVectorRoutes(srv, h)
+
+	unauthReq := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?owner_id="+readyOwner+"&computer_id="+readyComputer, nil)
+	unauthReq.RemoteAddr = "127.0.0.1:40000"
+	unauthRec := httptest.NewRecorder()
+	h.HandleCaptureReadiness(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusForbidden {
+		t.Fatalf("unauthenticated status = %d, want 403", unauthRec.Code)
+	}
+
+	guestReq := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?owner_id="+readyOwner+"&computer_id="+readyComputer, nil)
+	guestReq.RemoteAddr = "10.200.1.2:40000"
+	guestReq.Header.Set("X-Internal-Caller", "true")
+	guestRec := httptest.NewRecorder()
+	h.HandleCaptureReadiness(guestRec, guestReq)
+	if guestRec.Code != http.StatusForbidden {
+		t.Fatalf("guest status = %d, want 403", guestRec.Code)
+	}
+
+	badReq := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?since=not-a-time", nil)
+	badReq.RemoteAddr = "127.0.0.1:40000"
+	badReq.Header.Set("X-Internal-Caller", "true")
+	badRec := httptest.NewRecorder()
+	h.HandleCaptureReadiness(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("bad since status = %d, want 400", badRec.Code)
+	}
+
+	okReq := httptest.NewRequest(http.MethodGet, CaptureReadinessPath+"?owner_id="+readyOwner+"&computer_id="+readyComputer, nil)
+	okReq.RemoteAddr = "127.0.0.1:40000"
+	okReq.Header.Set("X-Internal-Caller", "true")
+	okRec := httptest.NewRecorder()
+	h.HandleCaptureReadiness(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("authorized status = %d body=%s", okRec.Code, okRec.Body.String())
+	}
+	var got CaptureReadinessPage
+	if err := json.NewDecoder(bytes.NewReader(okRec.Body.Bytes())).Decode(&got); err != nil {
+		t.Fatalf("decode readiness page: %v", err)
+	}
+	if len(got.Records) != 1 || got.Records[0].ReadySource != CaptureReadySourceVectorImport || got.Records[0].ReadyAt == nil || !got.Records[0].ReadyAt.Equal(t1) {
+		t.Fatalf("unexpected import readiness page: %+v", got)
+	}
+
+	// Account purge MUST remove capture_readiness rows for the purged owner.
+	if _, err := f.svc.PurgeAccountData(ctx, readyOwner, []string{readyComputer}, t0.Add(-96*time.Hour), t1); err != nil {
+		t.Fatalf("PurgeAccountData: %v", err)
+	}
+	if n := f.count(t, captureReadinessTable); n != 0 {
+		t.Fatalf("capture_readiness rows after PurgeAccountData = %d, want 0", n)
+	}
+}
+
+type refuseOnceEmbedder struct {
+	inner   embedder.Embedder
+	match   string
+	errCode int
+	errMsg  string
+}
+
+func (r *refuseOnceEmbedder) Health(ctx context.Context) error { return r.inner.Health(ctx) }
+
+func (r *refuseOnceEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32, error) {
+	for _, in := range inputs {
+		if strings.Contains(in, r.match) {
+			return nil, &embedder.InputRefusedError{Code: r.errCode, Reason: r.errMsg}
+		}
+	}
+	return r.inner.Embed(ctx, inputs)
+}
+
+func float32ToHalfBits(f float32) uint16 {
+	bits := math.Float32bits(f)
+	sign := uint16((bits >> 16) & 0x8000)
+	exp := int((bits>>23)&0xff) - 127 + 15
+	frac := bits & 0x7fffff
+	switch {
+	case exp <= 0:
+		return sign
+	case exp >= 31:
+		return sign | 0x7c00
+	default:
+		return sign | uint16(exp<<10) | uint16(frac>>13)
+	}
+}

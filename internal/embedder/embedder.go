@@ -58,6 +58,24 @@ func TextSHA(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// CallUsage carries server-reported token counts from one POST /v1/embeddings
+// call. Reported is true only when the server explicitly included a valid
+// non-negative usage object; callers must treat Reported==false as a missing
+// observation and never fabricate token counts.
+type CallUsage struct {
+	PromptTokens int64
+	TotalTokens  int64
+	Reported     bool
+	ServedModel  string
+}
+
+// UsageEmbedder is an optional extension implemented by embedders that return
+// server-reported usage alongside vectors from the same single /v1/embeddings
+// request, without making a second call.
+type UsageEmbedder interface {
+	EmbedWithUsage(ctx context.Context, inputs []string) ([][]float32, CallUsage, error)
+}
+
 // Embedder makes vectors. Embed takes ready inputs (DocumentInput or
 // QueryInput) and returns one Dim-length unit vector for each, in order.
 type Embedder interface {
@@ -151,58 +169,93 @@ type embeddingsRequest struct {
 }
 
 type embeddingsResponse struct {
-	Data []struct {
+	Model string `json:"model,omitempty"`
+	Data  []struct {
 		Index     int       `json:"index"`
 		Embedding []float32 `json:"embedding"`
 	} `json:"data"`
+	Usage *struct {
+		PromptTokens *int64 `json:"prompt_tokens"`
+		TotalTokens  *int64 `json:"total_tokens"`
+	} `json:"usage,omitempty"`
 }
 
 // Embed sends every input in one call to POST /v1/embeddings and reduces
 // each returned vector to Dim values.
 func (c *Client) Embed(ctx context.Context, inputs []string) ([][]float32, error) {
+	vecs, _, err := c.EmbedWithUsage(ctx, inputs)
+	return vecs, err
+}
+
+// EmbedWithUsage sends every input in one call to POST /v1/embeddings,
+// reduces each returned vector to Dim values, and returns any server-reported
+// usage without making a second request. When the server omits usage or sends
+// negative counts, CallUsage.Reported stays false.
+func (c *Client) EmbedWithUsage(ctx context.Context, inputs []string) ([][]float32, CallUsage, error) {
 	if len(inputs) == 0 {
-		return nil, nil
+		return nil, CallUsage{}, nil
 	}
 	body, err := json.Marshal(embeddingsRequest{Input: inputs, Model: "embeddinggemma-2"})
 	if err != nil {
-		return nil, err
+		return nil, CallUsage{}, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v1/embeddings", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, CallUsage{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("embedder: %w", err)
+		return nil, CallUsage{}, fmt.Errorf("embedder: %w", err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
 	if err != nil {
-		return nil, fmt.Errorf("embedder: read: %w", err)
+		return nil, CallUsage{}, fmt.Errorf("embedder: read: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, classifyStatus(resp.StatusCode, strings.TrimSpace(string(raw[:min(len(raw), 600)])))
+		return nil, CallUsage{}, classifyStatus(resp.StatusCode, strings.TrimSpace(string(raw[:min(len(raw), 600)])))
 	}
 	var out embeddingsResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("embedder: decode: %w", err)
+		return nil, CallUsage{}, fmt.Errorf("embedder: decode: %w", err)
 	}
 	if len(out.Data) != len(inputs) {
-		return nil, fmt.Errorf("embedder: %d vectors for %d inputs", len(out.Data), len(inputs))
+		return nil, CallUsage{}, fmt.Errorf("embedder: %d vectors for %d inputs", len(out.Data), len(inputs))
 	}
 	vecs := make([][]float32, len(inputs))
 	for _, d := range out.Data {
 		if d.Index < 0 || d.Index >= len(inputs) || vecs[d.Index] != nil {
-			return nil, fmt.Errorf("embedder: bad index %d", d.Index)
+			return nil, CallUsage{}, fmt.Errorf("embedder: bad index %d", d.Index)
 		}
 		v, err := Reduce(d.Embedding)
 		if err != nil {
-			return nil, err
+			return nil, CallUsage{}, err
 		}
 		vecs[d.Index] = v
 	}
-	return vecs, nil
+	usage := CallUsage{ServedModel: strings.TrimSpace(out.Model)}
+	if out.Usage != nil {
+		hasPrompt := out.Usage.PromptTokens != nil
+		hasTotal := out.Usage.TotalTokens != nil
+		valid := (hasPrompt || hasTotal) &&
+			(!hasPrompt || *out.Usage.PromptTokens >= 0) &&
+			(!hasTotal || *out.Usage.TotalTokens >= 0)
+		if valid {
+			usage.Reported = true
+			if hasPrompt {
+				usage.PromptTokens = *out.Usage.PromptTokens
+			} else {
+				usage.PromptTokens = *out.Usage.TotalTokens
+			}
+			if hasTotal {
+				usage.TotalTokens = *out.Usage.TotalTokens
+			} else {
+				usage.TotalTokens = usage.PromptTokens
+			}
+		}
+	}
+	return vecs, usage, nil
 }
 
 // StatusError is a non-200 answer that does not identify an input as the

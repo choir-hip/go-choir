@@ -161,11 +161,11 @@ func (s *Service) registerCorpusImage(ctx context.Context, req ImageRegistration
 	return s.readCorpusImage(ctx, id)
 }
 
-func corpusVector(ctx context.Context, emb embedder.Embedder, input string) ([]float32, error) {
+func (s *Store) corpusVector(ctx context.Context, emb embedder.Embedder, opts embedCallOpts, input string) ([]float32, error) {
 	if emb == nil {
 		return nil, errors.New("no image corpus embedder is configured")
 	}
-	vs, err := emb.Embed(ctx, []string{input})
+	vs, err := s.embedWithUsage(ctx, emb, opts, []string{input})
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +195,9 @@ func (s *Service) tryIndexCorpusImage(ctx context.Context, id string) {
 	if err == nil {
 		input := embedder.DocumentInput("", indexText)
 		var vector []float32
-		vector, err = corpusVector(ctx, emb, input)
+		vector, err = s.store.corpusVector(ctx, emb, embedCallOpts{
+			Shape: "image_index", Caller: "image_register", Unit: EmbedderUnitBulk, Attempt: 1,
+		}, input)
 		if err == nil {
 			err = s.writeCorpusImageVector(ctx, id, input, vector)
 		}
@@ -240,7 +242,9 @@ func (s *Service) backfillCorpusImageVectors(ctx context.Context, emb embedder.E
 			return nil
 		}
 		afterID = ids[len(ids)-1]
-		vectors, err := emb.Embed(ctx, inputs)
+		vectors, err := s.store.embedWithUsage(ctx, emb, embedCallOpts{
+			Shape: "image_backfill", Caller: "image_backfill", Unit: EmbedderUnitBulk, Attempt: 1,
+		}, inputs)
 		if err != nil {
 			return fmt.Errorf("%w: %v", errEmbedderDown, err)
 		}
@@ -261,7 +265,10 @@ func (s *Service) backfillCorpusImageVectors(ctx context.Context, emb embedder.E
 
 func (s *Service) lookupCorpusImage(ctx context.Context, query string) (corpusImage, float64, error) {
 	var item corpusImage
-	v, err := corpusVector(ctx, s.store.searchEmbedder(), embedder.QueryInput(query))
+	emb, unit := s.store.searchEmbedderWithUnit()
+	v, err := s.store.corpusVector(ctx, emb, embedCallOpts{
+		Shape: "image_query", Caller: "image_lookup", Unit: unit, Attempt: 1,
+	}, embedder.QueryInput(query))
 	if err != nil {
 		return item, 0, fmt.Errorf("%w: %v", errEmbedderDown, err)
 	}
