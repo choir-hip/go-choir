@@ -330,7 +330,8 @@ try {
    check(await id('radio-title').evaluate(title=>{
      const row=title.parentElement.parentElement
      const r=row.getBoundingClientRect(), parent=row.parentElement.getBoundingClientRect()
-     return r.width>0 && r.left>=parent.left-1 && r.right<=parent.right+1
+     return title.textContent.trim()==='AUTORADIO' && /(^|, )?(ui-serif|Georgia|serif)($|,)/.test(getComputedStyle(title).fontFamily) &&
+       r.width>0 && r.left>=parent.left-1 && r.right<=parent.right+1
    }), 'masthead fits radio column at '+width)
    await page.waitForFunction(()=>{
      const banner=document.querySelector('[data-testid=signedout-banner]')
@@ -498,7 +499,8 @@ try {
      const css=document.createElement('span').style
      css.fontFamily=expected
      return !!css.fontFamily && getComputedStyle(el).fontFamily===css.fontFamily
-   },doc.type.read.trim())
+   },doc.type.read.startsWith('system-ui')?"ui-serif, 'Iowan Old Style', Charter, Georgia, serif":doc.type.read.trim())
+   check(await id('radio-title').evaluate(el=>el.textContent==='AUTORADIO'&&getComputedStyle(el).fontFamily.includes('ui-serif')),name+' serif masthead')
    const heading=id('radio-onair-title').or(id('radio-no-overlap')).or(id('radio-empty'))
    await heading.waitFor({timeout:20000})
    if(await id('radio-empty').count()) throw Error('Public front failed')

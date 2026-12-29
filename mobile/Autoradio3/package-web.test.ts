@@ -81,3 +81,28 @@ test('Web keeps field paint attached to its live box before measurement',()=>{
 test('the list drag runtime loads beside the preview, including single-quoted dynamic imports',()=>{
  expect(scopedHTML(minimal+"import('/exact-motion.abc.mjs')")).toContain("import('/exact3/exact-motion.abc.mjs')")
 })
+
+import { keyboardLayout } from './package-web.mjs'
+test('Safari page zoom sets the minimum before focus and leaves pinch zoom alone',()=>{
+ const events=new Map<string,Function>()
+ let y=0,minimum='',focused=false
+ const on=(name:string,fn:Function)=>events.set(name,fn)
+ const view={scale:.75,addEventListener:on}
+ const doc={documentElement:{style:{setProperty:(_:string,value:string)=>minimum=value}},get activeElement(){return {matches:(selector:string)=>focused&&selector.includes('ask-draft')}},addEventListener:on}
+ const win={visualViewport:view,document:doc,addEventListener:on,requestAnimationFrame:(fn:Function)=>fn(),get scrollY(){return y},scrollTo:(_:number,next:number)=>y=next}
+ keyboardLayout(win)
+ expect(parseFloat(minimum)*.75).toBeGreaterThanOrEqual(16)
+ focused=true
+ y=98
+ events.get('resize')!()
+ expect(y).toBe(0)
+ view.scale=1.5
+ y=55
+ events.get('scroll')!()
+ expect(y).toBe(55)
+ focused=false
+ view.scale=1
+ events.get('resize')!()
+ expect(y).toBe(55)
+ expect(minimum).toBe('17px')
+})

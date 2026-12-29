@@ -1566,3 +1566,20 @@ no picture viewer. Check real decoded dimensions, refresh, file type
 mismatch, Back and revoked object URLs. Use the remaining frame for the
 original. Keep the same scoped reads and download budget. This is an
 orange viewer change. Revert to restore PDF-only slots. No device proof.
+
+### Safari prompt at reduced page zoom
+
+An iOS 27.3 Simulator running the 6a1fc23429 shell at 75% page zoom
+reported 536 CSS pixels across before focus and 428 after focus, with
+scale changing from 0.75 to 0.94. At 100% Safari resized the layout
+and scrolled the root another 98 points. The earlier Chromium simulation
+only reduced visual viewport height, missing both effects.
+
+Test effective type size, manual zoom, scroll of the outer page versus
+the reader, and the keyboard on the same simulator. Keep the root still
+only during unzoomed prompt editing. Preserve the user's zoom setting.
+Restore the Exact 2 serif AUTORADIO masthead. Orange presentation change,
+revert for prior behavior. No account or message transport changes.
+
+Signal, Chrome Pastel and Liquid Metal now share the Rothko serif stack
+for reading. Keep UI labels and actions in system sans across all themes.

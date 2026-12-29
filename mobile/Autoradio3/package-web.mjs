@@ -11,6 +11,38 @@ function verifyScope(text) {
     throw Error('Unscoped static asset or unsupported manifest')
   return text
 }
+// Safari applies the site's page zoom before deciding whether to enlarge
+// a focused input. Exact scrolls content inside its own panes. On iOS the
+// outer page can also scroll even after the keyboard resized the layout.
+export function keyboardLayout(win) {
+  const view=win.visualViewport, doc=win.document
+  if(!view)return
+  let baseline=view.scale, scheduled=false
+  function layout(){
+    scheduled=false
+    const editing=doc.activeElement?.matches('[data-testid="ask-draft"]')
+    if(!editing && view.scale>0){
+      baseline=view.scale
+      doc.documentElement.style.setProperty('--entry-minimum',Math.max(17,Math.ceil(16/baseline))+'px')
+    }else if(editing && Math.abs(view.scale-baseline)<0.01 && win.scrollY>0){
+      win.scrollTo(0,0)
+    }
+  }
+  function schedule(){
+    if(!scheduled){
+      scheduled=true
+      win.requestAnimationFrame(layout)
+    }
+  }
+  layout()
+  win.addEventListener('load',schedule)
+  win.addEventListener('pageshow',schedule)
+  win.addEventListener('scroll',schedule,{passive:true})
+  doc.addEventListener('focusout',schedule)
+  view.addEventListener('resize',schedule)
+  view.addEventListener('scroll',schedule)
+}
+
 export function scopedHTML(input) {
   function once(text, from, to) {
     const parts=text.split(from)
@@ -41,11 +73,11 @@ export function scopedHTML(input) {
   const masks=['pigment','light','dark'].map(name=>fs.readFileSync(new URL('../AutoradioLab/assets/brush/'+name+'.png',import.meta.url),'base64'))
   const detect=slowHost.toString()
   if(/<\/script/i.test(detect)) throw Error('Unsafe inline detector')
-  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')}</script>`)
+  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')};(${keyboardLayout.toString()})(window)</script>`)
   // Match FieldGround while the observer is still measuring the new box.
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
 /* Keep phone input text at its authored size, without restricting page zoom. */
-[data-testid="theme-root"] :is(input,textarea){font-size:max(17px,1rem)!important;font-family:system-ui,sans-serif!important}
+[data-testid="theme-root"] :is(input,textarea){font-size:max(var(--entry-minimum,17px),1rem)!important;font-family:system-ui,sans-serif!important}
 [data-testid="paper-sections"] [aria-pressed="true"]{font-weight:650;text-decoration:underline;text-underline-offset:6px}
 [data-testid="theme-root"] :focus-visible{outline:2px solid var(--focus-ink);outline-offset:2px}
 [data-testid="theme-root"] [data-testid="ask-draft"]:focus{outline:none;box-shadow:inset 0 -2px var(--focus-ink)}

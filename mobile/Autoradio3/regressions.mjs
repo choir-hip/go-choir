@@ -1199,7 +1199,7 @@ try {
         const css=document.createElement('span').style
         css.fontFamily=expected
         return !!css.fontFamily && getComputedStyle(el).fontFamily===css.fontFamily
-      },family),choice+' changes the open article reading family')
+      },choice==='signal'?"ui-serif, 'Iowan Old Style', Charter, Georgia, serif":family),choice+' uses its serif reading family')
     }
     for (const width of [320,390]) {
       await page.setViewportSize({width,height:800})

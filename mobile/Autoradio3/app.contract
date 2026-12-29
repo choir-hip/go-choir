@@ -2008,7 +2008,7 @@ component App:
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   column gap=8 width="100%":
                     column gap=8 width="100%":
-                      text "AUTORADIO" font-family="system-ui" font-size=34 font-weight=700 letter-spacing=-0.3 color=theme.fg testId="radio-title" role="heading" aria-level=1
+                      text "AUTORADIO" class=theme.read font-size=34 font-weight=700 letter-spacing=-0.3 color=theme.fg testId="radio-title" role="heading" aria-level=1
                       text status font-family="system-ui" font-size=14 color=(status == "Failed" ? theme.danger : theme.muted) testId="radio-status"
                     row justify-content="center" width="100%" aria-hidden=true pointer-events="none":
                       svg viewBox="0 0 96 16" width=96 height=16 fill="none" pointer-events="none":
@@ -3163,7 +3163,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                       elif originalTicket == ticket && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
                         text "Could not download this file. Check your connection and refresh." color=muted
                 if area == "Mail" && !mailbox:
-                  text listing.title color=ink font-size=21 font-weight=600 line-height=1.2 overflow-wrap="anywhere"
+                  text listing.title class=readClass color=ink font-size=21 font-weight=600 line-height=1.2 overflow-wrap="anywhere"
                   if listing.envelope != "":
                     text listing.envelope testId="mail-envelope" color=muted font-size=14 line-height=1.4 white-space="pre-wrap" overflow-wrap="anywhere"
                 if listing.preview.length > 0 && !showingSource:
@@ -3179,7 +3179,7 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                       elif part.kind == "code" || part.kind == "table":
                         text part.text font-family="ui-monospace" font-size=15 color=ink white-space="pre-wrap" overflow-wrap="anywhere" background-color=paper padding=10
                       elif part.kind == "quote":
-                        text part.text color=muted font-size=18 line-height=1.55 padding-left=16 overflow-wrap="anywhere"
+                        text part.text class=readClass color=muted font-size=18 line-height=1.55 padding-left=16 overflow-wrap="anywhere"
                       else:
                         text part.text class=readClass color=ink font-size=18 line-height=1.55 overflow-wrap="anywhere"
                 elif listing.body != "":
@@ -3213,9 +3213,9 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
                           row width="100%" gap=8 align-items="baseline":
                             text row.detail color=ink flex=1 min-width=0 line-clamp=1 font-weight=(row.unread ? 700 : 500) font-size=16 text-align="left"
                             text row.stamp color=muted font-size=13
-                          text row.title color=ink font-size=16 line-clamp=1 text-align="left" font-weight=(row.unread ? 600 : 400)
+                          text row.title class=readClass color=ink font-size=16 line-clamp=1 text-align="left" font-weight=(row.unread ? 600 : 400)
                           if row.snippet != "":
-                            text row.snippet color=muted font-size=14 line-height=1.35 line-clamp=2 text-align="left"
+                            text row.snippet class=readClass color=muted font-size=14 line-height=1.35 line-clamp=2 text-align="left"
                   elif keyNow.startsWith("chapter:"):
                     button (row.detail == "previous" ? "‹ " + row.title : row.title + " ›") testId=`chapter-${row.detail}` press=changeChapter(row.key) text-align=(row.detail == "previous" ? "left" : "right") width="100%" min-height=44 color=accent appearance="none"
                   elif row.key == "extract":
