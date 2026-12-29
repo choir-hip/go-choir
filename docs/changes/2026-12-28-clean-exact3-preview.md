@@ -2099,3 +2099,11 @@ A steering tap previously opened a mine reference and could show false zero
 forecasts. The N9 test reproduced both misses. Read-only reference projection
 changes, no change to ledger records, writes or DJ input. Revert together
 with the line links to undo.
+
+Shows previously owned a separate YouTube player. Video selection now uses
+the same Autoradio queue as episodes, with Queue, immediate playback,
+transport and advance on player completion. No desk selection, persistence
+or server writes. Restore the existing Shows view without replaying its
+initial tab. Browser fixtures cover playlist and transcript restoration,
+queueing, the player host and completion. Real provider playback unproved.
+Revert the player change to restore the old embed.
