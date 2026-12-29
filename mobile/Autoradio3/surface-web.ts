@@ -4,6 +4,35 @@
 import {fieldBrush,groundPaint,groundTones} from '../AutoradioLab/rothko-field.ts'
 import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
 
+// Exact's playback manifest allows audible audio in a hidden tab. Safari
+// also has a browser audio session, independent of that renderer policy.
+// Leave recording and other explicitly selected categories alone.
+if (typeof document !== 'undefined') {
+  let owner: HTMLAudioElement | undefined
+  document.addEventListener('play', event => {
+    const audio = event.target
+    if (!(audio instanceof HTMLAudioElement) || audio.id !== 'radio-audio' || audio.paused || audio.muted || !audio.volume || audio === owner) return
+    try {
+      const session = (navigator as Navigator & {audioSession?: {type:string}}).audioSession
+      if (!session || (session.type !== 'auto' && !(owner && session.type === 'playback'))) return
+      if (session.type === 'auto') session.type = 'playback'
+      owner = audio
+      // Source replacement may detach the old player before its pause fires.
+      const listeners = new AbortController()
+      const release = () => {
+        if (!audio.paused && !audio.ended && !audio.error && audio.isConnected) return
+        listeners.abort()
+        if (owner !== audio) return
+        owner = undefined
+        try {
+          if (session.type === 'playback') session.type = 'auto'
+        } catch { /* The browser owns the final session policy. */ }
+      }
+      for (const name of ['pause','ended','emptied','error']) audio.addEventListener(name,release,{signal:listeners.signal})
+    } catch { /* Unsupported session policies must never block playback. */ }
+  },true)
+}
+
 // Exact 2 groups actions on a shared Ground. Only independent surfaces
 // without a Contract PaintedField need their own host drawing.
 // A selectable row is one field, including any accessory controls.

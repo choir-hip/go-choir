@@ -2587,3 +2587,15 @@ The same 30px shift occurred opening Reader before clips arrived.
 Keep the reservation through the Paper visit, including its Reader.
 Provisional field geometry stretches to the window until measured, so
 the painted contours can refine once, especially on a resized desktop.
+
+### Background programme audio on the Exact 3 Web preview
+
+An iPhone listener reports losing audible playback midway through a tab
+or app switch. The generated player already allows audible hidden audio.
+A full Shows episode uses a publisher URL while narration and verified
+segments use local blobs. All three use radio-audio. The Web player
+did not declare a browser Audio Session type or programme metadata.
+Test both source types with a visibility change during real playback,
+the playhead advancing, no replacement, and deliberate Pause respected.
+Desktop visibility simulation cannot prove physical iPhone suspension.
+Proof pending. Revert this client change and restore the prior preview.

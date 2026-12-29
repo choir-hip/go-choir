@@ -2730,7 +2730,7 @@ component App:
           audio sample.url paused=false ended=stopSample error=sampleFailed testId="voice-sample" height=0 width=0 aria-label="Narrator sample"
       if cutReady:
         for load in [audioKey] key=load:
-          audio cut.url id="radio-audio" playbackRate=speed paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-label="Current programme audio"
+          audio cut.url id="radio-audio" metadata=MediaMetadata(title=current.title, artist=(fullEpisode ? "Shows" : "Autoradio"), album="Choir", artwork="") playbackRate=speed paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-label="Current programme audio"
 
       if policyOpen:
         scroll testId="policy-page" navigationKey=`${top(nav).id}` position="absolute" inset=0 width="100%" height="100%":

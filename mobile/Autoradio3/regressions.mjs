@@ -1,3 +1,4 @@
+import {checkBackground,installSessionProbe} from './background-check.mjs'
 // Fixture/interception regressions for the clean Exact 3 Autoradio Web client.
 // Usage: BASE=http://127.0.0.1:8788 node regressions.mjs
 // The empty-overlap and stale-response fixtures are test doubles only, kept in
@@ -238,6 +239,7 @@ try {
     const pageWash=await page.getByTestId('page-field').elementHandle()
     const transparent=tag=>page.getByTestId(tag).evaluate(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)')
     const covered=tag=>page.getByTestId(tag).evaluate(el=>el.isConnected && getComputedStyle(el).opacity==='0')
+    await installSessionProbe(page)
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.15, null, {timeout:10000});
     await bloomAt(palette.field.stateBloom)
@@ -299,6 +301,7 @@ try {
     await page.locator('audio').evaluate(a=>{a.currentTime=a.duration-0.1});
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent === 'Report 1' && (document.querySelector('audio')?.currentTime ?? 0)>0.15, null, {timeout:10000});
     check(await page.locator('[data-testid="radio-heard-count"]').innerText()==='1', 'automatic advance plays the next summary');
+    await checkBackground(page,"Report 1")
     const playingNode=await page.locator('audio').elementHandle()
     const beforeMove=await playingNode.evaluate(a=>[a.src,a.currentTime])
     await dragQueue(page,1,0)
@@ -328,6 +331,7 @@ try {
     await page.getByTestId('radio-play').click()
     await page.waitForFunction(()=>document.querySelector('audio')?.paused)
     await bloomAt(0)
+    await checkBackground(page,'Report 1',true)
     check(true,'pause dims the on-air card')
     await page.locator('audio').evaluate(a=>{
       a.play=()=>new Promise(resolve=>{window.resumePending=resolve})
