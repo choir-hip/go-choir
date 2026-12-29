@@ -897,3 +897,11 @@ submission. No new server authority, persistence, grants or route changes.
 Use intercepted browser traffic and scripted failures before staging.
 Rollback by reverting the client and restoring the prior preview. This
 does not retract an accepted question.
+
+The first live 2103f31d1b comparison found zero launcher copies but
+different Paper pixels. A trace showed the queue arrived between captures.
+There were zero queue actions before opening and 100 afterwards. The next
+story moved from y 326.83 to 386.83 with no change in scroll position.
+Wait for the independent player and its Paper actions before taking the
+baseline. Keep byte equality, the painted-open control and the five-second
+dismissal check unchanged.
