@@ -284,7 +284,8 @@ export async function revisionCheck(page,base){
     await id('reader-title').filter({hasText:'Edition 4'}).waitFor()
     assert.match(await id("close-reader").getAttribute("aria-label"),/Edition 4/)
     assert.equal(await id('frame-reader').getByRole('button',{name:/^Close/}).count(),1)
-    assert.equal(await id('frame-reader').getByText('Edition 4',{exact:true}).count(),1)
+    assert.equal(await id('move-reader').innerText(),'Edition 4')
+    assert.equal(await id('reader-page').getByText('Edition 4',{exact:true}).count(),1)
     for(const control of ['reader-close','reader-back','keep-revision','reader-queue','reader-larger','reader-kicker','reader-slug'])
       assert.equal(await id(control).count(),0)
     await id('reader-versions').waitFor()
@@ -338,7 +339,7 @@ export async function revisionCheck(page,base){
     await id('paper-read-0').click()
     await id('reader-title').filter({hasText:'Edition 4'}).waitFor()
     const right=await id('raise-paper').boundingBox()
-    await id('raise-paper').click({position:{x:right.width-10,y:10}})
+    await id('raise-paper').click({position:{x:right.width-10,y:58}})
     await id('close-paper').click()
     await id('frame-paper').waitFor({state:'detached'})
     await id('reader-title').filter({hasText:'Edition 4'}).waitFor()
@@ -454,7 +455,7 @@ export async function backgroundScrollCheck(page,base){
    edge=rect.x+rect.width
    const paths=light.locator('svg path')
    assert.ok(await paths.count()>=2)
-   colors.push(await paths.first().getAttribute('fill'))
+   colors.push(await paths.first().evaluate(el=>getComputedStyle(el).fill))
  }
  assert.equal(new Set(colors).size,3)
  const title=id('move-Settings'),beforeTitle=await title.boundingBox()
