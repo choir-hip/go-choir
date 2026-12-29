@@ -472,3 +472,8 @@ work on a reused URL. A production reader should page on the stable
 fetch-time and ID order under one snapshot and distinguish exhaustion
 from incomplete lookup. Live scope and labels alone do not establish
 that a changed object still belongs to the projected URL.
+
+Test a read-only PostgreSQL cursor against the prior fixture. Reject
+changed live URLs even where the projection matches. Fail if fetches
+lose or repeat tied or undated entries, admit a later arrival, or miss
+that arrival on a fresh read. Keep the experiment outside production.
