@@ -84,6 +84,20 @@ func TestResearchPressure(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		sc.Batches[i].Deliveries = sc.Batches[i].Deliveries[1:]
 	}
+	// The original supplies density. Only a later annotation asks a question.
+	for i := 0; i < 10; i++ {
+		d := sc.Batches[i].Deliveries[0]
+		d.CaptureID = "zz-" + d.CaptureID
+		d.DeliveryID = d.CaptureID
+		d.Entities = append(d.Entities, "entity:retag")
+		sc.Batches[i].Deliveries[0].Questions = nil
+		sc.Batches[i].Deliveries = append(sc.Batches[i].Deliveries, d)
+	}
+	replay(1)
+	for i := 0; i < 10; i++ {
+		sc.Batches[i].Deliveries[0].Questions = sc.Batches[i].Deliveries[1].Questions
+		sc.Batches[i].Deliveries = sc.Batches[i].Deliveries[:1]
+	}
 	// Retag one of four documents as an apparent fifth arrival.
 	saved := sc.Batches[9].Deliveries[0]
 	copy := sc.Batches[7].Deliveries[0]
@@ -137,11 +151,11 @@ func TestContextDoesNotCorroborate(t *testing.T) {
 	}
 	for _, p := range e.publications {
 		for _, r := range p.Revisions {
-			if len(r.TranscludedRevisionIDs) == 0 {
+			if len(r.ContextRevisionIDs) == 0 {
 				continue
 			}
 			outlets := worldmachine.UnderlyingOutlets(snap, r.RevisionEventID)
-			for _, id := range r.TranscludedRevisionIDs {
+			for _, id := range r.ContextRevisionIDs {
 				for _, other := range e.publications {
 					for _, v := range other.Revisions {
 						if v.RevisionID == id && containsString(outlets.VisitedEvents, v.RevisionEventID) {
@@ -179,6 +193,24 @@ func TestNewSharedQuestionReadsBothHistories(t *testing.T) {
 					t.Fatal("missing shared context", req.PriorRevisionIDs)
 				}
 			}
+		}
+	}
+}
+
+func TestMissingParentRefused(t *testing.T) {
+	sc := mustScenario(t)
+	sc.Beats = append(sc.Beats, worldmachine.NewsroomBeatSpec{Slug: "missing/child", TopicEntities: []string{"entity:child"}})
+	if _, err := normalizeScenario(sc); err == nil {
+		t.Fatal("missing parent accepted")
+	}
+}
+
+func TestCachedReplyHasDistinctCredit(t *testing.T) {
+	run := findResearch(t, mustReceipt(t), "arena-closure-cause")
+	for i, report := range run.Reports {
+		cached := run.Casts[i].Precommit.ForecastKind == "research_reuse"
+		if run.Attributions[i].ResultUse != report.SubjectRefs["result_use"] || (report.SubjectRefs["result_use"] == "reuse") != cached {
+			t.Fatal("ambiguous report")
 		}
 	}
 }

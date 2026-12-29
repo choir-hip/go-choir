@@ -727,3 +727,41 @@ func TestProminenceAndRelatedPropagateIFCProvenanceAndExcludeOwnerPrivate(t *tes
 		t.Fatalf("prediction ProvenanceLabels = %v, want publisher:partner_feed + world_untrusted", preds[0].ProvenanceLabels)
 	}
 }
+
+func TestContextCitationHasNoCorroborationOrCredit(t *testing.T) {
+	ctx := context.Background()
+	wm := newTestWMStore(t)
+	at := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	for _, id := range []string{"background", "current"} {
+		ev := worldmachine.Event{Envelope: worldmachine.EventEnvelope{
+			ID: "wm:texture_rev:" + id, AuthorEntityID: worldmachine.NewsroomStoryEntityID(id),
+			Stroke: worldmachine.StrokeOutcome, Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingClaim, InterventionMode: worldmachine.InterventionBaseline, CreatedAt: at, JoinedEntities: []string{"ent:grid"}},
+			Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{Probability: 1, TargetKind: "texture_revision", Summary: id}}}
+		if err := wm.Call(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := worldmachine.Citation{FromEventID: "wm:texture_rev:current", ToEventID: "wm:texture_rev:background", AuthorEntityID: worldmachine.NewsroomStoryEntityID("current"), Kind: worldmachine.CiteContext, CreatedAt: at}
+	if err := wm.Cite(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := wm.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(worldmachine.CitedBy(snap, c.ToEventID, []string{worldmachine.CiteContext})) != 1 {
+		t.Fatal("context pin missing")
+	}
+	if len(worldmachine.CitedBy(snap, c.ToEventID, []string{worldmachine.CiteTranscludes, worldmachine.CiteDefault, worldmachine.CitePrediction})) != 0 || worldmachine.ComputeSelfCitationStats(snap).TotalContentCites != 0 {
+		t.Fatal("context earned citation credit")
+	}
+	for _, id := range worldmachine.UnderlyingOutlets(snap, c.FromEventID).VisitedEvents {
+		if id == c.ToEventID {
+			t.Fatal("context propagated backing")
+		}
+	}
+	c.Kind = worldmachine.CiteTranscludes
+	if err := wm.Cite(ctx, c); !errors.Is(err, worldmachine.ErrAlreadyExists) {
+		t.Fatalf("retyped immutable pair: %v", err)
+	}
+}

@@ -17,9 +17,9 @@ import (
 
 const (
 	ScenarioSchema = "choir.newsroom-offline-scenario.v2"
-	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v4"
-	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v3"
-	ReceiptVersion = 4
+	ReceiptSchema  = "choir.newsroom-offline-replay-receipt.v5"
+	ArchiveSchema  = "choir.newsroom-offline-replay-archive.v4"
+	ReceiptVersion = 5
 )
 
 // Scenario is the sealed offline input: seeded beats, desk policies, fixture
@@ -314,6 +314,7 @@ type ResearchRequest struct {
 }
 
 type ResearchAttribution struct {
+	ResultUse    string `json:"result_use"`
 	DeskID       string `json:"desk_id"`
 	DeskEntityID string `json:"desk_entity_id"`
 	IncidentID   string `json:"incident_id,omitempty"`
@@ -377,7 +378,7 @@ type RevisionRecord struct {
 	WorldMachineCiteSupports         bool              `json:"world_machine_cite_supports,omitempty"`
 	WorldMachineCiteRemovalsRecorded bool              `json:"world_machine_cite_removals_recorded,omitempty"`
 	PredictionCitationIDs            []string          `json:"prediction_citation_ids,omitempty"`
-	TranscludedRevisionIDs           []string          `json:"transcluded_revision_ids,omitempty"`
+	ContextRevisionIDs               []string          `json:"context_revision_ids,omitempty"`
 	ManifestAnchorIDs                []string          `json:"manifest_anchor_ids,omitempty"`
 	ProminenceForecastIDs            []string          `json:"prominence_forecast_ids,omitempty"`
 	Prominence                       float64           `json:"prominence"`
