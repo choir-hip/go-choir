@@ -48,6 +48,7 @@ export function writeDocument(request:typeof fetch,origin:string){
       const content=projectBody(merged.body)
       const payload:Record<string,unknown>={content,body_doc:merged.body,idempotency_key:crypto.randomUUID()}
       if(base)payload.parent_revision_id=base
+      else payload.expect_empty=true
       if(row.trajectory_id){
         const life=await read('lifecycle/'+segment(row.trajectory_id))
         const version=life?.trajectory?.lifecycle_version

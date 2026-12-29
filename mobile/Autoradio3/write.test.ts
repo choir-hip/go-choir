@@ -59,3 +59,19 @@ test('create is one explicit request, uncertain delivery never repeats',async()=
    expect(posts).toEqual([{title:'Title'}])
  }
 })
+test('an empty document uses the server first-writer precondition',async()=>{
+ const posted:any[]=[]
+ const run=writeDocument(async(url,init)=>{
+  const path=new URL(String(url)).pathname
+  if(path==='/auth/session')return Response.json({authenticated:true,user:{id:'a'}})
+  if(path==='/api/compute/status')return Response.json({computers:[{computer_id:'c',current:true}]})
+  if(init?.method==='POST'){
+    posted.push(JSON.parse(String(init.body)))
+    return Response.json({},{status:409})
+  }
+  return Response.json({doc_id:'d'})
+ },'https://choir.news')
+ expect((await run('a','c','d','','Title','First')).state).toBe('conflict')
+ expect(posted[0].expect_empty).toBe(true)
+ expect(posted[0].parent_revision_id).toBeUndefined()
+})

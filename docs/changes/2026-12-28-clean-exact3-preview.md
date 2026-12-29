@@ -1011,3 +1011,12 @@ writes and does not remove revisions already committed.
 A real pointer click after narrowing the editor hit Ask over Save. Move
 the edit actions above the scrolling source and reserve player clearance
 after the draft. Keep the pointer click in the browser test.
+
+A first save has no parent. The existing handler resolves an omitted
+parent to the latest head, so an edit arriving between the browser check
+and the handler read could be overwritten. For the clean editor's first
+save, require an empty head in that same handler read. The store still
+compares the parent under its lock. Earlier clients retain their existing
+semantics. An older server rejects the unknown field safely. Red, protect
+the first revision with a two-writer test. No new grant. Revert client and
+server together to undo.
