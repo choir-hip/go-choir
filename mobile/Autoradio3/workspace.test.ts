@@ -320,3 +320,19 @@ test('Mail keeps Cc, inline replies and signature with adjacent quotes grouped',
  expect(result.envelope).toContain('Cc Editor <editor@example.invalid>')
  expect(result.preview.map(p=>[p.kind,p.text])).toEqual([['p','First'],['mail-quote','Old\n\nMore'],['p','Second'],['mail-quote','Last'],['sig','Name\nOffice']])
 })
+
+test('Notebook scorecard uses reported totals, never guesses from partial rows or another owner',async()=>{
+ const path='/api/autoradio/learning?limit=200'
+ const routes={[path]:{scorecard:{settled:8,heard_through:5,open:3,no_verdict:2,overdue:1},rows:[
+   {claim_id:'c',title:'Harbour',status:'settled',heard_through:true,p_heard:0.7},
+   {claim_id:'d',title:'Station',status:'no_verdict',no_verdict_reason:'failed'}]}}
+ const score=(data:Record<string,unknown>,change=false)=>fixture(data,change).run('a','c','My notebook','score')
+ const view=await score(routes)
+ expect(view.body).toContain('5 of 8')
+ expect(view.rows[0].detail).toContain('Heard through')
+ expect(view.rows[1].detail).toContain('could not play')
+ expect(view.doc).toBe('')
+ expect((await score({[path]:{scorecard:{settled:0,open:2}}})).body).toContain('2 open')
+ await expect(score({[path]:{rows:[]}})).rejects.toThrow()
+ await expect(score(routes,true)).rejects.toThrow()
+})

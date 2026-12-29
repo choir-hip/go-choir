@@ -4158,6 +4158,8 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
             text (sending ? "Saving…" : dirty ? "Editing" : editingHere && parentId != "" ? "Saved" : "") testId="texture-state" font-size=13 color=muted
           box flex=1
           if !sending && !dirty && problem == "" && !isNew:
+            if area == "My notebook" && keyNow == "":
+              button "Scorecard" press=previousVersion("score") testId="notebook-score" focus=claim min-height=44 appearance="none" color=accent
             for prior, n in listing.rows key=prior.key:
               if prior.key.startsWith("revision:"):
                 button (desktop ? "Previous revision" : "Previous") aria-label="Previous revision" testId=`item-${area}-${n}` press=previousVersion(prior.key) focus=claim min-height=44 color=accent appearance="none"
@@ -4217,6 +4219,8 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                   button "Drafts" testId="mail-drafts" focus=claim press=selectFolder("drafts") color=accent min-height=44 appearance="none"
               if web && (area == "Files" || area == "Imported documents") && (keyNow == "" || keyNow.startsWith("folder:")):
                 button (busyUpload ? "Uploading…" : "Upload file") testId=`upload-${area}` focus=claim press=uploadFile(area, keyNow, ticket) disabled=busyUpload min-height=44 color=accent appearance="none"
+              if area == "My notebook" && keyNow == "":
+                button "Scorecard" press=openItem("score") testId="notebook-score" focus=claim min-height=44 appearance="none" color=accent
               if area == "Textures" && keyNow == "":
                 button "New document" testId="edit-Textures" focus=claim press=newDoc min-height=44 color=accent appearance="none"
             if area == "Computers":
@@ -4350,7 +4354,11 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                 if area == "Computers" && requestKey == ticket:
                   text (controlling ? "Requesting…" : resultState == "requested" ? "Action requested. Refresh to check progress." : resultState == "busy" ? "Your computer is busy. Refresh after it becomes idle." : resultState == "current" ? "Already up to date." : resultState == "refused" ? "Could not start. Refresh and check your account." : "Could not confirm the request. Refresh to check your computer.") testId="computer-result" color=muted role="status"
                 for row, n in matches key=row.key:
-                  if area == "Library" && keyNow != "":
+                  if area == "My notebook" && keyNow == "score":
+                    column width="100%" gap=4 padding="8px 0":
+                      text row.title class=readClass font-size=18 color=ink overflow-wrap="anywhere"
+                      text row.detail color=muted font-size=14
+                  elif area == "Library" && keyNow != "":
                     for operation in [ticket] key=operation:
                       PackageChoice(owner=owner, computer=computer, item=keyNow, op=row.key, label=row.title, ink=ink, accent=accent)
                   elif area == "Computers":
