@@ -100,3 +100,10 @@ test('history follows the named parent, not the next version number or a new not
  routes['/api/texture/revisions/r2'].revision_id='r3'
  await expect(run('a','c','My notebook',head.rows[0].key)).rejects.toThrow()
 })
+test('flat owner document responses hide archived rows on list and direct reads',async()=>{
+ const archived={doc_id:'a',current_revision_id:'ar',archived_at:'2026-12-29T04:49:00Z'}
+ const {run,reads}=fixture({'/api/texture/documents?limit=500':{documents:[archived,{doc_id:'b',title:'Current'}]},'/api/texture/documents/a':archived})
+ expect((await run('a','c','Textures','')).rows.map(r=>r.key)).toEqual(['doc:b'])
+ await expect(run('a','c','Textures','doc:a')).rejects.toThrow()
+ expect(reads).not.toContain('/api/texture/revisions/ar')
+})

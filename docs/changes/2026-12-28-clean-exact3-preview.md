@@ -979,3 +979,9 @@ Keep old snapshots read only. Check both document and revision IDs and
 retain the selected notebook document across a change of edition. Test
 an incorrect parent response, a skipped version and Back to the head.
 Orange, revert to remove the parent navigation. This adds no writes.
+
+Publication of f8a653298f passed scripts/publish-exact3-web on December 29.
+The first combined run restored identical live Paper pixels and left zero
+launcher copies. Required lane run 52455778135 passed. The five new private
+views and parent navigation are separate fixture results. Check flat owner
+responses for both list filtering and direct refusal before reading a revision.

@@ -159,7 +159,7 @@ now:
     main_uncertainty: M2 fixture questions directed so far are answered; remaining M2 capabilities (playback-driven visuals with manual override, cancellation/account isolation, lock-screen playback) and the canonical Texture/product design are separate and not proved by these mocks.
     next_observation: Compare the running product journey and its missing capabilities against the matched-device matrix. The disposable Studio and inbox probes are finished. Do not expand them.
   blocker_or_risk: Diagnostic providers and labels depend on unpinned diffs; iPhone finger touch/fresh-container permission, VoiceOver/TalkBack traversal, real Choir backend/auth, canonical Texture model semantics, account isolation/cancellation, lock-screen playback and release packaging remain open. Studio and inbox mocks (flat doc, client/author strings, toy merge, layout JSON, tone playback) are not product design.
-  next_action: Keep K26 active through the full Autoradio 1 release inventory. Keep the desktop Paper pixel check from preview 2103f31d1b. Finish desktop restoration, signed-in Chat and the missing applications in clean Exact 3. Replace Exact 2 handoffs with working destinations. Verify each on Web and both phones where applicable. Publish verified previews and continue to the next open workflow. Verify iOS production installation and playback separately.
+  next_action: Keep K26 active through the full Autoradio 1 release inventory. Keep the desktop Paper pixel check from preview f8a653298f. Finish desktop restoration, signed-in Chat and the missing applications in clean Exact 3. Replace Exact 2 handoffs with working destinations. Verify each on Web and both phones where applicable. Publish verified previews and continue to the next open workflow. Verify iOS production installation and playback separately.
 receipts: []
 ---
 
@@ -177,14 +177,14 @@ Use the [full release inventory](../design/autoradio-1.md#release-inventory) as 
 
 | Area | Evidence and open work |
 |---|---|
-| Simplex | Live `2103f31d1b` at `/exact3/`. Chromium on desktop Paper returned to the same 1440 × 530 pixels with no exit copy at five seconds when the queue had loaded. The first comparison caught queue insertion. Keep resize, Safari and phone checks open. |
+| Simplex | Live `f8a653298f` at `/exact3/`. Chromium on desktop Paper returned to the same 1440 × 530 pixels with no exit copy at five seconds when the queue had loaded. The first comparison caught queue insertion. Keep resize, Safari and phone checks open. |
 | Windows | Browser fixtures cover moving, resizing, keyboard focus, saved frames and a pinned revision. Restore open documents, independent history, selection, scroll, drafts and account boundaries. |
 | Shows | Fixtures cover search plumbing, following, queueing, unavailable media and seeking after reload. Verify real publishers, video, feeds, sync and account changes. |
 | Account and Settings | Intercepted passkey and sign-out flow only. Verify registration, recovery, switching, real credentials, offline return, onboarding, model settings and voice previews. |
 | Chat | Quick Ask has intercepted turn checks. Finish thread browser, durable draft recovery, selection context, files, macros, dictation, live voice and real replies. |
-| Notebook and Textures | Build find, create, edit, save, reopen, Markdown, references, history, visibility and interrupted drafts. |
-| Files and Imports | Build original-file browsing, upload, attach, import, PDF and EPUB with resume and failure recovery. |
-| Mail | Build inbox, thread, compose, reply, attachments, drafts, send approval and delivery confirmation. |
+| Notebook and Textures | Fixtures cover filtering, opening heads and following parent revisions. Verify live. Build create, edit, save, reopen, Markdown, references, visibility and interrupted drafts. |
+| Files and Imports | Fixtures cover folders, plain text, missing Imports root and session recovery. Verify live. Build upload, attach, import, PDF and EPUB with resume. |
+| Mail | Fixtures cover Inbox, subject grouping within a page and HTML converted to text. Verify live. Build compose, reply, attachments, drafts, send approval and delivery confirmation. |
 | Takes | Build permissions, recording, review, discard, submission, reporting, blocking and moderation. |
 | Library and computer | Complete packages, Activity, Computers, Health, Live and Choir Desk with existing access boundaries. |
 | Radio, Paper and public Web | Prove full playback, personal edition, topics, revisions, share, nested returns, public landing, history, bookmarks and script-free HTML. Keep legacy clients until M3 acceptance, then M3.5, live polish and mobile releases. |
