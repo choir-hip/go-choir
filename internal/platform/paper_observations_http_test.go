@@ -16,11 +16,11 @@ import (
 
 // Failure-mode tests for the host-internal read-only Paper observation HTTP
 // endpoints (/internal/platform/paper-observations and .../snapshot):
-//  - Non-internal callers are refused (403).
-//  - Non-GET methods are refused (405).
-//  - Missing/malformed time bounds or kind are refused (400).
-//  - Registered routes answer durable observations and reproducible point-in-time
-//    snapshots without modifying publications or invoking any model.
+//   - Non-internal callers are refused (403).
+//   - Non-GET methods are refused (405).
+//   - Missing/malformed time bounds or kind are refused (400).
+//   - Registered routes answer durable observations and reproducible point-in-time
+//     snapshots without modifying publications or invoking any model.
 func TestPaperObservationHTTPRoutesAuthValidationAndReadOnly(t *testing.T) {
 	svc, store, _ := newPaperObsFixture(t)
 	h := NewHandler(svc)
@@ -288,6 +288,9 @@ func TestPaperObservationLiveSnapshotAdvancingClockAndRecordedUnavailable(t *tes
 	if err := json.Unmarshal(wReal.Body.Bytes(), &realSnap); err != nil {
 		t.Fatal(err)
 	}
+	if realSnap.Backlog == nil || realSnap.Backlog.MissingReason != "live_backlog_not_requested" {
+		t.Errorf("wrong live backlog status: %+v", realSnap.Backlog)
+	}
 	if realSnap.Edition == nil || realSnap.Edition.Status != PaperEditionObserved || len(realSnap.Edition.Stories) != 1 {
 		t.Fatalf("live real-clock snapshot = %+v, want observed with 1 story", realSnap.Edition)
 	}
@@ -347,6 +350,20 @@ func TestPaperObservationLiveSnapshotAdvancingClockAndRecordedUnavailable(t *tes
 	if gotUnavail.ContentSHA256 != recordedUnavail.ContentSHA256 || gotUnavail.Edition == nil || gotUnavail.Edition.UnavailableReason != "slot_drift_exceeds_live_window" {
 		t.Fatalf("recorded unavailable slot overwritten: got sha=%q reason=%q want sha=%q reason=slot_drift_exceeds_live_window",
 			gotUnavail.ContentSHA256, gotUnavail.Edition.UnavailableReason, recordedUnavail.ContentSHA256)
+	}
+
+	recordedUnavail.ContentSHA256 = "altered"
+	raw, err := json.Marshal(recordedUnavail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifacts, PaperObservationsDirName, unavailSlot.UTC().Format("2006-01-02")+".jsonl"), append(raw, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bad := httptest.NewRecorder()
+	srv.ServeHTTP(bad, unavailReq)
+	if bad.Code != 500 {
+		t.Errorf("damaged slot returned %d, want ledger failure", bad.Code)
 	}
 
 	// 3. Ledger read error (day path is an unreadable directory) MUST propagate 500, NOT 409!

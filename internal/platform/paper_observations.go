@@ -934,7 +934,7 @@ func (s *Service) ObservePaperBacklogSample(ctx context.Context, slotClock time.
 }
 
 // ObservePaperEditionNow acquires a single consistent REPEATABLE READ READ ONLY
-// PostgreSQL snapshot first, brackets its actual acquisition clock, and returns
+// PostgreSQL snapshot after optional backlog sampling, brackets its clock, and returns
 // a live current edition observation without inferring any historical slot.
 func (s *Service) ObservePaperEditionNow(ctx context.Context, windowStart time.Time, prevCanonicalDigest string, includeLiveBacklog bool) (PaperObservationRecord, error) {
 	if s == nil || s.store == nil || s.store.db == nil {
@@ -962,7 +962,7 @@ func (s *Service) ObservePaperEditionNow(ctx context.Context, windowStart time.T
 	if backlog == nil {
 		backlog = &PaperBacklogObservation{
 			Status:        PaperBacklogMissing,
-			MissingReason: "historical_clock_no_live_backlog",
+			MissingReason: "live_backlog_not_requested",
 			ComputerID:    s.paperObsScope().ComputerID,
 			ObservedAt:    editionSampleClock.Format(time.RFC3339Nano),
 		}
@@ -1033,6 +1033,10 @@ func (s *Service) ObservePaperEditionCutoff(ctx context.Context, slotClock, wind
 
 	if slotClock.After(snapBefore) {
 		return PaperObservationRecord{}, fmt.Errorf("%w: slot_clock %s > snap_before %s", ErrPaperObservationFutureClock, slotClock.Format(time.RFC3339Nano), snapBefore.Format(time.RFC3339Nano))
+	}
+	// A delayed guest sample cannot accompany an earlier, missed cutoff.
+	if !snapBefore.Equal(slotClock) || !snapAfter.Equal(slotClock) {
+		backlog = nil
 	}
 	if backlog == nil {
 		backlog = &PaperBacklogObservation{
@@ -1528,7 +1532,7 @@ func (s *Service) buildPaperEditionOnTx(ctx context.Context, txOG *paperObsTxRea
 
 // collectPaperAvailabilityEventsTx queries immutable choir.publication_version
 // rows published in (windowStart, sampleClock] inside the observation's single
-// read-only transaction via idx_og_objects_kind_owner without an updated_at
+// read-only transaction via idx_paper_event_clock_v1 without an updated_at
 // prefilter (so updated_at vs published_at skew cannot drop interval events).
 // Off-top-60 minor updates, >60-story intervals, and immutable public versions
 // whose parent was later merged are all preserved; tombstoned or unestablished
@@ -1539,9 +1543,11 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 	if windowStart.IsZero() || !sampleClock.After(windowStart) {
 		return []PaperAvailabilityEvent{}, "", nil
 	}
-	query := `SELECT canonical_id, owner_id, metadata, created_at FROM og_objects
-		WHERE object_kind = 'choir.publication_version' AND tombstone = FALSE`
-	var args []any
+	query := `SELECT canonical_id, owner_id, metadata, created_at, tombstone FROM og_objects
+		WHERE object_kind = 'choir.publication_version'
+		AND paper_publication_epoch_v1(metadata, created_at) > (?::bigint + ?::bigint * 0.000000001)
+		AND paper_publication_epoch_v1(metadata, created_at) <= (?::bigint + ?::bigint * 0.000000001)`
+	args := []any{windowStart.Unix(), windowStart.Nanosecond(), sampleClock.Unix(), sampleClock.Nanosecond()}
 	if len(owners) > 0 {
 		placeholders := make([]string, len(owners))
 		for i, o := range owners {
@@ -1550,7 +1556,7 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 		}
 		query += ` AND owner_id IN (` + strings.Join(placeholders, ",") + `)`
 	}
-	query += ` ORDER BY canonical_id ASC LIMIT ?`
+	query += ` LIMIT ?`
 	args = append(args, scanCap+1)
 
 	rows, err := txOG.tx.QueryContext(ctx, query, args...)
@@ -1564,12 +1570,13 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 		ownerID     string
 		metadata    json.RawMessage
 		createdAt   time.Time
+		tombstone   bool
 	}
 	var rawRows []rawVersionRow
 	for rows.Next() {
 		var r rawVersionRow
 		var metaStr string
-		if err := rows.Scan(&r.canonicalID, &r.ownerID, &metaStr, &r.createdAt); err != nil {
+		if err := rows.Scan(&r.canonicalID, &r.ownerID, &metaStr, &r.createdAt, &r.tombstone); err != nil {
 			return nil, "", fmt.Errorf("paper observations: scan interval version: %w", err)
 		}
 		r.metadata = json.RawMessage(metaStr)
@@ -1598,6 +1605,9 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 	timedEvents := make([]timedEvent, 0)
 
 	for _, rv := range rawRows {
+		if rv.tombstone {
+			return nil, "edition_events_version_tombstoned", nil
+		}
 		var vMeta versionMetadata
 		if err := json.Unmarshal(rv.metadata, &vMeta); err != nil {
 			return nil, "edition_events_corrupt_version_metadata", nil

@@ -337,6 +337,10 @@ func (s *Store) MigrateRetrieval(ctx context.Context) error {
 		note("capture_index_reconcile", s.ReconcileCaptureIndex(ctx))
 		note("capture_terms_cover_index", s.ensureCaptureTermsCoverIndex(ctx))
 	}
+	note("publication_event_clock", s.buildCorpusIndexConcurrently(ctx, "og_objects", "idx_paper_event_clock_v1",
+		`CREATE INDEX CONCURRENTLY idx_paper_event_clock_v1 ON og_objects
+		(paper_publication_epoch_v1(metadata, created_at), owner_id)
+		WHERE object_kind = 'choir.publication_version'`, 7330212470819))
 	return firstErr
 }
 

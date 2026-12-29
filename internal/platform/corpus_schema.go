@@ -109,6 +109,25 @@ CREATE TABLE IF NOT EXISTS og_objects (
 	tombstone     BOOLEAN NOT NULL DEFAULT FALSE,
 	superseded_by TEXT NOT NULL DEFAULT ''
 );
+-- Immutable version of the publication clock projection. New parsing
+-- semantics require a new function and index name. Explicit ISO date and
+-- offset only. Preserve nanoseconds outside the microsecond PostgreSQL cast.
+-- Unreadable metadata is located by creation time for Go to reject.
+CREATE OR REPLACE FUNCTION paper_publication_epoch_v1(meta text, created timestamptz)
+RETURNS numeric LANGUAGE plpgsql IMMUTABLE STRICT SET search_path = pg_catalog AS $clock$
+DECLARE
+    parts text[];
+BEGIN
+    parts := regexp_match(btrim(meta::json->>'published_at', E' \t\n\r'),
+        '^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{1,2}:[0-9]{2}:[0-9]{2})([.,][0-9]+){0,1}(Z|[+-][0-9]{2}:[0-9]{2})$');
+    IF parts IS NULL THEN RETURN extract(epoch FROM created); END IF;
+    RETURN extract(epoch FROM (parts[1] || parts[3])::timestamptz)
+        + ('0.' || left(coalesce(substr(parts[2],2),''),9))::numeric;
+EXCEPTION WHEN data_exception THEN
+    RETURN extract(epoch FROM created);
+END;
+$clock$;
+
 CREATE INDEX IF NOT EXISTS idx_og_objects_kind_owner ON og_objects(object_kind, owner_id);
 CREATE INDEX IF NOT EXISTS idx_og_objects_updated ON og_objects(updated_at);
 CREATE INDEX IF NOT EXISTS idx_og_objects_capture_content_blob

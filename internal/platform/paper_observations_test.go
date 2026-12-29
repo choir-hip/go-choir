@@ -744,11 +744,11 @@ func TestPaperObservationActiveHostReaderPrivacyStaleScoresAndAnomalies(t *testi
 		gotUser = r.Header.Get("X-Authenticated-User")
 		gotComputer = r.Header.Get("X-Authenticated-Computer")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"computer_id":  "computer-1355b83bced1613eb048ee28d66688a8",
-			"generated_at": slot.Format(time.RFC3339),
-			"restart":      map[string]any{"kind": "planned"},
-			"wakes":        map[string]any{"unprojected": 1, "oldest_unprojected_at": slot.Add(-12 * time.Second).Format(time.RFC3339)},
-			"runs":         map[string]any{"pending": 0, "running": 2},
+			"computer_id":     "computer-1355b83bced1613eb048ee28d66688a8",
+			"generated_at":    slot.Format(time.RFC3339),
+			"restart":         map[string]any{"kind": "planned"},
+			"wakes":           map[string]any{"unprojected": 1, "oldest_unprojected_at": slot.Add(-12 * time.Second).Format(time.RFC3339)},
+			"runs":            map[string]any{"pending": 0, "running": 2},
 			"open_work_items": map[string]any{"count": 1, "oldest_at": slot.Add(-30 * time.Second).Format(time.RFC3339)},
 			"actors": map[string]any{
 				"due":      1,
@@ -2438,4 +2438,56 @@ func TestPaperObservationIntervalEligibilitySkewAndFrontFallbackParity(t *testin
 				obs.Edition.Stories[0].FrontUpdatedAt, wantFrontAt, verCreatedAt.Format(time.RFC3339Nano))
 		}
 	})
+}
+
+func TestPaperObservationArchiveIsolation(t *testing.T) {
+	ctx := context.Background()
+	svc, store, _ := newPaperObsFixture(t)
+	end := time.Date(2026, 12, 29, 12, 0, 0, 123, time.UTC)
+	start := end.Add(-time.Hour)
+	read := func(limit int, want int, reason string) {
+		t.Helper()
+		tx, _, _, err := svc.acquirePaperObsSnapshotTx(ctx, svc.ogStore())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.tx.Rollback()
+		got, why, err := svc.collectPaperAvailabilityEventsTx(ctx, tx, end, start, []string{"paper-owner"}, limit)
+		if err != nil || len(got) != want || why != reason {
+			t.Errorf("want %d %q, got %d %q err=%v", want, reason, len(got), why, err)
+		}
+	}
+	db := store.corpus()
+	if _, err := db.Exec(`INSERT INTO og_objects(canonical_id,object_kind,owner_id,content_hash,metadata,created_at,updated_at)
+ SELECT 'archive-'||i,'choir.publication_version','paper-owner','x','{bad',?,? FROM generate_series(1,50001) i`, start.Add(-time.Hour), end); err != nil {
+		t.Fatal(err)
+	}
+	read(paperObsDefaultEventsScanCap, 0, "")
+	plan := explainPlan(t, db, `SELECT canonical_id FROM og_objects WHERE object_kind='choir.publication_version'
+		AND paper_publication_epoch_v1(metadata,created_at)>?::bigint
+		AND paper_publication_epoch_v1(metadata,created_at)<=?::bigint AND owner_id=? LIMIT 50001`, start.Unix(), end.Unix(), "paper-owner")
+	assertPlanIndex(t, "interval events", plan, "idx_paper_event_clock_v1")
+	read(1, 0, "")
+	var cid string
+	for i, at := range []time.Time{start, end.Add(time.Nanosecond), end, start.Add(time.Nanosecond)} {
+		doc := fmt.Sprintf("archive-window-%d", i)
+		title := fmt.Sprintf("Archive story %d", i)
+		p := publishAs(t, svc, "paper-owner", PublishModeAuto, doc, 1, title, "", structuredBody(t, doc, title, "Body."))
+		setVersionPublishedAt(t, store, "paper-owner", p.PublicationVersionID, at)
+		setPublicationTimes(t, store, "paper-owner", doc, at, at)
+		var err error
+		cid, err = publicationVersionCanonicalID("paper-owner", p.PublicationVersionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec(`UPDATE og_objects SET created_at=?,updated_at=? WHERE canonical_id=?`, start.Add(-time.Hour), end.Add(time.Hour), cid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(2, 2, "")
+	read(1, 0, "edition_events_scan_incomplete")
+	if _, err := db.Exec(`UPDATE og_objects SET tombstone=TRUE WHERE canonical_id=?`, cid); err != nil {
+		t.Fatal(err)
+	}
+	read(2, 0, "edition_events_version_tombstoned")
 }
