@@ -1634,3 +1634,13 @@ toolbar and caret, give windows the selected or derived title and stagger
 their starting positions. Test the actual field bounds while typing and
 after the delayed save. Orange presentation, no change to write authority.
 Undo by reverting the presentation change. Physical phone not proved.
+
+An unconfirmed autosave could strand the draft with only Discard. For a
+known document, check the latest revision without resending. Resolve an
+identical draft in place and require explicit choice for divergent content.
+A lost creation without a verified ID must stay blocked. Warn before leaving
+a tab with outstanding work where the browser permits. Red because this
+changes when a parent may advance. Preserve guest authority, explicit
+replacement and parent comparison. No new grant or durable storage.
+Exercise a committed revision followed by failed readback and count POSTs.
+Revert client to roll back. No live write claimed.

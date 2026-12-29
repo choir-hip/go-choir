@@ -1106,7 +1106,7 @@ component App:
     let ok = code == "saved"
     if drafts.filter(d => d.address == address && d.owner == savingOwner && d.computer == savingComputer).length > 0:
       drafts = drafts.map(d => d.address != address ? d : Writing(address=d.address, owner=d.owner, computer=d.computer, doc=(resultDoc == "" ? d.doc : resultDoc), base=(ok ? (written?.revision ?? "") : d.base), words=d.words, synced=(ok ? snapshot : d.synced), problem=(ok ? "" : code), leave=(ok ? d.leave : "")))
-      if (ok || code == "conflict") && resultDoc != "":
+      if resultDoc != "" && (ok || code == "conflict" || drafts.filter(d => d.address == address && d.doc == "").length > 0):
         privateWindows = privateWindows.map(v => v.address == address ? LibraryVisit(slot=v.slot, label=((written?.title ?? "") == "" ? v.label : (written?.title ?? "")), address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=(v.area == "Textures" ? ["doc:" + resultDoc] : v.trail)) : (v.address == "Textures" && address != "Textures" && v.trail.length == 0 ? LibraryVisit(slot=v.slot, label=v.label, address=v.address, generation=v.generation + 1, area=v.area, owner=v.owner, computer=v.computer, trail=[]) : v))
     savingAddress = ""
     written = none
@@ -1987,6 +1987,8 @@ component App:
 
   view:
     box viewport-fit="cover" interactive-widget="resizes-content" testId="theme-root" --focus-ink=theme.accent width="100%" height="100%" position="relative" overflow="clip" background-color=theme.paper color=theme.fg font-family="system-ui":
+      if outstanding.length > 0:
+        box testId="writing-unsynced" position="absolute" width=0 height=0
       if colorField:
         box testId="page-field" position="absolute" inset=0 overflow="hidden" pointer-events="none" aria-hidden=true:
           for coat in wash key=coat.id:
@@ -3067,8 +3069,17 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
     if sheet:
       discarding = false
       write(Writing(address=visit.address, owner=owner, computer=computer, doc=record.doc, base=parentId, words=value, synced=record.synced, problem=(problem == "unknown" || problem == "conflict" ? problem : ""), leave=""))
+  derive reviewing = problem == "unknown" || problem == "conflict"
+  action checkWriting:
+    if bound && reviewing && record.doc != "" && !sending:
+      save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=history), false)
+  task confirmedAfterCheck when bound && reviewing && reviewReady && listing.body == words:
+    after(1, acceptMatching)
+  action acceptMatching:
+    if bound && reviewing && reviewReady && listing.body == words:
+      retryEdit()
   action retryEdit:
-    if problem == "conflict" && reviewReady:
+    if reviewing && reviewReady && bound:
       write(Writing(address=visit.address, owner=owner, computer=computer, doc=record.doc, base=listing.base, words=words, synced=listing.body, problem="", leave=""))
     elif problem != "conflict" && problem != "unknown":
       changeText(words)
@@ -3117,13 +3128,15 @@ component LibraryPane(claim: action(), dismiss: action(string), readClass: strin
           scroll width="100%" max-height=160 flex-shrink=1:
             column width="100%" gap=4:
               text (problem == "unknown" ? "Save unconfirmed. Check the document before trying again." : problem == "conflict" ? "The document changed. Review the latest version." : problem == "unsupported" ? "This change would replace structured content." : problem == "large" ? "This draft exceeds the size limit." : problem == "invalid" ? "The server declined this edit." : problem == "gone" ? "This document is no longer available." : "Could not save. Check your connection and account.") testId="texture-state" color=muted font-size=14
-              if problem == "conflict" && reviewReady:
-                text listing.body class=readClass testId="conflict-body" color=ink white-space="pre-wrap" overflow-wrap="anywhere"
-                button "Keep my draft over this version" press=retryEdit testId="use-parent" color=accent min-height=44 appearance="none"
               row gap=16:
-                if problem != "unknown" && problem != "conflict":
+                if reviewing && record.doc != "":
+                  button "Check latest" testId="check-writing" press=checkWriting disabled=pending(listing) color=accent min-height=44 appearance="none"
+                if !reviewing:
                   button "Retry" press=retryEdit color=accent min-height=44 appearance="none"
                 button (discarding ? "Discard draft" : "Discard…") press=discard testId="discard-writing" color=accent min-height=44 appearance="none"
+              if reviewing && reviewReady:
+                button "Keep my draft over this version" press=retryEdit testId="use-parent" color=accent min-height=44 appearance="none"
+                text listing.body class=readClass testId="conflict-body" color=ink white-space="pre-wrap" overflow-wrap="anywhere"
         textarea markup="markdown" overflow-y="auto" overflow-x="hidden" id=`writing-${visit.address}` class=readClass value=(editingHere ? words : isNew ? "" : listing.body) input=changeText focus=claim aria-label="Document" placeholder="Start writing…" testId="texture-source" width="100%" flex=1 min-height=0 box-sizing="border-box" padding="8px 4px 24px" border-width=0 font-size=18 line-height=1.55 color=ink background-color="transparent"
     elif editingHere && computer != "" && owner == visit.owner && computer != visit.computer && protectedDraft:
       text "This draft belongs to another computer. Switch back to resume." color=muted

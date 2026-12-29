@@ -15,7 +15,7 @@ import {publicationRoute} from './publication-route.ts'
 import {items as activityItems} from '../AutoradioLab/activity-model.ts'
 import {safeFilename} from '../AutoradioLab/mail-model.ts'
 import {MEMORY_MAX,encodePath,join,kindOf,maxBytes,normalize,nameOf,validName,sizeLabel,standardCompare} from '../AutoradioLab/files-model.ts'
-import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows} from '../AutoradioLab/mail-model.ts'
+import {parseDraft,addressOnly,replySubject,blocks,from,parseList,parseDetail,threadOf,threadRows,longDate} from '../AutoradioLab/mail-model.ts'
 
 import {mdBlocks,inlineParts} from '../AutoradioLab/reader-markdown.ts'
 
@@ -165,7 +165,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       else{
         const data=await json('/api/texture/documents?limit=500'+cursor)
         if(!Array.isArray(data?.documents))return refusal()
-        for(const d of data.documents)if(d?.doc_id&&!d.archived_at)result.rows.push({key:'doc:'+d.doc_id,title:d.title||'Untitled',detail:d.updated_at||''})
+        for(const d of data.documents)if(d?.doc_id&&!d.archived_at)result.rows.push({key:'doc:'+d.doc_id,title:d.title||'Untitled',detail:longDate(d.updated_at||'')})
         if(data.next_cursor)result.more='cursor:'+data.next_cursor
       }
     }else if(area==='Library'){

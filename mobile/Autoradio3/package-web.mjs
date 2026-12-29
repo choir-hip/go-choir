@@ -16,6 +16,11 @@ function verifyScope(text) {
 // outer page can also scroll even after the keyboard resized the layout.
 export function keyboardLayout(win) {
   const view=win.visualViewport, doc=win.document
+  win.addEventListener('beforeunload',event=>{
+    if(!doc.querySelector('[data-testid="writing-unsynced"]'))return
+    event.preventDefault()
+    event.returnValue=true
+  })
   if(!view)return
   let baseline=view.scale, scheduled=false
   function layout(){
