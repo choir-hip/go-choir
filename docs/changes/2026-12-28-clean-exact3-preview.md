@@ -914,3 +914,16 @@ for that visit and clear suppression when Paper leaves the foreground.
 On narrow Browse, return through history to the retained Paper instead
 of raising a hidden pane beneath another route. Desktop Browse keeps
 Reader open. Verify the route, two window counts and the focused row.
+
+### Opening private documents in the clean desktop
+
+Red. Five launcher destinations still handed the listener to Exact 2.
+Test whether independent Exact windows can browse files, imports, inbox,
+Texture documents and the notebook with the current browser session.
+The protected surfaces are session and computer selection, file bytes,
+message contents and document revisions. Read only. No new server grants,
+storage or writes. Browser fixtures must reject changed owners, changed
+computers, malformed or mismatched documents, unsafe paths and oversized
+files. Render text as text. No HTML execution. Verify the real endpoints
+before accepting private parity. Revert the client and restore the prior
+preview with scripts/deploy-exact-web --site exact3 --rollback.
