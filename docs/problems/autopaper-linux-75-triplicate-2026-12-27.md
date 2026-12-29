@@ -449,3 +449,13 @@ At 19, 20 and 41 arrivals the query returned both earlier IDs newest first
 and zero for each unknown page. No foreign IDs appeared. This proves the
 candidate set on that fixture. It does not classify stories, establish
 production cost, change intake or explain a live opening.
+
+### Stale candidate projections
+
+Before using URL matches for intake, test whether newer stale projections
+can hide earlier evidence. Reject a candidate whose live source is absent,
+superseded, tombstoned, moved across computers, private or has malformed
+labels. A fixed prefix of projected IDs can leave no usable evidence after
+these checks. Compare that prefix with applying the same eligibility checks
+before counting results. This disposable experiment measures identities
+and read work only. It cannot authorize an intake change.
