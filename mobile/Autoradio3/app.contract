@@ -3436,7 +3436,7 @@ component App:
                     button "Done" aria-keyshortcuts="Escape" font-weight=600 press=dismissWindow("Settings") testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
                 if accountOpen:
                   column width="100%" flex-shrink=0:
-                    column testId="account-field" width="100%" gap=0 padding=18 box-sizing="border-box":
+                    column testId="account-field" width="100%" gap=0 padding=16 box-sizing="border-box":
                       if pending(account):
                         text "Checking with Choir…" role="status" color=theme.fg
                       elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
@@ -3474,7 +3474,7 @@ component App:
                           column width="100%" gap=0:
                             for member, n in roster.rows key=member.id:
                               if member.active:
-                                text member.email testId="current-member" color=theme.fg
+                                text member.email testId="current-member" color=theme.fg padding="12px 0" overflow-wrap="anywhere"
                               else:
                                 button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
                         button "Sign out" disabled=accountBusy testId="account-logout" appearance="none" press=accountRequest("logout") min-height=44 color=theme.accent
@@ -3500,9 +3500,9 @@ component App:
                   column width="100%" flex-shrink=0:
                     column testId="voices-field" gap=0 width="100%" padding=16 box-sizing="border-box":
                       if sampleKey != "" && pending(sample):
-                        text "Preparing sample…" role="status" color=theme.muted
+                        text "Preparing sample…" role="status" color=theme.muted margin-bottom=12
                       elif sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == ""))):
-                        text "Could not play the sample. Choose a voice to try again." role="status" color=theme.muted
+                        text "Could not play the sample. Choose a voice to try again." role="status" color=theme.muted margin-bottom=12
                       if page.platform == "web":
                         text "Choose a voice to hear a sample. This pauses playback." color=theme.muted margin-bottom=12
                       for voice in voices key=voice.id:

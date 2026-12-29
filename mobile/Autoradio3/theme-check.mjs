@@ -753,22 +753,36 @@ try {
  await id('menu-settings').click()
  await id('settings-page').waitFor()
  // Each Settings row needs the ground's distinct rim and body inks.
- const paintedRows=async names=>{
+ const paintedRows=async(names,horizontal=false)=>{
+   let edge,prior
    for(const name of names){
-     const item=id(name)
      await page.waitForFunction(name=>document.querySelector('[data-testid="'+name+'"]')?.hasAttribute('data-rothko'),name)
-     const colors=await item.evaluate(el=>{
-       const source=decodeURIComponent(getComputedStyle(el).borderImageSource)
-       return new Set([...source.matchAll(/<path fill="([^"]+)"/g)].map(match=>match[1])).size
-     })
-     assert.ok(colors>=2,name+' has a painted undercoat and body')
+     const metrics=await id(name).evaluate((el,horizontal)=>{
+       const style=getComputedStyle(el),r=el.getBoundingClientRect()
+       const source=decodeURIComponent(style.borderImageSource)
+       return {inks:new Set([...source.matchAll(/<path fill="([^"]+)"/g)].map(match=>match[1])).size,
+         path:source.match(/ d="([^"]+)"/)?.[1],outset:parseFloat(style.borderImageOutset),
+         start:horizontal?r.left:r.top,end:horizontal?r.right:r.bottom}
+     },horizontal)
+     assert.ok(metrics.inks>=2&&metrics.outset>0&&metrics.path,name+' has a projecting undercoat and body')
+     if(edge!==undefined)assert.ok(Math.abs(edge-metrics.start)<1,name+' meets its neighbor')
+     assert.ok(metrics.path!==prior,name+' has its own contour')
+     prior=metrics.path
+     edge=metrics.end
    }
  }
  await paintedRows(['account-open','settings-appearance','voice-menu'])
- const rowBounds=await Promise.all(['account-open','settings-appearance','voice-menu'].map(name=>id(name).boundingBox()))
- for(const [n,b] of rowBounds.entries())if(n)assert.ok(Math.abs(rowBounds[n-1].y+rowBounds[n-1].height-b.y)<1)
+ if(root){
+   await id('account-open').click()
+   await paintedRows(['account-login','registration-mail','recover-mail'])
+   assert.ok(await id('account-login').isDisabled())
+   await id('settings-back').click()
+ }
  await id('voice-menu').click()
- await paintedRows(['voice-heart'])
+ await id('voice-heart').waitFor()
+ const voices=await id('voices-field').locator('button').evaluateAll(nodes=>nodes.map(n=>n.dataset.testid))
+ assert.ok(voices.length>1)
+ await paintedRows(voices)
  await id('settings-back').click()
  await id('settings-appearance').click()
  await id('mode-dark').click()
@@ -780,7 +794,8 @@ try {
  assert.equal(await previewBody('default'),await previewBody('rothko'))
  const signal=()=>id('theme-signal').evaluate(el=>getComputedStyle(el).borderImageSource)
  await page.waitForFunction(()=>document.querySelector('[data-testid=theme-signal]')?.hasAttribute('data-rothko'))
- await paintedRows(['theme-default','theme-rothko','theme-signal','mode-dark'])
+ await paintedRows(['mode-system','mode-light','mode-dark'],true)
+ await paintedRows(['theme-default','theme-rothko','theme-rothko-daylight','theme-newsprint'])
  const darkSignal=await signal()
  await id('mode-light').click()
  await page.waitForFunction(old=>getComputedStyle(document.querySelector('[data-testid=theme-signal]')).borderImageSource!==old,darkSignal)
