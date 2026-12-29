@@ -403,7 +403,7 @@ try {
  check(await id('launcher-dock').evaluate(el=>{
    const max=el.scrollWidth-el.clientWidth
    el.scrollLeft=max
-   const last=el.querySelector('a').getBoundingClientRect()
+   const last=el.querySelector('button[aria-label="Textures"]').getBoundingClientRect()
    return max>0 && last.right<=innerWidth && last.left>=0 && last.width>=44
  }),'narrow dock scrolls to Textures without overflowing the page')
  await page.setViewportSize(originalSize)
