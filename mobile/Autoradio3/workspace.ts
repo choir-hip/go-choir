@@ -44,7 +44,7 @@ function markdown(source:string):Preview[]{
   }
   return output
 }
-type Item={bytes?:number,modified?:number,format?:string,terms?:string,attached?:boolean,key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
+type Item={canCopy?:boolean,bytes?:number,modified?:number,format?:string,terms?:string,attached?:boolean,key:string,title:string,detail:string,snippet?:string,stamp?:string,unread?:boolean}
 type Page={unreadCount?:number,structured:boolean,panels:Panel[],envelope?:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
@@ -414,20 +414,14 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
       const root=area==='Files'?'/':'/Imported documents'
       const selection=key.startsWith('chapter:')?JSON.parse(key.slice(8)):null
       if(selection!==null&&(!Array.isArray(selection)||selection.length!==2||selection.some(v=>typeof v!=='string'||!v)))return refusal()
-      const pages=key.startsWith('pdf:')
-      const file=key.startsWith('file:')||!!selection||pages
+      const file=key.startsWith('file:')||!!selection
       if(key&&!file&&!key.startsWith('folder:'))return refusal()
-      const path=selection?selection[0]:key?key.slice(pages?4:file?5:7):root
+      const path=selection?selection[0]:key?key.slice(file?5:7):root
       if(normalize(path)!==path||path.includes('\\')||root!=='/'&&path!==root&&!path.startsWith(root+'/'))return refusal()
       const endpoint='/api/files'+encodePath(path)
       if(file){
         result.title=nameOf(path)
         const kind=kindOf(result.title,false)
-        if(pages){
-          if(kind!=='pdf')return refusal()
-          await verify()
-          return result
-        }
         if(selection&&kind!=='epub')return refusal()
         if(kind==='epub'){
           try{
@@ -487,7 +481,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
           const name=entry?.name,folder=entry?.type==='directory'
           if(typeof name!=='string'||!validName(name)||name.includes('\\')||!folder&&entry.type!=='file')continue
           result.rows.push({key:(folder?'folder:':'file:')+join(path,name),title:name,detail:folder?'Folder':Number.isSafeInteger(entry.size)&&entry.size>=0?sizeLabel(entry.size):'',
-            bytes:Number.isSafeInteger(entry.size)&&entry.size>0?entry.size:0,
+            canCopy:!folder&&extractable(name),bytes:Number.isSafeInteger(entry.size)&&entry.size>0?entry.size:0,
             stamp:dateLabel(parseDate(entry.modified),now),modified:parseDate(entry.modified)??0,format:kindLabel(kindOf(name,folder))})
         }
         result.rows.sort((a,b)=>Number(b.key.startsWith('folder:'))-Number(a.key.startsWith('folder:'))||standardCompare(a.title,b.title))

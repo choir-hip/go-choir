@@ -436,7 +436,7 @@ import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
   return openCopy(fetch,browserOrigin())(owner,computer,area,key)
 }
-type LibraryRow = {key:string,title:string,detail:string,terms:string,attached:boolean,snippet:string,stamp:string,unread:boolean,bytes:number,modified:number,format:string}
+type LibraryRow = {canCopy:boolean,key:string,title:string,detail:string,terms:string,attached:boolean,snippet:string,stamp:string,unread:boolean,bytes:number,modified:number,format:string}
 export function folderOrder(rows:LibraryRow[],order:string,descending:boolean,ticket:string):{ticket:string,rows:LibraryRow[]} {
   const entries=rows.map(row=>({name:row.title,path:row.key,isDirectory:row.key.startsWith('folder:'),size:row.bytes,modified:row.modified||null}))
   const items=new Map(rows.map(row=>[row.key,row]))
@@ -446,9 +446,15 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
   try{
     const view=await workspace(fetch,browserOrigin(),presentPlates)(owner,computer,area,key)
     let slot=''
-    if((area==='Files'||area==='Imported documents')&&key.startsWith('pdf:')){
-      const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,'file:'+key.slice(4))
-      slot=presentPdf(file.name,pdfBytes(file))
+    if((area==='Files'||area==='Imported documents')&&key.startsWith('file:')&&/\.pdf$/i.test(key)&&browserOrigin()){
+      try{
+        const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
+        slot=presentPdf(file.name,pdfBytes(file))
+        view.body=''
+      }catch(error){
+        await workspace(fetch,browserOrigin())(owner,computer,'scope','')
+        view.body=error instanceof RangeError?'This PDF exceeds the 32 MB browser limit.':'Could not open this PDF. Try downloading the original.'
+      }
     }else if((area==='Files'||area==='Imported documents')&&key.startsWith('file:')&&mediaMime(view.title)&&browserOrigin()){
       try{
         const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
@@ -458,7 +464,7 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
         await workspace(fetch,browserOrigin())(owner,computer,'scope','')
         view.body=error instanceof RangeError?'This recording exceeds the 32 MB browser limit.':'Could not open this recording. Try downloading the original.'
       }
-    }else if(area==='Files'&&key.startsWith('file:')&&/\.(png|jpe?g|gif|webp)$/i.test(key)&&browserOrigin()){
+    }else if((area==='Files'||area==='Imported documents')&&key.startsWith('file:')&&/\.(png|jpe?g|gif|webp)$/i.test(key)&&browserOrigin()){
       try{
         const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
         slot=presentImage(file.name,file.bytes,pictureMime(file))
@@ -470,7 +476,7 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
     }
     const crumbs=key.startsWith('folder:')&&(area==='Files'||area==='Imported documents')
       ? crumbsOf(key.slice(7)).slice(area==='Files'?0:1) : []
-    return {...view,crumbs,unreadCount:view.unreadCount??0,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({bytes:0,modified:0,format:'',terms:'',attached:false,snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
+    return {...view,crumbs,unreadCount:view.unreadCount??0,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({canCopy:false,bytes:0,modified:0,format:'',terms:'',attached:false,snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
   }
   catch{return {crumbs:[],unreadCount:0,structured:false,panels:[],slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }

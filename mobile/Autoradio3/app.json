@@ -1,4 +1,5 @@
 {
+  "web_mounted_references": true,
   "web_live_markdown": true,
   "web_styled_markdown": true,
   "name": "Autoradio",

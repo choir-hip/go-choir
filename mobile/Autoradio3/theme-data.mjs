@@ -15,7 +15,7 @@ const cards = ids.map(id=>{
    const spring=`-exact-spring(${stiffness}, ${damping}, ${mass})`
    const data={wingReturn:'translate '+spring,diamondReturn:'scale '+spring,
      elevated:t.field?.fieldElevated ?? colors.paper2,bloom:t.field?.stateBloom ?? 0,
-     bloomTransition:'opacity '+t.motion.fast,inks,id,name:t.name,scheme,...colors,read:t.type.read.startsWith('system-ui')?"ui-serif, 'Iowan Old Style', Charter, Georgia, serif":t.type.read.trim(),radius:parseInt(t.radii.card,10),shadow:t.elevation['2'].shadow||'none',material:t.elevation['2'].material||'solid',fixed:t.schemes.length===1}
+     bloomTransition:'opacity '+t.motion.fast,inks,previewInks:inks.replaceAll(';','|'),id,name:t.name,scheme,...colors,read:t.type.read.startsWith('system-ui')?"ui-serif, 'Iowan Old Style', Charter, Georgia, serif":t.type.read.trim(),radius:parseInt(t.radii.card,10),shadow:t.elevation['2'].shadow||'none',material:t.elevation['2'].material||'solid',fixed:t.schemes.length===1}
    for(const [key,value] of Object.entries(data)) if(value==null)throw Error(id+' lacks '+key)
    return {...data,glow:'radial-gradient(ellipse at 15% 0%, '+colors.accent+'22, transparent 70%)'}
  }

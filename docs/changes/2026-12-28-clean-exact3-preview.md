@@ -2107,3 +2107,11 @@ or server writes. Restore the existing Shows view without replaying its
 initial tab. Browser fixtures cover playlist and transcript restoration,
 queueing, the player host and completion. Real provider playback unproved.
 Revert the player change to restore the old embed.
+
+Files and Imported documents now open PDFs and images directly in their
+viewers. Right-click or the actions button offers the original download
+and explicit Texture extraction for supported documents. A successful
+copy opens in place. Existing owner, file and size checks still apply.
+Previously PDFs needed a second click. The intercepted file check exercises
+direct open, resize, release on Back and copy recovery. Revert this viewer
+change to restore the intermediate screen.

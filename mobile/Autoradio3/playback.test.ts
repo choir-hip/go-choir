@@ -13,7 +13,7 @@ const between = (start: string, end: string) => {
 
 test('a pending cut or narration failure surfaces while paused and retries on Play', () => {
   const cut = between('  derive cutReady =', '  derive playLabel =');
-  expect(cut).toContain('derive cutFailed = hasTrack && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))');
+  expect(cut).toContain('derive cutFailed = hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))');
   const failure = between('  action refuseCut:', '  action retryReader:');
   expect(failure).toContain('if cutFailed && status != "Failed":');
   expect(failure).toContain('task cutFailure when cutFailed && status != "Failed":');
