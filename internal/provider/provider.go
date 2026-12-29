@@ -146,6 +146,13 @@ type MediaSource struct {
 
 // LLMResponse is the unified response shape from all provider backends.
 type LLMResponse struct {
+	// ReportedModel excludes local model fallbacks. Host diagnostics only.
+	ReportedModel string `json:"-"`
+	// Host-only distinctions lost when normalizing Anthropic usage for
+	// billing. A write total alone does not establish a TTL or a read count.
+	CacheReadUnknown   bool `json:"-"`
+	UnsplitWriteTokens int  `json:"-"`
+
 	// ID is the provider-assigned response identifier.
 	ID string `json:"id"`
 
@@ -524,7 +531,7 @@ func (p *BedrockProvider) Call(ctx context.Context, req LLMRequest) (*LLMRespons
 
 	log.Printf("provider: bedrock call model=%s region=%s", logModel(redactModel(modelID)), p.region)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("bedrock: http call: %w", err)
 	}
@@ -807,7 +814,7 @@ func (p *FireworksProvider) Call(ctx context.Context, req LLMRequest) (*LLMRespo
 
 	log.Printf("provider: fireworks call model=%s", logModel(modelID))
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("fireworks: http call: %w", err)
 	}
@@ -840,7 +847,7 @@ func (p *FireworksProvider) Stream(ctx context.Context, req LLMRequest, onChunk 
 
 	log.Printf("provider: fireworks stream model=%s", logModel(modelID))
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("fireworks: stream http call: %w", err)
 	}
@@ -996,7 +1003,7 @@ func (p *SyntheticProvider) call(ctx context.Context, req LLMRequest, onChunk fu
 	}
 
 	log.Printf("provider: synthetic call model=%s stream=%t reasoning=%s", logModel(modelID), req.Stream, logModel(body.ReasoningEffort))
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, modelID)
 	if err != nil {
 		return nil, fmt.Errorf("synthetic: http call: %w", err)
 	}
@@ -1277,7 +1284,7 @@ func (p *ChatGPTProvider) doStreamRequest(ctx context.Context, body openAIReques
 		httpReq.Header.Set("session_id", body.PromptCacheKey)
 		httpReq.Header.Set("conversation_id", body.PromptCacheKey)
 	}
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := doInference(p.httpClient, httpReq, body.Model)
 	if err != nil {
 		return nil, fmt.Errorf("chatgpt: http call: %w", err)
 	}
@@ -1512,7 +1519,7 @@ func (p *OpenCodeProvider) call(ctx context.Context, req LLMRequest, onChunk fun
 		}
 
 		log.Printf("provider: %s call model=%s key=%s", p.providerName, logModel(modelID), key.name)
-		r, err := p.httpClient.Do(httpReq)
+		r, err := doInference(p.httpClient, httpReq, modelID)
 		if err != nil {
 			return nil, fmt.Errorf("%s: http call: %w", p.providerName, err)
 		}
@@ -2230,6 +2237,14 @@ type anthropicUsage struct {
 	} `json:"cache_creation,omitempty"`
 }
 
+func (r *LLMResponse) noteAnthropicCache(u anthropicUsage) {
+	r.CacheReadUnknown = u.CacheReadInputTokens == nil
+	r.UnsplitWriteTokens = r.Usage.CacheWrite1hTokens
+	if u.CacheCreation != nil {
+		r.UnsplitWriteTokens = max(0, r.UnsplitWriteTokens-max(0, u.CacheCreation.Ephemeral1h))
+	}
+}
+
 // usage maps an Anthropic usage object to Usage. Anthropic's input_tokens
 // excludes cache reads and cache writes; InputTokens here is the whole
 // prompt so CachedInputTokens stays a subset of it.
@@ -2565,13 +2580,15 @@ func parseBedrockResponse(resp *http.Response, modelID string) (*LLMResponse, er
 	}
 
 	result := &LLMResponse{
-		ID:           payload.ID,
-		Model:        coalesce(payload.Model, modelID),
-		StopReason:   payload.StopReason,
-		Usage:        payload.Usage.usage(),
-		ProviderName: "bedrock",
+		ID:            payload.ID,
+		Model:         coalesce(payload.Model, modelID),
+		ReportedModel: payload.Model,
+		StopReason:    payload.StopReason,
+		Usage:         payload.Usage.usage(),
+		ProviderName:  "bedrock",
 	}
 
+	result.noteAnthropicCache(payload.Usage)
 	for _, block := range payload.Content {
 		switch block.Type {
 		case "text":
@@ -2608,13 +2625,15 @@ func parseAnthropicResponse(resp *http.Response, modelID string, providerName st
 	}
 
 	result := &LLMResponse{
-		ID:           payload.ID,
-		Model:        coalesce(payload.Model, modelID),
-		StopReason:   payload.StopReason,
-		Usage:        payload.Usage.usage(),
-		ProviderName: providerName,
+		ID:            payload.ID,
+		Model:         coalesce(payload.Model, modelID),
+		ReportedModel: payload.Model,
+		StopReason:    payload.StopReason,
+		Usage:         payload.Usage.usage(),
+		ProviderName:  providerName,
 	}
 
+	result.noteAnthropicCache(payload.Usage)
 	for _, block := range payload.Content {
 		switch block.Type {
 		case "text":
@@ -2654,10 +2673,11 @@ func parseOpenAIChatCompletionsResponse(resp *http.Response, modelID string, pro
 	}
 
 	result := &LLMResponse{
-		ID:           payload.ID,
-		Model:        coalesce(payload.Model, modelID),
-		Usage:        payload.Usage.usage(),
-		ProviderName: providerName,
+		ID:            payload.ID,
+		Model:         coalesce(payload.Model, modelID),
+		ReportedModel: payload.Model,
+		Usage:         payload.Usage.usage(),
+		ProviderName:  providerName,
 	}
 
 	if len(payload.Choices) == 0 {
@@ -2816,6 +2836,7 @@ func parseOpenAIChatCompletionsStream(body io.Reader, modelID string, providerNa
 		}
 		if payload.Model != "" {
 			result.Model = payload.Model
+			result.ReportedModel = payload.Model
 		}
 		emitStart()
 		for _, choice := range payload.Choices {
@@ -3016,6 +3037,7 @@ func parseSSEStream(body io.Reader, modelID string, providerName string, onChunk
 				result.ID = msg.ID
 				if msg.Model != "" {
 					result.Model = msg.Model
+					result.ReportedModel = msg.Model
 				}
 				start := msg.Usage.usage()
 				result.Usage.InputTokens = start.InputTokens
@@ -3023,6 +3045,7 @@ func parseSSEStream(body io.Reader, modelID string, providerName string, onChunk
 				result.Usage.CacheReported = start.CacheReported
 				result.Usage.CacheWrite5mTokens = start.CacheWrite5mTokens
 				result.Usage.CacheWrite1hTokens = start.CacheWrite1hTokens
+				result.noteAnthropicCache(msg.Usage)
 			}
 			onChunk(StreamChunk{
 				Type:  "message_start",
@@ -3213,6 +3236,7 @@ func parseOpenAIStreamLogged(body io.Reader, modelID string, providerName string
 				result.ID = stringValue(response["id"])
 				if model := stringValue(response["model"]); model != "" {
 					result.Model = model
+					result.ReportedModel = model
 				}
 				onChunk(StreamChunk{Type: "message_start", ID: result.ID, Model: result.Model})
 			}
@@ -3283,6 +3307,7 @@ func parseOpenAIStreamLogged(body io.Reader, modelID string, providerName string
 				result.ID = stringValue(response["id"])
 				if model := stringValue(response["model"]); model != "" {
 					result.Model = model
+					result.ReportedModel = model
 				}
 				if usage, ok := response["usage"].(map[string]any); ok {
 					result.Usage = responsesUsage(usage)

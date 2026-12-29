@@ -1,0 +1,27 @@
+# Gateway failures disappear from usage totals
+
+Standing: governing | kind: happened | settled-by: the [November journal counts](model-credits-ran-out-and-the-callers-do-not-back-off-2026-11-28.md) and the gateway at 4c813631ee
+
+At 18 UTC on November 28 the gateway logged 916 Jev 402s and zero successes.
+Decide wrote only successful distributions. OpenCode key rotation and ChatGPT
+401 retries happen below the gateway tally. Guest completed progress is neither
+a count of those attempts nor an independent bill.
+
+Red conjecture: recording each admission and observing each provider HTTP
+dispatch will preserve failures while leaving auth, budgets, holds, retries,
+provider bytes and the required Jev distribution receipt intact. Evidence
+class is disposable HTTP and filesystem tests. No doctrine change. Revert
+the producer to roll back and retain existing files. No historical backfill.
+
+Failure list before implementation
+
+- Missing, duplicated or reordered retries, streamed failures or host judgments.
+- A hold counted as upstream work, an error billed as zero, an alias counted
+  as served, or cache reads and writes added to whole prompt totals.
+- Prompt, credential, raw error or answer in the usage file.
+- A guest run charged again, a cross-computer join or a guessed incident.
+- Lost writes look complete or accounting failure changes provider outcomes.
+
+Remaining error includes process death, disk failure, missing upstream fields
+and guest correlation unavailable beyond the run. Require independent coverage
+checks before accepting any window.

@@ -356,3 +356,53 @@ awk -F'\t' '$1>="2026-11-10T04:08" {n++; i+=$4; o+=$5; c+=$6} END{print n, i, o,
 ```
 
 J is one day: rerun after the next full day before reading a trend; the 13+ bin (81 calls) is sparse.
+
+## Gateway attempt journal (producer contract, 2026-12-29)
+
+The gateway appends private mode 0600 JSONL to `inference-attempts.jsonl` in
+the directory of `GATEWAY_JEV_RECEIPT_PATH`. Parse as
+`gateway.AttemptReceipt`, schema `choir.gateway_attempt.v1`. This file covers
+authenticated inference after provider resolution (including OpenAI chat)
+and enabled Jev Decide calls from guests and host scoring. Authentication,
+malformed route requests, disabled routes, search, images, embeddings and
+credential refresh are outside this population. The separate required Jev
+distribution file retains its original semantics. Never export it as usage.
+
+- Each process writer has a UUID and a one-based append sequence. Each
+  admission has a fresh UUID `call_id`, `status=admitted`, `attempt=0`,
+  `final=false`. Exclude this witness from totals.
+- Each explicit inference HTTP Do has one outcome keyed by (call_id, attempt),
+  numbered from 1 with `dispatched=true`. A retry follows a nonfinal failure.
+  A local refusal is final with attempt 0 and dispatched false. Each admission
+  needs exactly one final outcome. Status is succeeded, failed or refused.
+  `http_status` is upstream only. A failed parse or required receipt write
+  can have HTTP 200. See `error_class` for timeout, cancelled, limited, held,
+  http, transport, response, receipt or local. A new guest request is a new
+  admission even on retry. Redirects and retries inside net/http are opaque.
+- UTC `occurred_at` is admission time or dispatch start. Latency in ms runs
+  from admission for attempt 1 or local refusal, then from each retry.
+  `upstream_ms` runs from Do through processing until return or next dispatch
+  (Jev through body read). Jev `queued_ms` measures limiter acquisition.
+  Missing timings mean unobserved. Stage is the route (inference, openai_chat,
+  jev). Editorial stage needs separate evidence.
+- Provider is the resolved route. Requested and selected models distinguish
+  the request from the concrete dispatch choice. Served model requires an
+  upstream model field. Served provider is the adapter name for inference
+  or the reported Jev provider. Absent values stay unknown.
+- `usage_source` is unknown, provider_normalized or openrouter_decisions.
+  Cache reads and writes (5m, 1h and unsplit) are subsets of input. Do not
+  sum them into input. Normalized zero totals and zero writes lack presence
+  information and are omitted. Jev retains explicit zero and upstream
+  decimal USD cost. Missing fields never establish zero spend. No new prices.
+- Restrict both sources to authorized computers and time windows before
+  using `gateway.IndexGuestRuns(refs).MatchRun(row)`. Run hash is lowercase
+  SHA-256 hex over the exact X-Choir-Run bytes. The computer comes from auth,
+  desk/run/site are diagnostic claims. Conflicting desk, decision or incident
+  on one run prevents attribution. A run match is contextual, never proof
+  of an individual decision. Never add guest, shadow meter, distribution or
+  paid-budget totals to these attempts. Exclude private data before export.
+- Reject incomplete coverage on gaps, duplicates, torn lines, unmatched
+  admissions, write errors, missing required fields or absent independent
+  window boundaries. An entire missing writer or lost tail can escape local
+  detection. Writes sync per row, log failures and preserve provider results.
+  No backfill, automatic rotation or production coverage is claimed.

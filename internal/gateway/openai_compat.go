@@ -151,6 +151,7 @@ func (h *Handler) HandleOpenAIChatCompletions(w http.ResponseWriter, r *http.Req
 		return
 	}
 	h.calls.Call(computerID, p.Name())
+	p = h.observeInference(p, r, computerID, gwReq.Model, "openai_chat")
 
 	llmReq := provider.LLMRequest{
 		Provider:        gwReq.Provider,
