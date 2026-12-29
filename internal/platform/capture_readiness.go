@@ -119,23 +119,24 @@ func (s *Store) ensureCaptureReadinessTable(ctx context.Context) error {
 }
 
 // captureReadinessTableExists performs a read-only catalog lookup (no DDL) so
-// existing read paths like readyCaptures never run DDL or fail when telemetry
-// tables are absent or the DB is read-only.
-func (s *Store) captureReadinessTableExists(ctx context.Context) bool {
+// read paths never run DDL. Returns (false, err) on query/context errors so
+// callers like ListCaptureReadiness fail closed instead of treating a DB error
+// as an absent table.
+func (s *Store) captureReadinessTableExists(ctx context.Context) (bool, error) {
 	if s == nil {
-		return false
+		return false, fmt.Errorf("capture readiness: nil store")
 	}
 	if s.retrievalState.captureReadinessReady.Load() {
-		return true
+		return true, nil
 	}
 	var exists bool
 	if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('capture_readiness') IS NOT NULL`).Scan(&exists); err != nil {
-		return false
+		return false, err
 	}
 	if exists {
 		s.retrievalState.captureReadinessReady.Store(true)
 	}
-	return exists
+	return exists, nil
 }
 
 // PurgeCaptureReadinessOwner deletes capture_readiness rows owned by userID.
@@ -206,7 +207,7 @@ func (s *Store) execCaptureReadinessSavepoint(ctx context.Context, tx *sql.Tx, l
 }
 
 func (s *Store) insertCaptureIngestedRows(ctx context.Context, exec sqlExecer, source string, objs ...objectgraph.Object) error {
-	now := s.clockNow()
+	now := s.clockNow().UTC().Truncate(time.Microsecond)
 	if source == "" {
 		source = CaptureIngestSourcePut
 	}
@@ -255,7 +256,7 @@ func (s *Store) recordCaptureIngestedTxSavepoint(ctx context.Context, tx *sql.Tx
 }
 
 func (s *Store) updateCaptureObjectReadinessRows(ctx context.Context, exec sqlExecer, objs ...objectgraph.Object) error {
-	now := s.clockNow()
+	now := s.clockNow().UTC().Truncate(time.Microsecond)
 	for _, obj := range objs {
 		if obj.ObjectKind != objectgraph.WebCaptureObjectKind || strings.TrimSpace(obj.CanonicalID) == "" {
 			continue
@@ -322,7 +323,7 @@ func (s *Store) observeCaptureRedelivery(ctx context.Context, captureID string) 
 			return
 		}
 	}
-	now := s.clockNow()
+	now := s.clockNow().UTC().Truncate(time.Microsecond)
 	if _, err := s.corpus().ExecContext(writeCtx, `UPDATE capture_readiness
 		SET redelivery_count = redelivery_count + 1, last_seen_at = GREATEST(last_seen_at, ?)
 		WHERE capture_id = ?`, now, captureID); err != nil {
@@ -378,7 +379,7 @@ func (s *Store) recordCaptureVectorReadyTxSavepoint(ctx context.Context, tx *sql
 	if s == nil || len(events) == 0 {
 		return
 	}
-	now := s.clockNow()
+	now := s.clockNow().UTC().Truncate(time.Microsecond)
 	s.execCaptureReadinessSavepoint(ctx, tx, "vector_ready", func(exec sqlExecer) error {
 		for _, ev := range events {
 			if strings.TrimSpace(ev.CaptureID) == "" {
@@ -506,7 +507,10 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 			return page, fmt.Errorf("capture readiness: at most %d capture_ids", captureReadinessMaxLimit)
 		}
 	}
-	hasReadinessTable := s.captureReadinessTableExists(ctx)
+	hasReadinessTable, err := s.captureReadinessTableExists(ctx)
+	if err != nil {
+		return page, fmt.Errorf("capture readiness: check table: %w", err)
+	}
 	if !hasReadinessTable && (!req.IngestedSince.IsZero() || !req.IngestedUntil.IsZero() || !req.ReadySince.IsZero() || !req.ReadyUntil.IsZero()) {
 		return page, nil
 	}
@@ -556,19 +560,19 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 			}
 			if !req.IngestedSince.IsZero() {
 				conds = append(conds, `cr.ingested_at >= ?`)
-				args = append(args, req.IngestedSince.UTC())
+				args = append(args, ceilMicrosecond(req.IngestedSince))
 			}
 			if !req.IngestedUntil.IsZero() {
 				conds = append(conds, `cr.ingested_at < ?`)
-				args = append(args, req.IngestedUntil.UTC())
+				args = append(args, ceilMicrosecond(req.IngestedUntil))
 			}
 			if !req.ReadySince.IsZero() {
 				conds = append(conds, `cr.ready_at >= ?`)
-				args = append(args, req.ReadySince.UTC())
+				args = append(args, ceilMicrosecond(req.ReadySince))
 			}
 			if !req.ReadyUntil.IsZero() {
 				conds = append(conds, `cr.ready_at < ?`)
-				args = append(args, req.ReadyUntil.UTC())
+				args = append(args, ceilMicrosecond(req.ReadyUntil))
 			}
 			if afterCursor != "" {
 				conds = append(conds, idExpr+` > ? COLLATE "C"`)

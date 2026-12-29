@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -1140,9 +1141,19 @@ func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Copy and stably sort objects by ascending CanonicalID so multi-row
+	// PutBatch transactions acquire og_objects row locks in the same canonical
+	// order as writeCaptureVectorsWithSource (FOR SHARE), preventing lock-order
+	// inversion deadlocks (40P01) while preserving relative order of duplicate
+	// CanonicalIDs within a batch and leaving the caller's slice untouched.
+	sortedObjs := append([]objectgraph.Object(nil), batch.Objects...)
+	sort.SliceStable(sortedObjs, func(i, j int) bool {
+		return sortedObjs[i].CanonicalID < sortedObjs[j].CanonicalID
+	})
+
 	var insertedCaptures []objectgraph.Object
 	var updatedCaptures []objectgraph.Object
-	for _, obj := range batch.Objects {
+	for _, obj := range sortedObjs {
 		bodyRef, err := o.externalizeBody(obj.Body)
 		if err != nil {
 			return fmt.Errorf("platform objectgraph: batch externalize %s: %w", obj.CanonicalID, err)
