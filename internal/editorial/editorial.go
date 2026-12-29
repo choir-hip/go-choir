@@ -477,6 +477,16 @@ func (p *Projection) Apply(ctx context.Context, events []Event) (Cursor, error) 
 // Inside BeginBatch/CommitBatch, applies participate in the caller's one open
 // SQLite transaction; a crash before CommitBatch rolls the whole batch back.
 func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, expected *CursorExpectation, events []Event) (Cursor, error) {
+	cur, err := p.applyWithExpectation(ctx, epoch, expected, events)
+	// An error anywhere in Apply, including validation before SQL, must
+	// prevent earlier staged events from being committed on their own.
+	if err != nil && p != nil && p.batchTx != nil {
+		return Cursor{}, errors.Join(err, p.RollbackBatch())
+	}
+	return cur, err
+}
+
+func (p *Projection) applyWithExpectation(ctx context.Context, epoch string, expected *CursorExpectation, events []Event) (Cursor, error) {
 	if p == nil || p.db == nil {
 		return Cursor{}, errors.New("editorial: nil projection")
 	}
@@ -494,7 +504,7 @@ func (p *Projection) ApplyWithExpectation(ctx context.Context, epoch string, exp
 	if p.batchTx != nil {
 		cur, err := p.applyEventsTx(ctx, p.batchTx, p.batchCur, epoch, expected, events)
 		if err != nil {
-			return Cursor{}, errors.Join(err, p.RollbackBatch())
+			return Cursor{}, err
 		}
 		p.batchCur = cur
 		return cur, nil

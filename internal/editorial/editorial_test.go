@@ -1143,3 +1143,40 @@ func TestReplaySelectsEarliestLiveManifest(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchPreflightFailureDiscardsStagedEvents(t *testing.T) {
+	for _, cause := range []string{"invalid", "cancelled"} {
+		t.Run(cause, func(t *testing.T) {
+			p, err := Open(filepath.Join(t.TempDir(), "editorial.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			ctx := t.Context()
+			if err := p.BeginBatch(ctx, "", nil); err != nil {
+				t.Fatal(err)
+			}
+			ev := publishStep(t, 1, "ev", "pub", "doc", 1, "Title", floatPtr(0.5), nil, nil, testClock(1), "Body")
+			if _, err := p.Apply(ctx, []Event{ev}); err != nil {
+				t.Fatal(err)
+			}
+			call, cancel := context.WithCancel(ctx)
+			defer cancel()
+			if cause == "cancelled" {
+				cancel()
+			} else {
+				ev = Event{}
+			}
+			if _, err := p.Apply(call, []Event{ev}); err == nil {
+				t.Fatal("accepted failed preflight")
+			}
+			if err := p.CommitBatch(ctx); err == nil {
+				t.Error("committed partial batch")
+			}
+			cur, err := p.Cursor(ctx)
+			if err != nil || cur.EventCount != 0 {
+				t.Fatalf("cursor after failure %+v %v", cur, err)
+			}
+		})
+	}
+}
