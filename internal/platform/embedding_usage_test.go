@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -232,8 +234,8 @@ func TestEmbeddingUsageCoversQueryErrorsTimeoutsCancellationsAndWriteFailureResi
 		byShape[r.Shape] = r
 	}
 	qRec, ok := byShape["query"]
-	if !ok || qRec.EmbedderUnit != EmbedderUnitQuery || qRec.Caller != "vector_search" || qRec.TokenCountStatus != TokenCountMissing || qRec.PromptTokens != nil {
-		t.Fatalf("query record wrong: %+v (found=%v)", qRec, ok)
+	if !ok || qRec.EmbedderUnit != EmbedderUnitQuery || qRec.Caller != "vector_search" || qRec.BatchID == "" || qRec.TokenCountStatus != TokenCountMissing || qRec.PromptTokens != nil {
+		t.Fatalf("query record wrong (including non-empty batch_id): %+v (found=%v)", qRec, ok)
 	}
 	for _, tc := range errCases {
 		r, ok := byShape[tc.name]
@@ -247,7 +249,7 @@ func TestEmbeddingUsageCoversQueryErrorsTimeoutsCancellationsAndWriteFailureResi
 	}
 
 	// E4: Ledger write failure must NOT break embedding, and MUST increment write-error counter.
-	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE embedding_usage_records`); err != nil {
+	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE embedding_usage_records CASCADE`); err != nil {
 		t.Fatalf("drop embedding_usage_records: %v", err)
 	}
 	f.store.retrievalState.embeddingUsageReady.Store(true) // force write failure without re-creating
@@ -437,95 +439,201 @@ func TestEmbeddingUsagePartialTokensAndHTTP200ValidationFailurePreserved(t *test
 	}
 }
 
-func TestEmbeddingUsageMixedOwnerPartitionPurgeRetryScopeAndUnconfiguredConsistency(t *testing.T) {
+func TestEmbeddingUsageMixedOwnerSingleCallNoDisclosureAndPurge(t *testing.T) { // E6
 	f := newVecFixture(t)
 	ctx := context.Background()
 	t0 := time.Date(2026, 12, 29, 17, 15, 0, 0, time.UTC)
 	setTestClock(f.store, t0)
 
-	// 1. Worker pass with captures from two distinct owners MUST partition batches
-	// by (owner_id, computer_id) so every capture usage record is attributable and
-	// purged cleanly on account deletion without cross-owner leakage.
-	f.capture(t, "owner-a", "comp-a", "mix-a", "Title A", "normal body alpha", t0, false)
-	f.capture(t, "owner-b", "comp-b", "mix-b", "Title B", "MIXED_REFUSE_MARKER oversized beta", t0, false)
-	f.store.SetEmbedder(&refuseOnceEmbedder{
-		inner: f.emb, match: "MIXED_REFUSE_MARKER", errCode: 500, errMsg: "input (3000 tokens) is too large to process",
-	})
+	// Mixed-owner capture batch MUST be dispatched in ONE upstream model call
+	// (accounting cannot multiply model calls), recording shared cost ONCE with
+	// detachable private per-scope attribution and zero cross-owner disclosure.
+	f.capture(t, "owner-a", "comp-a", "mix-ok-a", "Title A", "short alpha body", t0, false)
+	f.capture(t, "owner-b", "comp-b", "mix-ok-b", "Title B", "much longer beta body with extra words for distinct byte count", t0, false)
+	countingEmb := &usageReportingFake{
+		inner:       f.emb,
+		tokensPerIn: 50,
+		servedModel: "embeddinggemma-2-Q8_0.gguf",
+	}
+	f.store.SetEmbedder(countingEmb)
 	f.pass(t)
 
-	page, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "capture", Limit: 20})
-	if err != nil {
-		t.Fatalf("ListEmbeddingUsage: %v", err)
+	if countingEmb.calls != 1 {
+		t.Fatalf("mixed-owner capture batch made %d upstream embedder calls, want exactly 1", countingEmb.calls)
 	}
-	if len(page.Records) < 2 {
-		t.Fatalf("records = %d, want >= 2: %+v", len(page.Records), page.Records)
-	}
-	ownerCounts := map[string]int{}
-	for _, r := range page.Records {
-		if r.OwnerID == "" || r.ComputerID == "" {
-			t.Fatalf("capture worker emitted unattributed mixed-owner row: %+v", r)
-		}
-		ownerCounts[r.OwnerID+":"+r.ComputerID]++
-	}
-	if ownerCounts["owner-a:comp-a"] != 1 || ownerCounts["owner-b:comp-b"] < 1 {
-		t.Fatalf("partitioned owner counts = %v, want owner-a:comp-a=1 and owner-b:comp-b>=1", ownerCounts)
-	}
-	totalBeforePurge := len(page.Records)
 
-	// Purge owner-a: every owner-a capture usage row is scrubbed (0 owner-a rows left),
-	// host total count is preserved, and owner-b rows remain intact.
+	// Host unscoped view: exactly 1 shared cost record with full batch totals and empty owner/computer.
+	hostPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "capture", Limit: 20})
+	if err != nil {
+		t.Fatalf("host ListEmbeddingUsage: %v", err)
+	}
+	if len(hostPage.Records) != 1 {
+		t.Fatalf("host records = %d, want 1 (shared cost recorded once): %+v", len(hostPage.Records), hostPage.Records)
+	}
+	hr := hostPage.Records[0]
+	if !hr.SharedBatch || hr.OwnerID != "" || hr.ComputerID != "" || hr.ItemCount != 2 ||
+		hr.TokenCountStatus != TokenCountReported || hr.PromptTokens == nil || *hr.PromptTokens != 100 ||
+		hr.TotalTokens == nil || *hr.TotalTokens != 100 {
+		t.Fatalf("host shared batch record wrong: %+v", hr)
+	}
+
+	// Owner-scoped views: project ONLY that owner's slice and NEVER disclose co-batched owner IDs,
+	// counts, bytes, or combined batch tokens.
+	ownerAInput := embedder.DocumentInput("Title A", "short alpha body")
+	ownerBInput := embedder.DocumentInput("Title B", "much longer beta body with extra words for distinct byte count")
+
+	aPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-a", Limit: 20})
+	if err != nil {
+		t.Fatalf("owner-a ListEmbeddingUsage: %v", err)
+	}
+	if len(aPage.Records) != 1 {
+		t.Fatalf("owner-a records = %d, want 1: %+v", len(aPage.Records), aPage.Records)
+	}
+	ar := aPage.Records[0]
+	if !ar.SharedBatch || ar.OwnerID != "owner-a" || ar.ComputerID != "comp-a" ||
+		ar.ItemCount != 1 || ar.InputBytes != int64(len(ownerAInput)) ||
+		ar.PromptTokens != nil || ar.TotalTokens != nil || ar.TokenCountStatus != TokenCountSharedBatch {
+		t.Fatalf("owner-a projected shared record wrong: %+v", ar)
+	}
+	aJSON, _ := json.Marshal(aPage)
+	for _, secret := range []string{"owner-b", "comp-b"} {
+		if strings.Contains(string(aJSON), secret) {
+			t.Fatalf("owner-a response disclosed %q: %s", secret, string(aJSON))
+		}
+	}
+
+	bPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-b", Limit: 20})
+	if err != nil {
+		t.Fatalf("owner-b ListEmbeddingUsage: %v", err)
+	}
+	if len(bPage.Records) != 1 {
+		t.Fatalf("owner-b records = %d, want 1: %+v", len(bPage.Records), bPage.Records)
+	}
+	br := bPage.Records[0]
+	if !br.SharedBatch || br.OwnerID != "owner-b" || br.ComputerID != "comp-b" ||
+		br.ItemCount != 1 || br.InputBytes != int64(len(ownerBInput)) ||
+		br.PromptTokens != nil || br.TotalTokens != nil || br.TokenCountStatus != TokenCountSharedBatch {
+		t.Fatalf("owner-b projected shared record wrong: %+v", br)
+	}
+	bJSON, _ := json.Marshal(bPage)
+	for _, secret := range []string{"owner-a", "comp-a"} {
+		if strings.Contains(string(bJSON), secret) {
+			t.Fatalf("owner-b response disclosed %q: %s", secret, string(bJSON))
+		}
+	}
+
+	// Account purge for owner-a detaches owner-a's scope row without disturbing
+	// owner-b or dropping the shared host cost record.
 	if _, err := f.svc.PurgeAccountData(ctx, "owner-a", []string{"comp-a"}, t0.Add(-96*time.Hour), t0.Add(time.Hour)); err != nil {
 		t.Fatalf("PurgeAccountData(owner-a): %v", err)
 	}
-	ownerAPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-a", Limit: 20})
-	if err != nil || len(ownerAPage.Records) != 0 {
-		t.Fatalf("owner-a rows remained after purge: page=%+v err=%v", ownerAPage, err)
+	aAfter, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-a", Limit: 20})
+	if err != nil || len(aAfter.Records) != 0 {
+		t.Fatalf("owner-a still matched after purge: page=%+v err=%v", aAfter, err)
 	}
-	ownerBPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-b", Limit: 20})
-	if err != nil || len(ownerBPage.Records) != ownerCounts["owner-b:comp-b"] {
-		t.Fatalf("owner-b rows disturbed by owner-a purge: got=%d want=%d err=%v", len(ownerBPage.Records), ownerCounts["owner-b:comp-b"], err)
+	var scopeRemain, recRemain int
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM embedding_usage_scopes WHERE owner_id = 'owner-a'`).Scan(&scopeRemain); err != nil || scopeRemain != 0 {
+		t.Fatalf("embedding_usage_scopes still has owner-a: count=%d err=%v", scopeRemain, err)
 	}
-	allAfterPurge, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "capture", Limit: 20})
-	if err != nil || len(allAfterPurge.Records) != totalBeforePurge {
-		t.Fatalf("host total capture usage rows changed on purge: got=%d want=%d err=%v", len(allAfterPurge.Records), totalBeforePurge, err)
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM embedding_usage_records WHERE owner_id = 'owner-a'`).Scan(&recRemain); err != nil || recRemain != 0 {
+		t.Fatalf("embedding_usage_records still has owner-a: count=%d err=%v", recRemain, err)
 	}
+	bAfter, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-b", Limit: 20})
+	if err != nil || len(bAfter.Records) != 1 || bAfter.Records[0].InputBytes != int64(len(ownerBInput)) {
+		t.Fatalf("owner-b disturbed by owner-a purge: page=%+v err=%v", bAfter, err)
+	}
+	hostAfter, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "capture", Limit: 20})
+	if err != nil || len(hostAfter.Records) != 1 || hostAfter.Records[0].PromptTokens == nil || *hostAfter.Records[0].PromptTokens != 100 {
+		t.Fatalf("host shared cost disturbed by owner-a purge: page=%+v err=%v", hostAfter, err)
+	}
+}
 
-	// 2. Direct embedInputsBetweenWith call with mixed ItemScopes MUST keep
-	// attempt=1 unscoped and preserve per-item (OwnerID, ComputerID) on attempt=2 retries.
-	f.store.SetEmbedder(&refuseOnceEmbedder{
-		inner: f.emb, match: "DIRECT_MIX_REFUSE", errCode: 500, errMsg: "input (3000 tokens) is too large to process",
-	})
-	if _, _, _, err := f.svc.embedInputsBetweenWith(ctx, embedCallOpts{
-		Shape: "direct_mix", Caller: "test", Unit: EmbedderUnitBulk,
-		ItemScopes: []embedItemScope{
-			{OwnerID: "dir-a", ComputerID: "dc-a"},
-			{OwnerID: "dir-b", ComputerID: "dc-b"},
-		},
-	}, []string{"ok text", "DIRECT_MIX_REFUSE"}, nil); err != nil {
-		t.Fatalf("direct mixed embedInputsBetweenWith: %v", err)
+func TestEmbeddingUsageMixedOwnerFallbackRetriesAndUnconfiguredConsistency(t *testing.T) { // E6
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 17, 25, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+
+	// Mixed-owner capture batch with one oversized capture:
+	// MUST run 1 mixed batch call (attempt=1) + 2 scoped single-item fallback retries (attempt=2) = 3 calls total.
+	f.capture(t, "owner-a", "comp-a", "mix-fb-a", "Title A", "normal body alpha", t0, false)
+	f.capture(t, "owner-b", "comp-b", "mix-fb-b", "Title B", "MIXED_REFUSE_MARKER oversized beta", t0, false)
+	var upstreamCalls atomic.Int64
+	f.store.SetEmbedder(&customUsageEmbedder{fn: func(ctx context.Context, inputs []string) ([][]float32, embedder.CallUsage, error) {
+		upstreamCalls.Add(1)
+		for _, in := range inputs {
+			if strings.Contains(in, "MIXED_REFUSE_MARKER") {
+				return nil, embedder.CallUsage{}, &embedder.InputRefusedError{Code: 500, Reason: "input (3000 tokens) is too large to process"}
+			}
+		}
+		vecs, err := f.emb.Embed(ctx, inputs)
+		toks := int64(len(inputs)) * 30
+		return vecs, embedder.CallUsage{
+			PromptTokens: toks, PromptTokensReported: true,
+			TotalTokens: toks, TotalTokensReported: true,
+			Reported: true, ServedModel: "embeddinggemma-2",
+		}, err
+	}})
+	f.pass(t)
+
+	if got := upstreamCalls.Load(); got != 3 {
+		t.Fatalf("mixed fallback upstream calls = %d, want 3 (1 mixed batch + 2 single-item retries)", got)
 	}
-	mixPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "direct_mix", Limit: 20})
-	if err != nil || len(mixPage.Records) != 3 {
-		t.Fatalf("direct_mix records = %d, want 3: %+v err=%v", len(mixPage.Records), mixPage.Records, err)
+	hostPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "capture", Limit: 20})
+	if err != nil || len(hostPage.Records) != 3 {
+		t.Fatalf("host records = %d, want 3: %+v err=%v", len(hostPage.Records), hostPage.Records, err)
 	}
+	var batchID string
 	retryOwners := map[string]string{}
-	for _, r := range mixPage.Records {
+	for _, r := range hostPage.Records {
+		if batchID == "" {
+			batchID = r.BatchID
+		} else if r.BatchID != batchID {
+			t.Fatalf("batch_id mismatch: %q vs %q", r.BatchID, batchID)
+		}
 		if r.Attempt == 1 {
-			if r.OwnerID != "" || r.ComputerID != "" {
-				t.Fatalf("mixed-owner batch attempt=1 should have empty scope, got (%q, %q)", r.OwnerID, r.ComputerID)
+			if !r.SharedBatch || r.OwnerID != "" || r.ComputerID != "" || r.ItemCount != 2 || r.Status != EmbedStatusRefused {
+				t.Fatalf("mixed batch attempt=1 wrong: %+v", r)
 			}
 		} else if r.Attempt == 2 {
-			if r.OwnerID == "" || r.ComputerID == "" {
-				t.Fatalf("single-item retry attempt=2 lost scope: %+v", r)
+			if r.SharedBatch || r.OwnerID == "" || r.ComputerID == "" || r.ItemCount != 1 {
+				t.Fatalf("single-item retry attempt=2 wrong: %+v", r)
 			}
 			retryOwners[r.OwnerID] = r.ComputerID
 		}
 	}
-	if retryOwners["dir-a"] != "dc-a" || retryOwners["dir-b"] != "dc-b" {
-		t.Fatalf("retry scopes = %v, want dir-a->dc-a and dir-b->dc-b", retryOwners)
+	if retryOwners["owner-a"] != "comp-a" || retryOwners["owner-b"] != "comp-b" {
+		t.Fatalf("retry scopes = %v, want owner-a->comp-a and owner-b->comp-b", retryOwners)
 	}
 
-	// 3. Unconfigured embedder through embedInputsBetweenWith MUST record a durable failed/unconfigured row.
+	// Owner-scoped query for owner-a sees its shared attempt=1 slice + its own attempt=2 retry only.
+	aPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-a", Limit: 20})
+	if err != nil || len(aPage.Records) != 2 {
+		t.Fatalf("owner-a fallback records = %d, want 2 (shared attempt=1 + retry attempt=2): %+v err=%v", len(aPage.Records), aPage.Records, err)
+	}
+	aJSON, _ := json.Marshal(aPage)
+	if strings.Contains(string(aJSON), "owner-b") || strings.Contains(string(aJSON), "comp-b") {
+		t.Fatalf("owner-a fallback view leaked owner-b: %s", string(aJSON))
+	}
+
+	// Purge owner-a: removes both mixed scope row and single-item retry ownership while preserving owner-b & host totals.
+	if _, err := f.svc.PurgeAccountData(ctx, "owner-a", []string{"comp-a"}, t0.Add(-96*time.Hour), t0.Add(time.Hour)); err != nil {
+		t.Fatalf("PurgeAccountData(owner-a): %v", err)
+	}
+	aAfter, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-a", Limit: 20})
+	if err != nil || len(aAfter.Records) != 0 {
+		t.Fatalf("owner-a still matched after fallback purge: %+v err=%v", aAfter, err)
+	}
+	bAfter, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-b", Limit: 20})
+	if err != nil || len(bAfter.Records) != 2 {
+		t.Fatalf("owner-b disturbed after owner-a purge: got=%d want=2 err=%v", len(bAfter.Records), err)
+	}
+	hostAfter, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "capture", Limit: 20})
+	if err != nil || len(hostAfter.Records) != 3 {
+		t.Fatalf("host total fallback records changed on purge: got=%d want=3 err=%v", len(hostAfter.Records), err)
+	}
+
+	// Unconfigured embedder through embedInputsBetweenWith MUST record a durable failed/unconfigured row.
 	f.store.SetEmbedder(nil)
 	if _, _, _, err := f.svc.embedInputsBetweenWith(ctx, embedCallOpts{Shape: "unconf_worker", Caller: "worker_backfill"}, []string{"x"}, nil); !errors.Is(err, errEmbedderDown) {
 		t.Fatalf("expected errEmbedderDown for nil embedder, got %v", err)
@@ -533,6 +641,161 @@ func TestEmbeddingUsageMixedOwnerPartitionPurgeRetryScopeAndUnconfiguredConsiste
 	unconfPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "unconf_worker", Limit: 10})
 	if err != nil || len(unconfPage.Records) != 1 || unconfPage.Records[0].Status != EmbedStatusFailed || unconfPage.Records[0].ErrorClass != "unconfigured" {
 		t.Fatalf("unconfigured worker call not durably recorded: page=%+v err=%v", unconfPage, err)
+	}
+}
+
+func TestEmbeddingUsagePurgeCoversAsyncQueueAndInFlightWrites(t *testing.T) { // E6
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 17, 40, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+
+	// 1. Async queue purge: block the async writer on a blocker record, enqueue
+	// both a single-owner and a mixed-owner record for owner-q1 into the async
+	// queue, start PurgeAccountData(owner-q1) concurrently, then unblock the writer.
+	blockFirst := make(chan struct{})
+	firstEntered := make(chan struct{}, 1)
+	var hooked atomic.Bool
+	f.store.vec.usageWriteHook = func(wctx context.Context, rec EmbeddingUsageRecord) error {
+		if rec.Shape == "blocker" && hooked.CompareAndSwap(false, true) {
+			firstEntered <- struct{}{}
+			select {
+			case <-blockFirst:
+				return nil
+			case <-wctx.Done():
+				return wctx.Err()
+			}
+		}
+		return nil
+	}
+	defer func() { f.store.vec.usageWriteHook = nil }()
+
+	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+		Shape: "blocker", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
+	}, []string{"block"}); err != nil {
+		t.Fatalf("blocker embed: %v", err)
+	}
+	select {
+	case <-firstEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("async writer did not start blocker record")
+	}
+
+	// Enqueue single-owner + mixed-owner records while writer is blocked (guaranteed queued in channel).
+	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+		Shape: "queued_single", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
+		OwnerID: "owner-q1", ComputerID: "comp-q1",
+	}, []string{"q1 single"}); err != nil {
+		t.Fatalf("queued single embed: %v", err)
+	}
+	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+		Shape: "queued_mixed", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
+		ItemScopes: []embedItemScope{
+			{OwnerID: "owner-q1", ComputerID: "comp-q1"},
+			{OwnerID: "owner-q2", ComputerID: "comp-q2"},
+		},
+	}, []string{"q1 mixed", "q2 mixed"}); err != nil {
+		t.Fatalf("queued mixed embed: %v", err)
+	}
+
+	purgeDone := make(chan error, 1)
+	go func() {
+		_, err := f.svc.PurgeAccountData(ctx, "owner-q1", []string{"comp-q1"}, t0.Add(-96*time.Hour), t0.Add(time.Hour))
+		purgeDone <- err
+	}()
+	// Give PurgeAccountData a moment to enter FlushEmbeddingUsage, then release the writer.
+	time.Sleep(50 * time.Millisecond)
+	close(blockFirst)
+	if err := <-purgeDone; err != nil {
+		t.Fatalf("PurgeAccountData(owner-q1) during async queue: %v", err)
+	}
+
+	q1After, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-q1", Limit: 20})
+	if err != nil || len(q1After.Records) != 0 {
+		t.Fatalf("owner-q1 remained after async-queue purge: %+v err=%v", q1After, err)
+	}
+	q2After, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-q2", Limit: 20})
+	if err != nil || len(q2After.Records) != 1 || q2After.Records[0].Shape != "queued_mixed" {
+		t.Fatalf("owner-q2 disturbed by owner-q1 async-queue purge: %+v err=%v", q2After, err)
+	}
+	qHostSingle, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "queued_single", Limit: 10})
+	if err != nil || len(qHostSingle.Records) != 1 || qHostSingle.Records[0].OwnerID != "" {
+		t.Fatalf("queued_single host cost not preserved anonymously: %+v err=%v", qHostSingle, err)
+	}
+	qHostMixed, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "queued_mixed", Limit: 10})
+	if err != nil || len(qHostMixed.Records) != 1 || qHostMixed.Records[0].ItemCount != 2 {
+		t.Fatalf("queued_mixed host cost not preserved: %+v err=%v", qHostMixed, err)
+	}
+
+	// 2. In-flight embedder call purge: block INSIDE the upstream embedder call for
+	// a mixed batch that ALSO refuses attempt=1 and triggers attempt=2 fallback retries.
+	// Run PurgeAccountData(owner-f1) to COMPLETE return BEFORE releasing the embedder.
+	// Neither attempt=1 scope nor attempt=2 retry may resurrect owner-f1 after purge!
+	inFlightEntered := make(chan struct{}, 1)
+	releaseInFlight := make(chan struct{})
+	var firstBatchCall atomic.Bool
+	f.store.SetEmbedder(&customUsageEmbedder{fn: func(ctx context.Context, inputs []string) ([][]float32, embedder.CallUsage, error) {
+		if firstBatchCall.CompareAndSwap(false, true) {
+			inFlightEntered <- struct{}{}
+			<-releaseInFlight
+			return nil, embedder.CallUsage{}, &embedder.InputRefusedError{Code: 500, Reason: "input (3000 tokens) is too large to process"}
+		}
+		vecs, err := f.emb.Embed(ctx, inputs)
+		toks := int64(len(inputs)) * 40
+		return vecs, embedder.CallUsage{
+			PromptTokens: toks, PromptTokensReported: true,
+			TotalTokens: toks, TotalTokensReported: true,
+			Reported: true, ServedModel: "embeddinggemma-2",
+		}, err
+	}})
+
+	embedDone := make(chan error, 1)
+	go func() {
+		_, _, _, err := f.svc.embedInputsBetweenWith(ctx, embedCallOpts{
+			Shape: "inflight_mixed", Caller: "worker_backfill", Unit: EmbedderUnitBulk,
+			ItemScopes: []embedItemScope{
+				{OwnerID: "owner-f1", ComputerID: "comp-f1"},
+				{OwnerID: "owner-f2", ComputerID: "comp-f2"},
+			},
+		}, []string{"f1 text", "f2 text"}, nil)
+		embedDone <- err
+	}()
+
+	select {
+	case <-inFlightEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("in-flight embedder call never started")
+	}
+
+	// Purge owner-f1 completely while attempt=1 is STILL in flight inside the embedder.
+	if _, err := f.svc.PurgeAccountData(ctx, "owner-f1", []string{"comp-f1"}, t0.Add(-96*time.Hour), t0.Add(time.Hour)); err != nil {
+		t.Fatalf("PurgeAccountData(owner-f1) during in-flight embed: %v", err)
+	}
+
+	// Now release the in-flight embedder call (which fails attempt=1 and executes attempt=2 retries).
+	close(releaseInFlight)
+	if err := <-embedDone; err != nil {
+		t.Fatalf("in-flight embedInputsBetweenWith: %v", err)
+	}
+
+	f1After, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-f1", Limit: 20})
+	if err != nil || len(f1After.Records) != 0 {
+		t.Fatalf("owner-f1 resurrected by in-flight call or its fallback retry after purge: %+v err=%v", f1After, err)
+	}
+	var f1Scopes, f1Recs int
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM embedding_usage_scopes WHERE owner_id = 'owner-f1'`).Scan(&f1Scopes); err != nil || f1Scopes != 0 {
+		t.Fatalf("embedding_usage_scopes leaked owner-f1 after in-flight purge: count=%d err=%v", f1Scopes, err)
+	}
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM embedding_usage_records WHERE owner_id = 'owner-f1'`).Scan(&f1Recs); err != nil || f1Recs != 0 {
+		t.Fatalf("embedding_usage_records leaked owner-f1 after in-flight purge: count=%d err=%v", f1Recs, err)
+	}
+	f2After, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner-f2", Limit: 20})
+	if err != nil || len(f2After.Records) != 2 {
+		t.Fatalf("owner-f2 missing expected attempt=1 scope + attempt=2 retry after owner-f1 purge: got=%d (%+v) err=%v", len(f2After.Records), f2After.Records, err)
+	}
+	hostInFlight, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "inflight_mixed", Limit: 20})
+	if err != nil || len(hostInFlight.Records) != 3 {
+		t.Fatalf("host in-flight cost records = %d, want 3 (all calls recorded anonymously): %+v err=%v", len(hostInFlight.Records), hostInFlight.Records, err)
 	}
 }
 
@@ -596,7 +859,7 @@ func TestEmbeddingUsageLiveQueryDoesNotBlockOnStalledLedgerDB(t *testing.T) {
 			Status:           EmbedStatusSucceeded,
 			ItemCount:        1,
 			TokenCountStatus: TokenCountMissing,
-		})
+		}, nil)
 	}
 	if got := f.store.EmbeddingUsageDropped(); got < 1 {
 		t.Fatalf("EmbeddingUsageDropped = %d, want >= 1 when queue overflows", got)
@@ -687,7 +950,7 @@ func TestEmbeddingUsageNDJSONPaginationIsCompleteAndFailClosed(t *testing.T) {
 	}
 
 	// 3. Initial query failure returns HTTP 500 (never 200 OK).
-	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE embedding_usage_records`); err != nil {
+	if _, err := f.store.corpus().ExecContext(ctx, `DROP TABLE embedding_usage_records CASCADE`); err != nil {
 		t.Fatalf("drop embedding_usage_records: %v", err)
 	}
 	f.store.retrievalState.embeddingUsageReady.Store(true)
@@ -730,5 +993,289 @@ func TestEmbeddingUsageNDJSONPaginationIsCompleteAndFailClosed(t *testing.T) {
 	h.HandleEmbeddingUsage(midRec, midReq)
 	if st := midRec.Result().Trailer.Get("X-Stream-Status"); st != "error" {
 		t.Fatalf("mid-stream failure trailer X-Stream-Status = %q, want error", st)
+	}
+
+	// 5. Loss accounting in BOTH bounded and unbounded NDJSON: when write_errors
+	// or dropped_records > 0, headers/trailers MUST expose the counts and NEVER
+	// signal X-Stream-Status=complete!
+	f.store.vec.usageListHook = nil
+	f.store.vec.usageDropped.Add(2)
+	f.store.vec.usageWriteErrors.Add(1)
+
+	bLossReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&shape=mid&limit=10", nil)
+	bLossReq.RemoteAddr = "127.0.0.1:40000"
+	bLossReq.Header.Set("X-Internal-Caller", "true")
+	bLossRec := httptest.NewRecorder()
+	h.HandleEmbeddingUsage(bLossRec, bLossReq)
+	if bLossRec.Code != http.StatusOK {
+		t.Fatalf("bounded loss ndjson status=%d", bLossRec.Code)
+	}
+	if st := bLossRec.Header().Get("X-Stream-Status"); st != "incomplete" {
+		t.Fatalf("bounded loss ndjson X-Stream-Status = %q, want incomplete (never complete on losses)", st)
+	}
+	if bLossRec.Header().Get("X-Usage-Write-Errors") != "1" || bLossRec.Header().Get("X-Usage-Dropped-Records") != "2" {
+		t.Fatalf("bounded loss headers wrong: write_errors=%q dropped=%q",
+			bLossRec.Header().Get("X-Usage-Write-Errors"), bLossRec.Header().Get("X-Usage-Dropped-Records"))
+	}
+
+	uLossReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&shape=mid", nil)
+	uLossReq.RemoteAddr = "127.0.0.1:40000"
+	uLossReq.Header.Set("X-Internal-Caller", "true")
+	uLossRec := httptest.NewRecorder()
+	h.HandleEmbeddingUsage(uLossRec, uLossReq)
+	if uLossRec.Code != http.StatusOK {
+		t.Fatalf("unbounded loss ndjson status=%d", uLossRec.Code)
+	}
+	uTr := uLossRec.Result().Trailer
+	if st := uTr.Get("X-Stream-Status"); st != "incomplete" {
+		t.Fatalf("unbounded loss ndjson trailer X-Stream-Status = %q, want incomplete (never complete on losses)", st)
+	}
+	if uTr.Get("X-Usage-Write-Errors") != "1" || uTr.Get("X-Usage-Dropped-Records") != "2" {
+		t.Fatalf("unbounded loss trailers wrong: write_errors=%q dropped=%q",
+			uTr.Get("X-Usage-Write-Errors"), uTr.Get("X-Usage-Dropped-Records"))
+	}
+}
+
+func TestEmbeddingUsageWriterLifecycleRaceAndPostCloseDropAccounting(t *testing.T) {
+	// 1. Closing BEFORE any enqueue must prevent post-close enqueue from starting
+	// a leaked worker and MUST count the dropped record.
+	f1 := newVecFixture(t)
+	f1.store.closeEmbeddingUsageWriter()
+	f1.store.enqueueEmbeddingUsageRecord(EmbeddingUsageRecord{
+		RecordID: "post-close-virgin-1", OccurredAt: time.Now().UTC(),
+		Stage: EmbeddingStage, Shape: "virgin", EmbedderUnit: EmbedderUnitBulk,
+		Provider: EmbeddingProviderLocal, ModelHash: embedder.ModelHash,
+		Attempt: 1, Status: EmbedStatusSucceeded, ItemCount: 1, TokenCountStatus: TokenCountMissing,
+	}, nil)
+	f1.store.vec.usageWriterMu.Lock()
+	startedAfterClose := f1.store.vec.usageWriter != nil
+	f1.store.vec.usageWriterMu.Unlock()
+	if startedAfterClose {
+		t.Fatalf("post-close enqueue started a leaked embeddingUsageWriter goroutine")
+	}
+	if got := f1.store.EmbeddingUsageDropped(); got != 1 {
+		t.Fatalf("post-close drop count = %d, want 1", got)
+	}
+
+	// 2. Concurrent enqueue + flush + close MUST be race-free and account every
+	// single record as persisted, write_error, or dropped (zero silent loss).
+	f2 := newVecFixture(t)
+	ctx := context.Background()
+	if err := f2.store.ensureEmbeddingUsageTable(ctx); err != nil {
+		t.Fatalf("ensureEmbeddingUsageTable: %v", err)
+	}
+	const workers = 6
+	const perWorker = 40
+	const total = workers * perWorker
+	var wg sync.WaitGroup
+	for g := 0; g < workers; g++ {
+		wg.Add(1)
+		go func(gid int) {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				f2.store.enqueueEmbeddingUsageRecord(EmbeddingUsageRecord{
+					RecordID: fmt.Sprintf("race-%d-%d", gid, i), OccurredAt: time.Now().UTC(),
+					Stage: EmbeddingStage, Shape: "race", EmbedderUnit: EmbedderUnitBulk,
+					Provider: EmbeddingProviderLocal, ModelHash: embedder.ModelHash,
+					Attempt: 1, Status: EmbedStatusSucceeded, ItemCount: 1, TokenCountStatus: TokenCountMissing,
+				}, nil)
+				if i%10 == 0 {
+					_ = f2.store.FlushEmbeddingUsage(ctx)
+				}
+			}
+		}(g)
+	}
+	// Close concurrently mid-storm.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		time.Sleep(5 * time.Millisecond)
+		f2.store.closeEmbeddingUsageWriter()
+	}()
+	wg.Wait()
+
+	var persisted int64
+	if err := f2.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM embedding_usage_records WHERE shape = 'race'`).Scan(&persisted); err != nil {
+		t.Fatalf("count persisted race rows: %v", err)
+	}
+	dropped := f2.store.EmbeddingUsageDropped()
+	writeErrs := f2.store.EmbeddingUsageWriteErrors()
+	if persisted+dropped+writeErrs != total {
+		t.Fatalf("silent loss detected across concurrent close: persisted=%d + dropped=%d + writeErrs=%d = %d != total=%d",
+			persisted, dropped, writeErrs, persisted+dropped+writeErrs, total)
+	}
+
+	// 3. Bounded shutdown even if a hung DB/hook ignores ctx cancellation:
+	// closeEmbeddingUsageWriter MUST return boundedly and account remaining
+	// queued records as dropped.
+	f3 := newVecFixture(t)
+	origClose := embeddingUsageCloseTimeout
+	origGrace := embeddingUsageCancelGrace
+	embeddingUsageCloseTimeout = 30 * time.Millisecond
+	embeddingUsageCancelGrace = 30 * time.Millisecond
+	defer func() {
+		embeddingUsageCloseTimeout = origClose
+		embeddingUsageCancelGrace = origGrace
+	}()
+	hungEntered := make(chan struct{}, 1)
+	hungRelease := make(chan struct{})
+	defer close(hungRelease)
+	f3.store.vec.usageWriteHook = func(_ context.Context, _ EmbeddingUsageRecord) error {
+		select {
+		case hungEntered <- struct{}{}:
+		default:
+		}
+		// Deliberately ignore ctx.Done() to simulate a stuck driver call.
+		<-hungRelease
+		return nil
+	}
+	for i := 0; i < 4; i++ {
+		f3.store.enqueueEmbeddingUsageRecord(EmbeddingUsageRecord{
+			RecordID: fmt.Sprintf("hung-%d", i), OccurredAt: time.Now().UTC(),
+			Stage: EmbeddingStage, Shape: "hung", EmbedderUnit: EmbedderUnitBulk,
+			Provider: EmbeddingProviderLocal, ModelHash: embedder.ModelHash,
+			Attempt: 1, Status: EmbedStatusSucceeded, ItemCount: 1, TokenCountStatus: TokenCountMissing,
+		}, nil)
+	}
+	select {
+	case <-hungEntered:
+	case <-time.After(time.Second):
+		t.Fatalf("hung writer never entered hook")
+	}
+	closeStart := time.Now()
+	f3.store.closeEmbeddingUsageWriter()
+	if elapsed := time.Since(closeStart); elapsed > time.Second {
+		t.Fatalf("closeEmbeddingUsageWriter waited unboundedly (%v) on hung driver", elapsed)
+	}
+	if dropped3 := f3.store.EmbeddingUsageDropped(); dropped3 < 3 {
+		t.Fatalf("hung close dropped count = %d, want >= 3 queued records accounted", dropped3)
+	}
+}
+
+func TestEmbeddingUsageExportSnapshotWatermarkWithholdsCompletenessOnInFlightAndFutureWindow(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 18, 30, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	for i := 0; i < 2; i++ {
+		*clock = t0.Add(time.Duration(i) * time.Second)
+		if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+			Shape: "snap", Caller: "worker_fast", Unit: EmbedderUnitBulk, Attempt: 1,
+		}, []string{"snap item"}); err != nil {
+			t.Fatalf("embed %d: %v", i, err)
+		}
+	}
+	if err := f.store.FlushEmbeddingUsage(ctx); err != nil {
+		t.Fatalf("FlushEmbeddingUsage: %v", err)
+	}
+
+	h := NewHandler(f.svc)
+	origPage := embeddingUsageNDJSONPageSize
+	embeddingUsageNDJSONPageSize = 1
+	defer func() { embeddingUsageNDJSONPageSize = origPage }()
+
+	// 1. Finite snapshot against later writes arriving mid-stream: insert a new
+	// record at t0+5m while page 2 is fetched -> export MUST stream only the 2
+	// pre-watermark rows and terminate with X-Stream-Status=complete.
+	listCalls := 0
+	f.store.vec.usageListHook = func() error {
+		listCalls++
+		if listCalls == 2 {
+			*clock = t0.Add(5 * time.Minute)
+			_, _ = f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
+				Shape: "snap", Caller: "worker_fast", Unit: EmbedderUnitBulk, Attempt: 1,
+			}, []string{"arrived after snapshot"})
+			_ = f.store.FlushEmbeddingUsage(ctx)
+		}
+		return nil
+	}
+	snapReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&shape=snap", nil)
+	snapReq.RemoteAddr = "127.0.0.1:40000"
+	snapReq.Header.Set("X-Internal-Caller", "true")
+	snapRec := httptest.NewRecorder()
+	h.HandleEmbeddingUsage(snapRec, snapReq)
+	f.store.vec.usageListHook = nil
+	if snapRec.Code != http.StatusOK {
+		t.Fatalf("snapshot ndjson status=%d", snapRec.Code)
+	}
+	if snapRec.Header().Get("X-Snapshot-Until") == "" {
+		t.Fatalf("missing X-Snapshot-Until header")
+	}
+	if lines := strings.Split(strings.TrimSpace(snapRec.Body.String()), "\n"); len(lines) != 2 {
+		t.Fatalf("snapshot ndjson leaked post-watermark writes: got %d lines, want 2", len(lines))
+	}
+	if st := snapRec.Result().Trailer.Get("X-Stream-Status"); st != "complete" {
+		t.Fatalf("clean snapshot X-Stream-Status = %q, want complete", st)
+	}
+
+	// 2. Future/unclosed until window MUST withhold completeness (window_not_closed).
+	futureUntil := (*clock).Add(10 * time.Minute).Format(time.RFC3339)
+	futReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&shape=snap&until="+futureUntil, nil)
+	futReq.RemoteAddr = "127.0.0.1:40000"
+	futReq.Header.Set("X-Internal-Caller", "true")
+	futRec := httptest.NewRecorder()
+	h.HandleEmbeddingUsage(futRec, futReq)
+	if tr := futRec.Result().Trailer; tr.Get("X-Stream-Status") != "incomplete" || tr.Get("X-Stream-Error") != "window_not_closed" {
+		t.Fatalf("future until window trailers = (status=%q, err=%q), want (incomplete, window_not_closed)",
+			tr.Get("X-Stream-Status"), tr.Get("X-Stream-Error"))
+	}
+
+	// 3. Earlier in-flight embedder call started before watermark MUST withhold
+	// completeness on JSON, bounded NDJSON, and unbounded NDJSON!
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	blockEmb := &customUsageEmbedder{fn: func(ctx context.Context, inputs []string) ([][]float32, embedder.CallUsage, error) {
+		entered <- struct{}{}
+		<-release
+		vecs, err := f.emb.Embed(ctx, inputs)
+		return vecs, embedder.CallUsage{}, err
+	}}
+	inFlightDone := make(chan error, 1)
+	go func() {
+		_, err := f.store.embedWithUsage(ctx, blockEmb, embedCallOpts{
+			Shape: "snap", Caller: "query", Unit: EmbedderUnitQuery, Attempt: 1,
+		}, []string{"slow in-flight query"})
+		inFlightDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("in-flight embed never started")
+	}
+
+	// Advance clock slightly past the in-flight call's start time and export.
+	*clock = (*clock).Add(time.Second)
+	jsonPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "snap", Limit: 10})
+	if err != nil {
+		t.Fatalf("ListEmbeddingUsage while in-flight: %v", err)
+	}
+	if jsonPage.CoverageComplete || jsonPage.CoverageReason != "inflight_before_watermark" || jsonPage.InFlightRecords < 1 {
+		t.Fatalf("JSON page claimed complete with in-flight call: %+v", jsonPage)
+	}
+
+	bReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&shape=snap&limit=10", nil)
+	bReq.RemoteAddr = "127.0.0.1:40000"
+	bReq.Header.Set("X-Internal-Caller", "true")
+	bRec := httptest.NewRecorder()
+	h.HandleEmbeddingUsage(bRec, bReq)
+	if bRec.Header().Get("X-Stream-Status") != "incomplete" || bRec.Header().Get("X-Stream-Error") != "inflight_before_watermark" || bRec.Header().Get("X-Usage-In-Flight") == "0" {
+		t.Fatalf("bounded NDJSON claimed complete with in-flight call: status=%q err=%q inflight=%q",
+			bRec.Header().Get("X-Stream-Status"), bRec.Header().Get("X-Stream-Error"), bRec.Header().Get("X-Usage-In-Flight"))
+	}
+
+	uReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&shape=snap", nil)
+	uReq.RemoteAddr = "127.0.0.1:40000"
+	uReq.Header.Set("X-Internal-Caller", "true")
+	uRec := httptest.NewRecorder()
+	h.HandleEmbeddingUsage(uRec, uReq)
+	if tr := uRec.Result().Trailer; tr.Get("X-Stream-Status") != "incomplete" || tr.Get("X-Stream-Error") != "inflight_before_watermark" || tr.Get("X-Usage-In-Flight") == "0" {
+		t.Fatalf("unbounded NDJSON claimed complete with in-flight call: status=%q err=%q inflight=%q",
+			tr.Get("X-Stream-Status"), tr.Get("X-Stream-Error"), tr.Get("X-Usage-In-Flight"))
+	}
+
+	close(release)
+	if err := <-inFlightDone; err != nil {
+		t.Fatalf("in-flight embed failed: %v", err)
 	}
 }

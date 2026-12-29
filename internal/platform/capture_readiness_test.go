@@ -743,3 +743,151 @@ func TestCaptureReadinessAtomicIngestPreservesLaterTombstoneSupersedeAndJSONEsca
 		t.Fatalf("CaptureReadinessWriteErrors did not increment on ingest savepoint rollback: before=%d after=%d", beforeErrs, afterErrs)
 	}
 }
+
+type blockingCaptureEmbedder struct {
+	inner   embedder.Embedder
+	entered chan struct{}
+	release chan struct{}
+	once    bool
+}
+
+func (b *blockingCaptureEmbedder) Health(ctx context.Context) error { return b.inner.Health(ctx) }
+func (b *blockingCaptureEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32, error) {
+	if !b.once {
+		b.once = true
+		b.entered <- struct{}{}
+		<-b.release
+	}
+	return b.inner.Embed(ctx, inputs)
+}
+
+func TestCaptureReadinessInFlightVectorBatchDoesNotResurrectPurgedCapture(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 15, 30, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+
+	purgedCap := f.capture(t, "owner-purge-race", "comp-purge-race", "inflight-purge", "Purged title", "body purged while embedding", t0, false)
+	keptCap := f.capture(t, "owner-keep-race", "comp-keep-race", "inflight-keep", "Kept title", "body kept while embedding", t0, false)
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	f.store.SetEmbedder(&blockingCaptureEmbedder{
+		inner:   f.emb,
+		entered: entered,
+		release: release,
+	})
+
+	passDone := make(chan error, 1)
+	go func() {
+		_, err := f.svc.RunVectorPass(ctx)
+		passDone <- err
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("vector worker never entered embedder")
+	}
+
+	// Purge owner-purge-race completely while the mixed vector batch is IN FLIGHT.
+	if _, err := f.svc.PurgeAccountData(ctx, "owner-purge-race", []string{"comp-purge-race"}, t0.Add(-96*time.Hour), t0.Add(time.Hour)); err != nil {
+		t.Fatalf("PurgeAccountData during in-flight vector batch: %v", err)
+	}
+
+	// Release the in-flight embedder batch so writeCaptureVectorsWithSource executes.
+	close(release)
+	if err := <-passDone; err != nil {
+		t.Fatalf("RunVectorPass: %v", err)
+	}
+
+	// Purged capture MUST NOT be resurrected in vec_captures OR capture_readiness.
+	var vecCnt, readyCnt int
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_captures WHERE capture_id = ? OR owner_id = 'owner-purge-race'`, purgedCap.CanonicalID).Scan(&vecCnt); err != nil || vecCnt != 0 {
+		t.Fatalf("in-flight vector batch resurrected purged capture in vec_captures: count=%d err=%v", vecCnt, err)
+	}
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM capture_readiness WHERE capture_id = ? OR owner_id = 'owner-purge-race'`, purgedCap.CanonicalID).Scan(&readyCnt); err != nil || readyCnt != 0 {
+		t.Fatalf("in-flight vector batch resurrected purged capture in capture_readiness: count=%d err=%v", readyCnt, err)
+	}
+	// Co-batched non-purged capture MUST still be vectorized and marked ready!
+	var keptVec, keptReady int
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM vec_captures WHERE capture_id = ?`, keptCap.CanonicalID).Scan(&keptVec); err != nil || keptVec != 1 {
+		t.Fatalf("co-batched non-purged capture missing from vec_captures: count=%d err=%v", keptVec, err)
+	}
+	if err := f.store.corpus().QueryRowContext(ctx, `SELECT COUNT(*) FROM capture_readiness WHERE capture_id = ? AND ready_at IS NOT NULL`, keptCap.CanonicalID).Scan(&keptReady); err != nil || keptReady != 1 {
+		t.Fatalf("co-batched non-purged capture missing ready_at in capture_readiness: count=%d err=%v", keptReady, err)
+	}
+}
+
+func TestCaptureReadinessCancelledSavepointAndFirstEligibilityVsLaterPrivatization(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 15, 45, 0, 0, time.UTC)
+	clock := setTestClock(f.store, t0)
+
+	// 1. Cancelled context during readiness savepoint write MUST roll back the
+	// entire PutObject transaction (never committing an og_objects row without
+	// ingested_at), and leave the connection pool healthy for subsequent writes.
+	if err := f.store.ensureCaptureReadinessTable(ctx); err != nil {
+		t.Fatalf("ensureCaptureReadinessTable: %v", err)
+	}
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	cancelObj := objectgraph.Object{
+		CanonicalID: "cap:cancelled-savepoint",
+		ObjectKind:  objectgraph.WebCaptureObjectKind,
+		OwnerID:     readyOwner,
+		ComputerID:  readyComputer,
+		VersionID:   "v1",
+		ContentHash: "h-cancel",
+		Metadata:    json.RawMessage(`{"title":"Cancel","url":"https://example.com/cancel"}`),
+		CreatedAt:   t0,
+		UpdatedAt:   t0,
+	}
+	if err := f.og.PutObject(cancelledCtx, cancelObj); !errors.Is(err, context.Canceled) {
+		t.Fatalf("PutObject with cancelled ctx = %v, want context.Canceled", err)
+	}
+	if _, err := f.og.GetObject(ctx, cancelObj.CanonicalID); err == nil {
+		t.Fatalf("cancelled PutObject committed og_objects row unexpectedly")
+	}
+	if err := f.store.writeCaptureVectorsWithSource(cancelledCtx, []captureVectorRow{{
+		ID: cancelObj.CanonicalID, Owner: readyOwner, Computer: readyComputer,
+		TextSHA: embedder.TextSHA("cancel"), Day: t0, Vec: embedder.FakeVector("cancel"),
+	}}, CaptureReadySourceWorkerBackfill); !errors.Is(err, context.Canceled) {
+		t.Fatalf("writeCaptureVectorsWithSource with cancelled ctx = %v, want context.Canceled", err)
+	}
+
+	// 2. First eligibility vs later privatization: a public capture embedded at t1
+	// (ready_reason=vector_stored) and privatized later at t2 MUST keep immutable
+	// first-eligibility ready_at=t1/vector_stored while being fail-closed excluded
+	// from default public reads and marked excluded_private on IncludePrivate=true.
+	pubObj := f.capture(t, readyOwner, readyComputer, "priv-after-ready", "Public first", "body embedded while public", t0, false)
+	t1 := t0.Add(4 * time.Minute)
+	*clock = t1
+	f.pass(t)
+
+	t2 := t0.Add(12 * time.Minute)
+	*clock = t2
+	pubObj.Metadata = types.StampMetadataLabels(pubObj.Metadata, types.NewLabelSet(types.OwnerPrivateLabel("capture")))
+	pubObj.UpdatedAt = t2
+	if err := f.og.PutObject(ctx, pubObj); err != nil {
+		t.Fatalf("privatize after ready: %v", err)
+	}
+	pubView, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{pubObj.CanonicalID},
+	})
+	if err != nil || len(pubView.Records) != 0 {
+		t.Fatalf("later-privatized capture leaked into default public readiness view: %+v err=%v", pubView, err)
+	}
+	diagView, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{
+		OwnerID: readyOwner, ComputerID: readyComputer, CaptureIDs: []string{pubObj.CanonicalID}, IncludePrivate: true,
+	})
+	if err != nil || len(diagView.Records) != 1 {
+		t.Fatalf("IncludePrivate view missing later-privatized capture: %+v err=%v", diagView, err)
+	}
+	dr := diagView.Records[0]
+	if !dr.OwnerPrivate || dr.AvailabilityStatus != CaptureAvailabilityExcludedPrivate ||
+		dr.ReadyAt == nil || !dr.ReadyAt.Equal(t1) || dr.ReadyReason != CaptureReadyReasonVectorStored {
+		t.Fatalf("later privatization mutated first-eligibility record: %+v", dr)
+	}
+}
