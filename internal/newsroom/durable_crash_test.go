@@ -216,7 +216,7 @@ func TestDurableMidBatchCrashBoundariesReopenWithoutRepeatOrLoss(t *testing.T) {
 				}
 			}
 			// Canonical research precommit/report evidence must be intact.
-			castRec, castErr := reopened.guest.GetCommitmentRecord(ctx, sc.OwnerID, sc.ComputerID, "research:cast:research:"+question)
+			castRec, castErr := reopened.guest.GetCommitmentRecord(ctx, sc.OwnerID, sc.ComputerID, "inquiry:cast:inquiry:"+question)
 			reportRec := func() *types.CommitmentRecord {
 				recs, _ := reopened.guest.ListCommitmentRecordsBySubjectRef(ctx, sc.OwnerID, sc.ComputerID, "batch_id", crashBatchID, 1000)
 				for i := range recs {

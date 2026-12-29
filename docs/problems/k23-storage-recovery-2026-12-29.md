@@ -45,3 +45,18 @@ before changing production code.
 
 Remaining uncertainty includes production reachability, crash durability
 and extension to previously persisted data. No reclamation follows.
+
+## Durable v2 attribution
+
+The durable implementation used registered research desk authorship and
+v1 record prefixes while the fixture uses a separate investigator. Check
+cast, report, obligation and recovery identities together, including the
+interrupted guest commit before editorial commit. Do not adopt a v1 journal
+under a v2 scope. These are disposable offline stores only.
+
+Open separately: a pending or insufficient result can absorb new evidence
+without another investigation or a revised canonical cast. Reopen walks the
+full checkpoint chain for every desk and materializes projection history.
+Bounded recovery and pending-research semantics remain unproved. The
+privacy, arrival timing, snapshot identity and fresh-projection fixes are
+being handled on separate branches and are absent from this pin.
