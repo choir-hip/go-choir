@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 title: Validate synthetic K27 gateway attempt segments offline
-class: yellow
+class: red
 ---
 What: internal/gatewayusage.Export consumes exact gateway.AttemptReceipt
 JSONL and a caller-supplied Window. Provide one computer, [Start, End),
@@ -40,9 +40,16 @@ December 29 correction, red offline evidence boundary. Validate all rows
 of each closed writer from sequence one through its independent last
 sequence. A call cannot change computer. Only selected outcomes join the
 authorized computer's guest references. Omit whole calls outside the
-window and reject target calls crossing a boundary. Previously an omitted
+window and reject target calls whose admission and dispatch timestamps
+fall on different sides of a boundary. Completion time is not recorded.
+A slow response stays with its dispatch even when it finishes later. Previously an omitted
 prefix could pass and a shared writer could never export. Both cases
 reproduced. The local exporter race suite and vet passed, including a real
 two-computer local refusal journal. Writer provenance, authorization and
 live drain evidence remain caller responsibilities. No authority changes.
 Revert the exporter correction to undo it.
+
+The offline race tests cover both time boundaries and failed or absent
+writer inventory. The shared journal is capped and has no rotation. A
+damaged or incomplete earlier writer blocks verification of that file.
+This release cannot certify continuing production exports across boots.

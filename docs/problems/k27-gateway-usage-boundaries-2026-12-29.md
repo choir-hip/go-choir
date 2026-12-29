@@ -64,3 +64,11 @@ Keep cross-window target calls unexportable until their accounting rule is
 defined. Validate all lifecycles and only join guest references in scope.
 Red offline evidence change. The trusted caller still supplies access,
 writer inventory and drain proof. No grants or switches. Revert to undo.
+
+Receipt time is admission or dispatch, never estimated completion.
+Distinguish a retry starting outside the requested interval from a slow
+response to an in-window dispatch. Check a shared journal with a failed
+or omitted prior writer. There is no safe basis for ignoring that writer
+inside Export. A production intake still needs independently delimited
+closed writer segments, retention and rotation with accountable gaps.
+This prevents claiming production coverage from a synthetic window.

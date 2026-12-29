@@ -358,3 +358,42 @@ func TestWholeWriterOutsideWindow(t *testing.T) {
 		t.Fatalf("outside call got %d outcomes err=%v", len(got), err)
 	}
 }
+
+func TestReceiptTimeAndClosedWriterScope(t *testing.T) {
+	w, r := fixture()
+	r[2].OccurredAt = w.End.Add(-time.Second)
+	r[2].LatencyMS = 11000
+	r[2].UpstreamMS = new(int64(11000))
+	got, err := Export(strings.NewReader(lines(r)), w)
+	if err != nil || len(got) != 2 || got[1].RecordID != project(r[2], false).RecordID {
+		t.Fatal("in-window dispatch lost")
+	}
+	r[2].OccurredAt = w.End
+	reject(t, w, lines(r))
+	r[0].OccurredAt = w.Start.Add(-time.Second)
+	r[2].OccurredAt = w.Start
+	reject(t, w, lines(r))
+	for i := range r {
+		r[i].OccurredAt = w.End
+	}
+	if got, err := Export(strings.NewReader(lines(r)), w); err != nil || len(got) != 0 {
+		t.Fatal("post-window call entered interval")
+	}
+	w, r = fixture()
+	for i := range r {
+		r[i].ComputerID = "elsewhere"
+	}
+	if got, err := Export(strings.NewReader(lines(r)), w); err != nil || len(got) != 0 {
+		t.Fatal("other computer entered interval")
+	}
+	_, another := fixture()
+	for i := range another {
+		another[i].WriterID = other
+		another[i].CallID = "30000000-0000-4000-8000-000000000003"
+	}
+	all := lines(append(r, another...))
+	reject(t, w, all)
+	w.Writers = append(w.Writers, Bounds{other, 1, 3, true})
+	w.Writers[0].WritesOK = false
+	reject(t, w, all)
+}
