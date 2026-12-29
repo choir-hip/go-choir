@@ -1988,3 +1988,9 @@ filter in the existing header, match each loaded member without fetching
 bodies or sending search terms, and clear on folder change. Distinguish
 a page with no matches from an empty mailbox. Show the inbox count from
 maild and use the same alignment for drafts. Orange. Revert to undo.
+
+Files treated CSV and TSV as prose, so quoted delimiters and uneven
+rows made columns impossible to follow. Use the shared CSV parser and
+Texture grid for a horizontally scrollable preview. State when only a
+sample fits and keep the original available. Orange. Revert to undo.
+No live private files tested.

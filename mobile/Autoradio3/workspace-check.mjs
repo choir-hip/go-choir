@@ -32,7 +32,7 @@ export async function workspaceCheck(page,base){
  const responses={
   '/api/changelog':{events:[{inbox_seq:2,changelog:{kind:'revision_committed',summary:'Saved my notebook',subject:{doc_id:'n'}}},{inbox_seq:1,changelog:{kind:'parent_used',summary:'Read the story',subject:{route_path:'/pub/texture/東京-1/v2'}}}]},
   '/api/files':[{name:'Notes',type:'directory'},{name:'../escape',type:'file'},{name:'Large.md',type:'file'}],
-  '/api/files/Notes':[{name:'One.md',type:'file',size:10},{name:'Picture.png',type:'file'}],
+  '/api/files/Notes':[{name:'One.md',type:'file',size:10},{name:'Picture.png',type:'file'},{name:'Rates.csv',type:'file'}],
   '/api/files/Imported documents':[{name:'Saved.md',type:'file',size:10},{name:'Zine.pdf',type:'file'},{name:'Zoo.epub',type:'file'},{name:'Zzz.docx',type:'file'}],
   '/api/texture/documents/book':{doc_id:'book',title:'Zine',current_revision_id:'page'},
   '/api/texture/revisions/page':{doc_id:'book',revision_id:'page',content:'Extracted pages'},
@@ -222,6 +222,7 @@ export async function workspaceCheck(page,base){
      pdfReads++
      return r.fulfill({body:pdf,headers:{'content-disposition':'attachment; filename="Zine.pdf"'}})
    }
+   if(p==='/api/files/Notes/Rates.csv')return r.fulfill({body:'City,Year,Rate,Change,Total\n"Port, Maine",2026,2,4,6'})
    if(p==='/api/files/Notes/Picture.png')return r.fulfill({body:png,headers:{'content-disposition':'attachment; filename="Picture.png"'}})
    if(p==='/api/files/Large.md')return r.fulfill({body:Buffer.alloc(5000001)})
    if(p.endsWith('/One.md'))return r.fulfill({body:'- Private text [Harbour](https://example.invalid/port) and [blocked](javascript:foo)'})
@@ -401,6 +402,10 @@ export async function workspaceCheck(page,base){
   assert.match(pictureURL,/^blob:https:\/\/choir.news\//)
   await id('back-Files').click()
   await picture.waitFor({state:'detached'})
+  await id('item-Files-2').filter({hasText:'Rates.csv'}).click()
+  await id('typed-grid').getByText('Port, Maine',{exact:true}).waitFor()
+  assert.ok(await id('typed-grid').evaluate(el=>el.scrollWidth>el.clientWidth))
+  await id('back-Files').click()
   assert.equal(await page.evaluate(async url=>fetch(url).then(()=>true,()=>false),pictureURL),false)
   const picked=page.waitForEvent('filechooser')
   await id('upload-Files').click()

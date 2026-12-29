@@ -3719,7 +3719,7 @@ component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: s
               row width="100%" gap=6:
                 for cell, j in line.cells key=j:
                   column flex=1 min-width=(line.cells.length > 3 ? 92 : 0) gap=3:
-                    text cell.text text-align=(cell.numeric ? "right" : "left") font-size=(i == 0 ? 13 : 16) font-weight=(i == 0 ? 600 : 400) color=(i == 0 ? muted : ink) overflow-wrap="anywhere"
+                    text cell.text white-space="pre-wrap" text-align=(cell.numeric ? "right" : "left") font-size=(i == 0 ? 13 : 16) font-weight=(i == 0 ? 600 : 400) color=(i == 0 ? muted : ink) overflow-wrap="anywhere"
                     if cell.date != "":
                       text cell.date color=muted font-size=11 overflow-wrap="anywhere" text-align=(cell.numeric ? "right" : "left")
       elif block.kind == "timeline":
