@@ -488,3 +488,30 @@ digest and Autoradio against the same edition with documented personalization
 and playback differences. Repeat editorial and cost checks for seven live
 days and wait for outstanding forecast horizons before claiming learning.
 Archive evidence by input hash, deployed SHA, desk trajectory and edition.
+
+### Desk protocol and concurrency
+
+Capture serializes work per scheduled source within a computer. A source
+is a producer, independent of the topic graph. One newspaper can supply
+sports and geography in the same poll. Preserve each capture once and
+carry its source identity on each relevant research request. Independent
+sources can progress concurrently. Their deliveries share a deterministic
+acceptance order for replay.
+
+Research joins work by topic within the same authority scope. A precise
+question distinguishes investigations within a topic. Equivalent
+questions share one investigation across sources and interested beats.
+Different questions from a single capture can proceed independently.
+Return each result through the original cast to its own requesting desk
+and incident. Never copy a grant with an evidence reference. The offline
+fixture uses canonical question keys as the finest available topics and
+does not model live scheduling or infer identity from semantic similarity.
+
+Research, stories and beat desks maintain the vertical history of a
+subject. Membership can overlap. A beat selects exact story revisions
+and authors its own account. The front composes those decisions, and
+personal editions and Autoradio make their own selections. Each desk
+uses the same precommitment, evidence, settlement and learning protocol.
+Track responsibility by its own forecast and the revision it predicted
+from. A source poll, a topic investigation, a Texture revision and an
+edition are different units of work.
