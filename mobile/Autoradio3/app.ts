@@ -1,4 +1,4 @@
-import {sortEntries,sortKey} from '../AutoradioLab/files-model.ts'
+import {crumbsOf,sortEntries,sortKey} from '../AutoradioLab/files-model.ts'
 import {parseMacro} from '../AutoradioLab/skill-model.ts'
 import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts';
 // Pure transforms for the clean Exact 3 Autoradio client: the public front
@@ -442,7 +442,7 @@ export function folderOrder(rows:LibraryRow[],order:string,descending:boolean,ti
   const items=new Map(rows.map(row=>[row.key,row]))
   return {ticket,rows:sortEntries(entries,sortKey(order),descending).map(entry=>items.get(entry.path)!)}
 }
-export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{unreadCount:number,structured:boolean,panels:Panel[],slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:LibraryRow[]}>{
+export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{crumbs:{name:string,path:string}[],unreadCount:number,structured:boolean,panels:Panel[],slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:LibraryRow[]}>{
   try{
     const view=await workspace(fetch,browserOrigin(),presentPlates)(owner,computer,area,key)
     let slot=''
@@ -468,9 +468,11 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
         view.body='Could not display this image. Try downloading the original.'
       }
     }
-    return {...view,unreadCount:view.unreadCount??0,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({bytes:0,modified:0,format:'',terms:'',attached:false,snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
+    const crumbs=key.startsWith('folder:')&&(area==='Files'||area==='Imported documents')
+      ? crumbsOf(key.slice(7)).slice(area==='Files'?0:1) : []
+    return {...view,crumbs,unreadCount:view.unreadCount??0,preview:view.preview.map(part=>({runs:[],slot:"",...part})),envelope:view.envelope||"",rows:view.rows.map(row=>({bytes:0,modified:0,format:'',terms:'',attached:false,snippet:'',stamp:'',unread:false,...row})),slot,ticket,error:false}
   }
-  catch{return {unreadCount:0,structured:false,panels:[],slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
+  catch{return {crumbs:[],unreadCount:0,structured:false,panels:[],slot:'',envelope:'',reply:'',subject:'',approval:'',thread:'',doc:'',base:'',preview:[],ticket,error:true,computer:'',title:'',body:'',more:'',rows:[]}}
 }
 
 import {writeDocument} from './write.ts'

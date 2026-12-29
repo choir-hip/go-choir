@@ -444,7 +444,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         for(const entry of entries){
           const name=entry?.name,folder=entry?.type==='directory'
           if(typeof name!=='string'||!validName(name)||name.includes('\\')||!folder&&entry.type!=='file')continue
-          result.rows.push({key:(folder?'folder:':'file:')+join(path,name),title:name,detail:folder?'Folder':sizeLabel(entry.size),
+          result.rows.push({key:(folder?'folder:':'file:')+join(path,name),title:name,detail:folder?'Folder':Number.isSafeInteger(entry.size)&&entry.size>=0?sizeLabel(entry.size):'',
             bytes:Number.isSafeInteger(entry.size)&&entry.size>0?entry.size:0,
             stamp:dateLabel(parseDate(entry.modified),now),modified:parseDate(entry.modified)??0,format:kindLabel(kindOf(name,folder))})
         }

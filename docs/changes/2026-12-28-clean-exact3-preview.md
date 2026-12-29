@@ -2063,3 +2063,8 @@ folder without changing the path or requesting file contents while sorting.
 Ask follow-up (orange, revert to undo). A manually typed command still survived
 desk changes. Typed and picked prefixes now share one parser for selection,
 recipient changes and starting fresh. Check both forms before sending.
+
+Neon reproduced "NaN kB" on missing sizes and three Back presses to leave a
+nested directory. Omit unknown sizes and expose the folder path from the
+shared model, rooted at the active app. Search and sorting scroll with the
+files. Check a short folder, a filtered list, a jump to root and a sorted open.
