@@ -110,16 +110,19 @@ export async function revisionCheck(page,base){
     const route=new URL(r.request().url()).searchParams.get('route')
     const revision=route===bare+'/v2'?2:4
     return r.fulfill({json:{
+      ...(revision===4?{image_url:'https://choir.news/test-art.png',image_alt:'Lock',image_provenance:{creator:'Harbour',license:'CC BY'}}:{}),
       route:{path:bare,state:'active',bare,permalink:bare+'/v'+revision},publication:{kind:'story',state:'published',id:'edition',title:'Edition '+revision,slug:'compare'},
       version:{revision,id:'ver-'+revision,content_hash:'a',source_revision_hash:'b',projection_hash:'c',manifest_hash:'d',published_at:'2026-12-27T20:00:00Z'},nav:{revision,prev:revision===4?2:0},
       citations:[],artifact:{body_doc:{schema:'choir.texture_doc.v1'},manifest_id:'test',media_type:'text/plain',render_model:[],content:('Revision '+revision+' content. ').repeat(300)},references:[]
     }})
   }
+    await page.route('**/test-art.png',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')}))
   await page.route(match,resolve)
   try{
     for(const address of [bare.slice(1)+'/v2','?page='+encodeURIComponent(bare+'/v2'),'#'+bare+'/v2']){
       await page.goto(base+address)
       await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
+      assert.equal(await id('reader-art').count(),0)
       await page.reload()
       await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
       await page.goto(base+'paper')
@@ -135,11 +138,11 @@ export async function revisionCheck(page,base){
       assert.equal(await id(control).count(),0)
     assert.match(await id('reader-previous-version').getAttribute('href'),/compare[/]v2$/)
     const front='**/api/platform/publications/front**'
-    await page.route('**/test-art.png',r=>r.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')}))
     await page.route(front,r=>r.fulfill({json:{stories:[{title:'Compare',dek:'Open',latest_revision:4,route:{bare,permalink:bare+'/v4'},image_url:'https://choir.news/test-art.png',image_alt:'Harbour',image_provenance:{ai_generated:true}},
       ...['east','west'].map(title=>({title,dek:'Open',latest_revision:1,route:{bare:bare+title,permalink:bare+title+'/v1'}}))]}}))
     await page.goto(base+'paper')
     await id('paper-art-0').waitFor()
+    await id('radio-visual-stage').waitFor({state:'attached'})
     assert.match(await id('paper-read-0').innerText(),/AI illustration/)
     await id('zoom-paper').click()
     const positions=async()=>Promise.all([0,1,2].map(n=>id('paper-read-'+n).boundingBox()))
@@ -165,6 +168,7 @@ export async function revisionCheck(page,base){
     await id('zoom-paper').click()
     await id('paper-read-0').click()
     await id('reader-title').waitFor()
+    await id('reader-art-credit').filter({hasText:'Harbour · CC BY'}).waitFor()
     const right=await id('raise-paper').boundingBox()
     await id('raise-paper').click({position:{x:right.width-10,y:10}})
     await id('close-paper').click()

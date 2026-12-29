@@ -4,7 +4,7 @@ import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts'
 // resolved canonical render model is reduced to display blocks. No protocol
 // or domain model lives here; the source, revision and blocks stay Choir's.
 
-import { storyImage } from '../AutoradioLab/artwork.ts';
+import { storyImage, storyPictures } from '../AutoradioLab/artwork.ts';
 import { buildMine, parseList, rankStories, sections } from '../AutoradioLab/paper-model.ts';
 
 type FrontRoute = { bare: string; permalink: string };
@@ -592,4 +592,15 @@ export function projection(models:string[],values:{key:string,value:number}[]):{
 const channelAction=channelSession()
 export function changeChannel(owner:string,op:string,text:string,tick:number){
  return channelAction(browserOrigin(),owner,op,text,tick)
+}
+
+export function readerArt(revision:string,url:string|null,alt:string|null,credit:unknown,plates:unknown){
+  const hero=storyImage(url,alt,credit)
+  const seen=new Set([hero?.url])
+  const pictures=storyPictures(plates).filter(item=>{
+    if(seen.has(item.url))return false
+    seen.add(item.url)
+    return true
+  })
+  return {revision,url:hero?.url??'',alt:hero?.alt??'',credit:hero?.credit??'',pictures}
 }

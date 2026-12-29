@@ -2011,3 +2011,9 @@ browser layout checks. Physical keyboard transitions unproved.
 A second browser window can take focus without hiding the tab. Pause
 the private player on browser blur as well as tab and app changes.
 The browser fixture exercises blur, explicit replay and Back.
+
+Radio and Reader hid art already available to Paper. Use the on-air
+track’s own picture, and the resolved edition’s own credited artwork
+and file pictures for Reader. Keep playback controls above art. Never
+borrow a newer edition’s picture for an older version. Orange. Revert
+to undo. Check revision isolation and credits in the browser fixture.

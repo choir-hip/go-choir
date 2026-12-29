@@ -304,3 +304,13 @@ test('Paper aligns artwork with the story route, retains provenance and rejects 
  expect(rows[0].imageUrl).toBe('')
  expect(rows[1]).toMatchObject({imageUrl:'https://choir.news/picture',imageAlt:'Canal',imageCredit:'Photo: Studio · CC BY'})
 })
+
+import {readerArt} from './app.ts'
+test('revision artwork excludes unsafe and repeated plates while keeping photo credit',()=>{
+ const url='https://choir.news/harbour.png'
+ const plate={image_url:url+'?2',caption:'Docks',creator:'Harbour',license:'CC BY'}
+ const result=readerArt('/pub/texture/test/v4',url,'Canal',{ai_generated:true},[plate,{image_url:url},plate,{image_url:'javascript:wrong'}])
+ expect(result.credit).toBe('AI illustration')
+ expect(result.pictures.map(p=>[p.url,p.credit])).toEqual([[plate.image_url,'File photo: Harbour · CC BY']])
+ expect(readerArt('v2',null,null,null,null).url).toBe('')
+})
