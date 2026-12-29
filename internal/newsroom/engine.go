@@ -234,6 +234,9 @@ func normalizeScenario(sc Scenario) (Scenario, error) {
 			} else {
 				d.DeliveredAt = d.DeliveredAt.UTC()
 			}
+			if d.DeliveredAt.After(b.At) {
+				return Scenario{}, fmt.Errorf("delivery %s occurs after batch", d.DeliveryID)
+			}
 			if d.AvailableAt.IsZero() {
 				d.AvailableAt = d.DeliveredAt
 			} else {
@@ -585,6 +588,26 @@ func Resume(ctx context.Context, arc Archive, opts RunOptions) (*Engine, error) 
 	return eng, nil
 }
 
+// A second feed or poll can raise new questions without supplying another
+// independent witness. Keep requests anchored to the first evidence.
+func (bs *batchState) queueQuestions(c *captureState, d Delivery, at time.Time) {
+	var fresh []string
+	for _, key := range d.Questions {
+		if !containsString(c.delivery.Questions, key) {
+			fresh = append(fresh, key)
+			c.delivery.Questions = append(c.delivery.Questions, key)
+		}
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	bs.questions = append(bs.questions, pendingQuestion{
+		deliveryID: d.DeliveryID, captureID: c.captureID, incidentID: c.incidentID,
+		deskID: c.beatID, deskSlug: c.beatSlug, at: at, questionKeys: fresh,
+		reason: "capture evidence raised an open question for the beat desk",
+	})
+}
+
 func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery) error {
 	deliveredAt := d.DeliveredAt
 	if deliveredAt.IsZero() {
@@ -600,7 +623,9 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	// A poll may cover several verticals, and the same page may change.
 	// Deduplicate identical reporting across feeds without using the feed as
 	// an independent publisher or confusing a URL with immutable evidence.
-	sourceKey := shaHex(mustJSON([]string{d.Publisher, normalizeURL(d.URL), d.Title, d.Body, d.Kind}))
+	entities := normalizeStrings(d.Entities)
+	sort.Strings(entities)
+	sourceKey := shaHex(mustJSON(append([]string{d.Publisher, normalizeURL(d.URL), d.Title, d.Body, d.Kind}, entities...)))
 
 	if existing, ok := e.captures[d.CaptureID]; ok {
 		if existing.digest != digest {
@@ -614,17 +639,20 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 				Reason: "conflicting duplicate capture refused; existing evidence retained",
 			})
 			e.deliveryOutcomes = append(e.deliveryOutcomes, DeliveryOutcome{
+				SourceID:   d.SourceID,
 				DeliveryID: d.DeliveryID, CaptureID: d.CaptureID, BatchID: bs.batch.ID, At: bs.at,
 				Status: "conflict", BeatID: existing.beatID, IncidentID: existing.incidentID,
 				Material: false, Reason: "conflicting content for existing capture_id",
 			})
 			return nil
 		}
+		bs.queueQuestions(existing, d, deliveredAt)
 		e.noops = append(e.noops, NoOpRecord{
 			BatchID: bs.batch.ID, At: bs.at, Kind: "duplicate_capture", Ref: d.CaptureID,
 			Reason: "identical capture already processed",
 		})
 		e.deliveryOutcomes = append(e.deliveryOutcomes, DeliveryOutcome{
+			SourceID:   d.SourceID,
 			DeliveryID: d.DeliveryID, CaptureID: d.CaptureID, BatchID: bs.batch.ID, At: bs.at,
 			Status: "duplicate_capture", BeatID: existing.beatID, IncidentID: existing.incidentID,
 			Material: false, Reason: "identical capture already processed",
@@ -639,9 +667,11 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 		})
 		beatID, incidentID := "", ""
 		if prior != nil {
+			bs.queueQuestions(prior, d, deliveredAt)
 			beatID, incidentID = prior.beatID, prior.incidentID
 		}
 		e.deliveryOutcomes = append(e.deliveryOutcomes, DeliveryOutcome{
+			SourceID:   d.SourceID,
 			DeliveryID: d.DeliveryID, CaptureID: d.CaptureID, BatchID: bs.batch.ID, At: bs.at,
 			Status: "duplicate_source", BeatID: beatID, IncidentID: incidentID,
 			Material: false, Reason: "same publisher, URL and report already captured",
@@ -664,6 +694,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 			Reason: "no registered beat matched; offbeats/unmatched evidence is preserved outside this replay",
 		})
 		e.deliveryOutcomes = append(e.deliveryOutcomes, DeliveryOutcome{
+			SourceID:   d.SourceID,
 			DeliveryID: d.DeliveryID, CaptureID: d.CaptureID, BatchID: bs.batch.ID, At: bs.at,
 			Status: "unrouted", BeatID: beatID, Material: false,
 			Reason: "no registered beat matched",
@@ -719,7 +750,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	}
 
 	sourceID := worldmachine.CaptureSourceID(d.CaptureID)
-	if err := e.wm.Arrive(ctx, worldmachine.Source{
+	source := worldmachine.Source{
 		ID:              sourceID,
 		ArrivedAt:       deliveredAt,
 		BodyRef:         "offline:" + d.CaptureID,
@@ -730,7 +761,11 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 			"available_at": availableAt.Format(time.RFC3339Nano),
 			"delivery_id":  d.DeliveryID,
 		},
-	}); err != nil {
+	}
+	if d.SourceID != "" {
+		source.Metadata["source_id"] = d.SourceID
+	}
+	if err := e.wm.Arrive(ctx, source); err != nil {
 		return err
 	}
 	if isNewIncident {
@@ -816,6 +851,7 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 		reason = "delayed evidence"
 	}
 	e.deliveryOutcomes = append(e.deliveryOutcomes, DeliveryOutcome{
+		SourceID:   d.SourceID,
 		DeliveryID: d.DeliveryID, CaptureID: d.CaptureID, BatchID: bs.batch.ID, At: bs.at,
 		Status: status, BeatID: beatID, IncidentID: inc.id, Material: true,
 		DelaySeconds: delay, Reason: reason,
@@ -854,14 +890,8 @@ func (e *Engine) processDelivery(ctx context.Context, bs *batchState, d Delivery
 	}
 	inc.currentTitle = d.Title
 	inc.currentBody = d.Body
-	if len(d.Questions) > 0 {
-		bs.questions = append(bs.questions, pendingQuestion{
-			deliveryID: d.DeliveryID, captureID: d.CaptureID, incidentID: inc.id,
-			deskID: desk.id, deskSlug: desk.slug, at: deliveredAt,
-			questionKeys: append([]string(nil), d.Questions...),
-			reason:       "capture evidence raised an open question for the beat desk",
-		})
-	}
+	cap.delivery.Questions = nil
+	bs.queueQuestions(cap, d, deliveredAt)
 	return nil
 }
 

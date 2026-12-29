@@ -3,6 +3,7 @@ package newsroom
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,6 +23,11 @@ func (e *Engine) runEdition(ctx context.Context, bs *batchState, req EditionRequ
 	clock = clock.UTC()
 
 	pending := append([]string(nil), e.front.pending...)
+	// Validate the complete prospective edition before draining the inbox.
+	candidates, err := e.candidatesWithPending(clock, pending)
+	if err != nil {
+		return err
+	}
 	e.front.pending = nil
 	e.front.pendingSet = map[string]bool{}
 
@@ -82,11 +88,8 @@ func (e *Engine) runEdition(ctx context.Context, bs *batchState, req EditionRequ
 		})
 	}
 
-	candidates, err := e.editionCandidates(clock)
-	if err != nil {
-		return err
-	}
-	predCreatedAt := clock.Add(-time.Millisecond)
+	// Append the precommit before witnessing, at the actual decision clock.
+	predCreatedAt := clock
 	horizon := clock.Add(30 * 24 * time.Hour)
 
 	var editionPredictions []string
@@ -319,7 +322,7 @@ type editionCandidate struct {
 	inc *incidentState
 }
 
-func (e *Engine) editionCandidates(clock time.Time) ([]editionCandidate, error) {
+func (e *Engine) acceptedSelections() map[string]ReconciliationRecord {
 	// A publication may have a sibling on the same incident. Keep both
 	// decisions by publication, not just the last nomination per incident.
 	f := e.front
@@ -333,6 +336,45 @@ func (e *Engine) editionCandidates(clock time.Time) ([]editionCandidate, error) 
 		}
 	}
 	f.indexedReconciliations = len(f.reconciliations)
+	return f.selectedByPublication
+}
+
+func (e *Engine) editionCandidates(clock time.Time) ([]editionCandidate, error) {
+	return e.candidatesWithPending(clock, nil)
+}
+
+func selection(n NominationRecord, at time.Time) ReconciliationRecord {
+	return ReconciliationRecord{At: at, IncidentID: n.IncidentID, PublicationID: n.PublicationID, RevisionID: n.RevisionID, RevisionNumber: n.RevisionNumber, NominationID: n.NominationID, Significance: n.Significance}
+}
+
+func (e *Engine) candidatesWithPending(clock time.Time, pending []string) ([]editionCandidate, error) {
+	accepted := e.acceptedSelections()
+	next := make(map[string]ReconciliationRecord)
+	for _, id := range pending {
+		n, ok := e.nominationByID[id]
+		if !ok || n.NominationID != id || n.RecordedAt.IsZero() || n.RecordedAt.After(clock) {
+			return nil, fmt.Errorf("invalid pending nomination %s", id)
+		}
+		if n.Kind == "incident_open" && n.PublicationID == "" {
+			continue
+		}
+		pub := e.publications[n.PublicationID]
+		prev, ok := next[n.PublicationID]
+		if !ok {
+			prev = accepted[n.PublicationID]
+		}
+		if n.Kind != "publication_revision" || pub == nil || pub.BeatID != n.FromDeskID || pub.IncidentID != n.IncidentID ||
+			n.RevisionNumber <= prev.RevisionNumber || n.RevisionNumber > len(pub.Revisions) ||
+			n.NominationID != publicationNominationID(pub.BeatSlug, pub.PublicationID, n.RevisionNumber) ||
+			n.Significance < 0 || n.Significance > 1 || math.IsNaN(n.Significance) {
+			return nil, fmt.Errorf("invalid beat selection %s", id)
+		}
+		rev := pub.Revisions[n.RevisionNumber-1]
+		if rev.RevisionID != n.RevisionID || rev.PublishedAt.After(n.RecordedAt) {
+			return nil, fmt.Errorf("invalid nomination revision %s", id)
+		}
+		next[n.PublicationID] = selection(n, clock)
+	}
 	var out []editionCandidate
 	for _, id := range e.publicationOrder {
 		pub := e.publications[id]
@@ -341,25 +383,23 @@ func (e *Engine) editionCandidates(clock time.Time) ([]editionCandidate, error) 
 		}
 		rev := pub.Revisions[len(pub.Revisions)-1]
 		if rev.PublishedAt.After(clock) {
-			continue
+			return nil, fmt.Errorf("cannot witness future revision %s at edition clock", rev.RevisionID)
 		}
 		inc := e.incidents[pub.IncidentID]
 		// The projection currently renders the newest revision only. Until
 		// it can render an older pin, refuse the edition before forecasting
 		// rather than promote a correction its beat has not selected.
-		rec, ok := f.selectedByPublication[id]
+		rec, ok := next[id]
+		if !ok {
+			rec, ok = accepted[id]
+		}
 		if !ok || rec.At.After(clock) || inc == nil || rec.IncidentID != pub.IncidentID || rec.RevisionID != rev.RevisionID {
 			return nil, fmt.Errorf("missing beat selection for %s revision %s", id, rev.RevisionID)
 		}
-		nomID := publicationNominationID(pub.BeatSlug, id, rev.RevisionNumber)
-		nom, ok := e.front.nominationByID[nomID]
-		if !ok || nom.NominationID != nomID || nom.Kind != "publication_revision" ||
-			nom.FromDeskID != pub.BeatID || nom.IncidentID != pub.IncidentID ||
-			nom.PublicationID != id || nom.RevisionID != rev.RevisionID ||
-			nom.RevisionNumber != rev.RevisionNumber || nom.RecordedAt.After(clock) {
-			return nil, fmt.Errorf("invalid beat selection for %s revision %s", id, rev.RevisionID)
+		if rec.NominationID != publicationNominationID(pub.BeatSlug, id, rev.RevisionNumber) || rec.RevisionNumber != rev.RevisionNumber || rec.Significance < 0 || rec.Significance > 1 || math.IsNaN(rec.Significance) {
+			return nil, fmt.Errorf("invalid beat selection for %s", id)
 		}
-		rev.Prominence = nom.Significance
+		rev.Prominence = rec.Significance
 		out = append(out, editionCandidate{pub: pub, rev: rev, inc: inc})
 	}
 	// Deterministic order: prominence desc, recency desc, publication id asc.
@@ -507,20 +547,20 @@ func (e *Engine) reconcileNomination(nom NominationRecord, at time.Time) {
 		if idx, ok := e.front.commissionByIncident[nom.IncidentID]; ok && !e.front.commissions[idx].Resolved {
 			e.front.commissions[idx].Resolved = true
 		}
-		prev, had := e.front.latestByIncident[nom.IncidentID]
+		prev, updating := e.acceptedSelections()[nom.PublicationID]
+		_, had := e.front.latestByIncident[nom.IncidentID]
 		action, reason := "nominate_publication", "first published revision nominated by beat"
-		if had && prev.PublicationID == nom.PublicationID && prev.RevisionNumber > 0 && nom.RevisionNumber > prev.RevisionNumber {
+		if updating {
 			action = "update_revision"
 			reason = fmt.Sprintf("revision v%d supersedes v%d on the same publication", nom.RevisionNumber, prev.RevisionNumber)
-		} else if had && prev.PublicationID != nom.PublicationID {
+		} else if had {
 			action = "sibling_publication"
 			reason = "distinct publication for the same incident; keep sibling identity"
 		}
 		e.front.latestByIncident[nom.IncidentID] = nom
-		e.front.reconciliations = append(e.front.reconciliations, ReconciliationRecord{
-			At: at, IncidentID: nom.IncidentID, Action: action,
-			PublicationID: nom.PublicationID, RevisionID: nom.RevisionID, Reason: reason,
-		})
+		rec := selection(nom, at)
+		rec.Action, rec.Reason = action, reason
+		e.front.reconciliations = append(e.front.reconciliations, rec)
 		// Reconcile overlapping nominations once per pair of incidents.
 		for _, other := range e.front.latestByIncident {
 			if other.IncidentID == nom.IncidentID {
