@@ -2425,7 +2425,9 @@ unavailable computer. WebKit at 320px discarded a late subscription
 response after a listener change. Chromium showsCheck against the
 deployed preview passed retry, duplicate filtering and local follow
 and removal without a subscription write or a publisher fetch during
-discovery. Local filtering avoids refetching the list on follow. Repeat
-this in the live theme check with a fresh context and intercepted APIs.
+discovery. Local filtering avoids refetching the list on follow. The first
+run used a standalone launcher for showsCheck. The deployed theme suite
+also passed the journey in a fresh context. Fail on unhandled requests,
+including platform roster writes, and check the browser sharing notice.
 A real signed-in computer was not exercised. Orange client, yellow tests.
 Revert to undo.

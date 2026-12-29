@@ -19,7 +19,7 @@ export async function showsCheck(page,base){
    assert.equal(r.request().headers()['x-choir-computer'],'desk')
    if(!lookup++)return r.fulfill({status:503})
    return r.fulfill({json:{subscriptions:[
-    {owner_id:'listener',feed_url:remote,title:'Ocean report'},
+    {owner_id:'listener',feed_url:remote,title:'Ocean report',author:'Coastal station'},
     {owner_id:'listener',feed_url:remote+'/',title:'Duplicate'},
     {owner_id:'listener',feed_url:'https://radio.example/field',title:'Field notes'}
    ]}})
@@ -191,6 +191,8 @@ export async function showsCheck(page,base){
   await id('subscription-computer-1').filter({hasText:'Field notes'}).waitFor()
   assert.equal(await id('subscription-computer-2').count(),0)
   assert.equal(publisherLoads,0)
+  await choice.filter({hasText:'Coastal station'}).waitFor()
+  await page.getByText(/everyone using this browser/).waitFor()
   const readsBeforeFollow=lookup
   await choice.click()
   await id('subscription-0').filter({hasText:'Ocean report'}).waitFor()

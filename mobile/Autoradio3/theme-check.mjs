@@ -211,11 +211,20 @@ try {
      try{
        listener.setDefaultTimeout(12000)
        listener.on('pageerror',e=>errors.push(e.message.slice(0,100)))
+       listener.on('response',r=>{
+         if(r.url().startsWith(base)&&r.status()>=400)errors.push('missing Shows preview resource')
+       })
+       listener.on('requestfailed',r=>{
+         if(r.url().startsWith(base)&&r.failure()?.errorText!=='net::ERR_ABORTED')errors.push('failed Shows preview request')
+       })
        await listener.route('**/*',r=>{
          const u=new URL(r.request().url())
          if(u.href.startsWith(base)&&r.request().method()==='GET')return r.continue()
-         if(u.origin===new URL(base).origin&&u.pathname.startsWith('/api/'))
-           return r.fulfill({json:u.pathname.includes('clips')?{clips:[]}:{stories:[]}})
+         if(u.origin===new URL(base).origin&&r.request().method()==='GET'){
+           if(u.pathname==='/api/platform/podcast-clips')return r.fulfill({json:{clips:[]}})
+           if(u.pathname==='/api/platform/publications/front')return r.fulfill({json:{stories:[]}})
+         }
+         errors.push('unexpected Shows request '+r.request().method()+' '+u.pathname)
          return r.abort()
        })
        await showsCheck(listener,base)
