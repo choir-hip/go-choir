@@ -148,6 +148,22 @@ export async function revisionCheck(page,base){
     await id('reader-failed').waitFor()
     for(const action of ['reader-share','reader-copy-link','reader-copy-text']) assert.equal(await id(action).count(),0)
     await page.setViewportSize({width:320,height:568})
+    // A phone app switch must neither close the article nor pull its
+    // offscreen Close button into view when the dock restores it.
+    for(const app of ['paper','radio','podcasts','textures','files']){
+      await page.goto(base+'read?page='+encodeURIComponent(bare+'/v2'))
+      await id('reader-title').filter({hasText:'Edition 2'}).waitFor()
+      await id('reader-page').evaluate(e=>e.scrollTop=620)
+      await id('bar-mark').click()
+      await id('menu-'+app).click()
+      await id('appearance-menu').waitFor({state:'hidden'})
+      await id('bar-mark').click()
+      await id('dock-open-reader').click()
+      await id('appearance-menu').waitFor({state:'hidden'})
+      await page.waitForFunction(()=>document.activeElement?.closest('[data-testid=reader-page]'))
+      await page.waitForFunction(()=>Math.abs(document.querySelector('[data-testid=reader-page]')?.scrollTop-620)<2)
+      assert.equal(new URL(page.url()).searchParams.get('page'),bare+'/v2',app)
+    }
     await page.addInitScript(()=>{
       if(location.search.includes('compare%2Fv'))Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}})
       if(location.search.includes('compare%2Fv2')){
