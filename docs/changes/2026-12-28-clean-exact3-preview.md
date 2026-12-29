@@ -806,3 +806,21 @@ browser observer only for Web and use the native frame path for missing,
 failed or stalled observations. Check the native stage for accidental DOM
 access and repeat the Chromium exit under CPU throttling. This replaces
 the native wall timer. An observation failure proves cleanup only.
+
+### Desktop frames and pinned public reading
+
+The clean client previously used one foreground route at all widths. At
+840 CSS pixels on Web, give Radio, Paper and the reader floating frames.
+Save position and size on release. The first press on covered content raises
+the frame. Adjust exposes keyboard move and resize actions. Leave the
+player mounted, pause it when closing Radio, and keep Simplex after the
+last close. Keep a resolved publication version in another window for
+comparison. Reject a mismatched permalink when loading a pinned address.
+
+The packaged Chromium test in mobile/Autoradio3/desktop-check.mjs covers
+movement, resizing, keyboard adjustment, reload, crossing the breakpoint
+during resize, last close and revision comparison. The full theme check
+passed on repeat after a search-clear timeout. Live proof pending.
+Open documents and focus across reload, private workspace isolation and
+drafts remain open. Revert this change and restore the previous preview
+with scripts/deploy-exact-web --site exact3 --rollback.
