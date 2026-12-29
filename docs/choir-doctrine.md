@@ -85,6 +85,38 @@ deletion of heretical legacy control paths; safe self-improvement by typed
 conjecture. Product surfaces are downstream projections and falsifiers of the
 substrate, not substitutes for it.
 
+## Exact Texture and Autocapital
+
+Owner direction, 2026-12-29. **Exact Texture is the unit of compound,
+hybrid-symbolic, continual, socioeconomic learning.** A Texture is a
+version-controlled hyperdocument about a subject. Each revision can carry
+evidence, language, executable methods and a composition of other revisions.
+A successor model can inherit a way of investigating or showing something,
+inspect its history, and improve it. Readers and other desks can learn that
+method without inheriting the author's permissions.
+
+A **desk** promises continuous operation and improvement within a responsibility.
+A Texture can have hundreds of revisions without needing a dedicated agent.
+A desk can care for many Textures. The Capture Desk answers for captures,
+the Autoradio Desk for the account's Autoradio, the Choir Desk for the Choir
+software project. The proposed Autoputer Desk answers for the account's
+computer as a whole, including how it invests its resources across desks.
+
+Recursive language models (RLMs) organize dynamically in a hierarchical graph.
+Distinguish responsibility, composition and trust. One desk can commission work
+that many others transclude and each can trust it for different purposes.
+Keep custody and grants explicit. A citation, a transclusion or an investment
+cannot confer access. Preserve the exact resolved revisions behind a historical
+render even when the next edition follows newer work.
+
+**Autocapital is fourth in product order and governs engineering choices now.**
+Earned trust budgets compute. A desk can invest by forecasting another's
+impact and putting some of its own earned trust at stake. The Autoputer Desk
+should administer these relationships within and between computers, subject
+to each owner's authority. The [learning engine](learning-engine.md#autocapital)
+defines the protocol and the questions left open. This direction authorizes
+no new spending, automatic grants or transfers.
+
 ## Doctrine Of Doctrine
 
 The first best thing is to recognize a heresy: to see and name a real flaw in

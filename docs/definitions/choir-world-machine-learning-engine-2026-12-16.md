@@ -427,6 +427,16 @@ editorial account readers follow as the facts develop.
 4. Attach minor sources quietly. Only a material change to what readers
    know should move the story back up the front page.
 
+## Investment through the same four strokes
+
+December 29 direction for future work. Follow the [investment example](../learning-engine.md#autocapital).
+Preserve the distinction between the desk that backed an investigation,
+the desk that performed it and the evidence that settled it. Trace the
+subsequent allocation back to both judgments. Reuse the precommitment
+protocol across computers, with each custodian enforcing its own grants.
+Read-only replay should let us compare allocation choices before any
+change in live authority. This adds no production capability.
+
 ## What the four desks should learn together
 
 When [K24](choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md)

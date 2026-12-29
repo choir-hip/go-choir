@@ -18,6 +18,15 @@ the file `/goal` runs, are in
 Each fact below says how it is known: **measured** (a command was run),
 **read** (from a file, not run) or **not checked**.
 
+## Autocapital guides the whole sequence
+
+Owner direction, 2026-12-29. Autoputer → Autopaper → Autoradio → Autocapital
+is the product order. Whenever we decide what to investigate, revise, render
+or delegate, ask what improvement we expect, who backs that judgment, what
+else we could do and which outcome will teach us. Preserve that history
+across model changes. [Autocapital](learning-engine.md#autocapital) starts
+with those decisions. K20's credits and source matching are one application.
+
 ## The system in four words
 
 - A **computer** is a person's persistent machine: state, agents, history.
@@ -517,7 +526,7 @@ The sequence is **Autoputer → Autopaper → Autoradio → Autocapital**.
   to the orchestrating agent, not recorded verbatim; the owner confirms the
   wording.)
 - Getting Autoradio solid is the proof positive.
-- **Autocapital** is the next major unlock: compute credits for users who
+- **K20, one application of Autocapital**, covers compute credits for users who
   self-serve or contribute their own models or devices for service computing,
   matched by credits to source content providers.
 

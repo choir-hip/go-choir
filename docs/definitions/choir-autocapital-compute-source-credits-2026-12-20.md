@@ -188,6 +188,15 @@ Read the design first:
 [autocapital-compute-credits-and-source-matching-2026-12-20](../design/autocapital-compute-credits-and-source-matching-2026-12-20.md).
 Run with `/goal docs/definitions/choir-autocapital-compute-source-credits-2026-12-20.md`.
 
+## Scope after the December 29 ruling
+
+K20 addresses the contributor and source credit application of
+[Autocapital](../learning-engine.md#autocapital). A desk staking trust on
+another's impact affects the case for allocating compute. Keep that judgment
+distinct from metered cost, source attribution and any spendable balance.
+K27 can compare such judgments offline without issuing credits or advancing
+C1–C3. Cross-computer predictions do not move funds.
+
 ## Order, and why
 
 What makes this safe to build now is the order. C1 measures and writes nothing

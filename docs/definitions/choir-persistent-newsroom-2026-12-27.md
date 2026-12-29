@@ -131,6 +131,47 @@ and `internal/agentcore/wm_beat_rlm.go` before extending either. Registered
 roles and emergent beat nodes alone do not establish editorial activity.
 These observations guide diagnostics and cannot score the holdout.
 
+## Autopaper as a test of Autocapital
+
+Owner direction, December 29. The engineering question is which dynamic
+hierarchical organization of RLMs compounds understanding best on the same
+object graph using the same [four strokes](../learning-engine.md#autocapital).
+Keep the current newsroom as the baseline. Events, stories, desks, beats
+and the front describe useful scales. Test whether populations fall and
+revision frequencies rise across those scales. Do not encode that expectation
+as a type hierarchy, a revision target or a reason to suppress updates.
+
+**Follow one unfolding story.** Capture produces an attributed Texture.
+Beat and front RLMs consume Textures. A continuing story transcludes the
+specific versions of individual reports that changed its interpretation.
+A related link alone cannot reproduce that composition. A scientific AI story
+can contribute to both AI and Health. The global front records what it
+considered important and what it left out. A personal edition can compose
+subscribed beats or transform that front without a new agent per edition.
+
+At each scale retain the pastcast, nowcast and forecast. Compare an old
+edition with today's reading of that same period. Recover the evidence and
+code available then, show what changed our minds and test whether another
+model can continue the work. A useful revision may correct the history,
+change an expectation or improve an executable explanation. Count repeated
+paraphrases separately.
+
+**Proposed research after the baseline.** Keep N0 and its held-out evidence
+sealed. On separate chronological replays compare fixed responsibilities,
+adaptive delegation, overlapping composition and trust-informed allocation.
+Change one factor at a time. Hold evidence availability, model versions,
+evaluation and resource accounting constant. First record what each desk
+would back and what it would displace. A shadow recommendation alone cannot
+show what the alternative would have produced. Run paired alternatives to
+measure that difference. Withhold later outcomes from earlier decisions.
+
+Compare blind historical explanations, present omissions, forecast calibration,
+reuse of executable methods, latency and total compute per useful improvement.
+Score the investor separately from the producer against independent outcomes.
+Include a promising newcomer and a dissenting account. Report lost discoveries
+as well as savings. No live allocation, new spend or change to the acceptance
+criteria below follows from this proposed comparison.
+
 ## December 29 acceptance by station
 
 The owner requires each beat and the front to know what is happening,

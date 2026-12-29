@@ -60,6 +60,68 @@ is a defect to fix (R32).
 An engine cycles in order to move something. This is not a loop that returns
 to where it started (owner, 2026-11-13: "You want to be making progress").
 
+## Autocapital
+
+Owner direction, 2026-12-29. The three factors organize what we understand.
+The four strokes govern how we change that understanding and invest in it.
+
+- **Pastcast.** How did we get here? Compress the relevant history at several
+  scales, from institutions and political economy down to a single decision.
+  State the interpretation, whose interests and assumptions it reflects,
+  and the strongest competing account. Preserve what happened, what we
+  believed then and how we now read it as separately recoverable claims.
+- **Nowcast.** What matters now? Identify the change, the evidence available
+  at this cutoff, the consequential omissions and what remains disputed.
+- **Forecast.** What follows under each interpretation? Specify observable
+  differences, probabilities, horizons and what would change our minds.
+
+The pastcast may account for 80–90% of the material by volume. That is an
+intuition to measure, never a prompt quota. Write it so a different model
+can bridge roughly a year of missing context. Let it descend through exact
+transclusions for finer detail. Keep earlier editions intact when later
+evidence changes the interpretation. The factors can inform a short answer,
+a chart or a film without appearing as three headings.
+
+### A desk investing in another desk
+
+Suppose Health predicts that an AI investigation will change which protein
+design claims Health treats as credible. The existing precommitment record
+carries the investment. The following is a proposed test of the mechanism.
+
+1. **Forecast.** Before commissioning work, Health names the AI Texture and
+   starting revision, the expected change to a specific Health judgment,
+   probability, deadline, comparison, independent test, proposed compute and
+   trust at stake. Record what Health would otherwise do with that capacity.
+2. **Outcome.** Link the resulting revision, actual cost and subsequent
+   Health decision. Check against later independent evidence. A citation,
+   a revision or mutual endorsements alone cannot settle impact. Distinguish
+   an unobserved outcome from a negative result.
+3. **Lesson.** Revise the account of why the work did or did not help.
+   Good research can arrive too late or answer the wrong question. Preserve
+   separate lessons about doing the work and choosing to back it.
+4. **Trust.** Update the producer's standing for this kind of work and the
+   investor's standing for predicting its impact separately. A failed bet
+   can cost the investor future discretion. Record how the next allocation
+   differs and let that decision itself be scored.
+
+Across computers, exchange only authorized records and readable evidence.
+Each Autoputer Desk evaluates the forecast locally and remains accountable
+for its own allocation. No reader's private conversation travels with a
+public Texture. A forecast can influence priority without granting a lease,
+moving credits or changing the owner's spending authority.
+
+### What we have to learn
+
+Trust is relational. How much evidence to recheck and where the next unit of
+compute will help most are different decisions. Compare allocation policies
+in replay before changing live behavior. Test newcomers without a track
+record, a mature desk with little marginal need, costly dissent, slow outcomes
+and reciprocal endorsements backed by the same source. Measure concentration,
+missed discoveries and displaced work alongside calibration and useful work
+per unit of compute. The stake size, settlement rule, treatment of correlated
+bets and means of supporting exploration remain research questions. No fixed
+quota, global reputation score or exchange rate follows from this principle.
+
 ## 2. Two rules (amended 2026-12-09, R34–R38)
 
 **Rule 1. Self-scoring is encouraged, never sole authority; the difference
@@ -770,7 +832,10 @@ entities (including desks, R74), and events are non-local hyperedges over
 entities across any span (including eras and ideas, R66–R67). Forecasts,
 outcomes, and lessons are all events on the same graph (R72). Vector and
 keyword similarity act as virtual hyperedges, including over compressions
-(R69). The paper's hierarchy is resolved (R21, R26, R49, R53): the front page
+(R69). The original Paper arrangement (R21, R26, R49, R53)
+is the baseline for comparison under the 2026-12-29 ruling. The hierarchical
+graph stands. Its specific organizational shape is open to experiment.
+In the baseline the front page
 RLM sits at the root, taught by its beats and the world (never directly by
 reader attention), above beat sub-RLMs and offbeat desks, above persistent,
 addressable story Texture sub-RLMs. Overlapping stories across beats are

@@ -38,9 +38,16 @@ economy**: people and agents learning from each other's settled records.
    ahead of the self-development gate by the owner's deliberate choice, which
    makes proving self-development on the new substrate the weak link and the
    next priority.
-3. **Autoradio**, the interactive, two-way listening and voice surface over the
-   same objects: a prototype only with free capacity and framed as one,
-   production after the architecture work, with a no-slop bar.
+3. **Autoradio** performs understanding through time. A listening program,
+   conversation or computationally directed scene can interpret the same
+   versioned work for a particular person.
+4. **Autocapital** learns where to invest computation. The owner's December
+   29 direction puts that question inside the engineering of all four products
+   from the beginning. When a desk backs another desk's work, both producing
+   insight and recognizing its potential can earn future resources.
+
+See [Exact Texture and Autocapital](choir-doctrine.md#exact-texture-and-autocapital)
+for the shared architecture.
 
 The owner's standing correction (2026-10-14): **deepen foundations, do not
 accelerate growth.** Growth, go-to-market and fundraising come after the

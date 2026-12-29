@@ -363,6 +363,21 @@ feature waves immediately, profile the live Paper VM, fix or revert, deploy,
 and prove recovery with `scripts/check-live-paper-health` before resuming
 feature work. Never deploy a new feature wave past a broken paper.
 
+## Autocapital across the campaign
+
+Owner direction, 2026-12-29. **Autocapital is fourth in product order and
+already a design responsibility of every mission.** Follow the
+[doctrine](../choir-doctrine.md#exact-texture-and-autocapital) and
+[four strokes](../learning-engine.md#autocapital). Before adding a recurring
+computation, say what understanding it should improve, who predicts that
+impact, what it displaces and how the next investment will learn from it.
+
+K9 carries the protocol. K23 preserves the history economically. K27 tests
+whether different organizations of RLMs learn more from that history.
+K26 makes the same exact revisions inspectable and reusable. Autoradio
+performs them over time. K20 retains its separate credit and attribution
+sequence. No station advances on the strength of this direction alone.
+
 ## Abstraction levels
 
 The overnight tracks are not independent. They stack in five levels, and each
@@ -396,7 +411,7 @@ a higher level does not start by working around a broken lower one.
   for a tactile intensity, using the same Gzhel horizontal-swipe primitive as
   K18. Model configuration (K13) goes with it. Not yet a station: it gets one when
   its goal file is written.
-- **Level 4, Autocapital (parked).** K20: shadow metering of compute cost and source
+- **Level 4, Autocapital product rollout (parked).** K20: shadow metering of compute cost and source
   attribution (K9 and Law L9 supply the attribution), then the contributor
   thin-client voice pool and a double-entry ledger behind the voice-is-biometric
   wall, then the source-provider portal. Payouts wait for an owner ruling and

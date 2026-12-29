@@ -173,6 +173,22 @@ Use the [fixture and acceptance matrix](../evidence/exact3-port-texture.md#relea
 Keep the shared domain code, assets and APIs. Build fresh Exact 3 views directly.
 No rewriting Exact 2 source, stripping gestures or substituting palettes.
 
+## Exact Texture as a learning interface
+
+December 29 design direction, separate from release proof. A reader should
+be able to move from a compact interpretation to its evidence, earlier
+program and exact embedded revisions. A conversation is a private Texture.
+Each message appends to its history and creates a revision. Its current
+interpretation can change without rewriting the transcript.
+
+Address a question to the chosen Texture revision and passage. For an
+embedded passage show its parent separately. Preserve the target across
+focus changes and reload, recheck access, and distinguish what was known
+then from later interpretation. A permitted fork starts independent history
+with provenance. Keep the conversation private and require separate authority
+to revise the original. Applying another Texture's rendering technique
+does not copy its permissions. These principles leave release order intact.
+
 ## Replacement work still open
 
 Use the [full release inventory](../design/autoradio-1.md#release-inventory) as the checklist. These immediate gaps do not exhaust it. After each preview, record what works, what remains and the next unchecked workflow in the mission and campaign. Keep M1 and M2 acceptance open until their own evidence exists.

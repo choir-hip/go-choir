@@ -302,6 +302,18 @@ their derived keys, leaving `choir.source_entity`. That last drain is deployed
 and not yet observed. Disk read 86.2% at 09:49Z (claim
 `20261223T0945Z-paper-disk-below-85-after-k23-a-and-b2`).
 
+## The cost of another revision
+
+December 29 design direction. Use a long-lived Texture as the unit of the
+storage workload. Replay a growing conversation, a repeatedly revised story
+and an edition transcluding that story. Measure additional bytes and writes
+per meaningful revision, restore reads, and the cost of rendering an old
+edition after its children change. Account separately for shared content,
+program changes and references. Check the old resolved revisions, evidence,
+forecasts and decisions survive recovery. A compact current interpretation
+must leave the earlier judgment inspectable. Keep the sealed baseline and
+restore gates below.
+
 ## December 29 implementation and recovery
 
 SR starts from the [storage design](../design/storage-redesign-first-slice-2026-12-27.md).
