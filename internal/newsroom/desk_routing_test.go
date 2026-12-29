@@ -85,8 +85,8 @@ func TestDeskRouting(t *testing.T) {
 		}
 	})
 	t.Run("version", func(t *testing.T) {
-		if ReceiptVersion != 4 || ReceiptSchema != "choir.newsroom-offline-replay-receipt.v4" {
-			t.Fatal("changed receipt needs v4")
+		if ReceiptVersion != 5 || ReceiptSchema != "choir.newsroom-offline-replay-receipt.v5" {
+			t.Fatal("changed receipt needs v5")
 		}
 	})
 	t.Run("accepted beat judgment is immutable", func(t *testing.T) {
@@ -220,7 +220,7 @@ func TestResearchBuildsOnHistory(t *testing.T) {
 		if !containsString(refs, v1.RevisionID) || containsString(refs, v2.RevisionID) {
 			t.Error("missing or future predecessor", refs)
 		}
-		if len(v1.TranscludedRevisionIDs) == 0 || !containsString(v2.TranscludedRevisionIDs, v1.TranscludedRevisionIDs[0]) {
+		if len(v1.ContextRevisionIDs) == 0 || !containsString(v2.ContextRevisionIDs, v1.ContextRevisionIDs[0]) {
 			t.Error("correction dropped related reporting")
 		}
 		return

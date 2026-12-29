@@ -291,7 +291,7 @@ func TestRevisionSiblingCitationLineageAndCorrection(t *testing.T) {
 	sfPub := findPublication(t, r, "geography", "Storm warning issued")
 
 	if len(finalPub.Revisions) != 2 || len(arenaPub.Revisions) != 2 {
-		t.Fatalf("final revisions=%d arena revisions=%d, want 3 each including reuse", len(finalPub.Revisions), len(arenaPub.Revisions))
+		t.Fatalf("final revisions=%d arena revisions=%d, want 2 each", len(finalPub.Revisions), len(arenaPub.Revisions))
 	}
 	if len(guidePub.Revisions) != 1 || len(sfPub.Revisions) != 1 {
 		t.Fatalf("sibling revisions guide=%d sf=%d, want 1 each", len(guidePub.Revisions), len(sfPub.Revisions))
@@ -327,11 +327,11 @@ func TestRevisionSiblingCitationLineageAndCorrection(t *testing.T) {
 	if len(v1.PredictionCitationIDs) == 0 {
 		t.Fatalf("final v1 missing prediction citation lineage: %+v", v1)
 	}
-	if len(v1.TranscludedRevisionIDs) == 0 {
-		t.Fatalf("final v1 missing transclusion lineage to sibling story: %+v", v1)
+	if len(v1.ContextRevisionIDs) == 0 {
+		t.Fatalf("final v1 missing context lineage to sibling story: %+v", v1)
 	}
-	if !containsString(v1.TranscludedRevisionIDs, guidePub.Revisions[0].RevisionID) {
-		t.Fatalf("final v1 transclusions = %v, want sibling watch guide revision %s", v1.TranscludedRevisionIDs, guidePub.Revisions[0].RevisionID)
+	if !containsString(v1.ContextRevisionIDs, guidePub.Revisions[0].RevisionID) {
+		t.Fatalf("final v1 context pins = %v, want sibling watch guide revision %s", v1.ContextRevisionIDs, guidePub.Revisions[0].RevisionID)
 	}
 
 	arenaV1, arenaV2 := arenaPub.Revisions[0], arenaPub.Revisions[1]
