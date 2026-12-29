@@ -1850,3 +1850,10 @@ the packaged Chromium suite and the offline regression suite passed.
 Desk selection follows the fallback graph's Texture node. On the public
 payload the architecture diagram shows the return edge to Object Graph.
 The network and native hosts remain unproved for these changes.
+
+Shows lacked the connected YouTube library and direct links. Read verified
+subscriptions, playlists and latest videos through the existing Choir
+routes. Only submit a search on Go. Reuse the Exact 2 decoders and fixed
+embed origin, keeping the web iframe confined to an active selection.
+Exercise account changes, links, paged search and playlist selection with
+intercepted fixtures. Live library unproved. Revert to remove these tabs.

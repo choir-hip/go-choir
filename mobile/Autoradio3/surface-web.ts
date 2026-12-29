@@ -111,3 +111,28 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     for(const el of known.keys()){el.removeAttribute('data-rothko');rules.get(el)?.style.removeProperty('--control-image')}
   }
 }
+
+// Exact has no embedded video provider control. Limit the iframe to an
+// explicit selection in the visible Shows slot. Leave navigation to Exact.
+let stopPlayer:(()=>void)|undefined
+export function mountVideo(src:string){
+  stopPlayer?.()
+  if(!src)return
+  let frame:HTMLIFrameElement|undefined
+  const attach=()=>{
+    const slot=document.querySelector<HTMLElement>('[data-testid="video-slot"]')
+    if(!slot||frame)return
+    frame=document.createElement('iframe')
+    frame.title='YouTube player'
+    frame.allow='autoplay; encrypted-media; picture-in-picture; fullscreen'
+    frame.referrerPolicy='strict-origin-when-cross-origin'
+    frame.style.cssText='border:0;width:100%;height:100%;display:block'
+    frame.src=src
+    ;(slot.shadowRoot??slot.attachShadow({mode:'open'})).replaceChildren(frame)
+    observer.disconnect()
+  }
+  const observer=new MutationObserver(attach)
+  observer.observe(document.documentElement,{childList:true,subtree:true})
+  stopPlayer=()=>{observer.disconnect();frame?.remove();stopPlayer=undefined}
+  attach()
+}

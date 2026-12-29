@@ -1,2 +1,5 @@
 // Native controls have no CSS background-image bridge.
 export function paintControls(id:string,paper:string,paper2:string,inks:string,reduced:boolean):void{}
+
+// The embedded web player requires an iframe. Other hosts use the watch link.
+export function mountVideo(_src:string){}

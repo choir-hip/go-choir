@@ -522,3 +522,18 @@ export async function archiveMatches(query:string):Promise<LauncherResult>{
 export async function showTranscript(feed:string,key:string,owner:string):Promise<{key:string,owner:string,seconds:number,rows:{start:number,text:string}[]}>{
   return {key,owner,...await readTranscript(feed,key)}
 }
+
+import {videoShelf,videoInput} from './video.ts'
+import {embedUrl,watchUrl} from '../AutoradioLab/shows-youtube-model.ts'
+import {mountVideo} from './surface-host.ts'
+export async function listVideos(owner:string,tab:string,query:string,list:string,cursor:string,tick:number){
+ return {...await videoShelf(browserOrigin(),owner,tab,query,list,cursor),tick}
+}
+export function videoChoice(words:string){
+ return videoInput(words)
+}
+export function presentVideo(id:string,start:number){
+ const src=embedUrl(id,start,true)
+ mountVideo(src??'')
+ return watchUrl(id,start)??''
+}

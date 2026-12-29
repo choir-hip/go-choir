@@ -36,6 +36,9 @@ type FrontFeed = {
   stories: FrontStory[],
 }
 
+type VideoRow = { key: string, id: string, title: string, detail: string, video: string }
+type VideoShelf = { owner: string, rows: VideoRow[], note: string, next: string, channel: string, stale: bool, connected: bool, tick: number }
+type VideoInput = { id: string, start: number, query: string }
 type EpisodeFeed = { rows: Track[], summary: string, author: string }
 type SpokenLine = { start: number, text: string }
 type EpisodeText = { key: string, owner: string, seconds: number, rows: SpokenLine[] }
@@ -1468,6 +1471,75 @@ component App:
         nav = back(nav)
       else:
         returnToRadio()
+  state showsTab = "Podcasts"
+  state videoText = ""
+  state videoTerm = ""
+  state videoList = ""
+  state videoPages: string[] = []
+  state videoTick = 0
+  state videoId = ""
+  state videoStart = 0
+  state videoOwner = ""
+  state videoProblem = ""
+  derive videoActive = showsOpen && feed == "" && showsTab != "Podcasts" && page.visibilityState != "hidden" && !pending(account)
+  derive videoCursor = videoPages.at(-1) ?? ""
+  resource videos = listVideos(currentOwner, showsTab, videoTerm, videoList, videoCursor, videoTick) when videoActive as shape VideoShelf else empty()
+  derive visibleVideo = videoActive && frontWindow == "shows" && !trayOpen && videoOwner == currentOwner && !playing && videoId != ""
+  resource watchLink = presentVideo(visibleVideo ? videoId : "", videoStart) as shape string else empty()
+  action closeVideo:
+    videoId = ""
+    videoStart = 0
+  action selectShelf(tab: string):
+    closeVideo()
+    showsTab = tab
+    videoTerm = ""
+    videoText = ""
+    videoProblem = ""
+    videoPages = []
+    videoList = ""
+  action holdVideoText(text: string):
+    videoText = text
+    videoProblem = ""
+  action watchVideo(id: string, start: number):
+    if playing:
+      togglePlay()
+    videoOwner = currentOwner
+    videoId = id
+    videoStart = start
+  mutation submission as shape VideoInput
+  state submitting = false
+  action submitVideo:
+    submitting = true
+    send submission = videoChoice(videoText)
+  task finishVideoInput when submitting && !pending(submission):
+    after(1, acceptVideo)
+  action acceptVideo:
+    submitting = false
+    if videoActive && showsTab == "YouTube" && !failed(submission):
+      if (submission?.id ?? "") != "":
+        watchVideo((submission?.id ?? ""), (submission?.start ?? 0))
+      elif (submission?.query ?? "") != "":
+        videoTerm = (submission?.query ?? "")
+        videoPages = []
+        videoTick = videoTick + 1
+      else:
+        videoProblem = "Enter a YouTube video link or search words."
+  action openVideoList(id: string):
+    videoList = id
+    videoPages = []
+  action nextVideos:
+    videoPages = videoPages.concat([videos.next])
+  action previousVideos:
+    videoPages = videoPages.slice(0, videoPages.length - 1)
+  action reloadVideos:
+    videoTick = videoTick + 1
+  task stopHiddenVideo when videoId != "" && (!showsOpen || frontWindow != "shows" || playing || (!pending(account) && videoOwner != currentOwner)):
+    after(1, closeVideo)
+  action chooseVideo(item: VideoRow):
+    if item.video != "":
+      watchVideo(item.video, 0)
+    elif item.id != "":
+      openVideoList(item.id)
   state showText = ""
   state showQuery = ""
   state feed = ""
@@ -1475,7 +1547,7 @@ component App:
   state episodeID = ""
   state following: ShowEntry[] = [] persist
   state listening: ReaderPlace[] = [] persist
-  resource directory = findShows(showQuery, showsOpen && feed == "") as shape ShowEntry[] else empty()
+  resource directory = findShows(showQuery, showsOpen && feed == "" && showsTab == "Podcasts") as shape ShowEntry[] else empty()
   resource publisher = showEpisodes(showsOpen ? feed : "") as shape EpisodeFeed else empty()
   derive episodes = publisher.rows
   state transcriptFilter = ""
@@ -2470,27 +2542,73 @@ component App:
                           if !desktop:
                             button "×" aria-label="Close Shows" focus=claimWindowControl id="shows-close" press=leaveShows min-width=44 min-height=44 font-size=23 appearance="none" color=theme.accent
                       if feed == "":
-                        row width="100%" align-items="center" gap=10:
-                          input type="search" input=editShowQuery value=showText aria-label="Search podcasts" placeholder="Search podcasts" testId="shows-query" min-width=0 flex=1 min-height=44 font-size=17 color=theme.fg background-color=theme.paper2 focus=claimWindowControl
-                          button "Search" press=searchShows min-height=44 testId="search-shows" appearance="none" color=theme.accent
-                        if following.length > 0:
-                          text "Following" font-family="system-ui" font-size=15 color=theme.fg
-                          for show, i in following key=show.feed:
-                            button show.title press=selectShow(show.feed, show.title) testId=`followed-${i}` min-height=44 text-align="left" appearance="none" color=theme.accent
-                        text (showQuery == "" ? "Popular on Choir" : `Results for “${showQuery}”`) font-family="system-ui" font-size=15 font-weight=600 color=theme.fg
-                        if pending(directory):
-                          text "Finding shows…" color=theme.muted
-                        elif failed(directory):
-                          button "Directory unavailable · Retry" appearance="none" press=searchShows min-height=44 color=theme.accent
-                        elif directory.length == 0:
-                          text "No shows found." color=theme.muted
+                        if videoId == "":
+                          scroll width="100%" overflow-y="hidden" overflow-x="auto" scrollbar-width="none" flex-shrink=0:
+                            row gap=16 width="max-content":
+                              for tab in ["Latest", "Podcasts", "YouTube", "Playlists", "Subscriptions"] key=tab:
+                                button tab testId=`shows-${tab}` press=selectShelf(tab) focus=claimWindowControl aria-pressed=(tab == showsTab) min-height=44 white-space="nowrap" appearance="none" color=(showsTab == tab ? theme.accent : theme.muted)
+                        if videoId != "":
+                          button "‹ Back" testId="video-back" press=closeVideo min-height=44 appearance="none" color=theme.accent
+                          if visibleVideo:
+                            box testId="video-slot" width="100%" height=min(400, (viewport.width - 36) * 0.5625)
+                            if watchLink != "":
+                              link "Watch on YouTube ↗" href=watchLink target="_blank" rel="noopener noreferrer" color=theme.accent
+                        elif showsTab != "Podcasts":
+                          if showsTab == "YouTube":
+                            row width="100%" gap=10 align-items="center":
+                              input type="search" testId="video-query" value=videoText input=holdVideoText placeholder="Search or paste a YouTube link" aria-label="Search or paste a YouTube link" font-size=17 min-height=44 color=theme.fg min-width=0 flex=1
+                              button "Go" testId="video-go" press=submitVideo disabled=(submitting || videoText.trim() == "") appearance="none" min-height=44 min-width=44 color=theme.accent
+                            if videoProblem != "":
+                              text videoProblem color=theme.muted
+                          if videoList != "":
+                            button "‹ Back to lists" press=openVideoList("") testId="video-list-back" appearance="none" min-height=44 color=theme.accent
+                          elif showsTab == "Subscriptions" || showsTab == "Latest":
+                            for show, i in following key=show.feed:
+                              button show.title press=selectShow(show.feed, show.title) testId=`subscription-${i}` appearance="none" min-height=48 text-align="left" color=theme.fg
+                          if pending(videos) || !videoActive:
+                            text "Loading…" color=theme.muted
+                          elif failed(videos):
+                            button "Couldn’t read your library · Retry" appearance="none" press=reloadVideos min-height=44 color=theme.accent
+                          elif videos.owner == currentOwner && videos.tick == videoTick:
+                            if videos.note != "":
+                              text videos.note color=theme.muted
+                            elif videos.rows.length == 0:
+                              text "No results." color=theme.muted
+                            if videos.stale:
+                              button "Older results · Refresh" press=reloadVideos min-height=44 appearance="none" color=theme.accent
+                            for entry, i in videos.rows key=i:
+                              button appearance="none" press=chooseVideo(entry) testId=`video-row-${i}` width="100%" min-height=48 disabled=(entry.id == "" && entry.video == ""):
+                                column align-items="start" width="100%" gap=5 padding="8px 0":
+                                  text entry.title class=theme.read font-size=19 font-weight=600 color=theme.fg text-align="left"
+                                  if entry.detail != "":
+                                    text entry.detail font-size=14 color=theme.muted text-align="left"
+                            row width="100%" gap=16:
+                              if videoPages.length > 0:
+                                button "Previous" press=previousVideos min-height=44 appearance="none" color=theme.accent
+                              if videos.next != "":
+                                button "More" press=nextVideos min-height=44 appearance="none" color=theme.accent
                         else:
-                          for show, i in directory key=show.feed:
-                            button press=selectShow(show.feed, show.title) testId=`show-${i}` width="100%" min-height=48 appearance="none":
-                              column width="100%" align-items="start" gap=5 padding="12px 0":
-                                text show.title class=theme.read font-size=21 font-weight=600 text-align="left" color=theme.fg
-                                if show.author != "":
-                                  text show.author font-size=15 color=theme.muted
+                          row width="100%" align-items="center" gap=10:
+                            input type="search" input=editShowQuery value=showText aria-label="Search podcasts" placeholder="Search podcasts" testId="shows-query" min-width=0 flex=1 min-height=44 font-size=17 color=theme.fg background-color=theme.paper2 focus=claimWindowControl
+                            button "Search" press=searchShows min-height=44 testId="search-shows" appearance="none" color=theme.accent
+                          if following.length > 0:
+                            text "Following" font-family="system-ui" font-size=15 color=theme.fg
+                            for show, i in following key=show.feed:
+                              button show.title press=selectShow(show.feed, show.title) testId=`followed-${i}` min-height=44 text-align="left" appearance="none" color=theme.accent
+                          text (showQuery == "" ? "Popular on Choir" : `Results for “${showQuery}”`) font-family="system-ui" font-size=15 font-weight=600 color=theme.fg
+                          if pending(directory):
+                            text "Finding shows…" color=theme.muted
+                          elif failed(directory):
+                            button "Directory unavailable · Retry" appearance="none" press=searchShows min-height=44 color=theme.accent
+                          elif directory.length == 0:
+                            text "No shows found." color=theme.muted
+                          else:
+                            for show, i in directory key=show.feed:
+                              button press=selectShow(show.feed, show.title) testId=`show-${i}` width="100%" min-height=48 appearance="none":
+                                column width="100%" align-items="start" gap=5 padding="12px 0":
+                                  text show.title class=theme.read font-size=21 font-weight=600 text-align="left" color=theme.fg
+                                  if show.author != "":
+                                    text show.author font-size=15 color=theme.muted
                       else:
                         if episodeID == "":
                           text showTitle class=theme.read font-size=26 font-weight=700 color=theme.fg
