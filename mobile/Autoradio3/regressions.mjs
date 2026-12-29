@@ -745,6 +745,16 @@ try {
         check(await player.evaluate(a => a.paused && !a.ended), 'Bounded seeks stay paused inside the verified cut');
         check(await page.getByTestId('radio-speed').getAttribute('aria-label')==='Playback speed: normal. Change speed','normal speed has a natural accessible name')
         await transport('speed');
+        const slider=page.getByTestId('radio-speed-slider')
+        check(await slider.evaluate(el=>getComputedStyle(el).touchAction==='pan-y'),'touch speed track allows vertical scroll')
+        await slider.scrollIntoViewIfNeeded()
+        const track=await slider.boundingBox()
+        await page.mouse.move(track.x+track.width*.2,track.y+20)
+        await page.mouse.down()
+        await page.mouse.move(track.x+track.width*.6,track.y+20,{steps:10})
+        await page.mouse.up()
+        await page.waitForFunction(()=>document.querySelector('audio').playbackRate>1.5,null,{timeout:3000})
+        await transport('speed-reset')
         await transport('speed-down')
         check(await player.evaluate(a=>a.playbackRate===0.95),'rate can step down by five hundredths')
         await transport('speed-reset')

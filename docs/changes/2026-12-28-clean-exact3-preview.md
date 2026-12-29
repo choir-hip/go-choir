@@ -2023,3 +2023,6 @@ steps with a measured drag track, slower, faster and normal speed
 controls under the transport on demand. Reuse persisted speed and
 change rate on the active audio element. Orange. Revert to undo.
 Exercise paused and playing adjustments, reset and reload.
+Touch browsers could cancel a horizontal speed drag for page scroll.
+Give vertical scrolling to the browser, as on the seek track. Check
+the computed gesture policy and an actual drag before nudging.

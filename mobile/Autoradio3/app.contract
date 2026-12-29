@@ -2636,7 +2636,7 @@ component App:
                         if speedOpen:
                           row gap=6 width="100%" align-items="center" testId="radio-speed-drawer":
                             button "−" press=changeRate(speed - 0.05) disabled=(speed <= 0.5) appearance="none" aria-label="Slower" testId="radio-speed-down" width=44 height=44 color=theme.fg font-size=22
-                            column flex=1 min-width=0 height=44 justify-content="center" resize=rateSize pan=dragRate panrelease=commitRate pancancel=cancelRate testId="radio-speed-slider" aria-label="Drag to change playback speed":
+                            column flex=1 min-width=0 height=44 justify-content="center" resize=rateSize pan=dragRate panrelease=commitRate pancancel=cancelRate touch-action="pan-y" testId="radio-speed-slider" aria-label="Drag to change playback speed":
                               row width="100%" align-items="center":
                                 box width=`${(shownRate - 0.5) * 40}%` height=4 background-color=theme.accent
                                 box width=4 height=20 background-color=theme.accent margin-left=-2
