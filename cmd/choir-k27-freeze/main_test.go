@@ -94,7 +94,7 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	decisions := []newsroomfreeze.ModelDecision{
 		{
 			ID: "s1", Desk: "sports", Edition: 0, Previous: "",
-			Basis: []string{"cap-sports-1", "cap-sports-2", "cap-geo-1"},
+			Basis:  []string{"cap-sports-1", "cap-sports-2", "cap-geo-1"},
 			Change: "Game finished while closure reported.", Significance: "Verify access.",
 			Prediction: "Venue update arrives.", P: 0.6, Due: "2026-12-27T12:40:00Z",
 			Response: "Ask investigation.", Nominate: []string{"game", "arena"},
@@ -102,7 +102,7 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 		},
 		{
 			ID: "f1", Desk: "front", Edition: 0, Previous: "",
-			Basis: []string{"cap-geo-1"},
+			Basis:  []string{"cap-geo-1"},
 			Change: "One closure report.", Significance: "Game better supported.",
 			Prediction: "Closure extends.", P: 0.6, Due: "2026-12-27T12:40:00Z",
 			Response: "Revisit lead.", Nominations: []string{"s1"},
@@ -497,7 +497,7 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 		t.Fatalf("blind-pack left orphan commitment file behind when key write failed (err=%v)", err)
 	}
 
-	// 3b. Partial failure when --packet-out rename fails (e.g. existing directory at --packet-out)
+	// 3b. Partial failure when --packet-out link fails (e.g. existing directory at --packet-out)
 	// MUST clean up BOTH --key-out AND --commitment-out so retry on the same --key-out succeeds!
 	packetDirCollision := filepath.Join(tmp, "packet-is-dir")
 	if err := os.Mkdir(packetDirCollision, 0o755); err != nil {
@@ -516,10 +516,10 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 		t.Fatal("blind-pack unexpectedly succeeded when --packet-out is a directory")
 	}
 	if _, err := os.Lstat(rollbackKeyPath); !os.IsNotExist(err) {
-		t.Fatalf("blind-pack left orphan --key-out behind on packet-out rename failure (err=%v)", err)
+		t.Fatalf("blind-pack left orphan --key-out behind on packet-out link failure (err=%v)", err)
 	}
 	if _, err := os.Lstat(rollbackCommPath); !os.IsNotExist(err) {
-		t.Fatalf("blind-pack left orphan --commitment-out behind on packet-out rename failure (err=%v)", err)
+		t.Fatalf("blind-pack left orphan --commitment-out behind on packet-out link failure (err=%v)", err)
 	}
 	// Retrying with the same --key-out and a valid --packet-out MUST now succeed!
 	retryPacketPath := filepath.Join(tmp, "retry-packet.json")
@@ -534,19 +534,52 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 		t.Fatalf("blind-pack retry after partial failure rollback failed (exit %d): %s", code, stderr.String())
 	}
 
-	// 3c. Injected mid-commit rename failure on the final --packet-out rename AFTER
+	for _, collision := range []string{"alias", "race"} {
+		t.Run(collision, func(t *testing.T) {
+			d := t.TempDir()
+			key, comm, pkt := filepath.Join(d, "key"), filepath.Join(d, "comm"), filepath.Join(d, "packet")
+			if collision == "alias" {
+				pkt = key
+			} else {
+				original := linkFile
+				defer func() { linkFile = original }()
+				linkFile = func(src, dst string) error {
+					if dst == pkt {
+						if err := os.WriteFile(pkt, []byte("other"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return original(src, dst)
+				}
+			}
+			if run([]string{"blind-pack", "--manifest", manifestPath, "--intake", canonPath, "--arms", armsPath, "--salt", "0123456789abcdef0123456789abcdef", "--packet-out", pkt, "--key-out", key, "--commitment-out", comm}, &stdout, &stderr) == 0 {
+				t.Error("collision succeeded")
+			}
+			if collision == "race" {
+				if b, err := os.ReadFile(pkt); err != nil || string(b) != "other" {
+					t.Fatal("competing output replaced")
+				}
+			}
+			for _, out := range []string{key, comm} {
+				if _, err := os.Lstat(out); !os.IsNotExist(err) {
+					t.Error("orphan", out)
+				}
+			}
+		})
+	}
+	// 3c. Injected mid-commit link failure on the final --packet-out link AFTER
 	// --key-out and --commitment-out succeeded MUST roll back BOTH --key-out AND
 	// --commitment-out, leave zero temp files, and allow immediate retry!
 	injDir := t.TempDir()
 	injKey := filepath.Join(injDir, "inj-key.json")
 	injComm := filepath.Join(injDir, "inj-comm.json")
 	injPkt := filepath.Join(injDir, "inj-pkt.json")
-	origRename := renameFile
-	renameFile = func(oldpath, newpath string) error {
+	origLink := linkFile
+	linkFile = func(oldpath, newpath string) error {
 		if newpath == injPkt {
-			return fmt.Errorf("injected packet rename I/O error")
+			return fmt.Errorf("injected packet link I/O error")
 		}
-		return origRename(oldpath, newpath)
+		return origLink(oldpath, newpath)
 	}
 	stdout.Reset()
 	stderr.Reset()
@@ -555,9 +588,9 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 		"--salt", "0123456789abcdef0123456789abcdef",
 		"--packet-out", injPkt, "--key-out", injKey, "--commitment-out", injComm,
 	}, &stdout, &stderr)
-	renameFile = origRename
+	linkFile = origLink
 	if code == 0 {
-		t.Fatal("blind-pack unexpectedly succeeded despite injected packet rename error")
+		t.Fatal("blind-pack unexpectedly succeeded despite injected packet link error")
 	}
 	entries, err := os.ReadDir(injDir)
 	if err != nil {
@@ -568,7 +601,7 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
-		t.Fatalf("blind-pack left orphan files after injected final rename failure: %s", strings.Join(names, ", "))
+		t.Fatalf("blind-pack left orphan files after injected final link failure: %s", strings.Join(names, ", "))
 	}
 	// Immediate retry on the exact same paths MUST succeed!
 	stdout.Reset()
@@ -638,7 +671,7 @@ func TestCLIEvaluateAcceptanceValid7DayHoldoutWithheldWithoutAuthority(t *testin
 		arrivals = append(arrivals, newsroomfreeze.ArrivalRecord{
 			DeliveryID: fmt.Sprintf("del-d%d", day+1), CaptureID: fmt.Sprintf("cap-d%d", day+1),
 			SourceID: "rss:wire-alpha", PublisherKey: "alpha.example",
-			URL: fmt.Sprintf("https://alpha.example/story-%d", day+1),
+			URL:   fmt.Sprintf("https://alpha.example/story-%d", day+1),
 			Title: fmt.Sprintf("Day %d report", day+1), Body: fmt.Sprintf("Verified public report for day %d.", day+1),
 			Entities: []string{"entity:city:geneva"}, Labels: []string{"world_untrusted"},
 			EvidenceVerified: true, AttributionStatus: "resolved", RelayKind: "original",
@@ -655,7 +688,7 @@ func TestCLIEvaluateAcceptanceValid7DayHoldoutWithheldWithoutAuthority(t *testin
 		usageRecs = append(usageRecs, newsroomfreeze.UsageRecord{
 			RecordID: fmt.Sprintf("u-emb-d%d", day+1), ArmID: "candidate",
 			OccurredAt: dayStart.Add(3 * time.Hour).Format(time.RFC3339),
-			Stage: newsroomfreeze.StageEmbedding, Provider: "local",
+			Stage:      newsroomfreeze.StageEmbedding, Provider: "local",
 			RequestedModel: "embeddinggemma-2", ServedModel: "embeddinggemma-2",
 			Status: newsroomfreeze.StatusSucceeded, Attempt: 1, InputTokens: 500, LatencyMS: 40,
 		})

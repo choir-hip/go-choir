@@ -669,9 +669,20 @@ func validateHoldoutPinsInSchedule(field string, cs CostSchedule, pins map[strin
 		if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
 			return fmt.Errorf("holdout_7d %s[%q]=%q must use provider/model format", field, role, spec)
 		}
-		prov := strings.TrimPrefix(strings.TrimSpace(parts[0]), "~")
-		mod := strings.TrimSpace(parts[1])
-		if _, ok := lookupScheduleEntry(cs, prov, mod); !ok {
+		// Holdout identities cannot use the billing lookup's prefix fallback.
+		// The Jev intake spelling includes a leading tilde.
+		pin := spec
+		if strings.HasPrefix(spec, "~typesafe/jev-") {
+			pin = spec[1:]
+		}
+		exact := false
+		for _, entry := range cs.Entries {
+			if pin == entry.Provider+"/"+entry.Model && !strings.Contains(entry.Model, "latest") {
+				exact = true
+				break
+			}
+		}
+		if !exact {
 			return fmt.Errorf("holdout_7d %s[%q]=%q has no approved exact-provider rate in authorized cost_schedule", field, role, spec)
 		}
 	}

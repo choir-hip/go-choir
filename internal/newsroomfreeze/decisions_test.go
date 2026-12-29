@@ -175,12 +175,24 @@ func TestAuditDecisionsRefusesViolations(t *testing.T) {
 			d[3].Omitted = map[string]string{}
 			return d
 		}},
-		{name: "settle_on_old_evidence", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[3].Settle["f1"] = Settlement{Outcome: "met", Witness: "cap-geo-1"}; return d }},
-		{name: "settle_other_desk_forecast", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[3].Settle["s1"] = Settlement{Outcome: "met", Witness: "cap-geo-2"}; return d }},
-		{name: "miss_without_witness", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[3].Settle["f1"] = Settlement{Outcome: "miss", Witness: ""}; return d }},
+		{name: "settle_on_old_evidence", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision {
+			d[3].Settle["f1"] = Settlement{Outcome: "met", Witness: "cap-geo-1"}
+			return d
+		}},
+		{name: "settle_other_desk_forecast", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision {
+			d[3].Settle["s1"] = Settlement{Outcome: "met", Witness: "cap-geo-2"}
+			return d
+		}},
+		{name: "miss_without_witness", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision {
+			d[3].Settle["f1"] = Settlement{Outcome: "miss", Witness: ""}
+			return d
+		}},
 		{name: "decision_after_edition_closed", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[3].Edition = 0; return d }},
 		{name: "unfinished_edition_pending_beat", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { return d[:3] }},
-		{name: "unlinked_usage_when_ledger_provided", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision { d[0].UsageIDs = []string{"u-does-not-exist"}; return d }},
+		{name: "unlinked_usage_when_ledger_provided", mutate: func(d []ModelDecision, _ *UsageLedger) []ModelDecision {
+			d[0].UsageIDs = []string{"u-does-not-exist"}
+			return d
+		}},
 
 		// Secondary #2 regression: cross-edition pending nomination (beat at edition 0, front skips to edition 1).
 		{name: "cross_edition_pending_nomination_refused", mutate: func(d []ModelDecision, u *UsageLedger) []ModelDecision {
@@ -323,6 +335,14 @@ func TestBlocker3StrictDecisionStageAndDownstreamUsageLinkage(t *testing.T) {
 	})
 	if _, err := AuditDecisions(m, canon, exampleDecisions(), uEarlyDownstream); err == nil {
 		t.Fatal("AuditDecisions accepted downstream record with empty EditionID preceding referenced edition-1 decision window")
+	}
+	uEarlyDownstream.Records[len(uEarlyDownstream.Records)-1].EditionID = "edition-2"
+	if _, err := AuditDecisions(m, canon, exampleDecisions(), uEarlyDownstream); err == nil {
+		t.Fatal("edition ID hid early downstream usage")
+	}
+	uEarlyDownstream.Records[len(uEarlyDownstream.Records)-1].DecisionID = "s1"
+	if _, err := AuditDecisions(m, canon, exampleDecisions(), uEarlyDownstream); err == nil {
+		t.Fatal("early usage claimed later edition")
 	}
 
 	// 3H: Whitespace-padded RecordID MUST be refused.
