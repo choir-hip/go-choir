@@ -2164,3 +2164,11 @@ With the keyboard up, reserve space for the prompt and pagination, let
 only the app list scroll and put away the dock. Check at 320 × 290 visible.
 Native admission on the prepared app rejects dynamic SVG loops and view
 boxes on both iOS and Android. The web checks do not prove native readiness.
+
+Radio queue and horizontal travel. On the Chrome Pastel phone fixture,
+390px Radio accepted 409px of content (320 → 344 and 430 → 444 too).
+The field bleed should remain paint, outside scroll geometry. Queue rows
+repeated the parent paper2 and one contour, leaving visible box rims.
+Check direct horizontal movement, deliberate queue paging, and tinted,
+distinct queue bodies at mobile sizes. Orange presentation, yellow tests.
+Revert this change to undo. No playback or queue ordering change.

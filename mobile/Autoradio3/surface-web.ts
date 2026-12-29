@@ -35,7 +35,9 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       return
     }
     const w=Math.ceil(width/4)*4,h=Math.ceil(height/4)*4
-    const seed=tag.replace(/-\d+$/, '')
+    const queue=el.matches(queueSelector)
+    // Reuse a small set of contours across the virtual list.
+    const seed=queue?tag.replace(/\d+$/,n=>String(Number(n)%7)):tag.replace(/-\d+$/, '')
     const row=el.matches(rowSelector)
     const sample=tag.startsWith('theme-')?getComputedStyle(el):null
     const swatch=(key:string,fallback:string)=>sample?.getPropertyValue('--sample-'+key).trim()||fallback
@@ -45,16 +47,23 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const tint=sample?groundTones(palette):tones
     const key=seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
     if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
-    const card=row||tag.startsWith('shelf-entry-')||el.matches(queueSelector)||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
+    const card=row||tag.startsWith('shelf-entry-')||queue||el.matches('[data-testid=mail-fields],[data-testid=voices-field],[data-testid=account-field],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
     const g=groundPaint(seed+'|'+w+'x'+h)
-    const body=card?palette.paper2:paper
+    const body=queue?palette.paper:card?palette.paper2:paper
     const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
     const halo=(tint.halo||body)
     const box='0 0 '+g.fullWidth+' '+g.fullHeight
     let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+box+'" preserveAspectRatio="none">'
     for(const c of g.coats){
       const color=c.role==='body'?body:c.role==='halo'?halo:under
+      // A queue item sits on another field. Carry its pigment through
+      // the body and soften the rim so it doesn't read as a border.
+      if(queue && c.role==='undercoat')continue
       svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'
+    }
+    if(queue){
+      const face=g.coats.filter(c=>c.opacity===1).at(-1)!
+      svg+='<path data-queue-wash="" fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
     }
     if(masks&&!reduced&&g.hasTiles&&tint.brushed){
       const colors=brushPaint(body+'|'+under+'|',palette).coats
@@ -74,7 +83,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       rules.set(el,rule)
       el.dataset.rothkoId=String(serial)
     }
-    rule.style.setProperty('--control-outset',(el.matches(queueSelector)?0:row||tag.startsWith('shelf-entry-')?Math.min(g.bleed,8):g.bleed)+'px')
+    rule.style.setProperty('--control-outset',(queue?0:row||tag.startsWith('shelf-entry-')?Math.min(g.bleed,8):g.bleed)+'px')
     if(row){
       rule.style.setProperty('box-sizing','border-box','important')
       rule.style.setProperty('padding-inline','14px','important')

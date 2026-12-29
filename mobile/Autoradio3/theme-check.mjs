@@ -755,6 +755,19 @@ try {
      }),tag+' shares the containing field without a separate color block')
    }
    await id('radio-loading').waitFor({state:'detached'})
+   const priorSize=page.viewportSize()
+   for(const width of [320,390,430]){
+     await page.setViewportSize({width,height:844})
+     await page.waitForFunction(w=>document.querySelector('[data-testid=radio-page]').clientWidth===w,width)
+     check(await id('radio-page').evaluate(el=>{
+       el.scrollLeft=80
+       return el.scrollLeft===0 && el.scrollWidth===el.clientWidth && document.documentElement.scrollWidth===innerWidth
+     }), 'Radio is vertically scrollable only at '+width)
+   }
+   await page.setViewportSize(priorSize)
+   await page.waitForFunction(()=>[0,1].every(i=>document.querySelector('[data-testid=radio-next-'+i+']')?.hasAttribute('data-rothko')))
+   const fields=await Promise.all([0,1].map(i=>id('radio-next-'+i).evaluate(el=>decodeURIComponent(getComputedStyle(el).borderImageSource))))
+   check(fields[0]!==fields[1] && fields.every(svg=>svg.includes('data-queue-wash')), 'queue stories have individual pigmented fields')
    const stage=id('onair-field')
    const rect=await stage.boundingBox()
    const rim=()=>page.screenshot({clip:{x:Math.ceil(rect.x)+14,y:Math.floor(rect.y)-6,width:Math.floor(rect.width)-28,height:6}})
