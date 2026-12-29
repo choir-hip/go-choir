@@ -378,6 +378,22 @@ export async function backgroundScrollCheck(page,base){
  const after=await top(id('paper-page'))
  await page.mouse.wheel(0,-150)
  await page.waitForFunction(pos=>document.querySelector('[data-testid=paper-page]').scrollTop<pos,after)
+ // A swipe must move the inactive page without synthesizing an activation.
+ if(page.context().browser().browserType().name()==='chromium'){
+   const cdp=await page.context().newCDPSession(page)
+   const start=await top(id('paper-page'))
+   try{
+     await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true})
+     const swipe=(type,offset)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y:rect.y+420-offset}]})
+     await swipe('touchStart',0)
+     for(let i=1;i<=10;i++) await swipe('touchMove',i*22)
+     await swipe('touchEnd',220)
+     await page.waitForFunction(pos=>document.querySelector('[data-testid=paper-page]').scrollTop>pos+100,start)
+   }finally{
+     await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false})
+     await cdp.detach()
+   }
+ }
  assert.equal(await top(id('radio-page')),radio)
  assert.equal(await active.evaluate(el=>el===document.activeElement),true)
  assert.equal(page.url(),address)

@@ -2444,6 +2444,13 @@ Check both directions, focus, stacking, route, active pane position and
 subsequent first click. A 220px touch swipe preserved Radio focus in
 packaged Chromium. WebKit and Chromium also moved Paper 250px with
 the wheel on 0d8f49b7f. Ignore clipped panes and apply deltas immediately
-so smooth nested scrollers hand off only at their edge. Live proof pending.
+so smooth nested scrollers hand off only at their edge. On the deployed
+6598cd7955 preview, Chromium and WebKit both moved Paper from 0 to 380px
+with focus on Radio. Add a Chromium touch swipe to the same browser check
+to catch accidental activation as well as blocked movement. It passed
+against the preview. Physical touchscreen behavior remains unproved.
+An independent Chromium pixel comparison after Simplex dismissal differed
+once with zero tray copies left. The unchanged comparison passed on retry.
+The cause of that difference is unknown.
 Orange Web client, yellow tests.
 Revert to undo.
