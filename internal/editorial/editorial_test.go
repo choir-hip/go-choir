@@ -1057,3 +1057,41 @@ func TestProjectionEventsSinceBoundedRangeAndHashCheck(t *testing.T) {
 		t.Fatalf("EventsSince accepted mismatched event_hash")
 	}
 }
+
+func TestCursorCannotEndorseMissingPrefix(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "editorial.db")
+	p, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := func(i int) Event {
+		return publishStep(t, uint64(i), fmt.Sprintf("ev-%d", i), fmt.Sprintf("pub-%d", i), fmt.Sprintf("doc-%d", i), 1, "Title", floatPtr(0.5), nil, nil, testClock(i), "Body")
+	}
+	cur, err := p.Apply(ctx, []Event{event(1), event(3)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur, err = p.ApplyWithExpectation(ctx, cur.Epoch, cur.Expectation(), []Event{event(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.db.ExecContext(ctx, "DELETE FROM editorial_events WHERE sequence=1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, err := p.ApplyWithExpectation(ctx, cur.Epoch, cur.Expectation(), []Event{event(4)}); err == nil {
+		t.Fatal("endorsed missing prefix")
+	}
+	got, err := p.Cursor(ctx)
+	if err != nil || got.HeadDigest != cur.HeadDigest {
+		t.Fatal("cursor advanced after failed write", err)
+	}
+}

@@ -148,3 +148,10 @@ At 90c8c3a03b a legacy scan checked only the last record. A missing first
 record, duplicate position or reset head could be accepted. The intent write
 also accepted an empty receipt. Verify the whole newly sequenced interval
 during legacy upgrade and the exact next receipt before committing a batch.
+
+### Cursor replacement after a partial projection read
+
+A tail check and a full-read check leave a third path. The next projection
+update rehashes the table and can endorse a lost prefix before a full read.
+Require the pre-insert event identity set to reproduce the held cursor during
+the same transaction, including when events arrive out of order.
