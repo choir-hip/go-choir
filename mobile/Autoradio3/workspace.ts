@@ -22,10 +22,10 @@ function markdown(source:string):Preview[]{
   return output
 }
 type Item={key:string,title:string,detail:string}
-type Page={preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
+type Page={doc:string,base:string,preview:Preview[],computer:string,title:string,body:string,rows:Item[],more:string}
 const origin='https://choir.news'
 const refusal=():never=>{throw Error('Could not verify this item')}
-function segment(id:string){
+export function segment(id:string){
   if(!id||id==='.'||id==='..'||/[\\/\0]/.test(id))refusal()
   return encodeURIComponent(id)
 }
@@ -71,12 +71,18 @@ export function workspace(request:typeof fetch,browserOrigin:string){
       computer=id
     }
     await verify()
-    const result:Page={preview:[],computer,title:area,body:'',rows:[],more:''}
+    const result:Page={doc:'',base:'',preview:[],computer,title:area,body:'',rows:[],more:''}
     if(area==='scope')return result
     async function texture(id:string,snapshot=""){
       const data=await json('/api/texture/documents/'+segment(id))
       const doc=data?.document??data
-      if(doc?.doc_id!==id||doc.archived_at||!doc.current_revision_id)return refusal()
+      if(doc?.doc_id!==id||doc.archived_at||doc.owner_id&&doc.owner_id!==owner||doc.computer_id&&doc.computer_id!==computer)return refusal()
+      if(!snapshot){
+        result.doc=id
+        result.base=doc.current_revision_id??''
+        result.title=doc.title||area
+        if(!result.base)return
+      }
       const revision=snapshot||doc.current_revision_id
       const current=await json('/api/texture/revisions/'+segment(revision))
       const rev=current?.revision??current
@@ -88,7 +94,7 @@ export function workspace(request:typeof fetch,browserOrigin:string){
         segment(parent)
         result.rows.push({key:'revision:'+JSON.stringify([id,parent]),title:'Previous revision',detail:rev.created_at||''})
       }
-      result.body=rev.content||'Empty document'
+      result.body=rev.content
       result.preview=markdown(rev.content)
     }
     const cursor=key.startsWith('cursor:')?'&cursor='+encodeURIComponent(key.slice(7)):''

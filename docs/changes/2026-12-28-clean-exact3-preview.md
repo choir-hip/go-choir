@@ -995,3 +995,15 @@ Display HTTPS destinations with their hosts. Never fetch embedded images
 or interpret HTML. Reject credential-bearing and unsafe links. Test
 source fidelity, switching documents, code fences and link destinations.
 Orange, revert the shared extraction and preview to restore plain text.
+
+### Writing a private Texture
+
+Red. Reading a head gave no path to change it. Test whether explicit
+Create and Save in the same window can use the established owner routes
+and shared Markdown body merge. Protect owner, computer, document, parent,
+lifecycle version and opaque content. Recheck the selected computer and
+session before posting. Require readback by document and revision before
+claiming a save. Never replay a lost create automatically. No new authority,
+publication or server changes. Use intercepted fixtures only. Live acceptance
+and durable offline drafts remain open. Reverting the client stops future
+writes and does not remove revisions already committed.
