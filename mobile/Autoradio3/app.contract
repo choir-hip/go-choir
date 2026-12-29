@@ -231,6 +231,8 @@ type ApprovalVisit = { owner: string, id: string, version: string, status: strin
 type MailFile = { id:string, filename:string, size:number, hash:string }
 type MailStage = { attempt:number, owner:string, computer:string, state:string, id:string, filename:string, size:number, hash:string }
 type MailReceipt = { attempt: number, owner: string, computer: string, state: string, id: string, version: string }
+type DeskRow = { section: string, title: string, detail: string }
+type DeskPage = { rows: DeskRow[], stale: bool, measured: string, generation: number }
 type LibraryPage = { reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type AccountResult = { state: string, owner: string, message: string }
 
@@ -1044,6 +1046,26 @@ component App:
     privateWindows = privateWindows.map(v => LibraryVisit(generation=0, area=v.area, owner=currentOwner, computer="", trail=[]))
   task changedComputerOwner when !pending(account) && ((account?.state ?? "") == "out" || currentOwner != "") && privateWindows.filter(v => v.owner != currentOwner).length > 0:
     after(1, clearVisits)
+  state deskOpen = false
+  state deskTick = 0
+  state deskSection = "Briefing"
+  state deskDetail = -1
+  resource readings = publicDesk(deskTick) when deskOpen as shape DeskPage else empty()
+  action refreshDesk:
+    deskDetail = -1
+    deskTick = deskTick + 1
+  action launchDesk:
+    closeMenu()
+    if !deskOpen:
+      deskSection = "Briefing"
+      deskOpen = true
+      refreshDesk()
+    raiseWindow("Choir Desk")
+  action chooseDesk(section: string):
+    deskSection = section
+    deskDetail = -1
+  action inspectDesk(index: number):
+    deskDetail = deskDetail == index ? -1 : index
   action launchPrivate(area: string):
     closeMenu()
     accountRequest("check")
@@ -1057,7 +1079,7 @@ component App:
   state focusRequested = false
   derive homeId = match stack(nav).filter(entry => entry.name == "home").at(0) { case some(home) => home.id, case none => -1 }
   derive desktop = page.platform == "web" && viewport.width >= 840
-  derive visibleAddresses = stack(nav).filter(e => (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.area))
+  derive visibleAddresses = stack(nav).filter(e => (e.name != "reader" || e.id == readerEntryId && e.id != closedReader) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden) && (e.name != "paper" || e.id == paperEntryId && e.id != closedPaper)).map(e => e.name).concat(privateWindows.map(v => v.area)).concat(deskOpen ? ["Choir Desk"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
   derive frontWindow = match recency.at(-1) { case some(name) => name, case none => match visibleAddresses.at(-1) { case some(last) => last, case none => "" } }
   action saveFrame(rect: WindowRect):
@@ -1111,6 +1133,8 @@ component App:
     focusRequested = true
     if privateWindows.filter(v => v.area == address).length > 0:
       privateWindows = privateWindows.filter(v => v.area != address)
+    elif address == "Choir Desk":
+      deskOpen = false
     elif address == "home":
       radioHidden = true
       if playing:
@@ -2141,6 +2165,33 @@ component App:
                               link href=previousUrl target="_blank" rel="noopener noreferrer" testId="reader-previous-version" aria-label=`Open previous published version ${resolved.nav?.prev ?? 0} in a new tab` color=theme.accent min-height=44:
                                 text "Previous version ↗" font-family="system-ui" font-size=16
 
+        if deskOpen:
+          DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
+            column width="100%" height="100%" padding="16px 20px" box-sizing="border-box" gap=12:
+              if !desktop:
+                row width="100%" align-items="center":
+                  text "Choir Desk" class=theme.read font-size=24 color=theme.fg flex=1
+                  button "Close" id="kept-Choir Desk" testId="desk-close" press=dismissWindow("Choir Desk") min-height=44 appearance="none" color=theme.accent
+              row width="100%" gap=12 flex-wrap="wrap":
+                for section in ["Briefing", "Health", "Architecture"] key=section:
+                  button section testId=`desk-${section}` press=chooseDesk(section) appearance="none" min-height=44 color=(section == deskSection ? theme.fg : theme.accent)
+                button "Refresh" testId="desk-refresh" press=refreshDesk disabled=pending(readings) appearance="none" min-height=44 color=theme.accent
+              if failed(readings):
+                text "Could not load public readings. Refresh to try again." testId="desk-error" color=theme.fg
+              elif pending(readings) || readings.generation != deskTick:
+                text "Loading…" color=theme.fg
+              else:
+                scroll flex=1 min-height=0 width="100%" testId="desk-reading":
+                  column gap=14 width="100%" padding-bottom=180:
+                    text ((readings.stale ? "Older reading · " : "Measured · ") + readings.measured) color=theme.muted
+                    for item, n in readings.rows key=n:
+                      if item.section == deskSection:
+                        if item.detail == "":
+                          text item.title class=theme.read font-size=19 color=theme.fg
+                        else:
+                          button item.title testId=`desk-detail-${n}` press=inspectDesk(n) min-height=44 appearance="none" color=theme.accent
+                          if deskDetail == n:
+                            text item.detail testId="desk-expanded" color=theme.fg
         for visit in privateWindows key=`${visit.area}|${currentOwner}`:
           DeskWindow(drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=visit.area, title=visit.area, desktop=desktop, active=(frontWindow == visit.area), shown=(desktop || frontWindow == visit.area), frames=frames, save=saveFrame, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             column width="100%" height="100%" padding="16px 20px" box-sizing="border-box" gap=10:
@@ -2321,7 +2372,7 @@ component App:
                                   button appearance="none" press=showSettings aria-label="Settings" testId="menu-settings" flex=1 min-width=0:
                                     LauncherIcon(slug="settings", name="Settings", tint=theme.accent, ink=theme.fg)
                               row width="100%" flex-shrink=0 scroll-snap-align="start":
-                                link href="https://choir.news/exact/p/choir-desk" target="_blank" rel="noopener noreferrer" aria-label="Choir Desk, opens full client in a new tab" text-decoration="none" testId="menu-choir-desk" id="launcher-desk" width="33.33%":
+                                button press=launchDesk appearance="none" aria-label="Choir Desk" testId="menu-choir-desk" id="launcher-desk" width="33.33%":
                                   LauncherIcon(slug="choir-desk", name="Choir Desk", tint=theme.accent, ink=theme.fg)
                                 button press=launchPrivate("Activity") appearance="none" aria-label="Activity" testId="menu-activity" width="33.33%":
                                   LauncherIcon(slug="activity", name="Activity", tint=theme.accent, ink=theme.fg)

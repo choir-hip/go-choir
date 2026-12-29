@@ -1326,3 +1326,10 @@ all recoverable states and deferred versus refused updates. A distinct action
 requires both identities before route work and carries the computer through
 recovery. Older proxies reject the action. No new grant or lifecycle operation.
 Evidence is local and intercepted only. Revert both sides to undo.
+
+### Choir Desk in the clean client
+
+The launcher still left Exact 3 for the previous Web client. Orange, revert
+this change to restore the link. Check public Texture evaluation, owner-tier
+refusal, stale readings, disclosure of chart and graph detail, and closing
+back to the same client. Keep operator readings separate. No private calls.

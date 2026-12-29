@@ -9,9 +9,8 @@ import { normalizeSnapshot, type ChoirDeskSnapshot } from './choir-desk.ts';
 export const TELEMETRY_SCHEMA_VERSION = 'choir.telemetry.v0';
 export const TELEMETRY_PATH = '/api/desk/choir/telemetry';
 export const PUBLIC_TELEMETRY_PATH = '/api/desk/choir/public-telemetry';
-export const STALE_AFTER_MS = 10 * 60 * 1000;
-/** A reading timestamp slightly ahead of the chosen clock is skew, not a future-dated reading. */
-export const FUTURE_SKEW_MS = 60 * 1000;
+import { isStaleTimestamp, STALE_AFTER_MS, FUTURE_SKEW_MS } from './telemetry-time.ts';
+export { isStaleTimestamp, STALE_AFTER_MS, FUTURE_SKEW_MS };
 
 export type ChoirTelemetrySourceInfo = { name: string; status: string; measuredAt: string; detail: string };
 export type ChoirTelemetryHealth = {
@@ -64,21 +63,6 @@ const telemetryShape = shape({
   activity: list(shape({ at: s, kind: s, title: s, detail: s, commit: s })),
 });
 
-const parseTimestamp = (value: unknown): number | null => {
-  if (typeof value !== 'string') return null;
-  const text = value.trim();
-  if (text === '' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/.test(text)) return null;
-  const ms = Date.parse(text);
-  return Number.isFinite(ms) ? ms : null;
-};
-
-/** Fail-closed: missing or unparseable time, no usable nowMs, anything more than FUTURE_SKEW_MS ahead or older than STALE_AFTER_MS is stale. */
-export function isStaleTimestamp(measuredAt: string, nowMs: number): boolean {
-  const at = parseTimestamp(measuredAt);
-  if (at === null || !Number.isFinite(nowMs) || nowMs <= 0) return true;
-  if (at - nowMs > FUTURE_SKEW_MS) return true;
-  return nowMs - at > STALE_AFTER_MS;
-}
 
 const ownerDiagnostics = (doc: ChoirTelemetryDocument): boolean =>
   doc.health.diskUsedPct >= 0 || doc.health.walMiB >= 0 || doc.health.pendingRoutes >= 0 || doc.health.lastFlushAt !== ''

@@ -56,6 +56,30 @@ try {
    if(root) await accountCheck(page,base)
    if(root) await askCheck(page,base)
    if(root) await workspaceCheck(page,base)
+   if(root){
+     const endpoint='**/api/desk/choir/textures'
+     const mod=new URL('../AutoradioLab/choir-desk-v4-model.ts',import.meta.url).pathname
+     const textures=JSON.parse(execFileSync('bun',['-e',`import {fallbackChoirDeskV4Bundles as bundles} from ${JSON.stringify(mod)};console.log(JSON.stringify(bundles()))`],{encoding:'utf8'}))
+     let tier='owner'
+     await page.route(endpoint,r=>r.fulfill({json:{schemaVersion:'choir.desk.textures.v4',tier,textures,stale:true}}))
+     await page.setViewportSize({width:390,height:844})
+     await page.goto(base)
+     await id('bar-mark').click()
+     await id('launcher-page-2').click()
+     await id('menu-choir-desk').click()
+     await id('desk-error').waitFor()
+     tier='public'
+     await id('desk-refresh').click()
+     await id('desk-reading').waitFor()
+     for(const section of ['Health','Architecture','Briefing']){
+       await id('desk-'+section).click()
+       await page.locator('[data-testid^="desk-detail-"]').first().click()
+       await id('desk-expanded').waitFor()
+     }
+     await id('desk-close').click()
+     await id('desk-reading').waitFor({state:'detached'})
+     await page.unroute(endpoint)
+   }
    await page.setViewportSize({width:1440,height:900})
    await page.goto(base+'paper')
    await id('paper-radio').waitFor({timeout:15000})
@@ -430,7 +454,7 @@ try {
  await id('launcher-search').fill('')
  await id('launcher-page-2').press('Enter')
  await page.waitForFunction(()=>document.activeElement?.dataset.testid==='menu-choir-desk')
- check(await id('menu-choir-desk').getAttribute('href')==='https://choir.news/exact/p/choir-desk','second launcher page opens Choir Desk')
+ check(await id('menu-choir-desk').evaluate(el=>el.tagName==='BUTTON'),'second launcher page opens Choir Desk in Exact 3')
  await id('launcher-page-1').click()
  await id('launcher-page-shown-1').waitFor()
  await id('launcher-icon-pages').evaluate(el=>el.scrollTo(el.clientWidth,0))

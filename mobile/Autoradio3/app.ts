@@ -431,3 +431,8 @@ import {computerAction} from './computer.ts'
 export async function controlComputer(owner:string,id:string,op:string):Promise<{state:string}>{
   return computerAction(fetch,browserOrigin(),owner,id,op)
 }
+
+import {readDesk} from './desk.ts'
+export async function publicDesk(generation:number):Promise<{rows:{section:string,title:string,detail:string}[],stale:boolean,measured:string,generation:number}>{
+  return {...await readDesk(),generation}
+}
