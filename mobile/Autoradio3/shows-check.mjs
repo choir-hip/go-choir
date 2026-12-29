@@ -10,7 +10,7 @@ export async function showsCheck(page,base){
  const session='**/auth/session'
  const signed=r=>r.fulfill({json:{authenticated:true,user:{id:'listener',email:'listener@example.invalid'}}})
  await page.route(session,signed)
- await page.route(captions,r=>r.fulfill({json:{episode:{duration_seconds:20},blocks:[{start:0,text:'Welcome'},{start:7,text:'Garden notes'}]}}))
+ await page.route(captions,r=>r.fulfill({json:{episode:{duration_seconds:20},blocks:[{start:0,text:'Welcome back to Field Notes from the Estuary, recorded live at low tide along the northern breakwater.'},{start:7,text:'Garden notes'}]}}))
  let requests=0
  await page.route(popular,r=>r.fulfill({json:{feeds:[{feed_url:feed,title:'Public radio'}]}}))
  await page.route(feed,r=>r.fulfill({contentType:'application/rss+xml',body:'<rss><channel><title>Public radio</title><description>Voices from home</description><item><title>Episode one</title><guid>one</guid><itunes:duration>20</itunes:duration><description>Notes from the studio</description><enclosure url="'+media+'" type="audio/mpeg"/></item><item><title>Unavailable</title></item></channel></rss>'}))
@@ -222,6 +222,14 @@ export async function showsCheck(page,base){
   },media)
   assert.deepEqual(partial,[206,'bytes 10-19/'+wav.length,10])
   assert.deepEqual(invalid,[416,'bytes */'+wav.length,0])
+  const lineLayout=()=>id('transcript-line').first().evaluate(row=>{
+    const body=row.querySelector('[data-testid=spoken-words]')
+    const time=row.querySelector('[data-testid=spoken-time]')
+    return [row.offsetHeight,getComputedStyle(body).fontWeight,time.offsetWidth,getComputedStyle(body.parentElement).zIndex]
+  })
+  await id('transcript-line').first().waitFor()
+  const idleLayout=await lineLayout()
+  assert.deepEqual(idleLayout.slice(1),['400',52,'1'])
   await id('play-episode').click()
   await page.waitForFunction(()=>{
     const a=document.querySelector('audio')
@@ -229,6 +237,7 @@ export async function showsCheck(page,base){
   },null,{timeout:8000})
   const currentLine=page.locator('[data-testid="transcript-line"][aria-current="time"]')
   await currentLine.filter({hasText:'Welcome'}).waitFor({timeout:4000})
+  assert.deepEqual(await lineLayout(),idleLayout)
   await id('find-transcript').fill('garden')
   await currentLine.waitFor({state:'detached'})
   await id('transcript-line').filter({hasText:'Garden notes'}).click()

@@ -2394,7 +2394,10 @@ Exact 2 compares the full transcript with the playhead. Exact 3 only
 filtered it for display, leaving the listener without a reading position.
 The feed, search and seek paths all need the original line identity.
 Use the same playback clock and duration check as seeking. Mark the
-current line in accent and bold and expose it to assistive technology.
+current timestamp in accent and bold and expose it to assistive technology.
+Phone testing showed that changing paragraph weight moved subsequent rows
+by up to 49px and adjacent washes veiled paragraph endings. Hold prose
+metrics fixed and place row contents above the overlapping paint.
 Keep the reader in control of scrolling. Check first playback, a filter
 that hides the current line, seeking, resume and completion. Proof pending.
 Orange client, yellow tests. Revert to undo.

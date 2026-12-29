@@ -3110,17 +3110,18 @@ component App:
                             if item.dek != "":
                               text item.dek class=theme.read testId="episode-notes" font-size=17 line-height=1.5 white-space="pre-wrap" overflow-wrap="anywhere" color=theme.fg
                             if spoken && speech.rows.length > 0:
-                              text "Transcript" font-size=16 font-weight=600 color=theme.fg
-                              input type="search" value=transcriptFilter input=filterSpeech placeholder="Find in transcript" aria-label="Find in transcript" testId="find-transcript" min-height=44 width="100%" box-sizing="border-box" font-size=17 color=theme.fg
-                              if !canSeekSpeech:
-                                text "Times may differ from this recording." color=theme.muted
-                              if spokenMatches.length == 0:
-                                text "Nothing in the transcript matches that." color=theme.muted
-                              for line in spokenMatches key=line.ordinal:
-                                button testId="transcript-line" aria-current=(line.ordinal == spokenOrdinal ? "time" : "false") appearance="none" width="100%" min-height=44 press=listenFrom(item, line.start) disabled=(!canSeekSpeech || item.record == ""):
-                                  row width="100%" align-items="start" gap=10 padding="6px 0":
-                                    text clock(line.start) font-size=14 color=(canSeekSpeech ? theme.accent : theme.muted)
-                                    text line.text class=theme.read font-size=17 font-weight=(line.ordinal == spokenOrdinal ? 600 : 400) flex=1 min-width=0 line-height=1.45 text-align="left" color=(line.ordinal == spokenOrdinal ? theme.accent : theme.fg) overflow-wrap="anywhere"
+                              column width="100%" position="relative" z-index=0:
+                                text "Transcript" padding="16px 0 8px" font-size=16 font-weight=600 color=theme.fg
+                                input type="search" value=transcriptFilter input=filterSpeech placeholder="Find in transcript" aria-label="Find in transcript" testId="find-transcript" position="relative" z-index=1 margin-bottom=12 min-height=44 width="100%" box-sizing="border-box" font-size=17 color=theme.fg
+                                if !canSeekSpeech:
+                                  text "Times may differ from this recording." color=theme.muted
+                                if spokenMatches.length == 0:
+                                  text "Nothing in the transcript matches that." color=theme.muted
+                                for line in spokenMatches key=line.ordinal:
+                                  button testId="transcript-line" aria-current=(line.ordinal == spokenOrdinal ? "time" : "false") appearance="none" width="100%" min-height=44 press=listenFrom(item, line.start) disabled=(!canSeekSpeech || item.record == ""):
+                                    row position="relative" z-index=1 width="100%" align-items="baseline" gap=8 padding="8px 0":
+                                      text clock(line.start) testId="spoken-time" width=52 flex-shrink=0 font-size=14 font-weight=(line.ordinal == spokenOrdinal ? 700 : 400) color=(line.ordinal == spokenOrdinal ? theme.accent : theme.muted)
+                                      text line.text testId="spoken-words" class=theme.read font-size=17 font-weight=400 flex=1 min-width=0 line-height=1.45 text-align="left" color=theme.fg overflow-wrap="anywhere"
 
               if e.name == "paper" && e.id == paperEntryId:
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
