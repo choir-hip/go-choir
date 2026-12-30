@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
@@ -68,22 +69,19 @@ var bodyEncoder = sync.OnceValues(func() (*zstd.Encoder, error) {
 	return zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedFastest))
 })
 
-// EncodeBodyForKind is for the future write phase only. Keep the SQL JSON
-// consumers in docs/changes/2026-12-30-k23-z1-body.md readable by SQLite.
+var plainBodyKinds = []ObjectKind{
+	commitmentRecordKind, "choir.event", "choir.run", "choir.run_acceptance",
+	"choir.worker_update", "choir.lease", "choir.decision_record",
+	"choir.package_install", legacyPackageInstallKind,
+}
+
+// EncodeBodyForKind leaves bodies read by SQLite JSON predicates plain.
+// See the audit in docs/changes/2026-12-30-k23-z1-body.md.
 func EncodeBodyForKind(kind ObjectKind, raw []byte) (stored []byte, compressed bool, err error) {
 	if len(raw) < 512 || len(raw) > maxDecodedBody {
 		return raw, false, nil
 	}
-	switch kind {
-	case commitmentRecordKind,
-		"choir.event",
-		"choir.run",
-		"choir.run_acceptance",
-		"choir.worker_update",
-		"choir.lease",
-		"choir.decision_record",
-		"choir.package_install",
-		legacyPackageInstallKind:
+	if slices.Contains(plainBodyKinds, kind) {
 		return raw, false, nil
 	}
 	enc, err := bodyEncoder()

@@ -180,16 +180,38 @@ func TestSourceSetsSurviveTapeReplayOnAMixedTape(t *testing.T) {
 	}
 
 	// The path each revision took: rows per revision, and the marker.
+	refs, entities := map[string]int{}, map[string]int{}
+	sourceRows, err := s.DB().QueryContext(ctx, `SELECT o.object_kind,b.body FROM og_objects o JOIN og_bodies b ON b.obj_id=o.obj_id WHERE o.object_kind IN ('choir.source_ref','choir.source_entity')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sourceRows.Close()
+	for sourceRows.Next() {
+		var kind string
+		var body []byte
+		if err := sourceRows.Scan(&kind, objectgraph.ScanBody(&body)); err != nil {
+			t.Fatal(err)
+		}
+		var record struct {
+			Revision string `json:"texture_revision_id"`
+			Metadata struct {
+				Revision string `json:"texture_revision_id"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal(body, &record); err != nil {
+			t.Fatal(err)
+		}
+		if kind == "choir.source_ref" {
+			refs[record.Revision]++
+		} else {
+			entities[record.Metadata.Revision]++
+		}
+	}
+	if err := sourceRows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	for _, id := range revisions {
-		// Rows of both kinds that belong to the revision: a ref names it at the
-		// top of its record, an entity in the record's metadata.
-		var refRows, entityRows int
-		if err := s.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects o JOIN og_bodies b ON b.obj_id=o.obj_id WHERE o.object_kind='choir.source_ref' AND json_extract(CAST(b.body AS TEXT),'$.texture_revision_id')=?`, id).Scan(&refRows); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM og_objects o JOIN og_bodies b ON b.obj_id=o.obj_id WHERE o.object_kind='choir.source_entity' AND json_extract(CAST(b.body AS TEXT),'$.metadata.texture_revision_id')=?`, id).Scan(&entityRows); err != nil {
-			t.Fatal(err)
-		}
+		refRows, entityRows := refs[id], entities[id]
 		rows := refRows + entityRows
 		if rowRevisions[id] && (refRows != 1 || entityRows != 1) {
 			t.Fatalf("%s: %d ref rows and %d entity rows, want one of each", id, refRows, entityRows)

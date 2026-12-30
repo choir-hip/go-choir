@@ -13,6 +13,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/lease"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/storeschema"
 )
 
@@ -118,6 +119,103 @@ func TestSnapshotToBlanksSecretShapedValuesAndNoBytesSurvive(t *testing.T) {
 	var live string
 	if err := s.ReadDB().QueryRow(`SELECT payload FROM compact_probe WHERE id = 900`).Scan(&live); err != nil || !strings.Contains(live, secret) {
 		t.Fatalf("the live store was changed: %q %v", live, err)
+	}
+}
+
+// Compressed zstd bodies in og_bodies must still be decoded before secret
+// scanning so embedded secrets are blanked and clean compressed bodies survive
+// intact without false-positive corruption.
+func TestSnapshotToBlanksSecretInsideCompressedOGBody(t *testing.T) {
+	s, _ := compactTestStore(t, 2, 3, 0)
+	secret := "ghp_" + strings.Repeat("Z7q", 8)
+	pad := strings.Repeat("editorial context paragraph ", 40)
+	secretJSON := []byte(`{"body":"` + pad + ` ` + secret + ` ` + pad + `"}`)
+	cleanJSON := []byte(`{"body":"` + pad + ` public verified prose ` + pad + `"}`)
+
+	secretFrame, compressed, err := objectgraph.EncodeBodyForKind("choir.texture_revision", secretJSON)
+	if err != nil || !compressed || !objectgraph.IsZstdBody(secretFrame) {
+		t.Fatalf("encode secret body: compressed=%v err=%v", compressed, err)
+	}
+	if bytes.Contains(secretFrame, []byte(secret)) {
+		t.Fatal("test precondition: compressed frame unexpectedly holds raw secret")
+	}
+	cleanFrame, compressed, err := objectgraph.EncodeBodyForKind("choir.texture_revision", cleanJSON)
+	if err != nil || !compressed || !objectgraph.IsZstdBody(cleanFrame) {
+		t.Fatalf("encode clean body: compressed=%v err=%v", compressed, err)
+	}
+
+	writeCtx := objectgraph.WithWriter(context.Background(), objectgraph.WriterTexture)
+	secretObj := objectgraph.Object{
+		CanonicalID: "choir.texture_revision:o1:secret-body",
+		ObjectKind:  "choir.texture_revision",
+		OwnerID:     "o1",
+		ContentHash: objectgraph.ContentHash("choir.texture_revision", secretJSON, []byte(`{}`)),
+		Body:        secretJSON,
+		Metadata:    []byte(`{}`),
+	}
+	cleanObj := objectgraph.Object{
+		CanonicalID: "choir.texture_revision:o1:clean-body",
+		ObjectKind:  "choir.texture_revision",
+		OwnerID:     "o1",
+		ContentHash: objectgraph.ContentHash("choir.texture_revision", cleanJSON, []byte(`{}`)),
+		Body:        cleanJSON,
+		Metadata:    []byte(`{}`),
+	}
+	tx, err := s.db.BeginTx(writeCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := objectgraph.WriteObjectTx(writeCtx, tx, secretObj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := objectgraph.WriteObjectTx(writeCtx, tx, cleanObj); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	// Verify both rows are genuinely stored compressed in SQLite.
+	var storedSecret []byte
+	if err := s.ReadDB().QueryRow(`SELECT b.body FROM og_bodies b JOIN og_objects o ON o.obj_id = b.obj_id WHERE o.canonical_id = ?`, secretObj.CanonicalID).Scan(&storedSecret); err != nil {
+		t.Fatal(err)
+	}
+	if !objectgraph.IsZstdBody(storedSecret) {
+		t.Fatal("expected secret object body to be stored as zstd")
+	}
+
+	dir := t.TempDir()
+	receipt, err := s.SnapshotTo(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Blanked["og_bodies.body"] != 1 {
+		t.Fatalf("receipt.Blanked = %+v, want og_bodies.body=1", receipt.Blanked)
+	}
+
+	// Open snapshot copy: secret body must be redacted, clean body intact & readable.
+	snapDB, err := sql.Open("sqlite", dbx.SQLiteDSN(filepath.Join(dir, "state.db"), dbx.SQLiteOptions{}, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapDB.Close()
+
+	var snapSecret, snapClean []byte
+	if err := snapDB.QueryRow(`SELECT b.body FROM og_bodies b JOIN og_objects o ON o.obj_id = b.obj_id WHERE o.canonical_id = ?`, secretObj.CanonicalID).Scan(&snapSecret); err != nil {
+		t.Fatal(err)
+	}
+	if objectgraph.IsZstdBody(snapSecret) || !strings.HasPrefix(string(snapSecret), "[redacted:") {
+		t.Fatalf("secret body not blanked in snapshot: %q", snapSecret)
+	}
+	if err := snapDB.QueryRow(`SELECT b.body FROM og_bodies b JOIN og_objects o ON o.obj_id = b.obj_id WHERE o.canonical_id = ?`, cleanObj.CanonicalID).Scan(&snapClean); err != nil {
+		t.Fatal(err)
+	}
+	if !objectgraph.IsZstdBody(snapClean) {
+		t.Fatalf("clean compressed body was altered in snapshot: %q", snapClean)
+	}
+	decodedClean, err := objectgraph.DecodeBody(snapClean)
+	if err != nil || !bytes.Equal(decodedClean, cleanJSON) {
+		t.Fatalf("clean body decode mismatch: err=%v", err)
 	}
 }
 

@@ -1,7 +1,7 @@
 package objectgraph
 
 // Failures: plain bytes copied or changed, SQL predicates blinded, a write
-// compressed too early, batch reads leaking frames, corrupt or oversized frames
+// left plain, batch reads leaking frames, corrupt or oversized frames
 // accepted, or equivalent databases producing different restore witnesses.
 
 import (
@@ -31,8 +31,8 @@ func TestBodyWitnessParity(t *testing.T) {
 		obj := splitObj("obj:test", "choir.texture_revision", "owner", string(raw), "{}", time.Unix(123, 0).UTC())
 		id := writeObj(t, db, obj)
 		var stored []byte
-		if err := db.QueryRow("SELECT body FROM og_bodies WHERE obj_id=?", id).Scan(&stored); err != nil || !bytes.Equal(raw, stored) {
-			t.Fatalf("plain write: %v", err)
+		if err := db.QueryRow("SELECT body FROM og_bodies WHERE obj_id=?", id).Scan(&stored); err != nil || !IsZstdBody(stored) {
+			t.Fatalf("encoded write: %v", err)
 		}
 		inject := func(b []byte) {
 			t.Helper()
@@ -40,8 +40,8 @@ func TestBodyWitnessParity(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if compressed {
-			inject(frame)
+		if !compressed {
+			inject(raw)
 		}
 		e := computerversion.SQLiteStateExtractor{DB: db, Database: "texture", LogicalTables: WitnessLogicalTables()}
 		got, err := e.Digests(ctx)

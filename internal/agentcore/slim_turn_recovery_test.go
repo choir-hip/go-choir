@@ -34,7 +34,7 @@ func nameRevisionInCommand(t *testing.T, s *store.Store, commandID, namedID stri
 	var match *row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.body); err != nil {
+		if err := rows.Scan(&r.id, objectgraph.ScanBody(&r.body)); err != nil {
 			t.Fatal(err)
 		}
 		var head struct {

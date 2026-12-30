@@ -25,6 +25,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/storeschema"
 )
 
@@ -232,11 +233,13 @@ func sanitizeSnapshot(ctx context.Context, path string, kinds []string, receipt 
 			receipt.ScannedBytes += scanned
 			for _, hit := range hits {
 				placeholder := "[redacted:" + shortDigest(append(append([]byte(nil), salt...), hit.raw...)) + "]"
+				var replacement any = placeholder
 				var match any = string(hit.raw)
 				if hit.blob {
+					replacement = []byte(placeholder)
 					match = hit.raw
 				}
-				res, err := conn.ExecContext(ctx, `UPDATE `+sqlIdent(table)+` SET `+sqlIdent(col)+` = ? WHERE `+sqlIdent(col)+` = ?`, placeholder, match)
+				res, err := conn.ExecContext(ctx, `UPDATE `+sqlIdent(table)+` SET `+sqlIdent(col)+` = ? WHERE `+sqlIdent(col)+` = ?`, replacement, match)
 				if err != nil {
 					return fmt.Errorf("blank a secret-shaped value in %s.%s: %w", table, col, err)
 				}
@@ -332,8 +335,16 @@ func scanColumnForSecrets(ctx context.Context, conn *sql.Conn, table, col string
 		if err := rows.Scan(&kind, &raw); err != nil {
 			return nil, 0, fmt.Errorf("scan %s.%s: %w", table, col, err)
 		}
-		scanned += int64(len(raw))
-		if len(computerevent.LocatePrivateSecrets(raw)) > 0 {
+		scanBytes := raw
+		if table == "og_bodies" && col == "body" && kind == "blob" && objectgraph.IsZstdBody(raw) {
+			decoded, err := objectgraph.DecodeBody(raw)
+			if err != nil {
+				return nil, 0, fmt.Errorf("scan %s.%s: decode compressed body: %w", table, col, err)
+			}
+			scanBytes = decoded
+		}
+		scanned += int64(len(scanBytes))
+		if len(computerevent.LocatePrivateSecrets(scanBytes)) > 0 {
 			hits = append(hits, secretHit{raw: append([]byte(nil), raw...), blob: kind == "blob"})
 		}
 	}

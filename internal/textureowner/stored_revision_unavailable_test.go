@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
 )
 
@@ -33,7 +34,7 @@ func renameNamedRevisions(t *testing.T, s *store.Store, to, only string) int {
 	var found []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.body); err != nil {
+		if err := rows.Scan(&r.id, objectgraph.ScanBody(&r.body)); err != nil {
 			t.Fatal(err)
 		}
 		found = append(found, r)

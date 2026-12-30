@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
 )
 
@@ -29,7 +30,7 @@ func requireServingVocabularyDeposits(t *testing.T, s *store.Store) {
 	for rows.Next() {
 		var id, kind, metadata string
 		var body []byte
-		if err := rows.Scan(&id, &kind, &body, &metadata); err != nil {
+		if err := rows.Scan(&id, &kind, objectgraph.ScanBody(&body), &metadata); err != nil {
 			t.Fatal(err)
 		}
 		scanned++

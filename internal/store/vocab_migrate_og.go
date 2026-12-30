@@ -910,13 +910,18 @@ type objectRowTable struct{ Header, Body, Key string }
 func updateObjectRow(ctx context.Context, tx *sql.Tx, oldID, newID, hash string, body []byte, meta, versionID, supersededBy string) error {
 	claim, phase := objectgraph.BodyDerivedSQL("object_kind", "?6", "?3")
 	var objID int64
+	var kind objectgraph.ObjectKind
 	err := tx.QueryRowContext(ctx,
-		`UPDATE og_objects SET canonical_id = ?1, content_hash = ?2, metadata = ?3, version_id = ?4, superseded_by = ?5, og_rec_claim = `+claim+`, event_phase = `+phase+` WHERE canonical_id = ?7 RETURNING obj_id`,
-		newID, hash, meta, versionID, supersededBy, body, oldID).Scan(&objID)
+		`UPDATE og_objects SET canonical_id = ?1, content_hash = ?2, metadata = ?3, version_id = ?4, superseded_by = ?5, og_rec_claim = `+claim+`, event_phase = `+phase+` WHERE canonical_id = ?7 RETURNING obj_id, object_kind`,
+		newID, hash, meta, versionID, supersededBy, body, oldID).Scan(&objID, &kind)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE og_bodies SET body = ? WHERE obj_id = ?`, body, objID)
+	stored, _, err := objectgraph.EncodeBodyForKind(kind, body)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE og_bodies SET body = ? WHERE obj_id = ?`, stored, objID)
 	return err
 }
 

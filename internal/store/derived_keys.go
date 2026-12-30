@@ -119,6 +119,7 @@ func (s *Store) StartDerivedKeyValidation(ctx context.Context) {
 	if s == nil {
 		return
 	}
+	s.startBodyCompaction(ctx)
 	// The timings are read once, here: a test may set them before the call.
 	repairGap, recheck := derivedKeyRepairRecheckEvery, derivedKeyRecheckEvery
 	fullEvery, fullDelay := derivedKeyFullPassEvery, derivedKeyFullPassDelay

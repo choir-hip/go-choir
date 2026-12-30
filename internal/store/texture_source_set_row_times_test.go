@@ -141,12 +141,7 @@ func TestTextureSourceSetRetireSparesAnEarlierEntityThatDiffers(t *testing.T) {
 	withRetireKnobs(t)
 	ctx := context.Background()
 	h, start, caller, rev := seedRowTimes(t, "rev-entity", -time.Second, -time.Second, nil)
-	res, err := h.live.db.ExecContext(ctx, `UPDATE og_bodies SET body = json_set(CAST(body AS TEXT), '$.legacy_source_entity_id', 'src-other')
-		WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE object_kind = ? ORDER BY canonical_id LIMIT 1)`, string(TextureSourceEntityObjectKind))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
+	if n := patchSourceBodies(t, h.live, "object_kind = ? ORDER BY canonical_id LIMIT 1", "$.legacy_source_entity_id", "src-other", string(TextureSourceEntityObjectKind)); n != 1 {
 		t.Fatalf("setup changed %d entity rows, want 1", n)
 	}
 	pass, err := h.live.retireTextureSourceSetsPass(ctx)

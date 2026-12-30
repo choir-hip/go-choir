@@ -1820,11 +1820,7 @@ func TestTextureSourceSetRetireCursorAdvancesPastSpared(t *testing.T) {
 		[]texturedoc.SourceEntity{a}, []string{"src-a"})
 	// Corrupt doc-a's ref record metadata inside its body so it fails parity
 	// and is spared; its outer doc_id key stays valid and indexed.
-	mutate := `UPDATE og_bodies SET body = CAST(json_set(CAST(body AS TEXT), '$.metadata.legacy_writer_note', 'not derivable') AS BLOB)
-		WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE object_kind = 'choir.source_ref' AND json_extract(metadata, '$.doc_id') = 'doc-a-spared')`
-	if _, err := s.db.ExecContext(ctx, mutate); err != nil {
-		t.Fatal(err)
-	}
+	patchSourceBodies(t, s, `object_kind = 'choir.source_ref' AND json_extract(metadata, '$.doc_id') = 'doc-a-spared'`, "$.metadata.legacy_writer_note", "not derivable")
 	if err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{PageSize: 64}); err != nil {
 		t.Fatalf("ValidateDerivedKeys: %v", err)
 	}
@@ -2079,7 +2075,7 @@ func TestTextureSourceSetRetireDocKeyParityValidatedAndUnvalidated(t *testing.T)
 				var metadata string
 				var body []byte
 				if err := s.db.QueryRowContext(ctx, `SELECT CAST(h.metadata AS TEXT), b.body
-					FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, otherObjID).Scan(&metadata, &body); err != nil {
+					FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, otherObjID).Scan(&metadata, objectgraph.ScanBody(&body)); err != nil {
 					t.Fatalf("read other ref %s: %v", otherObjID, err)
 				}
 				rawMeta := []byte(metadata)
@@ -2205,7 +2201,7 @@ func TestTextureSourceSetRetireStreamsRevisionsBoundedMemory(t *testing.T) {
 		var metaRaw string
 		var body []byte
 		if err := s.db.QueryRowContext(ctx, `SELECT CAST(h.metadata AS TEXT), b.body
-			FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, cid).Scan(&metaRaw, &body); err != nil {
+			FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, cid).Scan(&metaRaw, objectgraph.ScanBody(&body)); err != nil {
 			t.Fatalf("read rev %s: %v", revID, err)
 		}
 		var meta map[string]any
@@ -2663,7 +2659,7 @@ func TestTextureSourceSetRetireNullDocKeyWithSecondAttemptReload(t *testing.T) {
 	var wrongMetaRaw string
 	var wrongBody []byte
 	if err := s.db.QueryRowContext(ctx, `SELECT CAST(h.metadata AS TEXT), b.body
-		FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, wrongCID).Scan(&wrongMetaRaw, &wrongBody); err != nil {
+		FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, wrongCID).Scan(&wrongMetaRaw, objectgraph.ScanBody(&wrongBody)); err != nil {
 		t.Fatalf("read wrong-header revision: %v", err)
 	}
 	var wrongMeta map[string]any
@@ -2800,7 +2796,7 @@ func TestTextureSourceSetRetireSharedRevisionIDWithWrongHeaderSparesAll(t *testi
 	var metaRaw string
 	var body []byte
 	if err := s.db.QueryRowContext(ctx, `SELECT CAST(h.metadata AS TEXT), b.body
-		FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, canonicalA).Scan(&metaRaw, &body); err != nil {
+		FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`, canonicalA).Scan(&metaRaw, objectgraph.ScanBody(&body)); err != nil {
 		t.Fatalf("read rev A header: %v", err)
 	}
 	var meta map[string]any
@@ -2919,7 +2915,7 @@ func TestTextureSourceSetRetireValidHeaderBodyIdentityMismatchSpares(t *testing.
 			}
 			var body []byte
 			if err := s.db.QueryRowContext(ctx, `SELECT b.body FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id
-				WHERE h.canonical_id = ?`, cid).Scan(&body); err != nil {
+				WHERE h.canonical_id = ?`, cid).Scan(objectgraph.ScanBody(&body)); err != nil {
 				t.Fatalf("read revision body: %v", err)
 			}
 			var fields map[string]any
@@ -2989,7 +2985,7 @@ func TestTextureSourceSetRetireOpAllRevisionsUnusable(t *testing.T) {
 	}
 	var body []byte
 	if err := s.db.QueryRowContext(ctx, `SELECT b.body FROM og_objects h JOIN og_bodies b ON b.obj_id = h.obj_id
-		WHERE h.canonical_id = ?`, mismatchCID).Scan(&body); err != nil {
+		WHERE h.canonical_id = ?`, mismatchCID).Scan(objectgraph.ScanBody(&body)); err != nil {
 		t.Fatal(err)
 	}
 	var fields map[string]any
@@ -3890,16 +3886,16 @@ func TestTextureSourceSetRetireCompactRowParity(t *testing.T) {
 
 	// In-place mutated source_ref body fields reload via PK and report exact ref_field_* reasons.
 	for _, tc := range []struct {
-		name      string
-		sqlUpdate string
-		want      textureRetireSpareReason
+		name        string
+		path, value string
+		want        textureRetireSpareReason
 	}{
-		{"display_mode", `json_set(CAST(body AS TEXT), '$.display_mode', 'expanded_ref')`, "ref_field_display_mode"},
-		{"citation_state", `json_set(CAST(body AS TEXT), '$.citation_state', 'removed')`, "ref_field_citation_state"},
-		{"content_hash", `json_set(CAST(body AS TEXT), '$.content_hash', 'sha256-wrong')`, "ref_field_content_hash"},
-		{"body_node", `json_set(CAST(body AS TEXT), '$.body_node_id', 'node-wrong')`, "ref_field_body_node"},
-		{"revision", `json_set(CAST(body AS TEXT), '$.doc_id', 'doc-wrong')`, "ref_field_revision"},
-		{"version", `json_set(CAST(body AS TEXT), '$.version_id', 'ver-wrong')`, "ref_field_version"},
+		{"display_mode", "$.display_mode", "expanded_ref", "ref_field_display_mode"},
+		{"citation_state", "$.citation_state", "removed", "ref_field_citation_state"},
+		{"content_hash", "$.content_hash", "sha256-wrong", "ref_field_content_hash"},
+		{"body_node", "$.body_node_id", "node-wrong", "ref_field_body_node"},
+		{"revision", "$.doc_id", "doc-wrong", "ref_field_revision"},
+		{"version", "$.version_id", "ver-wrong", "ref_field_version"},
 	} {
 		t.Run("pk reload "+tc.name, func(t *testing.T) {
 			h, start, caller := newTextureRetireHarness(t)
@@ -3911,9 +3907,7 @@ func TestTextureSourceSetRetireCompactRowParity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.db.ExecContext(ctx, `UPDATE og_bodies SET body = CAST(`+tc.sqlUpdate+` AS BLOB) WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE canonical_id = ?)`, refCID); err != nil {
-				t.Fatal(err)
-			}
+			patchSourceBodies(t, s, "canonical_id = ?", tc.path, tc.value, refCID)
 			validateTextureRetireDerivedKeys(t, s)
 			revCID, _ := lifecycleCanonicalID(ogKindTexRev, owner, computer, "rev-field-"+tc.name)
 			planned, spared, err := s.textureSourceSetRetirePlan(ctx, []textureSourceSetRetireCandidate{{
@@ -4002,4 +3996,34 @@ func TestTextureRetireRefSummaryCoversEveryField(t *testing.T) {
 			t.Errorf("textureRetireRefRow.%s has kind %s; the row must stay noscan", f.Name, f.Type.Kind())
 		}
 	}
+}
+
+// Patch decoded JSON so corruption fixtures exercise the same logical
+// mutation regardless of how production stored the original body.
+func patchSourceBodies(t *testing.T, s *Store, where, path, value string, args ...any) int {
+	t.Helper()
+	rows, err := s.readDB.Query("SELECT obj_id,body FROM og_bodies WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE "+where+")", args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var id int64
+		var raw []byte
+		if err := rows.Scan(&id, objectgraph.ScanBody(&raw)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec("UPDATE og_bodies SET body=CAST(json_set(?,?,?) AS BLOB) WHERE obj_id=?", string(raw), path, value, id); err != nil {
+			t.Fatal(err)
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if count == 0 {
+		t.Fatal("no source fixture rows patched")
+	}
+	return count
 }

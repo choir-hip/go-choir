@@ -154,7 +154,7 @@ func (s *Store) ReplaceWorkspace(quarantineDir string) (*Store, WorkspaceReplace
 	if err := os.Rename(statePath, receipt.QuarantinedMarker); err != nil && !os.IsNotExist(err) {
 		return nil, receipt, fmt.Errorf("runtime store: replace workspace: quarantine state file: %w", err)
 	}
-	for _, suffix := range []string{"-wal", "-shm"} {
+	for _, suffix := range []string{"-wal", "-shm", ".zstd-cursor"} {
 		if err := os.Rename(statePath+suffix, receipt.QuarantinedMarker+suffix); err != nil && !os.IsNotExist(err) {
 			return nil, receipt, fmt.Errorf("runtime store: replace workspace: quarantine state file%s: %w", suffix, err)
 		}
@@ -519,6 +519,9 @@ func (s *Store) closeWithDeadline(deadline time.Time) error {
 	defer s.closeMu.Unlock()
 	if s.closedOK {
 		return nil
+	}
+	if err := s.stopBodyCompaction(deadline); err != nil {
+		return err
 	}
 	// The lease goroutines (seeder, refill) stop first: they append through the
 	// tape and read the pools Close is about to close.

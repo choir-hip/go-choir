@@ -67,9 +67,8 @@ func seedDrainDocs(t *testing.T, spared, good int) (*Store, string, string) {
 		textureRetireSeedRevisionScoped(t, s, start.OwnerID, start.ComputerID, doc, "rev-"+doc, caller.RunID, "Text.",
 			[]texturedoc.SourceEntity{a}, []string{"src-a"})
 	}
-	if _, err := s.db.ExecContext(context.Background(), `UPDATE og_bodies SET body = CAST(json_set(CAST(body AS TEXT), '$.metadata.private_stored_key', 'private stored text') AS BLOB)
-		WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE object_kind = 'choir.source_ref' AND json_extract(metadata, '$.doc_id') LIKE 'doc-a-spared-%')`); err != nil {
-		t.Fatal(err)
+	if spared > 0 {
+		patchSourceBodies(t, s, `object_kind = 'choir.source_ref' AND json_extract(metadata, '$.doc_id') LIKE 'doc-a-spared-%'`, "$.metadata.private_stored_key", "private stored text")
 	}
 	validateTextureRetireDerivedKeys(t, s)
 	return s, start.OwnerID, start.ComputerID

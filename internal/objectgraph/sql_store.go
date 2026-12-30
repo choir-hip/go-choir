@@ -716,8 +716,12 @@ func ObjectHeaderUpsertArgs(obj Object) []any {
 }
 
 // ObjectBodyUpsertArgs binds ObjectBodyUpsertSQL for obj's body under objID.
-func ObjectBodyUpsertArgs(objID int64, obj Object) []any {
-	return []any{objID, obj.Body}
+func ObjectBodyUpsertArgs(objID int64, obj Object) ([]any, error) {
+	stored, _, err := EncodeBodyForKind(obj.ObjectKind, obj.Body)
+	if err != nil {
+		return nil, err
+	}
+	return []any{objID, stored}, nil
 }
 
 // ObjectWriteTx is what WriteObjectTx writes through: a *sql.Tx (or the
@@ -735,7 +739,11 @@ func WriteObjectTx(ctx context.Context, x ObjectWriteTx, obj Object) (int64, err
 	if err := x.QueryRowContext(ctx, ObjectHeaderUpsertSQL, ObjectHeaderUpsertArgs(obj)...).Scan(&objID); err != nil {
 		return 0, fmt.Errorf("write object header %s: %w", obj.CanonicalID, err)
 	}
-	if _, err := x.ExecContext(ctx, ObjectBodyUpsertSQL, ObjectBodyUpsertArgs(objID, obj)...); err != nil {
+	args, err := ObjectBodyUpsertArgs(objID, obj)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := x.ExecContext(ctx, ObjectBodyUpsertSQL, args...); err != nil {
 		return 0, fmt.Errorf("write object body %s: %w", obj.CanonicalID, err)
 	}
 	return objID, nil
@@ -749,7 +757,11 @@ func WriteObjectStmts(ctx context.Context, header, body *sql.Stmt, obj Object) (
 	if err := header.QueryRowContext(ctx, ObjectHeaderUpsertArgs(obj)...).Scan(&objID); err != nil {
 		return 0, fmt.Errorf("write object header %s: %w", obj.CanonicalID, err)
 	}
-	if _, err := body.ExecContext(ctx, ObjectBodyUpsertArgs(objID, obj)...); err != nil {
+	args, err := ObjectBodyUpsertArgs(objID, obj)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := body.ExecContext(ctx, args...); err != nil {
 		return 0, fmt.Errorf("write object body %s: %w", obj.CanonicalID, err)
 	}
 	return objID, nil

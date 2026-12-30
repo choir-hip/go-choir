@@ -153,6 +153,10 @@ type Store struct {
 	// served (the rate bound, texture.go).
 	textureSearchMu      sync.Mutex
 	textureSearchQueries map[string]int
+	// The compactor starts and stops under bodyMu (serialized with Close via closeMu).
+	bodyMu     sync.Mutex
+	bodyCancel context.CancelFunc
+	bodyDone   chan struct{}
 	// closeMu serializes Close and Reopen: a second Close waits for the
 	// first. closedOK (under closeMu) is set once a Close has closed the
 	// pools, and cleared by Reopen.
