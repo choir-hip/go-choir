@@ -1807,3 +1807,75 @@ func TestEmbeddingUsagePreBootWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddingUsageCoverageInterval(t *testing.T) {
+	f := newVecFixture(t)
+	start := f.store.usageStartedAt
+	if start.IsZero() {
+		t.Fatal("missing writer start")
+	}
+	now := start.Add(time.Minute)
+	f.store.nowFn = func() time.Time { return now }
+	h := NewHandler(f.svc)
+	for _, tc := range []struct {
+		name         string
+		since, until time.Time
+		code         int
+		complete     bool
+	}{
+		{"from_start", start, now, 200, true},
+		{"equal", start, start, 400, false},
+		{"inverted", now, start, 400, false},
+		{"future", now.Add(time.Hour), time.Time{}, 200, false},
+		{"at_watermark", now.Add(time.Microsecond), time.Time{}, 200, false},
+		{"submicrosecond", start.Add(1), start.Add(2), 200, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := f.store.ListEmbeddingUsage(context.Background(), EmbeddingUsageQuery{Since: tc.since, Until: tc.until})
+			if (err != nil) != (tc.code == 400) || p.CoverageComplete != tc.complete {
+				t.Errorf("direct complete=%v err=%v", p.CoverageComplete, err)
+			}
+			path := EmbeddingUsagePath + "?since=" + tc.since.Format(time.RFC3339Nano)
+			if !tc.until.IsZero() {
+				path += "&until=" + tc.until.Format(time.RFC3339Nano)
+			}
+			for _, suffix := range []string{"", "&format=ndjson", "&format=ndjson&limit=1"} {
+				req := httptest.NewRequest(http.MethodGet, path+suffix, nil)
+				req.RemoteAddr = "127.0.0.1:40000"
+				req.Header.Set("X-Internal-Caller", "true")
+				rr := httptest.NewRecorder()
+				h.HandleEmbeddingUsage(rr, req)
+				res := rr.Result()
+				if res.StatusCode != tc.code {
+					t.Errorf("%q status %d want %d", suffix, res.StatusCode, tc.code)
+					continue
+				}
+				if tc.code == 400 {
+					continue
+				}
+				if suffix == "" {
+					var body struct {
+						CoverageComplete bool      `json:"coverage_complete"`
+						Scope            string    `json:"coverage_scope"`
+						Since            time.Time `json:"coverage_since"`
+					}
+					if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.CoverageComplete != tc.complete || body.Scope != "writer_instance" || !body.Since.Equal(start) {
+						t.Errorf("JSON coverage %+v err=%v", body, err)
+					}
+					continue
+				}
+				hdr := res.Header
+				if suffix == "&format=ndjson" {
+					hdr = res.Trailer
+				}
+				want := "incomplete"
+				if tc.complete {
+					want = "complete"
+				}
+				if hdr.Get("X-Stream-Status") != want || res.Header.Get("X-Coverage-Since") != start.Format(time.RFC3339Nano) || res.Header.Get("X-Coverage-Scope") != "writer_instance" {
+					t.Errorf("%q coverage status %q scope %q", suffix, hdr.Get("X-Stream-Status"), res.Header.Get("X-Coverage-Scope"))
+				}
+			}
+		})
+	}
+}

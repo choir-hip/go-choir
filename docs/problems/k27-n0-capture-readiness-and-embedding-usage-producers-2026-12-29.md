@@ -188,3 +188,14 @@ Refuse complete coverage on exports without a lower bound or starting
 before the writer instance. This conservative choice sacrifices
 multi-boot completeness until a durable continuity proof exists. It
 assumes one corpusd writer and a monotone host clock.
+
+## Export interval validity
+
+The coverage predicate checked a requested end against the host clock
+but only compared the start against process startup. A future start or
+an inverted range could certify an empty result. Treat the effective
+half-open interval as one contract for direct reads, JSON, bounded
+NDJSON headers and streaming trailers. A nonempty interval within the
+writer's lifetime still cannot prove continuity across a deployment
+overlap. Name the coverage scope in every format. Require independent
+writer exclusivity evidence before any live freeze.
