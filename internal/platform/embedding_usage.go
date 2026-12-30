@@ -182,15 +182,15 @@ type embeddingUsageQueueItem struct {
 // embedding_usage_scopes) asynchronously on a single goroutine without ever
 // holding a mutex across channel sends/receives or database I/O.
 type embeddingUsageWriter struct {
-	store       *Store
-	mu          sync.Mutex // guards closed, queue, queuedRecs ONLY
-	closed      bool
-	queue       []embeddingUsageQueueItem
-	queuedRecs  int
-	notify      chan struct{} // buffered(1), signaled strictly outside mu
-	baseCtx     context.Context
-	cancel      context.CancelFunc
-	doneCh      chan struct{}
+	store      *Store
+	mu         sync.Mutex // guards closed, queue, queuedRecs ONLY
+	closed     bool
+	queue      []embeddingUsageQueueItem
+	queuedRecs int
+	notify     chan struct{} // buffered(1), signaled strictly outside mu
+	baseCtx    context.Context
+	cancel     context.CancelFunc
+	doneCh     chan struct{}
 }
 
 func (s *Store) getOrStartEmbeddingUsageWriter() *embeddingUsageWriter {
@@ -369,6 +369,9 @@ func (s *Store) beginEmbedUsageInFlight(owners []string, parent *embedUsageInFli
 	if !s.vec.usageWatermarkFloor.IsZero() && now.Before(s.vec.usageWatermarkFloor) {
 		now = s.vec.usageWatermarkFloor
 	}
+	if now.After(s.vec.usageLatestAttempt) {
+		s.vec.usageLatestAttempt = now
+	}
 	s.vec.usageInFlightSeq++
 	inf := &embedUsageInFlight{
 		id:          s.vec.usageInFlightSeq,
@@ -467,11 +470,16 @@ func (s *Store) snapshotUsageExport(reqUntil time.Time) (effectiveUntil time.Tim
 	defer s.vec.usagePurgeMu.Unlock()
 	clockNowUS := s.clockNow().UTC().Truncate(time.Microsecond)
 	realSnapshotNow := clockNowUS.Add(time.Microsecond)
-	snapNow := clockNowUS
-	if !s.vec.usageWatermarkFloor.IsZero() && snapNow.Before(s.vec.usageWatermarkFloor) {
-		snapNow = s.vec.usageWatermarkFloor
+	// An idle reader must not advance the next call's timestamp. At the
+	// same wall-clock tick the same half-open bound is still valid. A new
+	// dispatch at that bound must still appear in the next export.
+	snapshotNow := realSnapshotNow
+	if s.vec.usageWatermarkFloor.After(snapshotNow) {
+		snapshotNow = s.vec.usageWatermarkFloor
 	}
-	snapshotNow := snapNow.Add(time.Microsecond)
+	if !s.vec.usageLatestAttempt.Before(snapshotNow) {
+		snapshotNow = s.vec.usageLatestAttempt.Add(time.Microsecond)
+	}
 	if reqUntil.IsZero() {
 		effectiveUntil = snapshotNow
 	} else {
@@ -704,7 +712,7 @@ func collectEmbedOwners(owner string, scopes []embedItemScope) []string {
 
 // aggregateEmbedScopes determines whether a call is homogeneous (single scope,
 // stored directly on embedding_usage_records) or mixed-scope (shared host cost
-// stored once on embedding_usage_records with owner_id='', mixed_scope=true,
+// stored once on embedding_usage_records with an empty owner and mixed_scope=true,
 // plus detachable private per-scope item/byte/rune slices for
 // embedding_usage_scopes).
 func aggregateEmbedScopes(inputs []string, scopes []embedItemScope, fallbackOwner, fallbackComp string) (ownerID, compID string, mixed bool, slices []embedUsageScopeSlice) {
@@ -1114,8 +1122,10 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if s == nil {
 		return page, fmt.Errorf("embedding usage: nil store")
 	}
-	if err := s.FlushEmbeddingUsage(ctx); err != nil {
-		return page, fmt.Errorf("embedding usage: flush: %w", err)
+	if !req.snapshotPinned {
+		if err := s.FlushEmbeddingUsage(ctx); err != nil {
+			return page, fmt.Errorf("embedding usage: flush: %w", err)
+		}
 	}
 	var (
 		effectiveUntil  time.Time
@@ -1133,9 +1143,6 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	page.WriteErrors = s.EmbeddingUsageWriteErrors()
 	page.DroppedRecords = s.EmbeddingUsageDropped()
 	page.InFlightRecords = inFlight
-	page.CoverageComplete, page.CoverageReason = usageCoverageState(
-		page.WriteErrors, page.DroppedRecords, page.InFlightRecords, windowNotClosed,
-	)
 	if hook := s.vec.usageListHook; hook != nil {
 		if err := hook(); err != nil {
 			return page, err
@@ -1147,7 +1154,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 			return page, fmt.Errorf("embedding usage: check table: %w", err)
 		}
 		if !exists {
-			return page, nil
+			return page, fmt.Errorf("embedding usage: missing record ledger")
 		}
 		s.retrievalState.embeddingUsageReady.Store(true)
 	}
@@ -1165,62 +1172,59 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 
 	var query string
 	if owner != "" {
-		var hasScopes bool
-		if err := s.corpus().QueryRowContext(ctx, `SELECT to_regclass('embedding_usage_scopes') IS NOT NULL`).Scan(&hasScopes); err != nil {
-			return page, fmt.Errorf("embedding usage: check scopes table: %w", err)
+		// Always join the attribution ledger. Missing scopes cannot be
+		// interpreted as proof that this owner had no shared batches.
+		subCond := `owner_id = ?`
+		args = append(args, owner)
+		if comp != "" {
+			subCond += ` AND computer_id = ?`
+			args = append(args, comp)
 		}
-		if hasScopes {
-			subCond := `owner_id = ?`
-			args = append(args, owner)
-			if comp != "" {
-				subCond += ` AND computer_id = ?`
-				args = append(args, comp)
+		singleCond := `NOT r.mixed_scope AND r.owner_id = ?`
+		args = append(args, owner)
+		if comp != "" {
+			singleCond += ` AND r.computer_id = ?`
+			args = append(args, comp)
+		}
+		conds = append(conds, `((`+singleCond+`) OR (r.mixed_scope AND s.record_id IS NOT NULL))`)
+		if !req.Since.IsZero() {
+			conds = append(conds, `r.occurred_at >= ?`)
+			args = append(args, ceilMicrosecond(req.Since))
+		}
+		conds = append(conds, `r.occurred_at < ?`)
+		args = append(args, effectiveUntil)
+		if shape := strings.TrimSpace(req.Shape); shape != "" {
+			conds = append(conds, `r.shape = ?`)
+			args = append(args, shape)
+		}
+		if st := strings.TrimSpace(req.Status); st != "" {
+			if !validEmbedStatus(st) {
+				return page, fmt.Errorf("embedding usage: invalid status %q", st)
 			}
-			singleCond := `NOT r.mixed_scope AND r.owner_id = ?`
-			args = append(args, owner)
-			if comp != "" {
-				singleCond += ` AND r.computer_id = ?`
-				args = append(args, comp)
+			conds = append(conds, `r.status = ?`)
+			args = append(args, st)
+		}
+		if strings.TrimSpace(req.After) != "" {
+			afterAt, afterID, err := decodeUsageCursor(req.After)
+			if err != nil {
+				return page, fmt.Errorf("embedding usage: %w", err)
 			}
-			conds = append(conds, `((`+singleCond+`) OR (r.mixed_scope AND s.record_id IS NOT NULL))`)
-			if !req.Since.IsZero() {
+			afterCeil := ceilMicrosecond(afterAt)
+			if afterAt.Before(afterCeil) {
+				// Sub-microsecond cursor timestamp cannot equal any persisted
+				// microsecond row: (x, id) > (afterAt, afterID) <=> x >= ceil_us(afterAt).
 				conds = append(conds, `r.occurred_at >= ?`)
-				args = append(args, ceilMicrosecond(req.Since))
+				args = append(args, afterCeil)
+			} else {
+				conds = append(conds, `(r.occurred_at, r.record_id) > (?, ?)`)
+				args = append(args, afterCeil, afterID)
 			}
-			conds = append(conds, `r.occurred_at < ?`)
-			args = append(args, effectiveUntil)
-			if shape := strings.TrimSpace(req.Shape); shape != "" {
-				conds = append(conds, `r.shape = ?`)
-				args = append(args, shape)
-			}
-			if st := strings.TrimSpace(req.Status); st != "" {
-				if !validEmbedStatus(st) {
-					return page, fmt.Errorf("embedding usage: invalid status %q", st)
-				}
-				conds = append(conds, `r.status = ?`)
-				args = append(args, st)
-			}
-			if strings.TrimSpace(req.After) != "" {
-				afterAt, afterID, err := decodeUsageCursor(req.After)
-				if err != nil {
-					return page, fmt.Errorf("embedding usage: %w", err)
-				}
-				afterCeil := ceilMicrosecond(afterAt)
-				if afterAt.Before(afterCeil) {
-					// Sub-microsecond cursor timestamp cannot equal any persisted
-					// microsecond row: (x, id) > (afterAt, afterID) <=> x >= ceil_us(afterAt).
-					conds = append(conds, `r.occurred_at >= ?`)
-					args = append(args, afterCeil)
-				} else {
-					conds = append(conds, `(r.occurred_at, r.record_id) > (?, ?)`)
-					args = append(args, afterCeil, afterID)
-				}
-			}
-			args = append(args, limit+1)
-			// Project ONLY the queried owner's slice for mixed_scope batches
-			// (never exposing combined batch item_count, input_bytes, tokens,
-			// or co-batched owner/computer IDs).
-			query = `SELECT
+		}
+		args = append(args, limit+1)
+		// Project ONLY the queried owner's slice for mixed_scope batches
+		// (never exposing combined batch item_count, input_bytes, tokens,
+		// or co-batched owner/computer IDs).
+		query = `SELECT
 				r.record_id, r.batch_id, r.occurred_at, r.stage, r.shape, r.caller, r.embedder_unit, r.provider,
 				r.model_hash, r.served_model, r.attempt, r.status, r.error_class, r.http_status,
 				CASE WHEN r.mixed_scope THEN s.item_count ELSE r.item_count END,
@@ -1247,16 +1251,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 				WHERE ` + strings.Join(conds, " AND ") + `
 				ORDER BY r.occurred_at ASC, r.record_id ASC
 				LIMIT ?`
-		} else {
-			conds = append(conds, `NOT mixed_scope`, `owner_id = ?`)
-			args = append(args, owner)
-			if comp != "" {
-				conds = append(conds, `computer_id = ?`)
-				args = append(args, comp)
-			}
-		}
-	}
-	if query == "" {
+	} else {
 		if !req.Since.IsZero() {
 			conds = append(conds, `occurred_at >= ?`)
 			args = append(args, ceilMicrosecond(req.Since))
@@ -1352,6 +1347,9 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if err := rows.Err(); err != nil {
 		return page, fmt.Errorf("embedding usage: rows: %w", err)
 	}
+	page.CoverageComplete, page.CoverageReason = usageCoverageState(
+		page.WriteErrors, page.DroppedRecords, page.InFlightRecords, windowNotClosed,
+	)
 	return page, nil
 }
 
