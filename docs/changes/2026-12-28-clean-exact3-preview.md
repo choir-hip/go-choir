@@ -2691,3 +2691,38 @@ post-main check-mobile.sh passed both host checks and four tests.
 Fixed dark colors and the queue loop still produce compiler warnings.
 Physical iOS, background audio and independent verification of audible
 speech remain open. The Web preview and store apps did not change.
+
+### Native Autoradio playback transport
+
+The first native preview sends speech straight to the system synthesizer.
+The pinned Exact Android build adds its playback service only when the
+plan contains an audio node. Direct speech bypasses that service and has
+no resumable track. Render just the current summary to scratch space and
+give the resulting file to Exact audio. Test premature advance when
+synthesis finishes, skipping while paused, stale output after Stop,
+manual changes and end of queue. Inspect visible and background playback
+on a device. Proof pending. Orange client change. Revert to restore direct
+speech. No change to Web, publisher access or store builds.
+
+The first Moto run paused offscreen at 10,823 ms and resumed at 10,829
+ms. At the story boundary the media session disappeared until foreground
+return. Both pinned hosts defer a new source while offscreen. A file
+ready to play must not show On air until the player sends Play. Check
+late replies, playback errors and terminal advance independently.
+Android must discard an initializing voice on cancellation so its late
+callback cannot affect a replacement.
+
+On the iPhone simulator the first renderer waited for zero frames even
+though the file already held 21 seconds of speech. An isolated voice
+probe reported 256-frame buffers followed by one frame and didFinish.
+Use the delegate as the completion signal, including cancellation, and
+keep the writer private until it closes. Never treat synthesis completion
+as a playback event.
+
+Both Exact host checks and seven hostless tests pass. The two event tests
+exercise the handlers through taps injected only into a temporary copy.
+On the Moto G Stylus 5G (2023), the revised APK exposed the system
+player and the background probe saw 3,995 ms paused, 3,998 ms playing
+and 5,819 ms paused for the same story. Onscreen Pause, Resume and Stop
+also worked. See the [replay](../evidence/k26-ui-perf-2026-12-29.md#media-controls-on-a-physical-android-phone).
+The iOS completion correction still needs simulator proof.

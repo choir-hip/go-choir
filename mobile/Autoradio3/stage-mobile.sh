@@ -22,8 +22,7 @@ const types=['type FrontRoute =','type FrontEntity =','type ImageCredit =','type
 fs.writeFileSync(dst+'/app.contract',fs.readFileSync(src+'/mobile.contract','utf8').replace('// Public feed declarations',types+front))
 JS
 (cd "$out" && exact module install speech-synthesis)
-# The stock module reports idle for both completion and interruption.
-# Keep only platform speech callbacks in the provider. Exact owns the queue.
-patch -s -f -p1 -d "$out/modules/speech-synthesis" < "$here/speech.patch"
+# Register the pinned module as usual, then use file synthesis on both hosts.
+cp -R "$here/narration/." "$out/modules/speech-synthesis/"
 rm "$out/modules/speech-synthesis/web/index.mjs"
 bun "$here/mobile-field.ts" "$out/app.contract"

@@ -1366,11 +1366,21 @@ stage-mobile.sh shares the manifest and publicFront declarations with
 Web, binding the serving origin to choir.news. mobile.contract owns the
 queue for both native hosts. mobile-field.ts emits literal SVG paths from
 the shared paint model at build time because native admission rejects
-dynamic paths. The speech module patch reports terminal events by
-utterance ID and removes word progress. Keep queue policy in Exact.
-The standalone Apple tool includes the generated speech module.
-The iOS provider activates its own playback session for speech.
-Neither the manifest nor simulator checks prove background playback.
+dynamic paths. The staged local speech module renders only the
+selected summary. iOS writes a CAF under the app's temporary directory.
+Android writes a WAV under cacheDir/tmp. Both map to app:/tmp/autoradio/
+on this pin. A unique filename per selection gives Exact a fresh audio
+node. Stop, replacement and module destruction retire the file.
+
+The Contract owns Play, Pause, Resume, Stop and advance. The player
+reports completion separately from speech synthesis. Android requires
+both audio_session playback and an audio node to include PlaybackService
+(see engine/core-link/src/predicates.rs). Inspect the built manifest.
+On Apple use the standalone build with the generated speech provider.
+Test offscreen resume and advancing to a different file separately.
+Apple video/AudioPlayer.swift defers a changed source in the background.
+Android ExactAudioHost.sync requires a visible host or existing player
+ownership to start. Neither implies continuous offscreen sequencing.
 
 Simplex on the pinned static Web compiler uses dynamic polygon points.
 A continuous fill-opacity or a fill taken from a projected row was refused

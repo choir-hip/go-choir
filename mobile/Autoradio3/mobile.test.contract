@@ -1,47 +1,72 @@
-test "Only natural completion advances the front, without another fetch":
+test "Rendering prepares the selected story without advancing or refetching":
   answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
-  answer call "speak" with {"id":"one"}
-  answer events "voice" with [at 10 {"utterance":"one","phase":"speaking"}, at 20 {"utterance":"one","phase":"finished"}]
-  expect text "mobile-headline" == "First"
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
   tap "mobile-play"
   clock +10
-  answer call "speak" with {"id":"two"}
-  clock +12
-  expect text "mobile-headline" == "Second"
+  expect text "mobile-headline" == "First"
+  expect tree has "mobile-audio"
+  expect enabled "mobile-pause"
+  expect state onAir == false
   expect fetch "https://choir.news/api/platform/publications/front?limit=100" times == 1
+  expect sent renderSpeech times == 1
   expect no failures
 
-test "An interruption keeps the story available to play again":
+test "Pause and resume reuse the current file":
   answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
-  answer call "speak" with {"id":"one"}
-  answer events "voice" with [at 10 {"utterance":"one","phase":"interrupted"}]
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
   tap "mobile-play"
-  clock +12
-  expect enabled "mobile-play"
+  clock +10
+  tap "mobile-pause"
+  expect enabled "mobile-resume"
+  tap "mobile-resume"
+  expect tree has "mobile-audio"
+  expect enabled "mobile-pause"
   expect text "mobile-headline" == "First"
+  expect sent renderSpeech times == 1
   expect no failures
 
-test "A late finish after Stop cannot restart the queue":
+test "Stop retires a paused story":
   answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
-  answer call "speak" with {"id":"one"}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
   answer call "cancelSpeech" with null
-  answer events "voice" with [at 10 {"utterance":"one","phase":"finished"}]
   tap "mobile-play"
+  clock +10
+  tap "mobile-pause"
   tap "mobile-stop"
-  clock +12
+  clock +10
+  expect tree missing "mobile-audio"
   expect enabled "mobile-play"
   expect text "mobile-headline" == "First"
+  expect sent renderSpeech times == 1
   expect no failures
 
-test "Next starts the next story and its completion stops at the end":
+test "Next replaces the paused story":
   answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
-  answer call "speak" with {"id":"last"}
-  answer call "cancelSpeech" with null
-  answer events "voice" with [at 10 {"utterance":"last","phase":"finished"}]
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  tap "mobile-play"
+  clock +10
+  tap "mobile-pause"
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
   tap "mobile-next"
+  clock +10
   expect text "mobile-headline" == "Second"
   expect disabled "mobile-next"
-  clock +12
+  expect tree has "mobile-audio"
+  expect enabled "mobile-pause"
+  expect sent renderSpeech times == 2
+  expect state sourceURL == "app:/tmp/second.wav"
+  expect no failures
+
+test "Stop during synthesis ignores the late file":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "renderSpeech" with {"url":"app:/tmp/late.wav"}
+  answer call "cancelSpeech" with null
+  defer send rendered
+  tap "mobile-play"
+  expect tree missing "mobile-audio"
+  tap "mobile-stop"
+  release send rendered
   expect enabled "mobile-play"
-  expect text "mobile-headline" == "Second"
+  expect tree missing "mobile-audio"
+  expect state requested == false
   expect no failures

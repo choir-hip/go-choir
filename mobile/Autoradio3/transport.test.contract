@@ -1,0 +1,33 @@
+test "Only an ended event advances and the final story stops":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  answer call "cancelSpeech" with null
+  tap "mobile-play"
+  tap "report-play"
+  expect state onAir == true
+  tap "report-pause"
+  tap "report-ended"
+  expect sent renderSpeech times == 1
+  tap "report-play"
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
+  tap "report-ended"
+  expect sent renderSpeech times == 2
+  expect state sourceURL == "app:/tmp/second.wav"
+  expect state onAir == false
+  tap "report-play"
+  tap "report-ended"
+  expect tree missing "mobile-audio"
+  expect enabled "mobile-play"
+  expect no failures
+
+test "A refused file stops the player without skipping":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}}]}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  answer call "cancelSpeech" with null
+  tap "mobile-play"
+  tap "report-error"
+  expect state broken == true
+  expect state requested == false
+  expect tree missing "mobile-audio"
+  expect sent renderSpeech times == 1
+  expect no failures
