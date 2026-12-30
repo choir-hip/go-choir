@@ -106,7 +106,7 @@ func (rt *Runtime) validateCaptureReply(ctx context.Context, o, c string, r type
 			return permanentNewsErr(errors.New("wrong proposer"))
 		}
 	}
-	a, err := rt.store.GetCommitmentRecord(withKernelReader(ctx), o, c, u.ThreeCast.RevisionRef)
+	a, err := rt.store.GetCommitmentRecord(newsKernelReader(ctx), o, c, u.ThreeCast.RevisionRef)
 	if errors.Is(err, store.ErrNotFound) {
 		return permanentNewsErr(err)
 	}
@@ -151,7 +151,7 @@ func (rt *Runtime) HandleCaptureHostInbox(ctx context.Context, o, c, host string
 	if !deskmanifest.IsCaptureHostInbox(host) {
 		return errors.New("invalid capture host")
 	}
-	ctx = withKernelReader(ctx)
+	ctx = newsKernelReader(ctx)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -277,7 +277,7 @@ func (rt *Runtime) observeCaptureAction(ctx context.Context, o, c string, a type
 	default:
 		return nil
 	}
-	action, err := rt.store.GetCommitmentRecord(withKernelReader(ctx), o, c, prefix+a.Subbeat+":"+a.AssignmentID)
+	action, err := rt.store.GetCommitmentRecord(newsKernelReader(ctx), o, c, prefix+a.Subbeat+":"+a.AssignmentID)
 	if errors.Is(err, store.ErrNotFound) {
 		// A revoked capture or deleted story can leave no open or feed to score.
 		return nil
@@ -293,7 +293,7 @@ func (rt *Runtime) observeCaptureAction(ctx context.Context, o, c string, a type
 		return nil
 	}
 	for _, id := range action.Cast.Captures {
-		m, found, err := rt.store.EventMembershipOf(withKernelReader(ctx), o, c, id)
+		m, found, err := rt.store.EventMembershipOf(newsKernelReader(ctx), o, c, id)
 		if err != nil {
 			return err
 		}

@@ -21,6 +21,12 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
 
+// newsKernelReader scopes trusted host reads to a child context even when
+// the calling cell already names a desk. Never pass it back to the cell.
+func newsKernelReader(ctx context.Context) context.Context {
+	return objectgraph.WithReader(ctx, objectgraph.WriterKernel)
+}
+
 func newsHost(desk string) string { return strings.Replace(desk, ":", "-host:", 1) }
 
 func newsEntity(desk string) string {
@@ -171,7 +177,7 @@ func newsRejectionNotice(c, desk, host, recordID, reason string) types.Commitmen
 // A same-host Cast can join a live round. Only split off an abandoned
 // round when its recipient has consumed everything and cannot resume.
 func (rt *Runtime) prepareNewsCast(ctx context.Context, o, c string, cast types.CommitmentRecord) error {
-	ctx = withKernelReader(ctx)
+	ctx = newsKernelReader(ctx)
 	desk, host := cast.Inbox, cast.SenderInbox
 	if existing, err := rt.store.GetCommitmentRecord(ctx, o, c, cast.RecordID); err == nil && existing != nil {
 		return nil // replay must not close a subsequent round
@@ -293,7 +299,7 @@ func storyProjectionFromRevision(docID, pub, revID, route string, version int, r
 }
 
 func (rt *Runtime) assignPublication(ctx context.Context, p StoryPublisher, v StoryVersion) error {
-	ctx = withKernelReader(ctx)
+	ctx = newsKernelReader(ctx)
 	routes, ok := p.(StoryRoutePublisher)
 	if !ok {
 		return fmt.Errorf("publication route unavailable")
@@ -421,7 +427,7 @@ func fitNewsBrief(view *yaegikernel.InboxRecord, brief newsBrief) {
 // guest RLM's read view of a host assignment, keeping guest-authored strings
 // strictly out of persisted OriginSystem Cast bodies (A6).
 func (rt *Runtime) newsAssignmentView(ctx context.Context, o, c, desk string, rec types.CommitmentRecord, view *yaegikernel.InboxRecord) error {
-	ctx = withKernelReader(ctx)
+	ctx = newsKernelReader(ctx)
 	slug := strings.TrimSpace(rec.SubjectRefs["beat_slug"])
 	brief := newsBrief{BeatSlug: slug}
 	if desk != deskmanifest.FrontInbox {
@@ -683,7 +689,7 @@ func (rt *Runtime) activeNominations(ctx context.Context, o, c string, round int
 }
 
 func (rt *Runtime) validateNewsReply(ctx context.Context, o, c, desk string, r types.CommitmentRecord) error {
-	ctx = withKernelReader(ctx)
+	ctx = newsKernelReader(ctx)
 	if !newsReply(r, desk) {
 		return permanentNewsErr(fmt.Errorf("expected final public report from %s to its own host", desk))
 	}
@@ -791,7 +797,7 @@ func (rt *Runtime) HandleNewsroomHostInbox(ctx context.Context, o, c, host strin
 		return fmt.Errorf("invalid newsroom host")
 	}
 	desk := strings.Replace(host, "-host:", ":", 1)
-	ctx = withKernelReader(ctx)
+	ctx = newsKernelReader(ctx)
 	after, err := rt.store.ReaderCursor(ctx, o, c, host, host)
 	if err != nil {
 		return err

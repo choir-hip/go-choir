@@ -294,6 +294,11 @@ func validateSemanticActIntent(in yaegikernel.StagedIntent) error {
 		// A desk inbox (texture:<doc>, research:<doc>) names the desk and the
 		// subject; records routes address one (Cut 1 L3b).
 		desk, subject, _ := strings.Cut(to, ":")
+		// These host inboxes have no agent profile. Only reports can
+		// target them. ResolveAddress checks the sender's exact route.
+		if in.Kind == yaegikernel.IntentReport && (deskmanifest.IsNewsroomHostInbox(to) || deskmanifest.IsCaptureHostInbox(to)) {
+			return nil
+		}
 		if desk == deskmanifest.ResearchHostInboxDesk && strings.TrimSpace(subject) != "" {
 			return nil
 		}
@@ -860,12 +865,15 @@ func rlmReductionForDeskCall(ctx context.Context, rt *Runtime) *rlmCallReduction
 	if channel == "" || execCtx.RunID == "" {
 		return inert
 	}
-	cursor, err := LoadInboxCursorForDesk(store.WithRunMemoryReadSite(ctx, "desk_cell_start"), rt.store, execCtx.OwnerID, deskAgentForCursor(execCtx), channel)
+	desk := deskAgentForCursor(execCtx)
+	cursor, err := LoadInboxCursorForDesk(store.WithRunMemoryReadSite(ctx, "desk_cell_start"), rt.store, execCtx.OwnerID, desk, channel)
 	if err != nil {
+		log.Printf("runtime: rlmReductionForDeskCall %s (%s): LoadInboxCursorForDesk: %v", desk, execCtx.RunID, err)
 		return inert
 	}
 	inbox, highWater, err := AssembleCellInbox(ctx, rt, channel, cursor)
 	if err != nil {
+		log.Printf("runtime: rlmReductionForDeskCall %s (%s): AssembleCellInbox: %v", desk, execCtx.RunID, err)
 		return inert
 	}
 	requester := ""
@@ -883,7 +891,8 @@ func rlmReductionForDeskCall(ctx context.Context, rt *Runtime) *rlmCallReduction
 			// Texture's frame decides what its cells see (Cut 2 2a).
 			runID = execCtx.RunID
 		}
-		if records, err = rt.loadCellRecords(ctx, execCtx.OwnerID, execCtx.ComputerID, deskAgentForCursor(execCtx), runID); err != nil {
+		if records, err = rt.loadCellRecords(ctx, execCtx.OwnerID, execCtx.ComputerID, desk, runID); err != nil {
+			log.Printf("runtime: rlmReductionForDeskCall %s (%s): loadCellRecords: %v", desk, execCtx.RunID, err)
 			return inert
 		}
 		// A Texture cell reads, and marks read, only the records its frame
@@ -901,7 +910,7 @@ func rlmReductionForDeskCall(ctx context.Context, rt *Runtime) *rlmCallReduction
 		toolCtx: nil, // non-capsule desk — no capsule tool context
 		scope: ReductionScope{
 			FromAgentID: execCtx.AgentID,
-			DeskAgentID: deskAgentForCursor(execCtx),
+			DeskAgentID: desk,
 			FromRole:    role,
 			ChannelID:   channel,
 			RunID:       execCtx.RunID,

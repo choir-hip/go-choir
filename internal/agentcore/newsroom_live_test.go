@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
@@ -104,6 +105,10 @@ func TestLiveNewsroom(t *testing.T) {
 		}
 		if second, e := rt.WakeRecordsInbox(ctx, o, c, desk); e != nil || second != nil {
 			t.Fatal("active run not coalesced", e)
+		}
+		if desk == "front:front" {
+			body := checkNewsroomCell(t, rt, run, "front", 1)
+			checkNewsroomStories(t, o, body, map[string]string{"tech": "Harbor opens today.", second: "Freight resumes."})
 		}
 		page, err := rt.loadCellRecords(ctx, o, c, desk, run.RunID)
 		want := 1
@@ -248,6 +253,16 @@ func TestLiveNewsroom(t *testing.T) {
 }
 
 func TestNewsroomIsolation(t *testing.T) {
+	for _, host := range []string{"beat-host:offbeats", "front-host:front", "capture-host:capture"} {
+		in := yaegikernel.StagedIntent{Kind: yaegikernel.IntentReport, ToDesk: host, Packet: "{}"}
+		if err := validateSemanticActIntent(in); err != nil {
+			t.Fatal(err)
+		}
+		in.Kind, in.TargetRef = yaegikernel.IntentReply, "ask"
+		if err := validateSemanticActIntent(in); err == nil {
+			t.Fatalf("non-report accepted for %s", host)
+		}
+	}
 	for _, pair := range [][2]string{
 		{"beat:tech", "beat-host:world"},
 		{"beat:tech", "front:front"},
@@ -494,5 +509,127 @@ func TestNewsroomRoundRecovery(t *testing.T) {
 			send("fourth", 1)
 			send("fifth", 2)
 		})
+	}
+}
+
+// Failure modes: inherited desk authority makes reduction inert, drops pins
+// or text, stalls the cursor, or escapes the host and admits raw Texture reads.
+func checkNewsroomCell(t *testing.T, rt *Runtime, run *types.RunRecord, role string, want int) string {
+	t.Helper()
+	deskTestWorkerBin(t)
+	if run.AgentProfile != role {
+		t.Fatalf("profile %q, want %q", run.AgentProfile, role)
+	}
+	ctx := toolregistry.WithExecutionContext(withDeskReader(context.Background(), role), toolregistry.ExecutionContext{
+		OwnerID: run.OwnerID, ComputerID: run.ComputerID, AgentID: run.AgentID, ChannelID: run.ChannelID,
+		RunID: run.RunID, RunRecord: run, Profile: role, Role: role,
+	})
+	defer objectgraph.SetModeForTest(objectgraph.WriterGateEnforce)()
+	objectgraph.ResetReaderGateCounts()
+	defer requireNoReaderCrossings(t, role)
+	r := rlmReductionForDeskCall(ctx, rt)
+	if !r.active || len(r.records.view) != want {
+		t.Fatalf("%s active=%t records=%d, want %d", role, r.active, len(r.records.view), want)
+	}
+	workers := newDeskSessionWorkers()
+	defer workers.closeAll()
+	tool := newDeskGoEvalTool(rt, workers, role)
+	source := `import "choir"
+rs := choir.Records()
+fmt.Println("records", len(rs), rs[len(rs)-1].Body)`
+	// Only a committed reply consumes newsroom records. Read-only cells
+	// must leave their assignments available for the next decision.
+	var wantCursor int64
+	if role == "beat" {
+		decision := types.BeatDecision{
+			SchemaVersion: types.BeatDecisionSchemaV1, BeatSlug: "offbeats",
+			OrderedEntries: []types.NewsroomEntry{{PublicationID: types.StoryPublicationID(run.OwnerID, "harbor"), RevisionID: "rev-harbor", VersionNumber: 1, Rank: 1, Prominence: .8}},
+			ThreeCast: types.ThreeCast{SchemaVersion: types.ThreeCastSchemaV1, Pastcast: &types.CastFactor{Summary: "Closed"}, Nowcast: &types.CastFactor{Summary: "Open"},
+				Forecast: []types.ThreeCastForecastClaim{{Claim: "Ships return", HorizonHours: 24, Probability: .72, Falsifier: "No ships", SettlementRule: "Port register"}}},
+		}
+		packet := mustCanonicalJSON(map[string]any{"kind": "evidence_update", "summary": "Port update", "work_disposition": "completed", "beat_decision": decision})
+		source += fmt.Sprintf("\nchoir.ReportPacket(rs[0].From, %q, \"\")", string(packet))
+		wantCursor = int64(want)
+	}
+	out, err := tool.Func(ctx, mustCanonicalJSON(map[string]any{"timeout_ms": 15000, "source": source}))
+	var result struct{ Stdout, Error string }
+	if err != nil || json.Unmarshal([]byte(out), &result) != nil || result.Error != "" {
+		t.Fatalf("%s cell: %v %s", role, err, out)
+	}
+	// The host frames world-untrusted stdout. Read only the cell’s JSON line.
+	_, line, ok := strings.Cut(result.Stdout, fmt.Sprintf("records %d ", want))
+	if !ok {
+		t.Fatalf("%s records: %s", role, out)
+	}
+	if n, err := rt.store.ReaderCursor(ctx, run.OwnerID, run.ComputerID, run.AgentID, run.AgentID); err != nil || n != wantCursor {
+		t.Fatalf("%s cursor=%d, want %d: %v, cell: %s", role, n, wantCursor, err, out)
+	}
+	body, _, _ := strings.Cut(line, "\n")
+	return body
+}
+
+func checkNewsroomStories(t *testing.T, owner, body string, want map[string]string) {
+	t.Helper()
+	var brief newsBrief
+	if err := json.Unmarshal([]byte(body), &brief); err != nil || len(brief.Stories) != len(want) {
+		t.Fatalf("stories: %v %s", err, body)
+	}
+	for _, story := range brief.Stories {
+		text, ok := want[story.DocID]
+		if !ok || story.Text != text || story.PublicationID != types.StoryPublicationID(owner, story.DocID) || story.RevisionID != "rev-"+story.DocID || story.VersionNumber != 1 {
+			t.Fatalf("unexpected story: %+v", story)
+		}
+		delete(want, story.DocID)
+	}
+}
+
+func TestNewsroomDeskReaders(t *testing.T) {
+	ctx := context.Background()
+	rt, s := testRuntime(t)
+	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	o, c := "desk-readers", rt.cfg.ComputerID
+	for _, doc := range []string{"harbor", "freight"} {
+		seedStory(t, s, o, c, doc, doc, doc+" reopened.")
+		if err := rt.assignPublication(withDeskReader(ctx, "beat"), &newsroomPublisher{}, StoryVersion{o, c, doc, "rev-" + doc, 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rt.AssignCaptureLearning(ctx, o, c, types.CaptureOutcomeMetrics{Samples: 17, FalseSplits: 2, JevBrier: .23}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, desk := range []string{"beat:offbeats", "capture:capture"} {
+		t.Run(desk, func(t *testing.T) {
+			run, err := rt.WakeRecordsInbox(ctx, o, c, desk)
+			if err != nil || run == nil {
+				t.Fatalf("wake: %v", err)
+			}
+			if desk == "beat:offbeats" {
+				body := checkNewsroomCell(t, rt, run, "beat", 2)
+				checkNewsroomStories(t, o, body, map[string]string{"harbor": "harbor reopened.", "freight": "freight reopened."})
+			} else {
+				body := checkNewsroomCell(t, rt, run, "capture", 1)
+				var brief captureBrief
+				if err := json.Unmarshal([]byte(body), &brief); err != nil || brief.Metrics.Samples != 17 || brief.Metrics.FalseSplits != 2 || brief.Metrics.JevBrier != .23 {
+					t.Fatalf("aggregate: %v %s", err, body)
+				}
+			}
+		})
+	}
+}
+
+func TestNewsroomDirectTextureReadsDenied(t *testing.T) {
+	rt, s := testRuntime(t)
+	o, c := "direct-reads", rt.cfg.ComputerID
+	doc := seedStory(t, s, o, c, "sealed", "Sealed", "Private.")
+	defer objectgraph.SetModeForTest(objectgraph.WriterGateEnforce)()
+	defer objectgraph.ResetReaderGateCounts()
+	for _, role := range []string{"beat", "front", "capture"} {
+		ctx := withDeskReader(context.Background(), role)
+		if _, err := s.GetLifecycleDocument(ctx, o, c, doc); !errors.Is(err, objectgraph.ErrWrongReader) {
+			t.Errorf("%s document: %v", role, err)
+		}
+		if _, err := s.GetLifecycleRevision(ctx, o, c, "rev-"+doc); !errors.Is(err, objectgraph.ErrWrongReader) {
+			t.Errorf("%s revision: %v", role, err)
+		}
 	}
 }
