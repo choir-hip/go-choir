@@ -16,6 +16,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 // Slice V4-2: Choir Desk visualizations served as validated choir.texture_doc.v4
@@ -36,7 +37,7 @@ const (
 	choirDeskTexturesPath          = "/api/desk/choir/textures"
 	choirDeskOwnerTexturesPath     = "/api/desk/choir/owner-textures"
 	choirDeskTexturesSchemaVersion = "choir.desk.textures.v4"
-	choirDeskFrontSampleLimit      = 8
+	choirDeskFrontSampleLimit      = 30
 	choirDeskMaxChartValue         = 1e9
 )
 
@@ -278,12 +279,11 @@ func finalizeChoirDeskV4Bundle(
 func buildChoirDeskV4Textures(
 	tier string,
 	telem choirTelemetryResponse,
-	frontCount int,
-	frontSourceTotal int,
-	frontSourceOK bool,
-	frontOK bool,
+	front choirDeskFrontStats,
 	now time.Time,
 ) (choirDeskTexturesResponse, error) {
+	frontCount, frontSourceTotal := front.count, front.sourceTotal
+	frontSourceOK, frontOK := front.sourceOK, front.ok
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
@@ -303,7 +303,7 @@ func buildChoirDeskV4Textures(
 	revID := fmt.Sprintf("chd-v4-%s-%d", tier, now.Unix())
 
 	srcStatus := choirDeskSourceEntity("src_paper", "https://choir.news/paper", "Autopaper live status")
-	srcFront := choirDeskSourceEntity("src_front", "https://choir.news/api/platform/publications/front", "Autopaper newest front-page sample")
+	srcFront := choirDeskSourceEntity("src_front", "https://choir.news/api/platform/publications/front", "Autopaper front-page sample")
 	srcArch := choirDeskSourceEntity("src_arch", "https://choir.news/docs/current-architecture", "Choir pipeline architecture")
 	refStatus := texturedoc.Ref{SourceEntityID: "src_paper"}
 	refFront := texturedoc.Ref{SourceEntityID: "src_front"}
@@ -352,11 +352,30 @@ func buildChoirDeskV4Textures(
 	}
 	if frontOK {
 		if frontSourceOK {
-			frontClaim.Claim = fmt.Sprintf("The newest %d front-page stories cite %d source links.", frontCount, frontSourceTotal)
+			frontClaim.Claim = fmt.Sprintf("The %d sampled front-page stories cite %d source links.", frontCount, frontSourceTotal)
 		} else {
-			frontClaim.Claim = fmt.Sprintf("The newest %d front-page stories are published; source counts are not measured.", frontCount)
+			frontClaim.Claim = fmt.Sprintf("The %d sampled front-page stories are published; source counts are not measured.", frontCount)
 		}
 		frontClaim.Refs = []texturedoc.Ref{refFront}
+	}
+	editionClaim := texturedoc.ClaimRow{
+		ID: "r_editions", Claim: "Front and Beat edition data unavailable.", Refs: []texturedoc.Ref{refFront}, Verdict: texturedoc.VerdictSupported, AsOf: asOf,
+	}
+	if frontOK {
+		edition := "No Front edition returned."
+		// ValidFrontEditionID admits schemes and Markdown emphasis. Hide
+		// the whole ID in those cases to avoid inventing a different one.
+		if id := front.editionID; id != "" {
+			edition = "Front edition committed."
+			if types.ValidFrontEditionID(id) && !strings.ContainsAny(id, ":_") {
+				edition = "Front edition " + id + "."
+			}
+		}
+		beats := "Beat editions unavailable."
+		if front.beatSectionsOK {
+			beats = fmt.Sprintf("Beat editions reported %d.", front.beatSectionCount)
+		}
+		editionClaim.Claim = fmt.Sprintf("%s Ranked stories %d of %d. %s", edition, front.rankedStoryCount, frontCount, beats)
 	}
 	briefClaimRows := []texturedoc.ClaimRow{
 		{
@@ -366,17 +385,14 @@ func buildChoirDeskV4Textures(
 			Verdict: texturedoc.VerdictSupported,
 			AsOf:    asOf,
 		},
-		frontClaim,
+		frontClaim, editionClaim,
 	}
-	briefClaimsDerived := []texturedoc.Ref{refStatus}
-	if frontOK {
-		briefClaimsDerived = append(briefClaimsDerived, refFront)
-	}
+	briefClaimsDerived := []texturedoc.Ref{refStatus, refFront}
 	briefEntities := []texturedoc.SourceEntity{srcStatus, srcFront, srcArch}
 
 	var briefChartPoints []texturedoc.ChartPoint
 	var briefChartDerived []texturedoc.Ref
-	briefChartCaption := fmt.Sprintf("Newest front-page stories (up to %d) and freshness", choirDeskFrontSampleLimit)
+	briefChartCaption := fmt.Sprintf("Front-page stories (up to %d) and freshness", choirDeskFrontSampleLimit)
 	briefHealthCueSpoken := ""
 
 	if !isOwner {
@@ -399,7 +415,7 @@ func buildChoirDeskV4Textures(
 		}
 		briefChartDerived = dedupeRefs(briefChartDerived...)
 		if frontOK {
-			briefHealthCueSpoken = fmt.Sprintf("The newest %d front-page stories have newest update %s.", frontCount, newestLabel)
+			briefHealthCueSpoken = fmt.Sprintf("The %d sampled front-page stories have newest update %s.", frontCount, newestLabel)
 		} else if newestOK {
 			briefHealthCueSpoken = fmt.Sprintf("Newest published story update is %s.", newestLabel)
 		}
@@ -543,11 +559,11 @@ func buildChoirDeskV4Textures(
 	}
 	var healthPoints []texturedoc.ChartPoint
 	var healthDerived []texturedoc.Ref
-	healthCaption := fmt.Sprintf("Paper freshness and newest front-page sample (up to %d)", choirDeskFrontSampleLimit)
+	healthCaption := fmt.Sprintf("Paper freshness and front-page sample (up to %d)", choirDeskFrontSampleLimit)
 	healthEntities := []texturedoc.SourceEntity{srcStatus, srcFront}
 	healthClaims := []texturedoc.ClaimRow{
 		{ID: "r_health_state", Claim: fmt.Sprintf("Paper status is %s (stale=%t).", healthStatus, stale), Refs: []texturedoc.Ref{refStatus}, Verdict: texturedoc.VerdictSupported, AsOf: asOf},
-		{ID: "r_health_fresh", Claim: fmt.Sprintf("Newest published story: %s.", newestLabel), Refs: []texturedoc.Ref{refStatus}, Verdict: texturedoc.VerdictSupported, AsOf: asOf},
+		{ID: "r_health_fresh", Claim: fmt.Sprintf("Newest sampled update: %s.", newestLabel), Refs: []texturedoc.Ref{refStatus}, Verdict: texturedoc.VerdictSupported, AsOf: asOf},
 	}
 	healthClaimsDerived := []texturedoc.Ref{refStatus}
 
@@ -564,7 +580,7 @@ func buildChoirDeskV4Textures(
 	} else {
 		srcOwnerDiag := choirDeskSourceEntity("src_owner_diag", "https://choir.news/api/desk/choir/telemetry", "Owner telemetry diagnostics")
 		refOwnerDiag := texturedoc.Ref{SourceEntityID: "src_owner_diag"}
-		healthEntities = []texturedoc.SourceEntity{srcStatus, srcOwnerDiag}
+		healthEntities = append(healthEntities, srcOwnerDiag)
 		if newestOK {
 			healthPoints = append(healthPoints, texturedoc.ChartPoint{X: "FreshMin", Y: choirDeskFloatPtr(newestVal), Label: newestLabel, Ref: &refStatus})
 			healthDerived = append(healthDerived, refStatus)
@@ -597,6 +613,8 @@ func buildChoirDeskV4Textures(
 		})
 	}
 
+	healthClaims = append(healthClaims, editionClaim)
+	healthClaimsDerived = append(healthClaimsDerived, refFront)
 	var healthContent []texturedoc.BlockV4
 	var healthCues []texturedoc.SceneCue
 	if len(healthPoints) > 0 {
@@ -659,21 +677,26 @@ func buildChoirDeskV4Textures(
 					Type:    "graph",
 					ID:      "g_arch",
 					Layout:  "flow",
-					Caption: "Choir Desk and Autopaper architecture",
+					Caption: "The persistent 3-cast desk network",
 					Nodes: []texturedoc.GraphNode{
-						{ID: "capture", Label: "Capture & Corroboration", Group: "desk", Status: "neutral", Detail: "Shared capture ingest and event corroboration."},
-						{ID: "corpus", Label: "Corpus (Store B)", Group: "store", Status: "neutral", Detail: "Deduplicated object graph and public publications."},
-						{ID: "n_research", Label: "Research Desk", Group: "desk", Status: "neutral", Detail: "Read-only evidence desk investigating source leads."},
-						{ID: "n_texture", Label: "Texture Desk", Group: "desk", Status: "neutral", Detail: "Sole story revision custodian publishing cited versions."},
-						{ID: "front_edition", Label: "Store B FrontEdition", Group: "store", Status: "neutral", Detail: "Predecessor-CAS pinned edition order, versions, and prominence."},
-						{ID: "clients", Label: "Autopaper / Autoradio", Group: "surface", Status: "neutral", Detail: "Present the public Front visually and in spoken reading order."},
+						{ID: "capture", Label: "Capture & System 1 (Jev)", Group: "desk", Status: "neutral", Detail: "Scheduled sources feed EmbeddingGemma and FTS5. One Jev call clusters a batch of captures into events. The deterministic Capture Router can request corroboration."},
+						{ID: "corpus", Label: "Corpus (Store B)", Group: "store", Status: "neutral", Detail: "The deduplicated Autopaper object graph holds public captures, published story revisions and committed editions."},
+						{ID: "n_research", Label: "N Subbeat Research Desks", Group: "desk", Status: "neutral", Detail: "Persistent research:subbeat:{slug} desks start with corpus evidence, update their 3-cast and send recommendations to research-host:{slug} for verification."},
+						{ID: "n_texture", Label: "N Texture Desks", Group: "desk", Status: "neutral", Detail: "Texture alone writes story revisions. Cited V2 stories can carry a 3-cast and prominence forecasts."},
+						{ID: "n_beat", Label: "N Beat Desks", Group: "desk", Status: "neutral", Detail: "Each persistent beat:{slug} desk updates its 3-cast and orders up to 30 entries in a section edition. Its V2 index transcludes the first six."},
+						{ID: "n_front", Label: "Front Desk", Group: "desk", Status: "neutral", Detail: "The persistent front:front desk weighs Beat nominations, updates its 3-cast and orders up to 30 entries for the global Front."},
+						{ID: "front_edition", Label: "Store B Front & Beat Editions", Group: "store", Status: "neutral", Detail: "Store B checks the predecessor before advancing each choir.front_edition head. Global and section editions pin story versions and order independently."},
+						{ID: "clients", Label: "Autopaper / Autoradio (Web, iOS, Android)", Group: "surface", Status: "neutral", Detail: "The Front API supplies committed Front and Beat order to readers. Autoradio provides spoken reading."},
 					},
 					Edges: []texturedoc.GraphEdge{
 						{From: "capture", To: "corpus", Kind: "flows", Label: "captures"},
-						{From: "corpus", To: "n_research", Kind: "flows", Label: "evidence"},
-						{From: "n_research", To: "n_texture", Kind: "cites", Label: "reports"},
-						{From: "n_texture", To: "front_edition", Kind: "flows", Label: "story versions"},
-						{From: "front_edition", To: "clients", Kind: "flows", Label: "pinned edition"},
+						{From: "corpus", To: "n_research", Kind: "flows", Label: "evidence briefs"},
+						{From: "n_research", To: "n_texture", Kind: "flows", Label: "host-verified recommendations"},
+						{From: "n_texture", To: "n_beat", Kind: "flows", Label: "published revisions"},
+						{From: "n_beat", To: "n_front", Kind: "flows", Label: "nominations"},
+						{From: "n_beat", To: "front_edition", Kind: "flows", Label: "section editions"},
+						{From: "n_front", To: "front_edition", Kind: "flows", Label: "global edition"},
+						{From: "front_edition", To: "clients", Kind: "flows", Label: "pinned stories in desk order"},
 					},
 					DerivedFrom: []texturedoc.Ref{refArch},
 				}},
@@ -681,8 +704,9 @@ func buildChoirDeskV4Textures(
 					Type: "claims",
 					ID:   "cl_arch",
 					Rows: []texturedoc.ClaimRow{
-						{ID: "r_arch_custody", Claim: "Each data kind has one custodian desk; Texture owns story revisions and Corpus holds deduplicated evidence.", Refs: []texturedoc.Ref{refArch}, Verdict: texturedoc.VerdictSupported, AsOf: asOf},
-						{ID: "r_arch_v4", Claim: "Store B accepts bound Paper choir.front_edition commits with predecessor CAS and pins the public Front to the committed order and versions.", Refs: []texturedoc.Ref{refArch}, Verdict: texturedoc.VerdictSupported, AsOf: asOf},
+						{ID: "r_arch_custody", Claim: "Each data kind has one custodian desk. Research recommends changes and Texture alone writes story revisions.", Refs: []texturedoc.Ref{refArch}, Verdict: texturedoc.VerdictSupported, AsOf: asOf},
+						{ID: "r_arch_cast", Claim: "Research, Texture, Beat and Front share a 3-cast format. Authorized desks can retrieve one recorded factor at a time with choir.ReadDeskCast (pastcast, nowcast or forecast).", Refs: []texturedoc.Ref{refArch}, Verdict: texturedoc.VerdictSupported, AsOf: asOf},
+						{ID: "r_arch_v4", Claim: "Store B uses predecessor CAS for global Front and section Beat editions. Each choir.front_edition pins story versions and their order.", Refs: []texturedoc.Ref{refArch}, Verdict: texturedoc.VerdictSupported, AsOf: asOf},
 					},
 					DerivedFrom: []texturedoc.Ref{refArch},
 				}},
@@ -691,10 +715,12 @@ func buildChoirDeskV4Textures(
 					ID:             "sc_arch",
 					Caption:        "Architecture Walkthrough",
 					FPS:            10,
-					DurationFrames: 60,
+					DurationFrames: 280,
 					Cues: []texturedoc.SceneCue{
-						{ID: "qa_custody", StartFrame: 0, EndFrame: 30, TargetBlockID: "g_arch", FocusIDs: []string{"capture", "corpus", "n_research", "n_texture"}, SpokenText: "Captures enter Corpus, Research investigates evidence read-only, and Texture owns canonical story revisions.", Refs: []texturedoc.Ref{refArch}},
-						{ID: "qa_exact", StartFrame: 30, EndFrame: 60, TargetBlockID: "g_arch", FocusIDs: []string{"front_edition", "clients"}, SpokenText: "The Paper computer commits pinned Front editions to Store B with predecessor CAS for Autopaper and Autoradio.", Refs: []texturedoc.Ref{refArch}},
+						{ID: "qa_capture", StartFrame: 0, EndFrame: 70, TargetBlockID: "g_arch", FocusIDs: []string{"capture", "corpus"}, SpokenText: "Jev groups captures into events. The router checks for corroboration, and Corpus holds the evidence.", Refs: []texturedoc.Ref{refArch}},
+						{ID: "qa_custody", StartFrame: 70, EndFrame: 140, TargetBlockID: "g_arch", FocusIDs: []string{"n_research", "n_texture"}, SpokenText: "Subbeat researchers send recommendations for host verification. Texture publishes cited story revisions.", Refs: []texturedoc.Ref{refArch}},
+						{ID: "qa_desks", StartFrame: 140, EndFrame: 210, TargetBlockID: "g_arch", FocusIDs: []string{"n_beat", "n_front"}, SpokenText: "Beat desks order their sections and nominate stories for Front. All four desks share a three-cast format.", Refs: []texturedoc.Ref{refArch}},
+						{ID: "qa_exact", StartFrame: 210, EndFrame: 280, TargetBlockID: "g_arch", FocusIDs: []string{"front_edition", "clients"}, SpokenText: "Store B pins each edition in desk order for Autopaper and Autoradio.", Refs: []texturedoc.Ref{refArch}},
 					},
 					DerivedFrom: []texturedoc.Ref{refArch},
 				}},
@@ -715,8 +741,17 @@ func buildChoirDeskV4Textures(
 	}, nil
 }
 
-func (h *Handler) probeChoirDeskFrontStats(ctx context.Context, now time.Time) (count int, sourceTotal int, sourceOK bool, newestStoryMin float64, ok bool) {
-	count, sourceTotal, sourceOK, newestStoryMin, ok = 0, 0, false, -1, false
+type choirDeskFrontStats struct {
+	count, sourceTotal                 int
+	sourceOK, ok                       bool
+	newestStoryMin                     float64
+	editionID                          string
+	beatSectionCount, rankedStoryCount int
+	beatSectionsOK                     bool
+}
+
+func (h *Handler) probeChoirDeskFrontStats(ctx context.Context, now time.Time) (stats choirDeskFrontStats) {
+	stats.newestStoryMin = -1
 	if h == nil || h.cfg == nil || strings.TrimSpace(h.cfg.CorpusdURL) == "" {
 		return
 	}
@@ -724,31 +759,55 @@ func (h *Handler) probeChoirDeskFrontStats(ctx context.Context, now time.Time) (
 	if err != nil || status != http.StatusOK {
 		return
 	}
-	var page platform.FrontPage
-	if err := json.Unmarshal(raw, &page); err != nil {
+	// FrontSectionInfo currently carries only switcher labels. Decode optional
+	// edition IDs locally so scorer-only sections never imply committed heads.
+	var page *struct {
+		EditionID string                `json:"edition_id"`
+		Stories   []platform.FrontStory `json:"stories"`
+		Sections  []struct {
+			ID        string  `json:"id"`
+			EditionID *string `json:"edition_id"`
+		} `json:"sections"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil || page == nil || page.EditionID != "" && !types.ValidFrontEditionID(page.EditionID) {
 		return
 	}
-	ok = true
-	count = len(page.Stories)
-	allSources := count > 0
+	stats.ok = true
+	stats.editionID = page.EditionID
+	beats := make(map[string]bool)
+	for _, section := range page.Sections {
+		if section.EditionID == nil || !types.ValidFrontEditionSection(section.ID) {
+			continue
+		}
+		stats.beatSectionsOK = true
+		if types.ValidFrontEditionID(*section.EditionID) {
+			beats[section.ID] = true
+		}
+	}
+	stats.beatSectionCount = len(beats)
+	stats.count = len(page.Stories)
+	allSources := stats.count > 0
 	var newest time.Time
 	for _, st := range page.Stories {
+		if st.Rank > 0 {
+			stats.rankedStoryCount++
+		}
 		if st.UpdatedAt.After(newest) {
 			newest = st.UpdatedAt
 		}
 		if st.SourceCount != nil {
-			sourceTotal += *st.SourceCount
+			stats.sourceTotal += *st.SourceCount
 		} else {
 			allSources = false
 		}
 	}
-	sourceOK = allSources
+	stats.sourceOK = allSources
 	if !newest.IsZero() {
 		minutes := now.Sub(newest).Minutes()
 		if minutes < 0 {
 			minutes = 0
 		}
-		newestStoryMin = minutes
+		stats.newestStoryMin = minutes
 	}
 	return
 }
@@ -824,12 +883,8 @@ func (h *Handler) cachedChoirDeskPublicTextures(ctx context.Context) ([]byte, er
 			defer cancel()
 			nowProbe := choirTelemetryNow().UTC()
 			var (
-				paperRes       choirTelemetryPaperResult
-				frontCount     int
-				frontSrcTotal  int
-				frontSrcOK     bool
-				newestStoryMin = -1.0
-				frontOK        bool
+				paperRes choirTelemetryPaperResult
+				front    = choirDeskFrontStats{newestStoryMin: -1}
 			)
 			var wg sync.WaitGroup
 			wg.Add(2)
@@ -853,7 +908,7 @@ func (h *Handler) cachedChoirDeskPublicTextures(ctx context.Context) ([]byte, er
 				}()
 				srcCtx, c := context.WithTimeout(probeCtx, choirTelemetrySourceTimeout)
 				defer c()
-				frontCount, frontSrcTotal, frontSrcOK, newestStoryMin, frontOK = h.probeChoirDeskFrontStats(srcCtx, nowProbe)
+				front = h.probeChoirDeskFrontStats(srcCtx, nowProbe)
 			}()
 			wg.Wait()
 			// Parity with collectChoirPublicTelemetry: an unreachable or stale
@@ -877,7 +932,7 @@ func (h *Handler) cachedChoirDeskPublicTextures(ctx context.Context) ([]byte, er
 				Stale:         paperRes.source.Status != "ok" || choirTelemetryMeasuredAtStale(paperRes.source.MeasuredAt, nowProbe),
 				Health: choirTelemetryHealth{
 					Status:         status,
-					NewestStoryMin: newestStoryMin,
+					NewestStoryMin: front.newestStoryMin,
 					DiskUsedPct:    -1,
 					WALMiB:         -1,
 					PendingRoutes:  -1,
@@ -885,7 +940,7 @@ func (h *Handler) cachedChoirDeskPublicTextures(ctx context.Context) ([]byte, er
 				Computers: []choirTelemetryComputer{},
 				Activity:  []choirTelemetryActivity{},
 			}
-			resp, err := buildChoirDeskV4Textures("public", telem, frontCount, frontSrcTotal, frontSrcOK, frontOK, nowProbe)
+			resp, err := buildChoirDeskV4Textures("public", telem, front, nowProbe)
 			if err != nil {
 				probeErr = err
 				return
@@ -913,12 +968,12 @@ func (h *Handler) HandleChoirDeskOwnerTextures(w http.ResponseWriter, r *http.Re
 	now := choirTelemetryNow().UTC()
 	telem := h.collectChoirTelemetry(r.Context(), caller)
 	frontCtx, cancel := context.WithTimeout(r.Context(), choirTelemetrySourceTimeout)
-	frontCount, frontSrcTotal, frontSrcOK, newest, frontOK := h.probeChoirDeskFrontStats(frontCtx, now)
+	front := h.probeChoirDeskFrontStats(frontCtx, now)
 	cancel()
-	if frontOK && newest >= 0 {
-		telem.Health.NewestStoryMin = newest
+	if front.ok && front.newestStoryMin >= 0 {
+		telem.Health.NewestStoryMin = front.newestStoryMin
 	}
-	resp, err := buildChoirDeskV4Textures(choirTelemetryTierOwner, telem, frontCount, frontSrcTotal, frontSrcOK, frontOK, now)
+	resp, err := buildChoirDeskV4Textures(choirTelemetryTierOwner, telem, front, now)
 	if err != nil {
 		log.Printf("choir desk owner v4 textures failed: %v", err)
 		if r.Method == http.MethodHead {

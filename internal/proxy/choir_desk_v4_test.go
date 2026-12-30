@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 )
 
@@ -208,7 +209,7 @@ func TestChoirDeskV4NonHealthyStatesAndEmptySummary(t *testing.T) {
 				Computers: []choirTelemetryComputer{{ID: "vm-secret-1", RSSGiB: 2.5}},
 			}
 			for _, tier := range []string{"public", choirTelemetryTierOwner} {
-				resp, err := buildChoirDeskV4Textures(tier, telem, 4, 9, true, true, now)
+				resp, err := buildChoirDeskV4Textures(tier, telem, choirDeskFrontStats{count: 4, sourceTotal: 9, sourceOK: true, ok: true}, now)
 				if err != nil {
 					t.Fatalf("buildChoirDeskV4Textures(%s) failed: %v", tier, err)
 				}
@@ -289,7 +290,7 @@ func TestChoirDeskV4UnmeasuredSampleCapAndHostileInputs(t *testing.T) {
 		},
 		Computers: []choirTelemetryComputer{},
 	}
-	pubResp, err := buildChoirDeskV4Textures("public", unmeasuredTelem, 0, 0, false, false, now)
+	pubResp, err := buildChoirDeskV4Textures("public", unmeasuredTelem, choirDeskFrontStats{}, now)
 	if err != nil {
 		t.Fatalf("unmeasured public build failed: %v", err)
 	}
@@ -317,7 +318,7 @@ func TestChoirDeskV4UnmeasuredSampleCapAndHostileInputs(t *testing.T) {
 	}
 
 	// B2 (owner): Paper guest unreachable -> omit owner chart points, never emit -1.0% or 0.0 percent.
-	ownerUnmeasured, err := buildChoirDeskV4Textures(choirTelemetryTierOwner, unmeasuredTelem, 0, 0, false, false, now)
+	ownerUnmeasured, err := buildChoirDeskV4Textures(choirTelemetryTierOwner, unmeasuredTelem, choirDeskFrontStats{}, now)
 	if err != nil {
 		t.Fatalf("unmeasured owner build failed: %v", err)
 	}
@@ -340,22 +341,22 @@ func TestChoirDeskV4UnmeasuredSampleCapAndHostileInputs(t *testing.T) {
 		}
 	}
 
-	// B3: 8-story sample wording explicitly says "The newest 8 front-page stories cite ...".
+	// B3: 8-story sample wording explicitly says "The 8 sampled front-page stories cite ...".
 	sampleTelem := unmeasuredTelem
 	sampleTelem.Health.Status = "ok"
 	sampleTelem.Health.NewestStoryMin = 3.2
 	sampleTelem.Stale = false
-	sampleResp, err := buildChoirDeskV4Textures("public", sampleTelem, 8, 24, true, true, now)
+	sampleResp, err := buildChoirDeskV4Textures("public", sampleTelem, choirDeskFrontStats{count: 8, sourceTotal: 24, sourceOK: true, ok: true}, now)
 	if err != nil {
 		t.Fatalf("sample public build failed: %v", err)
 	}
 	rawSample, _ := json.Marshal(sampleResp)
-	if !strings.Contains(string(rawSample), "The newest 8 front-page stories cite 24 source links.") {
+	if !strings.Contains(string(rawSample), "The 8 sampled front-page stories cite 24 source links.") {
 		t.Fatalf("sample public wording missing bounded sample phrasing: %s", string(rawSample))
 	}
 
 	// F2: Front stories whose SourceCount is nil must not emit "0 source links" or a Sources:0 chart point.
-	nilSrcResp, err := buildChoirDeskV4Textures("public", sampleTelem, 2, 0, false, true, now)
+	nilSrcResp, err := buildChoirDeskV4Textures("public", sampleTelem, choirDeskFrontStats{count: 2, sourceTotal: 0, sourceOK: false, ok: true}, now)
 	if err != nil {
 		t.Fatalf("nil-source public build failed: %v", err)
 	}
@@ -413,7 +414,7 @@ func TestChoirDeskV4UnmeasuredSampleCapAndHostileInputs(t *testing.T) {
 				},
 				Computers: []choirTelemetryComputer{{ID: "vm-1", RSSGiB: tc.val}},
 			}
-			resp, err := buildChoirDeskV4Textures(choirTelemetryTierOwner, telem, 8, 12, true, true, now)
+			resp, err := buildChoirDeskV4Textures(choirTelemetryTierOwner, telem, choirDeskFrontStats{count: 8, sourceTotal: 12, sourceOK: true, ok: true}, now)
 			if err != nil {
 				t.Fatalf("hostile owner build (%s) failed: %v", tc.name, err)
 			}
@@ -554,5 +555,152 @@ func TestChoirDeskV4PublicStatusUnconfiguredStaysUnknown(t *testing.T) {
 	h.HandleAPI(rec, httptest.NewRequest(http.MethodGet, "https://choir.news"+choirDeskTexturesPath, nil))
 	if telem.Health.Status != "unknown" || !strings.Contains(rec.Body.String(), "status is unknown") {
 		t.Fatalf("unconfigured: telemetry=%q textures=%s", telem.Health.Status, rec.Body.String())
+	}
+}
+
+// Failure list: scorer labels counted as commits, duplicate beats, missing ranks,
+// failed probes presented as zero, or an edition ID breaking either v4 route.
+func TestChoirDeskFrontEditions(t *testing.T) {
+	now := time.Now().UTC()
+	const committed = "Front edition committed. Ranked stories 0 of 0. Beat editions unavailable."
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       choirDeskFrontStats
+		summary    string
+	}{
+		{"pinned", `{"edition_id":"front-7","stories":[{"rank":1},{"rank":2},{},{"rank":0}],"sections":[{"id":"tech","edition_id":"tech-1"},{"id":"tech","edition_id":"tech-1"},{"id":"world","edition_id":"world-2"},{"id":"arts","label":"Arts"}]}`, 200, choirDeskFrontStats{ok: true, count: 4, editionID: "front-7", beatSectionCount: 2, beatSectionsOK: true, rankedStoryCount: 2, newestStoryMin: -1}, "Front edition front-7. Ranked stories 2 of 4. Beat editions reported 2."},
+		{"labels", `{"edition_id":"front-8","stories":[{"rank":1}],"sections":[{"id":"tech","label":"Tech"}]}`, 200, choirDeskFrontStats{ok: true, count: 1, editionID: "front-8", rankedStoryCount: 1, newestStoryMin: -1}, "Front edition front-8. Ranked stories 1 of 1. Beat editions unavailable."},
+		{"data scheme", `{"edition_id":"data:front-1"}`, 200, choirDeskFrontStats{ok: true, editionID: "data:front-1", newestStoryMin: -1}, committed},
+		{"file scheme", `{"edition_id":"file:2026-12-30"}`, 200, choirDeskFrontStats{ok: true, editionID: "file:2026-12-30", newestStoryMin: -1}, committed},
+		{"emphasis", `{"edition_id":"a-_b_"}`, 200, choirDeskFrontStats{ok: true, editionID: "a-_b_", newestStoryMin: -1}, committed},
+		{"invalid ID", `{"edition_id":"bad/id"}`, 200, choirDeskFrontStats{newestStoryMin: -1}, "Front and Beat edition data unavailable."},
+		{"empty", `{"edition_id":"","stories":[],"sections":[]}`, 200, choirDeskFrontStats{ok: true, newestStoryMin: -1}, "No Front edition returned. Ranked stories 0 of 0. Beat editions unavailable."},
+		{"failure", "", 503, choirDeskFrontStats{newestStoryMin: -1}, "Front and Beat edition data unavailable."},
+		{"invalid", "null", 200, choirDeskFrontStats{newestStoryMin: -1}, "Front and Beat edition data unavailable."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, priv, _ := choirTelemetryWorld(t, "", now)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == platform.PlatformOperatorCheckRoute {
+					_, _ = w.Write([]byte(`{"operator":true}`))
+					return
+				}
+				const front = "/internal/platform/publications/front?limit="
+				if r.Method != "GET" || (r.URL.RequestURI() != front+"30" && r.URL.RequestURI() != front+"1") {
+					t.Errorf("unexpected probe %s %s", r.Method, r.URL)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			h.cfg.CorpusdURL = srv.URL
+			got := h.probeChoirDeskFrontStats(t.Context(), now)
+			if got != tc.want {
+				t.Fatalf("got %+v want %+v", got, tc.want)
+			}
+			check := func(t *testing.T, tier string, resp choirDeskTexturesResponse) {
+				t.Helper()
+				if resp.Tier != tier || len(resp.Textures) != 3 {
+					t.Fatalf("unexpected tier %q or bundle count %d", resp.Tier, len(resp.Textures))
+				}
+				for i, b := range resp.Textures {
+					doc, err := texturedoc.ParseV4(b.BodyDoc)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := texturedoc.ValidateV4(doc, b.SourceEntities); err != nil {
+						t.Fatal(err)
+					}
+					if i < 2 && !strings.Contains(string(b.BodyDoc), tc.summary) {
+						t.Errorf("%s/%s missing %q", tier, b.ID, tc.summary)
+					}
+				}
+			}
+			for _, tier := range []string{"public", choirTelemetryTierOwner} {
+				t.Run(tier, func(t *testing.T) {
+					resp, err := buildChoirDeskV4Textures(tier, choirTelemetryResponse{Health: choirTelemetryHealth{Status: "ok", NewestStoryMin: got.newestStoryMin}}, got, now)
+					if err != nil {
+						t.Error(err)
+					} else {
+						check(t, tier, resp)
+					}
+					path := choirDeskTexturesPath
+					if tier == choirTelemetryTierOwner {
+						path = choirDeskOwnerTexturesPath
+					}
+					req := httptest.NewRequest(http.MethodGet, "https://choir.news"+path, nil)
+					if tier == choirTelemetryTierOwner {
+						req.AddCookie(&http.Cookie{Name: "choir_access", Value: issueTestAccessJWTWithEmail(priv, "owner-1", "owner@example.com")})
+					}
+					rec := httptest.NewRecorder()
+					h.HandleAPI(rec, req)
+					if rec.Code != http.StatusOK {
+						t.Fatalf("%s status %d: %s", path, rec.Code, rec.Body.String())
+					}
+					var wire choirDeskTexturesResponse
+					if err := json.Unmarshal(rec.Body.Bytes(), &wire); err != nil {
+						t.Fatal(err)
+					}
+					check(t, tier, wire)
+				})
+			}
+		})
+	}
+}
+
+// Failure list: dropped desk or export branch, unresolved sources, and
+// narration that skips a node or focuses a node outside the graph.
+func TestChoirDeskNetwork(t *testing.T) {
+	resp, err := buildChoirDeskV4Textures("public", choirTelemetryResponse{}, choirDeskFrontStats{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := resp.Textures[2]
+	doc, err := texturedoc.ParseV4(b.BodyDoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := texturedoc.ValidateV4(doc, b.SourceEntities); err != nil {
+		t.Fatal(err)
+	}
+	blocks := doc.Doc.Content
+	g, cl, sc := blocks[0].Graph, blocks[1].Claims, blocks[2].Scene
+	if g == nil || cl == nil || sc == nil || g.ID != "g_arch" || cl.ID != "cl_arch" || sc.ID != "sc_arch" || len(g.Nodes) != 8 || len(cl.Rows) != 3 {
+		t.Fatal("incomplete architecture")
+	}
+	nodes := map[string]bool{}
+	for _, n := range g.Nodes {
+		nodes[n.ID] = true
+	}
+	edges := map[string]bool{"capture/corpus": true, "corpus/n_research": true, "n_research/n_texture": true, "n_texture/n_beat": true, "n_beat/n_front": true, "n_beat/front_edition": true, "n_front/front_edition": true, "front_edition/clients": true}
+	for _, e := range g.Edges {
+		key := e.From + "/" + e.To
+		if !nodes[e.From] || !nodes[e.To] || !edges[key] {
+			t.Fatalf("unexpected edge %s", key)
+		}
+		delete(edges, key)
+	}
+	if len(edges) != 0 {
+		t.Fatalf("missing edges %v", edges)
+	}
+	for _, row := range cl.Rows {
+		if row.Verdict != texturedoc.VerdictSupported || len(row.Refs) == 0 {
+			t.Errorf("unsupported row %s", row.ID)
+		}
+	}
+	for _, cue := range sc.Cues {
+		if cue.TargetBlockID != g.ID || len(cue.Refs) == 0 {
+			t.Errorf("invalid cue %s", cue.ID)
+		}
+		for _, id := range cue.FocusIDs {
+			if !nodes[id] {
+				t.Errorf("unknown or repeated focus %s", id)
+			}
+			delete(nodes, id)
+		}
+	}
+	if len(nodes) > 0 {
+		t.Errorf("missing focus %v", nodes)
 	}
 }
