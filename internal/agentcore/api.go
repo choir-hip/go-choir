@@ -952,6 +952,11 @@ type guestObservabilityResponse struct {
 	// kept it), with runs and rows. Always present; no passes and no times
 	// before the first pass since boot. Read-only.
 	RunMemoryRetirement *store.RunMemoryCensus `json:"run_memory_retirement,omitempty"`
+	// TextureSourceSetRetirement is the last completed K23-B2 Texture
+	// source-set retirement drain summary held in memory (zero extra SQL,
+	// closed-vocabulary stop/spared counts, timestamps). Wakes=0 with
+	// last_drain omitted before the first completed drain since boot/Reopen.
+	TextureSourceSetRetirement *store.TextureSourceSetRetireCensus `json:"texture_source_set_retirement,omitempty"`
 	// SnapshotProducer is the snapshot producer's state: the newest snapshot,
 	// the tail and its estimated replay time, whether a snapshot is due and
 	// why one was not taken. Always present.
@@ -1223,6 +1228,7 @@ func (h *APIHandler) HandleGuestObservability(w http.ResponseWriter, r *http.Req
 		resp.StreamSeqLease = &lease
 		census := h.rt.store.RunMemoryRetirementCensus()
 		resp.RunMemoryRetirement = &census
+		resp.TextureSourceSetRetirement = h.rt.store.TextureSourceSetRetireCensus()
 		// The floor an operator reads before a Store-Floor-Override; any
 		// writer's floor shows (partitions, choir_events rows).
 		if floor, err := h.rt.store.StoreFloor(); err == nil && floor > 0 {

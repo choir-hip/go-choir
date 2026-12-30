@@ -162,6 +162,11 @@ type textureSourceSetRetireState struct {
 	cursorDoc     string
 	cursorID      string
 	cursorSkipDoc bool
+	// Bounded in-memory summary of the last completed/stopped B2 drain.
+	// censusGen invalidates in-flight drains across Reopen.
+	censusGen uint64
+	wakes     int64
+	lastDrain *TextureSourceSetRetireDrain
 }
 
 func (st *textureSourceSetRetireState) snapshot() map[string]struct{} {
@@ -2490,10 +2495,13 @@ func (s *Store) RetireTextureSourceSetsBacklog(ctx context.Context, now time.Tim
 		return 0, 0, nil
 	}
 	_ = now
+	gen := s.textureSourceSetRetire.currentGen()
+	startedAt := time.Now().UTC()
 	scanned, revisions, barren := 0, 0, 0
 	spared := map[textureRetireSpareReason]int{}
 	stopped := "error"
 	defer func() {
+		s.textureSourceSetRetire.recordDrain(gen, startedAt, time.Now().UTC(), stopped, passes, ops, scanned, revisions, spared)
 		log.Printf("store: texture source set retirement: drain stopped=%s passes=%d scanned=%d retired=%d spared=%s",
 			stopped, passes, scanned, revisions, formatTextureRetireSpared(spared))
 	}()

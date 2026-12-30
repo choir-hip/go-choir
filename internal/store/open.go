@@ -474,6 +474,7 @@ func (s *Store) Reopen(path string) error {
 	}
 	s.storyIndexCache.reset()
 	s.resetWorldMachineSnapshotCache()
+	s.textureSourceSetRetire.resetCensusForReopen()
 	// The adopted store's partitions; this store's were closed by Close.
 	s.partitions = live.partitions
 	if s.partitionWrites.Load() {
