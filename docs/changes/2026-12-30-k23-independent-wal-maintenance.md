@@ -107,3 +107,10 @@ trap 'rm -f "$overlay"' EXIT
 printf '{"Replace":{"%s/internal/store/wal_size_drill_test.go":"%s/docs/evidence/k23-wal-size-drill.go.txt"}}' "$PWD" "$PWD" >"$overlay"
 go test -overlay="$overlay" -timeout=18m -count=1 -v -run '^TestPaperSizeWALDrill$' ./internal/store
 ```
+
+The default close budget again begins after serialization, telemetry
+drain and detached-work interruption. A maintenance timeout retains
+ErrCloseLeftOpen and identifies the worker. The counters distinguish
+incomplete backfill from a busy reset without guessing the lock holder.
+The size drill also passed on 3bcc321 in 24.124 seconds for the cycle,
+with the same before and after bytes and parity checks.

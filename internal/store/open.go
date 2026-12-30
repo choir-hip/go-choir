@@ -504,7 +504,7 @@ func (s *Store) Reopen(path string) error {
 // transaction still holds the write connection after the close deadline,
 // Close fails closed with ErrCloseLeftOpen and leaves the store serving.
 func (s *Store) Close() error {
-	return s.closeWithDeadline(time.Now().Add(closeDeadline))
+	return s.closeWithDeadline(time.Time{})
 }
 
 func (s *Store) closeWithDeadline(deadline time.Time) error {
@@ -532,6 +532,11 @@ func (s *Store) closeWithDeadline(deadline time.Time) error {
 	// The lease goroutines and independent WAL maintenance worker end before
 	// the write connection is pinned (a statement or maintenance connection in
 	// flight would hold the database across Close).
+	// Production starts the pool budget after serialization and telemetry
+	// shutdown. Tests can supply an absolute deadline for a blocked worker.
+	if deadline.IsZero() {
+		deadline = time.Now().Add(closeDeadline)
+	}
 	s.drainLeaseWork(deadline)
 	if err := s.stopWALMaintenance(deadline); err != nil {
 		s.resumeLeaseWork()
@@ -539,7 +544,7 @@ func (s *Store) closeWithDeadline(deadline time.Time) error {
 		if telemetryStopped {
 			s.resumeTelemetry()
 		}
-		return fmt.Errorf("%w (%v)", ErrPoolStatementLive, err)
+		return fmt.Errorf("%w: %v", ErrCloseLeftOpen, err)
 	}
 	// Pin the write connection by the deadline: no statement or transaction
 	// is using the database when it closes.

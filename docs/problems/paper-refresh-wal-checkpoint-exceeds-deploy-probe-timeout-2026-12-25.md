@@ -150,3 +150,12 @@ convert a replacement database to WAL. SQLite also returns negative frame
 counts outside WAL mode. Test these paths before accepting any reset claim.
 An existing-file connection with no journal-mode assignment should avoid
 these effects. This does not establish the cause of Paper's long reads.
+
+### Shutdown ordering, Dec 30
+
+Review of 3bcc321 found that the test deadline seam moved production
+deadline creation ahead of close serialization and telemetry drain. This
+could leave no time to join even an idle worker. Preserve the original
+budget start, test the default budget and distinguish worker timeout from
+a live statement on the write connection. A stalled checkpoint alone
+cannot identify which reader or writer caused the stall.

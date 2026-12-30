@@ -473,8 +473,8 @@ func TestWALMaintenancePinnedReaderSkipsResetAndRecoversAfterRelease(t *testing.
 	if cycPinned.ResetAttempted || cycPinned.ResetSucceeded {
 		t.Fatalf("WM3: pinned reader cycle must NOT attempt reset before caught up: %+v", cycPinned)
 	}
-	if !cycPinned.PinnedByReader {
-		t.Fatalf("WM3: expected PinnedByReader=true while long reader holds read mark: %+v", cycPinned)
+	if !cycPinned.BackfillIncomplete {
+		t.Fatalf("WM3: expected BackfillIncomplete=true while long reader holds read mark: %+v", cycPinned)
 	}
 	if s.walFileBytes() < pinnedBytes {
 		t.Fatalf("WM3: WAL must not be manually truncated while pinned: %d < %d", s.walFileBytes(), pinnedBytes)
@@ -493,7 +493,7 @@ func TestWALMaintenancePinnedReaderSkipsResetAndRecoversAfterRelease(t *testing.
 		t.Fatalf("WM3: expected 0 B WAL after clean TRUNCATE reset, got %d B", cycRecovered.WALAfter)
 	}
 	st := s.WALStats()
-	if st.Maintenance == nil || st.Maintenance.PinnedSkips == 0 || st.Maintenance.Resets != 1 {
+	if st.Maintenance == nil || st.Maintenance.IncompleteBackfills == 0 || st.Maintenance.Resets != 1 {
 		t.Fatalf("WM3: unexpected WALStats.Maintenance: %+v", st.Maintenance)
 	}
 	assertQuickCheckOK(t, ctx, s)
@@ -832,12 +832,12 @@ func TestWALMaintenanceFailedCloseTimeoutRestartsAfterDrainAndHandlesSubsequentC
 		}
 
 		// Close times out while the old worker is stuck in openHook and MUST
-		// fail closed with ErrCloseLeftOpen / ErrPoolStatementLive while
+		// fail closed with ErrCloseLeftOpen while
 		// leaving the store serving.
 		closeErr := s.closeWithDeadline(time.Now().Add(60 * time.Millisecond))
-		if !errors.Is(closeErr, ErrCloseLeftOpen) || !errors.Is(closeErr, ErrPoolStatementLive) {
+		if !errors.Is(closeErr, ErrCloseLeftOpen) || errors.Is(closeErr, ErrPoolStatementLive) {
 			close(unblockOld)
-			t.Fatalf("WM8a: expected ErrPoolStatementLive/ErrCloseLeftOpen on timeout, got %v", closeErr)
+			t.Fatalf("WM8a: expected worker-specific ErrCloseLeftOpen on timeout, got %v", closeErr)
 		}
 		if _, err := s.db.ExecContext(ctx, `SELECT 1`); err != nil {
 			close(unblockOld)
@@ -1024,6 +1024,9 @@ func TestWALMaintenanceBusyResetRecordsBusySkipWithoutBlocking(t *testing.T) {
 	if err := held.Rollback(); err != nil {
 		t.Fatalf("held s.db write tx failed to rollback: %v", err)
 	}
+	if elapsed >= 15*time.Second {
+		t.Fatalf("busy reset took %s", elapsed)
+	}
 	if _, err := s.db.ExecContext(ctx, `SELECT 1`); err != nil {
 		t.Fatalf("s.db unhealthy after busy reset: %v", err)
 	}
@@ -1126,5 +1129,16 @@ func TestWALMaintenanceExistingOnly(t *testing.T) {
 	}
 	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "delete" {
 		t.Errorf("mode %s err %v", mode, err)
+	}
+}
+
+func TestWALMaintenanceDefaultCloseBudget(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "budget.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.closeWithDeadline(time.Time{}); err != nil {
+		t.Fatalf("default close budget: %v", err)
 	}
 }

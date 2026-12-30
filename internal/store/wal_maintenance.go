@@ -126,20 +126,20 @@ func (s *Store) configureWALMaintenance(fn func(*walMaintenanceConfig)) {
 
 // WALMaintenanceCycle records one independent maintenance relief cycle.
 type WALMaintenanceCycle struct {
-	At                time.Time `json:"at"`
-	WALBefore         int64     `json:"wal_bytes_before"`
-	WALAfter          int64     `json:"wal_bytes_after"`
-	PassiveRounds     int       `json:"passive_rounds"`
-	LogFrames         int64     `json:"log_frames"`
-	Checkpointed      int64     `json:"checkpointed_frames"`
-	WriterFramesDelta int64     `json:"writer_frames_delta"`
-	PinnedByReader    bool      `json:"pinned_by_reader,omitempty"`
-	ResetAttempted    bool      `json:"reset_attempted,omitempty"`
-	ResetSucceeded    bool      `json:"reset_succeeded,omitempty"`
-	ResetBusy         bool      `json:"reset_busy,omitempty"`
-	SkippedOverlap    bool      `json:"skipped_overlap,omitempty"`
-	Duration          string    `json:"duration"`
-	Error             string    `json:"error,omitempty"`
+	At                 time.Time `json:"at"`
+	WALBefore          int64     `json:"wal_bytes_before"`
+	WALAfter           int64     `json:"wal_bytes_after"`
+	PassiveRounds      int       `json:"passive_rounds"`
+	LogFrames          int64     `json:"log_frames"`
+	Checkpointed       int64     `json:"checkpointed_frames"`
+	WriterFramesDelta  int64     `json:"writer_frames_delta"`
+	BackfillIncomplete bool      `json:"backfill_incomplete,omitempty"`
+	ResetAttempted     bool      `json:"reset_attempted,omitempty"`
+	ResetSucceeded     bool      `json:"reset_succeeded,omitempty"`
+	ResetBusy          bool      `json:"reset_busy,omitempty"`
+	SkippedOverlap     bool      `json:"skipped_overlap,omitempty"`
+	Duration           string    `json:"duration"`
+	Error              string    `json:"error,omitempty"`
 }
 
 // WALMaintenanceStats is the independent WAL relief summary reported under
@@ -148,7 +148,7 @@ type WALMaintenanceStats struct {
 	TriggerBytes        int64                `json:"trigger_bytes"`
 	Runs                int64                `json:"runs"`
 	Resets              int64                `json:"resets"`
-	PinnedSkips         int64                `json:"pinned_skips"`
+	IncompleteBackfills int64                `json:"incomplete_backfills"`
 	BusySkips           int64                `json:"busy_skips"`
 	OverlapSkips        int64                `json:"overlap_skips"`
 	Errors              int64                `json:"errors"`
@@ -519,6 +519,7 @@ passiveLoop:
 		cyc.LogFrames = logFrames
 		cyc.Checkpointed = checkpointed
 		if busy != 0 {
+			cyc.BackfillIncomplete = true
 			break passiveLoop
 		}
 		if checkpointed < 0 || logFrames < checkpointed {
@@ -545,12 +546,12 @@ passiveLoop:
 		// forward progress, stop immediately instead of spinning or trying
 		// TRUNCATE.
 		if checkpointed <= prevCheckpointed {
-			cyc.PinnedByReader = true
+			cyc.BackfillIncomplete = true
 			break passiveLoop
 		}
 		if round == walMaintenanceMaxPassiveRounds {
 			if busy != 0 || remaining > walMaintenanceCaughtUpFrames {
-				cyc.PinnedByReader = true
+				cyc.BackfillIncomplete = true
 			}
 			break passiveLoop
 		}
@@ -598,7 +599,7 @@ passiveLoop:
 					cyc.WriterFramesDelta = pLog - firstLogFrames
 				}
 				if pBusy != 0 || pLog-pCkpt > walMaintenanceCaughtUpFrames {
-					cyc.PinnedByReader = pBusy != 0
+					cyc.BackfillIncomplete = true
 					break resetLoop
 				}
 			}
@@ -646,6 +647,10 @@ func (s *Store) recordWALMaintenanceCycle(cyc WALMaintenanceCycle) {
 		m.stats.OverlapSkips++
 		return
 	}
+	// A shutdown intentionally interrupts the running cycle.
+	if m.canceled && cyc.Error != "" {
+		return
+	}
 	m.stats.Runs++
 	if cyc.Error != "" {
 		m.stats.Errors++
@@ -656,10 +661,10 @@ func (s *Store) recordWALMaintenanceCycle(cyc WALMaintenanceCycle) {
 	if cyc.ResetSucceeded {
 		m.stats.Resets++
 	}
-	if cyc.PinnedByReader {
-		m.stats.PinnedSkips++
+	if cyc.Error == "" && cyc.BackfillIncomplete {
+		m.stats.IncompleteBackfills++
 	}
-	if cyc.ResetBusy && !cyc.ResetSucceeded {
+	if cyc.Error == "" && !cyc.BackfillIncomplete && cyc.ResetBusy && !cyc.ResetSucceeded {
 		m.stats.BusySkips++
 	}
 	cp := cyc
