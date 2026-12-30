@@ -1392,9 +1392,12 @@ func (s *Service) buildPaperEditionOnTx(ctx context.Context, txOG *paperObsTxRea
 		for _, pub := range batch {
 			scanned++
 			after = frontCursorAt(pub)
-			cand, ok, err := s.observePublicationSnapshotTx(ctx, txOG, pub, sampleClock, scoreSnap)
+			cand, ok, unavailReason, err := s.observePublicationSnapshotTx(ctx, txOG, pub, sampleClock, scoreSnap)
 			if err != nil {
 				return nil, err
+			}
+			if unavailReason != "" {
+				return unavailablePaperEdition(limit, unavailReason), nil
 			}
 			if ok {
 				candidates = append(candidates, cand)
@@ -1792,29 +1795,29 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 	return events, "", nil
 }
 
-func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperObsTxReader, pub frontPublicationRow, sampleClock time.Time, scoreSnap frontImportanceSnapshot) (paperStoryCandidate, bool, error) {
+func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperObsTxReader, pub frontPublicationRow, sampleClock time.Time, scoreSnap frontImportanceSnapshot) (paperStoryCandidate, bool, string, error) {
 	var meta frontPublicationMeta
 	if err := json.Unmarshal(pub.Metadata, &meta); err != nil {
-		return paperStoryCandidate{}, false, nil
+		return paperStoryCandidate{}, false, "", nil
 	}
 	if strings.TrimSpace(meta.RoutePath) == "" {
-		return paperStoryCandidate{}, false, nil
+		return paperStoryCandidate{}, false, "", nil
 	}
 	if !s.isAutopaperStory(meta) {
-		return paperStoryCandidate{}, false, nil
+		return paperStoryCandidate{}, false, "", nil
 	}
 	if meta.State != "published" {
 		// Fail closed: do not reconstruct unversioned publication state
 		// (merges, yanks, tombstones) from mutable choir.publication metadata.
-		return paperStoryCandidate{}, false, nil
+		return paperStoryCandidate{}, false, "", nil
 	}
 
 	versions, err := txOG.publishedVersions(ctx, pub.CanonicalID)
 	if err != nil {
-		return paperStoryCandidate{}, false, fmt.Errorf("paper observations: list versions of %s: %w", pub.CanonicalID, err)
+		return paperStoryCandidate{}, false, "", fmt.Errorf("paper observations: list versions of %s: %w", pub.CanonicalID, err)
 	}
 	if len(versions) == 0 {
-		return paperStoryCandidate{}, false, nil
+		return paperStoryCandidate{}, false, "", nil
 	}
 
 	avail := make([]versionWithTime, 0, len(versions))
@@ -1825,14 +1828,20 @@ func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperO
 			if errors.Is(err, objectgraph.ErrNotFound) {
 				continue
 			}
-			return paperStoryCandidate{}, false, fmt.Errorf("paper observations: get v%d of %s: %w", v.Revision, pub.CanonicalID, err)
+			return paperStoryCandidate{}, false, "", fmt.Errorf("paper observations: get v%d of %s: %w", v.Revision, pub.CanonicalID, err)
 		}
 		vMeta, err := decodeVersionMetadata(vObj)
 		if err != nil {
-			return paperStoryCandidate{}, false, fmt.Errorf("paper observations: %w", err)
+			return paperStoryCandidate{}, false, "", fmt.Errorf("paper observations: %w", err)
 		}
-		pubAt, perr := parsePaperTimestamp(vMeta.PublishedAt)
-		if perr != nil {
+		var pubAt time.Time
+		if strings.TrimSpace(vMeta.PublishedAt) != "" {
+			parsed, perr := parsePaperTimestamp(vMeta.PublishedAt)
+			if perr != nil {
+				return paperStoryCandidate{}, false, "edition_corrupt_version_timestamp", nil
+			}
+			pubAt = parsed
+		} else {
 			pubAt = vObj.CreatedAt.UTC()
 		}
 		if pubAt.After(sampleClock) {
@@ -1848,16 +1857,16 @@ func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperO
 		})
 	}
 	if len(avail) == 0 {
-		return paperStoryCandidate{}, false, nil
+		return paperStoryCandidate{}, false, "", nil
 	}
 
 	latest := avail[len(avail)-1]
 	manifest, err := txOG.frontManifest(ctx, latest.canonicalID)
 	if err != nil {
-		return paperStoryCandidate{}, false, err
+		return paperStoryCandidate{}, false, "", err
 	}
 	if !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) {
-		return paperStoryCandidate{}, false, nil
+		return paperStoryCandidate{}, false, "", nil
 	}
 
 	first := avail[0]
@@ -1986,7 +1995,7 @@ func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperO
 		obs:            obs,
 		frontUpdatedAt: frontUpdatedAt,
 		lastMaterialAt: lastMaterial.publishedAt,
-	}, true, nil
+	}, true, "", nil
 }
 
 func computePaperObservationSHA256(rec PaperObservationRecord) (string, error) {

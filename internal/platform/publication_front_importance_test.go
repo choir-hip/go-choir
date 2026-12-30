@@ -131,3 +131,77 @@ func TestFrontImportanceAttachesScoresAndFallsBack(t *testing.T) {
 		t.Fatalf("removed file changed the front list")
 	}
 }
+
+func TestFrontImportanceSnapshotAtChecksModTimeAndScoredAt(t *testing.T) {
+	observedAt := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+	before := observedAt.Add(-10 * time.Minute)
+	after := observedAt.Add(5 * time.Minute)
+	stale := observedAt.Add(-25 * time.Hour)
+
+	path := filepath.Join(t.TempDir(), "scores.json")
+	var cache frontImportanceCache
+	cache.path = path
+
+	writeAt := func(scoredAt string, modTime time.Time) {
+		t.Helper()
+		var body string
+		if scoredAt != "" {
+			body = fmt.Sprintf(`{"version":1,"scored_at":%q,"scores":{"pub-1":{"revision":1,"prominence":0.7,"section":"world"}}}`, scoredAt)
+		} else {
+			body = `{"version":1,"scores":{"pub-1":{"revision":1,"prominence":0.7,"section":"world"}}}`
+		}
+		writeScores(t, path, body)
+		if err := os.Chtimes(path, modTime, modTime); err != nil {
+			t.Fatalf("chtimes: %v", err)
+		}
+	}
+
+	// 1. Later file ModTime with earlier scored_at -> future_excluded.
+	writeAt(before.Format(time.RFC3339), after)
+	snap := cache.snapshotAt(observedAt)
+	if snap.status != PaperScoreOverlayFutureExcluded || len(snap.scores) != 0 {
+		t.Fatalf("later ModTime with earlier scored_at = %+v, want future_excluded", snap)
+	}
+
+	// 2. Backdated ModTime with later scored_at -> future_excluded.
+	writeAt(after.Format(time.RFC3339), before)
+	snap = cache.snapshotAt(observedAt)
+	if snap.status != PaperScoreOverlayFutureExcluded || len(snap.scores) != 0 {
+		t.Fatalf("earlier ModTime with later scored_at = %+v, want future_excluded", snap)
+	}
+
+	// 3. No scored_at and later ModTime -> future_excluded.
+	writeAt("", after)
+	snap = cache.snapshotAt(observedAt)
+	if snap.status != PaperScoreOverlayFutureExcluded || len(snap.scores) != 0 {
+		t.Fatalf("no scored_at with later ModTime = %+v, want future_excluded", snap)
+	}
+
+	// 4. Legitimate historical fixture (both ModTime and scored_at <= observedAt, within 24h) -> present.
+	writeAt(before.Format(time.RFC3339), before)
+	snap = cache.snapshotAt(observedAt)
+	if snap.status != PaperScoreOverlayPresent || len(snap.scores) != 1 {
+		t.Fatalf("legitimate historical overlay = %+v, want present with 1 score", snap)
+	}
+
+	// 5. Legitimate historical fixture without scored_at (ModTime <= observedAt, within 24h) -> present.
+	writeAt("", before)
+	snap = cache.snapshotAt(observedAt)
+	if snap.status != PaperScoreOverlayPresent || len(snap.scores) != 1 {
+		t.Fatalf("historical overlay without scored_at = %+v, want present with 1 score", snap)
+	}
+
+	// 6. Stale scored_at with matching historical ModTime -> stale.
+	writeAt(stale.Format(time.RFC3339), stale)
+	snap = cache.snapshotAt(observedAt)
+	if snap.status != PaperScoreOverlayStale || len(snap.scores) != 0 {
+		t.Fatalf("stale historical overlay = %+v, want stale", snap)
+	}
+
+	// 7. Stale ModTime (>24h old) even if scored_at is recent -> stale (parity with loadWithList).
+	writeAt(before.Format(time.RFC3339), stale)
+	snap = cache.snapshotAt(observedAt)
+	if snap.status != PaperScoreOverlayStale || len(snap.scores) != 0 {
+		t.Fatalf("stale ModTime overlay = %+v, want stale", snap)
+	}
+}

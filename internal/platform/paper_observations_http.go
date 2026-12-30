@@ -19,6 +19,11 @@ const (
 	PaperObservationSnapshotPath = "/internal/platform/paper-observations/snapshot"
 )
 
+type paperObsIntegrityError struct {
+	Error     string   `json:"error"`
+	Anomalies []string `json:"anomalies"`
+}
+
 // RegisterPaperObservationRoutes registers the host-internal read-only Paper
 // observation routes on corpusd.
 func RegisterPaperObservationRoutes(s *server.Server, h *Handler) {
@@ -83,6 +88,14 @@ func (h *Handler) HandleInternalPaperObservations(w http.ResponseWriter, r *http
 	if err != nil {
 		log.Printf("corpusd: read paper observations: %v", err)
 		writeJSON(w, http.StatusInternalServerError, apiError{Error: "failed to read paper observations"})
+		return
+	}
+	if len(res.Anomalies) != 0 {
+		log.Printf("corpusd: paper observations ledger integrity failure [%s, %s): %d anomalies", from.Format(time.RFC3339Nano), to.Format(time.RFC3339Nano), len(res.Anomalies))
+		writeJSON(w, http.StatusInternalServerError, paperObsIntegrityError{
+			Error:     "paper observation ledger integrity failure",
+			Anomalies: res.Anomalies,
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -172,7 +185,11 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 		return
 	}
 	if len(qres.Anomalies) != 0 {
-		writeJSON(w, http.StatusInternalServerError, apiError{Error: "paper observation ledger integrity failure"})
+		log.Printf("corpusd: paper observation ledger integrity failure at %s: %d anomalies", at.Format(time.RFC3339Nano), len(qres.Anomalies))
+		writeJSON(w, http.StatusInternalServerError, paperObsIntegrityError{
+			Error:     "paper observation ledger integrity failure",
+			Anomalies: qres.Anomalies,
+		})
 		return
 	}
 	for _, rec := range qres.Records {

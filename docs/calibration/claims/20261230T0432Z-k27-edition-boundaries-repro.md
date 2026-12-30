@@ -6,7 +6,11 @@ kind: diagnosis
 p: 0.9
 settle_by: 2026-12-31T04:32Z
 evidence_source: local disposable PostgreSQL go test -count=1 on ecddc15878 reproducing all five K27 observation boundary defects before the code fix
-status: open
+status: settled
+settled: 2026-12-30T04:35Z
+outcome: true
+evidence: Local disposable PostgreSQL go test -count=1 against ecddc15878 at 2026-12-30T04:35Z failed all five targeted tests (HTTP window_route returned 200 on corrupt ledger; all 4 corrupt-predecessor/unterminated-append subtests failed; later-mtime overlay returned status=present; non-empty corrupt published_at emitted status=observed using created_at; snapshotAt unit test returned status=present for later ModTime) while the absent published_at control subtest passed.
+brier: 0.01
 ---
 On ecddc15878 before the fix, the five new failure-mode tests on real
 disposable PostgreSQL will all fail: (1) RunSlot on a corrupt predecessor
