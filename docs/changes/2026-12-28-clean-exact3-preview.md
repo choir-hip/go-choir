@@ -2681,3 +2681,13 @@ The first painted iPhone build exposed the headline through accessibility
 but its absolute SVG covered the ink. Give all four foreground siblings
 a positive stacking order as in Exact's reach example. Check the staged
 source for the explicit order and inspect actual pixels on each host.
+
+On 04ed1eba5e the [painted preview](../evidence/k26-ui-perf-2026-12-29.md#native-public-queue-on-android)
+showed readable stories on a Moto G Stylus 5G (2023), an iPhone 18 Pro
+simulator and an 11-inch iPad Pro simulator. Android advanced from
+story 13 to 14 and iPhone from 1 to 2. Stop retained the new story.
+On iPad, More stories, Next, Previous and Stop worked. The first
+post-main check-mobile.sh passed both host checks and four tests.
+Fixed dark colors and the queue loop still produce compiler warnings.
+Physical iOS, background audio and independent verification of audible
+speech remain open. The Web preview and store apps did not change.
