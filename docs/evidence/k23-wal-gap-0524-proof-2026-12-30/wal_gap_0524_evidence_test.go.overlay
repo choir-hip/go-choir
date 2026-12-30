@@ -1,0 +1,1404 @@
+package store
+
+// Disposable standalone Go -overlay proof for combined K23 WAL snapshot-gap
+// candidate 052488066723902897c0803f334b3750b1329917.
+//
+// Run from repo root with ZERO production edits:
+//   OVERLAY=$(mktemp)
+//   trap 'rm -f "$OVERLAY"' EXIT
+//   printf '{"Replace":{"%s/internal/store/wal_gap_0524_evidence_test.go":"%s/docs/evidence/k23-wal-gap-0524-proof-2026-12-30/wal_gap_0524_evidence_test.go.overlay"}}' "$PWD" "$PWD" > "$OVERLAY"
+//   go test -race -count=2 -v -overlay="$OVERLAY" -run '^TestK23WALGap0524DisposableEvidence$' ./internal/store
+//
+// Design invariants (addressing prior overlay review findings):
+//   1. Production trigger threshold untouched: defaultWALMaintenanceTriggerBytes
+//      (2 * dbx.SQLiteJournalSizeLimit = 128 MiB) is never lowered.
+//   2. Real filtered reader: every graph snapshot read runs through
+//      s.ogReadStore.ReadObjectSnapshotFiltered.
+//   3. Single-shot timed cycles via beforePassive barrier: beforePassive(1)
+//      resets c.interval = time.Hour BEFORE releasing the timed cycle so no
+//      second timed tick can race with the gap window.
+//   4. Ordered event log for every asserted ordering invariant: no wall-time
+//      inference and no 200ms sleep probe.
+//   5. Strict separation of deterministic Assertions vs non-forced Observations
+//      (especially cold >128 MiB backfill vs 250ms snapshotGapWait and mixed
+//      continuing-writer traffic).
+//
+// Failure list covered (F1-F7):
+//   - F1 (Cold >128 MiB BackfillIncomplete -> filtered-reader handoff): timed
+//     cycle hits BackfillIncomplete at >128 MiB (production threshold), arms
+//     gapEligible once, and next ReadObjectSnapshotFiltered offers exactly one
+//     gap without losing parity (observing GapWaitTimeouts vs GapResets honestly).
+//   - F2 (ResetBusy at mxFrame -> gapEligible + real WAL_CKPT_LOCK busy=1 retry):
+//     (S2a) ResetBusy at mxFrame arms gapEligible and next filtered reader resets
+//     >128 MiB -> 0 B; (S2b) real competing PRAGMA wal_checkpoint(FULL) holding
+//     WAL_CKPT_LOCK forces busy=1 on gap round 1, verifying the production
+//     gap && round == 1 retry reaches round 2 and completes Stage 2 TRUNCATE.
+//   - F3 (Shared remaining snapshotGapWait window across caller cancellation):
+//     canceling the caller that opened the gap fails with context.Canceled and
+//     phase=snapshot_gap; a replacement ReadObjectSnapshotFiltered shares the
+//     remaining m.window without incrementing GapOffers and stays blocked until
+//     req.done closes (ordered events prove gap_before_reset < repl_exit).
+//   - F4 (Deterministic GapWaitTimeouts + <=250ms short-deadline skip):
+//     a caller with <=250ms remaining skips offerSnapshotGap without consuming
+//     gapEligible; a replacement caller waiting on a blocked openHook times out
+//     deterministically via timer.C, increments GapWaitTimeouts == 1, succeeds
+//     with exact parity, does not re-offer on a subsequent read, and lets the
+//     background worker finish cleanly once unblocked.
+//   - F5 (Unrelated long ReadDB reader non-spin): a failed gap cycle under an
+//     unrelated long ReadDB pin does not re-arm gapEligible; subsequent filtered
+//     reads do not spin; post-release timed pass resets cleanly.
+//   - F6 (Maintenance openHook error isolation): an injected maintenance error
+//     during the gap never breaks ReadObjectSnapshotFiltered, records Errors==1 /
+//     ConsecutiveFailures==1 without re-arming gapEligible, and recovers cleanly.
+//   - F7 (Mixed concurrent traffic with continuing writer at >128 MiB):
+//     continuing writer commits real rows across pin and R1->R2->R3 filtered
+//     handoffs with 0 write/read errors, exact row+object+quick_check parity,
+//     while observing reset vs timeout/busy outcomes honestly with no forced pass.
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+)
+
+const (
+	ev0524Owner      = "owner-k23-0524"
+	ev0524Computer   = "comp-k23-0524"
+	ev0524SeedObjs   = 12
+	ev0524SeedPadMiB = 132 // ~138 MiB WAL in 1 tx (> 128 MiB production trigger)
+)
+
+var ev0524Kinds = []objectgraph.ObjectKind{"choir.commitment_record"}
+
+type ev0524EventLog struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (l *ev0524EventLog) Record(ev string) {
+	l.mu.Lock()
+	l.events = append(l.events, ev)
+	l.mu.Unlock()
+}
+
+func (l *ev0524EventLog) Snapshot() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]string, len(l.events))
+	copy(out, l.events)
+	return out
+}
+
+func (l *ev0524EventLog) AssertOrder(t *testing.T, want ...string) {
+	t.Helper()
+	got := l.Snapshot()
+	pos := -1
+	for _, w := range want {
+		idx := -1
+		for i := pos + 1; i < len(got); i++ {
+			if got[i] == w {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			t.Fatalf("event ordering violation: missing %q after index %d in %v (want order %v)", w, pos, got, want)
+		}
+		pos = idx
+	}
+}
+
+type ev0524SafeLogBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *ev0524SafeLogBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *ev0524SafeLogBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func ev0524OpenStore(t *testing.T, ctx context.Context) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open(%s): %v", path, err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	// Park the timer far out; NEVER lower c.triggerBytes (keep production 128 MiB).
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.interval = time.Hour
+	})
+	const wantTrigger = 2 * dbx.SQLiteJournalSizeLimit
+	if cfg := s.walMaintenanceSettings(); cfg.triggerBytes != wantTrigger {
+		t.Fatalf("production triggerBytes mismatch: got %d, want %d (128 MiB)", cfg.triggerBytes, wantTrigger)
+	}
+	if _, err := s.db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS ev0524_pad (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			tag TEXT NOT NULL,
+			payload BLOB NOT NULL
+		);
+		CREATE TABLE IF NOT EXISTS ev0524_writes (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			phase TEXT NOT NULL,
+			seq INTEGER NOT NULL
+		);
+	`); err != nil {
+		t.Fatalf("create evidence tables: %v", err)
+	}
+	// Seed real objectgraph records so ReadObjectSnapshotFiltered executes
+	// real header + body fetches and parity checks.
+	now := time.Now().UTC().Truncate(time.Second)
+	objs := make([]objectgraph.Object, 0, ev0524SeedObjs)
+	for i := 0; i < ev0524SeedObjs; i++ {
+		id, err := objectgraph.BuildCanonicalID(
+			ev0524Kinds[0],
+			ev0524Owner,
+			objectgraph.StableSuffixFromKey(fmt.Sprintf("ev0524-seed-%03d", i)),
+		)
+		if err != nil {
+			t.Fatalf("BuildCanonicalID(%d): %v", i, err)
+		}
+		meta := json.RawMessage(fmt.Sprintf(`{"seq":%d,"suite":"k23-0524"}`, i))
+		body := []byte(fmt.Sprintf(`{"seq":%d,"payload":"k23-wal-gap-0524-evidence"}`, i))
+		objs = append(objs, objectgraph.Object{
+			CanonicalID: id,
+			ObjectKind:  ev0524Kinds[0],
+			OwnerID:     ev0524Owner,
+			ComputerID:  ev0524Computer,
+			ContentHash: objectgraph.SHA256(body),
+			Body:        body,
+			Metadata:    meta,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		})
+	}
+	if err := s.ogStore.PutBatch(ctx, objectgraph.Batch{Objects: objs}); err != nil {
+		t.Fatalf("PutBatch seed objects: %v", err)
+	}
+	// Fold initial schema + seed objects to a clean 0 B WAL baseline before scenarios.
+	if _, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatalf("initial baseline truncate: %v", err)
+	}
+	return s, path
+}
+
+// ev0524WritePadMiB writes mib MiB inside a single SQLite transaction so the WAL
+// crosses the production >128 MiB trigger in ~250ms with one fsync.
+func ev0524WritePadMiB(t *testing.T, ctx context.Context, s *Store, tag string, mib int) int64 {
+	t.Helper()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin pad tx: %v", err)
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO ev0524_pad (tag, payload) VALUES (?, ?)`)
+	if err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("prepare pad stmt: %v", err)
+	}
+	blob := bytes.Repeat([]byte("k"), 1<<20)
+	for i := 0; i < mib; i++ {
+		if _, err := stmt.ExecContext(ctx, tag, blob); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			t.Fatalf("pad insert %d/%d: %v", i+1, mib, err)
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("close pad stmt: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit pad tx: %v", err)
+	}
+	return s.walFileBytes()
+}
+
+// ev0524RunSingleTimedCycle triggers exactly ONE timed worker cycle using a
+// beforePassive barrier that resets c.interval = time.Hour BEFORE releasing the
+// timed cycle to run PASSIVE or return to the timer loop.
+func ev0524RunSingleTimedCycle(
+	t *testing.T,
+	ctx context.Context,
+	s *Store,
+	evLog *ev0524EventLog,
+	label string,
+	onReset func(attempt int),
+) WALMaintenanceStats {
+	t.Helper()
+	var beforeRuns int64
+	if st := s.walMaintenanceStatsSnapshot(); st != nil {
+		beforeRuns = st.Runs
+	}
+	entered := make(chan struct{})
+	var once sync.Once
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.beforePassive = func(round int) {
+			once.Do(func() {
+				evLog.Record(label + "_before_passive")
+				// Critical: park interval back at time.Hour BEFORE releasing the
+				// timed cycle so no second timed tick can race with the gap.
+				s.configureWALMaintenance(func(c2 *walMaintenanceConfig) {
+					c2.interval = time.Hour
+					c2.beforePassive = nil
+				})
+				close(entered)
+			})
+		}
+		if onReset != nil {
+			c.beforeReset = onReset
+		}
+		c.interval = 5 * time.Millisecond
+	})
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatalf("%s: timed cycle did not enter beforePassive: %v", label, ctx.Err())
+	}
+	// Deterministic wait: interval is already time.Hour, so only this one
+	// in-flight timed cycle can advance Runs to beforeRuns+1.
+	st := ev0524WaitRunsAtLeast(t, ctx, s, beforeRuns+1, label)
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.beforeReset = nil
+	})
+	if st.Runs != beforeRuns+1 {
+		t.Fatalf("%s: timed cycle ran unexpectedly more than once: Runs=%d, want %d", label, st.Runs, beforeRuns+1)
+	}
+	return st
+}
+
+func ev0524WaitRunsAtLeast(t *testing.T, ctx context.Context, s *Store, want int64, label string) WALMaintenanceStats {
+	t.Helper()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if st := s.walMaintenanceStatsSnapshot(); st != nil && st.Runs >= want {
+			return *st
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s: timed out waiting for Runs >= %d (got %+v): %v", label, want, s.walMaintenanceStatsSnapshot(), ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func ev0524WaitGapRunsAtLeast(t *testing.T, ctx context.Context, s *Store, want int64, label string) WALMaintenanceStats {
+	t.Helper()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if st := s.walMaintenanceStatsSnapshot(); st != nil && st.GapRuns >= want {
+			return *st
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s: timed out waiting for GapRuns >= %d (got %+v): %v", label, want, s.walMaintenanceStatsSnapshot(), ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func ev0524AssertParity(t *testing.T, ctx context.Context, s *Store, wantPadRows, wantWriteRows int64) {
+	t.Helper()
+	assertQuickCheckOK(t, ctx, s)
+	var gotPad, gotWrites int64
+	if err := s.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&gotPad); err != nil {
+		t.Fatalf("count ev0524_pad: %v", err)
+	}
+	if gotPad != wantPadRows {
+		t.Fatalf("ev0524_pad rows = %d, want %d", gotPad, wantPadRows)
+	}
+	if err := s.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_writes`).Scan(&gotWrites); err != nil {
+		t.Fatalf("count ev0524_writes: %v", err)
+	}
+	if gotWrites != wantWriteRows {
+		t.Fatalf("ev0524_writes rows = %d, want %d", gotWrites, wantWriteRows)
+	}
+	objs, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+	if err != nil {
+		t.Fatalf("parity ReadObjectSnapshotFiltered: %v", err)
+	}
+	if len(objs) != ev0524SeedObjs {
+		t.Fatalf("parity object count = %d, want %d", len(objs), ev0524SeedObjs)
+	}
+}
+
+func ev0524OpenRawSQLite(t *testing.T, path string, busyTimeoutMS int) *sql.DB {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatalf("filepath.Abs(%s): %v", path, err)
+	}
+	opts := url.Values{
+		"mode":   {"rw"},
+		"_pragma": {fmt.Sprintf("busy_timeout(%d)", busyTimeoutMS), "wal_autocheckpoint(0)"},
+	}
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: opts.Encode()}
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		t.Fatalf("sql.Open(%s): %v", uri.String(), err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	return db
+}
+
+func TestK23WALGap0524DisposableEvidence(t *testing.T) {
+	t.Run("S1_ColdOver128MiB_BackfillIncomplete_FilteredHandoff", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		s, _ := ev0524OpenStore(t, ctx)
+		evLog := &ev0524EventLog{}
+
+		// R1 pins the WAL at frame 0 via a real ReadObjectSnapshotFiltered tx.
+		r1Entered := make(chan struct{})
+		r1Release := make(chan struct{})
+		r1Done := make(chan error, 1)
+		var r1Count int
+		go func() {
+			var once sync.Once
+			objs, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+				once.Do(func() {
+					evLog.Record("r1_keep_entered")
+					close(r1Entered)
+					<-r1Release
+				})
+				return true
+			})
+			r1Count = len(objs)
+			r1Done <- err
+		}()
+		select {
+		case <-r1Entered:
+		case <-ctx.Done():
+			t.Fatalf("R1 did not enter keep: %v", ctx.Err())
+		}
+
+		// Exceed production >128 MiB trigger while R1 holds frame 0.
+		walPinned := ev0524WritePadMiB(t, ctx, s, "s1-pin", ev0524SeedPadMiB)
+		if walPinned <= defaultWALMaintenanceTriggerBytes {
+			t.Fatalf("pinned WAL = %d B, want > %d B (production 128 MiB trigger)", walPinned, defaultWALMaintenanceTriggerBytes)
+		}
+
+		// Single-shot timed cycle (beforePassive sets interval=time.Hour before release).
+		stTimed := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed", nil)
+		if stTimed.TriggerBytes != defaultWALMaintenanceTriggerBytes {
+			t.Fatalf("TriggerBytes = %d, want %d", stTimed.TriggerBytes, defaultWALMaintenanceTriggerBytes)
+		}
+		if stTimed.LastMaintenance == nil || !stTimed.LastMaintenance.BackfillIncomplete || stTimed.LastMaintenance.SnapshotGap || stTimed.IncompleteBackfills != 1 || stTimed.Resets != 0 {
+			t.Fatalf("timed cycle did not hit BackfillIncomplete cleanly: %+v (last=%+v)", stTimed, stTimed.LastMaintenance)
+		}
+
+		// Instrument gap cycle hooks cleanly before R2 starts.
+		var gapPassiveOnce sync.Once
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.beforePassive = func(round int) {
+				gapPassiveOnce.Do(func() { evLog.Record("gap_before_passive") })
+			}
+		})
+
+		// Queue R2 (real ReadObjectSnapshotFiltered) behind R1 on snapshotSem,
+		// then release R1 so R2 enters offerSnapshotGap immediately after R1.
+		r2Done := make(chan error, 1)
+		var r2Count int
+		go func() {
+			var once sync.Once
+			objs, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+				once.Do(func() { evLog.Record("r2_keep_entered") })
+				return true
+			})
+			r2Count = len(objs)
+			r2Done <- err
+		}()
+		evLog.Record("r1_released")
+		close(r1Release)
+		if err := <-r1Done; err != nil {
+			t.Fatalf("R1 failed: %v", err)
+		}
+		if r1Count != ev0524SeedObjs {
+			t.Fatalf("R1 count = %d, want %d", r1Count, ev0524SeedObjs)
+		}
+		if err := <-r2Done; err != nil {
+			t.Fatalf("R2 failed: %v", err)
+		}
+		if r2Count != ev0524SeedObjs {
+			t.Fatalf("R2 count = %d, want %d", r2Count, ev0524SeedObjs)
+		}
+
+		// Wait deterministically for the gap worker cycle to finish recording stats
+		// (a cold ~138 MiB backfill may outlive the 250ms snapshotGapWait cap).
+		stGap := ev0524WaitGapRunsAtLeast(t, ctx, s, 1, "S1-gap")
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) { c.beforePassive = nil })
+		walAfter := s.walFileBytes()
+
+		// Deterministic ASSERTIONS (never force cold-138MiB backfill under 250ms):
+		if stGap.GapOffers != 1 || stGap.GapRuns != 1 || stGap.Runs != 2 || stGap.Errors != 0 {
+			t.Fatalf("S1 gap counters mismatch: %+v", stGap)
+		}
+		if stGap.LastMaintenance == nil || !stGap.LastMaintenance.SnapshotGap {
+			t.Fatalf("S1 LastMaintenance missing SnapshotGap: %+v", stGap.LastMaintenance)
+		}
+		evLog.AssertOrder(t, "r1_keep_entered", "timed_before_passive", "r1_released", "gap_before_passive")
+		ev0524AssertParity(t, ctx, s, ev0524SeedPadMiB, 0)
+
+		t.Logf("ASSERT S1 PASS: TriggerBytes=%d WALPinned=%d GapOffers=%d GapRuns=%d Runs=%d Errors=%d Events=%v",
+			stGap.TriggerBytes, walPinned, stGap.GapOffers, stGap.GapRuns, stGap.Runs, stGap.Errors, evLog.Snapshot())
+		t.Logf("OBSERVE S1: GapResets=%d Resets=%d GapWaitTimeouts=%d GapWaitMillis=%d BusySkips=%d IncompleteBackfills=%d WALAfter=%d LastCycle=%+v",
+			stGap.GapResets, stGap.Resets, stGap.GapWaitTimeouts, stGap.GapWaitMillis, stGap.BusySkips, stGap.IncompleteBackfills, walAfter, stGap.LastMaintenance)
+	})
+
+	t.Run("S2a_ResetBusyAtMxFrame_ArmsGapAndResetsOver128MiB", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		s, _ := ev0524OpenStore(t, ctx)
+		evLog := &ev0524EventLog{}
+
+		// Pin frame 0 via early reader while writing >128 MiB, then release early
+		// reader so R1 opens at mxFrame (allowing Stage 1 PASSIVE to catch up
+		// while Stage 2 TRUNCATE hits ResetBusy).
+		earlyTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatalf("begin earlyTx: %v", err)
+		}
+		var dummy int64
+		if err := earlyTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+			_ = earlyTx.Rollback()
+			t.Fatalf("earlyTx read mark: %v", err)
+		}
+		walPinned := ev0524WritePadMiB(t, ctx, s, "s2a-pin", ev0524SeedPadMiB)
+		if walPinned <= defaultWALMaintenanceTriggerBytes {
+			_ = earlyTx.Rollback()
+			t.Fatalf("pinned WAL = %d B, want > %d B", walPinned, defaultWALMaintenanceTriggerBytes)
+		}
+		_ = earlyTx.Rollback()
+
+		// Open R1 (real ReadObjectSnapshotFiltered) at mxFrame and hold in keep.
+		r1Entered := make(chan struct{})
+		r1Release := make(chan struct{})
+		r1Done := make(chan error, 1)
+		go func() {
+			var once sync.Once
+			_, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+				once.Do(func() {
+					evLog.Record("r1_mxframe_keep_entered")
+					close(r1Entered)
+					<-r1Release
+				})
+				return true
+			})
+			r1Done <- err
+		}()
+		select {
+		case <-r1Entered:
+		case <-ctx.Done():
+			t.Fatalf("R1 did not enter keep: %v", ctx.Err())
+		}
+
+		// Single-shot timed cycle: Stage 1 backfills 138 MiB (caught up!),
+		// Stage 2 TRUNCATE hits ResetBusy because R1 pins mxFrame -> arms gapEligible.
+		var timedResetOnce sync.Once
+		stTimed := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed", func(attempt int) {
+			timedResetOnce.Do(func() { evLog.Record("timed_before_reset") })
+		})
+		if stTimed.LastMaintenance == nil || stTimed.LastMaintenance.BackfillIncomplete || !stTimed.LastMaintenance.ResetBusy || stTimed.LastMaintenance.ResetSucceeded || stTimed.BusySkips != 1 || stTimed.Resets != 0 {
+			t.Fatalf("S2a timed cycle did not hit ResetBusy cleanly: %+v (last=%+v)", stTimed, stTimed.LastMaintenance)
+		}
+		walBeforeGap := s.walFileBytes()
+		if walBeforeGap <= defaultWALMaintenanceTriggerBytes {
+			t.Fatalf("S2a WAL shrunk before gap: %d B", walBeforeGap)
+		}
+
+		// Instrument gap cycle hooks and run R2 after releasing R1.
+		var gapPassiveOnce, gapResetOnce sync.Once
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.beforePassive = func(round int) {
+				gapPassiveOnce.Do(func() { evLog.Record("gap_before_passive") })
+			}
+			c.beforeReset = func(attempt int) {
+				gapResetOnce.Do(func() { evLog.Record("gap_before_reset") })
+			}
+		})
+		evLog.Record("r1_released")
+		close(r1Release)
+		if err := <-r1Done; err != nil {
+			t.Fatalf("R1 failed: %v", err)
+		}
+
+		var r2Once sync.Once
+		objs, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+			r2Once.Do(func() { evLog.Record("r2_keep_entered") })
+			return true
+		})
+		if err != nil || len(objs) != ev0524SeedObjs {
+			t.Fatalf("R2 = (%d, %v), want (%d, nil)", len(objs), err, ev0524SeedObjs)
+		}
+
+		stGap := ev0524WaitGapRunsAtLeast(t, ctx, s, 1, "S2a-gap")
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.beforePassive = nil
+			c.beforeReset = nil
+		})
+		walAfter := s.walFileBytes()
+
+		// Deterministic ASSERTIONS: WAL was already backfilled during timed pass,
+		// so gap Stage 1 is instant and Stage 2 TRUNCATE resets 138 MiB -> 0 B.
+		if stGap.TriggerBytes != defaultWALMaintenanceTriggerBytes || stGap.BusySkips != 1 || stGap.GapOffers != 1 || stGap.GapRuns != 1 || stGap.GapResets != 1 || stGap.Resets != 1 || stGap.Runs != 2 || stGap.Errors != 0 {
+			t.Fatalf("S2a counters mismatch: %+v", stGap)
+		}
+		if walAfter != 0 {
+			t.Fatalf("S2a WALAfter = %d B, want 0 B", walAfter)
+		}
+		if stGap.GapWaitTimeouts == 0 {
+			evLog.AssertOrder(t, "r1_mxframe_keep_entered", "timed_before_passive", "timed_before_reset", "r1_released", "gap_before_passive", "gap_before_reset", "r2_keep_entered")
+		} else {
+			evLog.AssertOrder(t, "r1_mxframe_keep_entered", "timed_before_passive", "timed_before_reset", "r1_released", "gap_before_passive", "gap_before_reset")
+		}
+		ev0524AssertParity(t, ctx, s, ev0524SeedPadMiB, 0)
+
+		t.Logf("ASSERT S2a PASS: WALBeforeGap=%d WALAfter=%d BusySkips=%d GapOffers=%d GapRuns=%d GapResets=%d Events=%v",
+			walBeforeGap, walAfter, stGap.BusySkips, stGap.GapOffers, stGap.GapRuns, stGap.GapResets, evLog.Snapshot())
+		t.Logf("OBSERVE S2a: GapWaitTimeouts=%d GapWaitMillis=%d LastCycle=%+v", stGap.GapWaitTimeouts, stGap.GapWaitMillis, stGap.LastMaintenance)
+	})
+
+	t.Run("S2b_RealSQLiteWALCkptLock_TransientBusyRetryOnGapRound1", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		s, dbPath := ev0524OpenStore(t, ctx)
+		evLog := &ev0524EventLog{}
+
+		// 1. Create >128 MiB WAL while earlyTx pins frame 0, then release earlyTx
+		// so nBackfill == 0 < mxFrame.
+		earlyTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatalf("begin earlyTx: %v", err)
+		}
+		var dummy int64
+		if err := earlyTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+			_ = earlyTx.Rollback()
+			t.Fatalf("earlyTx read mark: %v", err)
+		}
+		walSeeded := ev0524WritePadMiB(t, ctx, s, "s2b-pin", ev0524SeedPadMiB)
+		if walSeeded <= defaultWALMaintenanceTriggerBytes {
+			_ = earlyTx.Rollback()
+			t.Fatalf("seeded WAL = %d B, want > %d B", walSeeded, defaultWALMaintenanceTriggerBytes)
+		}
+		_ = earlyTx.Rollback()
+
+		// 2. Open holdTx BEFORE PASSIVE backfill so SQLite assigns a real WAL
+		// read mark (aReadMark > 0 at mxFrame) rather than read mark 0.
+		holdTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatalf("begin holdTx: %v", err)
+		}
+		var holdReleased sync.Once
+		releaseHold := func() { holdReleased.Do(func() { _ = holdTx.Rollback() }) }
+		defer releaseHold()
+		if err := holdTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+			t.Fatalf("holdTx read mark: %v", err)
+		}
+
+		// 3. Single-shot timed cycle backfills all 132 MiB up to mxFrame and hits
+		// ResetBusy on holdTx's WAL read mark -> arms gapEligible while WAL stays >128 MiB.
+		stTimed := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed", nil)
+		if stTimed.LastMaintenance == nil || !stTimed.LastMaintenance.ResetBusy || stTimed.BusySkips != 1 || stTimed.Resets != 0 {
+			t.Fatalf("S2b timed cycle did not arm via ResetBusy: %+v (last=%+v)", stTimed, stTimed.LastMaintenance)
+		}
+
+		// 4. Commit 1 tiny row while holdTx still holds aReadMark == mxFrame (>0):
+		// SQLite cannot reset the WAL, appends mxFrame+1, and holdTx is now
+		// strictly older than mxFrame+1 so PRAGMA wal_checkpoint(FULL) must block
+		// on holdTx while holding WAL_CKPT_LOCK (and copies just 1 page on release).
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO ev0524_writes (phase, seq) VALUES ('s2b-delta', 1)`); err != nil {
+			t.Fatalf("insert s2b-delta: %v", err)
+		}
+		if walNow := s.walFileBytes(); walNow <= defaultWALMaintenanceTriggerBytes {
+			t.Fatalf("S2b WAL shrank unexpectedly to %d B after 1-row append", walNow)
+		}
+
+		// 4. Start competitor C running PRAGMA wal_checkpoint(FULL) with busy_timeout=5000.
+		// C acquires WAL_CKPT_LOCK and blocks on holdTx.
+		compDB := ev0524OpenRawSQLite(t, dbPath, 5000)
+		defer compDB.Close()
+		compDone := make(chan error, 1)
+		go func() {
+			var cBusy, cLog, cCkpt int64
+			err := compDB.QueryRowContext(ctx, `PRAGMA wal_checkpoint(FULL)`).Scan(&cBusy, &cLog, &cCkpt)
+			if err == nil && cBusy != 0 {
+				err = fmt.Errorf("competitor FULL returned busy=%d", cBusy)
+			}
+			compDone <- err
+		}()
+
+		// Deterministically wait until competitor C holds WAL_CKPT_LOCK (probe
+		// with busy_timeout=0 PASSIVE returning busy==1).
+		probeDB := ev0524OpenRawSQLite(t, dbPath, 0)
+		for {
+			var prBusy, prLog, prCkpt int64
+			if err := probeDB.QueryRowContext(ctx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&prBusy, &prLog, &prCkpt); err != nil {
+				_ = probeDB.Close()
+				t.Fatalf("probe PASSIVE: %v", err)
+			}
+			if prBusy == 1 {
+				evLog.Record("competitor_holds_ckpt_lock")
+				break
+			}
+			select {
+			case err := <-compDone:
+				_ = probeDB.Close()
+				t.Fatalf("competitor FULL finished prematurely before blocking on holdTx: %v", err)
+			case <-ctx.Done():
+				_ = probeDB.Close()
+				t.Fatalf("timed out waiting for competitor WAL_CKPT_LOCK: %v", ctx.Err())
+			case <-time.After(time.Millisecond):
+			}
+		}
+		_ = probeDB.Close()
+
+		// 5. Hook gap passive rounds:
+		//   - round 1: C still holds WAL_CKPT_LOCK -> SQLite PASSIVE returns busy=1 ->
+		//     production gap && round == 1 retries after walMaintenanceRoundPause!
+		//   - round 2: release holdTx and wait for C to finish FULL (copies 1 page,
+		//     leaves WAL >128 MiB, releases WAL_CKPT_LOCK) -> round 2 PASSIVE
+		//     succeeds and Stage 2 TRUNCATE resets WAL >128 MiB -> 0 B!
+		var gapResetOnce sync.Once
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.beforePassive = func(round int) {
+				evLog.Record(fmt.Sprintf("gap_passive_r%d", round))
+				if round == 2 {
+					releaseHold()
+					select {
+					case err := <-compDone:
+						if err != nil {
+							evLog.Record("competitor_full_err:" + err.Error())
+						} else {
+							evLog.Record("competitor_full_done")
+						}
+					case <-ctx.Done():
+						evLog.Record("competitor_full_timeout")
+					}
+				}
+			}
+			c.beforeReset = func(attempt int) {
+				gapResetOnce.Do(func() { evLog.Record("gap_before_reset") })
+			}
+		})
+
+		// 6. Run real ReadObjectSnapshotFiltered -> offers gap -> hits round 1 busy=1 ->
+		// retries round 2 -> resets WAL -> returns exact parity.
+		var r2Once sync.Once
+		objs, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+			r2Once.Do(func() { evLog.Record("r2_keep_entered") })
+			return true
+		})
+		if err != nil || len(objs) != ev0524SeedObjs {
+			t.Fatalf("S2b ReadObjectSnapshotFiltered = (%d, %v), want (%d, nil)", len(objs), err, ev0524SeedObjs)
+		}
+
+		stGap := ev0524WaitGapRunsAtLeast(t, ctx, s, 1, "S2b-gap")
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.beforePassive = nil
+			c.beforeReset = nil
+		})
+		walAfter := s.walFileBytes()
+
+		// Deterministic ASSERTIONS:
+		if stGap.LastMaintenance == nil || !stGap.LastMaintenance.SnapshotGap || stGap.LastMaintenance.PassiveRounds != 2 || stGap.LastMaintenance.BackfillIncomplete {
+			t.Fatalf("S2b did not execute round-1 busy retry into round 2 cleanly: last=%+v", stGap.LastMaintenance)
+		}
+		if stGap.GapOffers != 1 || stGap.GapRuns != 1 || stGap.GapResets != 1 || stGap.Resets != 1 || stGap.Errors != 0 || walAfter != 0 {
+			t.Fatalf("S2b counters/WAL mismatch: %+v walAfter=%d", stGap, walAfter)
+		}
+		if stGap.GapWaitTimeouts == 0 {
+			evLog.AssertOrder(t, "timed_before_passive", "competitor_holds_ckpt_lock", "gap_passive_r1", "gap_passive_r2", "competitor_full_done", "gap_before_reset", "r2_keep_entered")
+		} else {
+			evLog.AssertOrder(t, "timed_before_passive", "competitor_holds_ckpt_lock", "gap_passive_r1", "gap_passive_r2", "competitor_full_done", "gap_before_reset")
+		}
+		ev0524AssertParity(t, ctx, s, ev0524SeedPadMiB, 1)
+
+		t.Logf("ASSERT S2b PASS: PassiveRounds=%d GapOffers=%d GapRuns=%d GapResets=%d WALAfter=%d Events=%v",
+			stGap.LastMaintenance.PassiveRounds, stGap.GapOffers, stGap.GapRuns, stGap.GapResets, walAfter, evLog.Snapshot())
+		t.Logf("OBSERVE S2b: GapWaitTimeouts=%d GapWaitMillis=%d LastCycle=%+v", stGap.GapWaitTimeouts, stGap.GapWaitMillis, stGap.LastMaintenance)
+	})
+
+	t.Run("S3a_SharedRemainingWindowAcrossCancellation_CompletesBeforeTimeout", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		s, _ := ev0524OpenStore(t, ctx)
+		evLog := &ev0524EventLog{}
+
+		// Prepare >128 MiB WAL: open holdTx BEFORE PASSIVE backfill so SQLite
+		// assigns a real WAL read mark (aReadMark > 0), then timed cycle backfills
+		// all 132 MiB and hits ResetBusy -> arms gapEligible with WAL already backfilled.
+		earlyTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatalf("begin earlyTx: %v", err)
+		}
+		var dummy int64
+		if err := earlyTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+			_ = earlyTx.Rollback()
+			t.Fatalf("earlyTx read mark: %v", err)
+		}
+		_ = ev0524WritePadMiB(t, ctx, s, "s3a-pin", ev0524SeedPadMiB)
+		_ = earlyTx.Rollback()
+
+		holdTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatalf("begin holdTx: %v", err)
+		}
+		if err := holdTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+			_ = holdTx.Rollback()
+			t.Fatalf("holdTx read mark: %v", err)
+		}
+		stTimed := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed", nil)
+		if stTimed.LastMaintenance == nil || !stTimed.LastMaintenance.ResetBusy {
+			_ = holdTx.Rollback()
+			t.Fatalf("S3a timed cycle did not arm ResetBusy: %+v", stTimed.LastMaintenance)
+		}
+		_ = holdTx.Rollback()
+
+		// Wrap SetBeforeSnapshot (single-threaded setup before concurrent callers)
+		// to record ordered enter/exit events around s.offerSnapshotGap.
+		var replPhase atomic.Bool
+		replEnteredGap := make(chan struct{})
+		var replEnterOnce sync.Once
+		s.ogReadStore.SetBeforeSnapshot(func(gctx context.Context) {
+			if replPhase.Load() {
+				evLog.Record("r_repl_before_gap_enter")
+				replEnterOnce.Do(func() { close(replEnteredGap) })
+				s.offerSnapshotGap(gctx)
+				evLog.Record("r_repl_before_gap_exit")
+				return
+			}
+			s.offerSnapshotGap(gctx)
+		})
+
+		// Gate worker in openHook until R_cancel cancels AND R_replacement enters offerSnapshotGap.
+		gapOpenEntered := make(chan struct{})
+		gapOpenRelease := make(chan struct{})
+		var openOnce, gapPassiveOnce, gapResetOnce sync.Once
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.openHook = func(statePath string) (*sql.DB, error) {
+				openOnce.Do(func() {
+					evLog.Record("gap_open_entered")
+					close(gapOpenEntered)
+					<-gapOpenRelease
+				})
+				return defaultOpenWALMaintenanceDB(statePath)
+			}
+			c.beforePassive = func(round int) {
+				gapPassiveOnce.Do(func() { evLog.Record("gap_before_passive") })
+			}
+			c.beforeReset = func(attempt int) {
+				gapResetOnce.Do(func() { evLog.Record("gap_before_reset") })
+			}
+		})
+
+		// Capture failure-only timing log for canceled caller.
+		var logBuf ev0524SafeLogBuf
+		prevOut := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(prevOut)
+
+		// 1. Start R_cancel -> wait gapOpenEntered -> cancel R_cancel.
+		cctx, ccancel := context.WithCancel(ctx)
+		cancelDone := make(chan error, 1)
+		go func() {
+			_, err := s.ogReadStore.ReadObjectSnapshotFiltered(cctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+			cancelDone <- err
+		}()
+		select {
+		case <-gapOpenEntered:
+		case <-ctx.Done():
+			ccancel()
+			t.Fatalf("S3a gap did not enter openHook: %v", ctx.Err())
+		}
+		ccancel()
+		errCancel := <-cancelDone
+		if !errors.Is(errCancel, context.Canceled) {
+			t.Fatalf("S3a R_cancel err = %v, want context.Canceled", errCancel)
+		}
+		evLog.Record("r_cancel_returned")
+		if logs := logBuf.String(); !strings.Contains(logs, "phase=snapshot_gap") {
+			t.Fatalf("S3a canceled caller missing phase=snapshot_gap log, got: %q", logs)
+		}
+
+		// 2. Immediately start R_replacement (shares remaining m.window without new offer).
+		replPhase.Store(true)
+		replDone := make(chan error, 1)
+		var replCount int
+		go func() {
+			var once sync.Once
+			objs, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+				once.Do(func() { evLog.Record("r_repl_keep_entered") })
+				return true
+			})
+			replCount = len(objs)
+			replDone <- err
+		}()
+		select {
+		case <-replEnteredGap:
+		case <-ctx.Done():
+			close(gapOpenRelease)
+			t.Fatalf("S3a R_replacement did not enter offerSnapshotGap: %v", ctx.Err())
+		}
+
+		// Release worker: it runs fast PASSIVE (already backfilled) + TRUNCATE
+		// and closes req.done, waking R_replacement immediately.
+		evLog.Record("gap_open_released")
+		close(gapOpenRelease)
+
+		if err := <-replDone; err != nil {
+			t.Fatalf("S3a R_replacement failed: %v", err)
+		}
+		if replCount != ev0524SeedObjs {
+			t.Fatalf("S3a R_replacement count = %d, want %d", replCount, ev0524SeedObjs)
+		}
+		stGap := ev0524WaitGapRunsAtLeast(t, ctx, s, 1, "S3a-gap")
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.openHook = nil
+			c.beforePassive = nil
+			c.beforeReset = nil
+		})
+		walAfter := s.walFileBytes()
+
+		// Deterministic ASSERTIONS (zero wall-time inference, zero 200ms probe):
+		// GapOffers MUST stay 1 (replacement shared m.window instead of re-offering).
+		if stGap.GapOffers != 1 || stGap.GapRuns != 1 || stGap.GapResets != 1 || stGap.Resets != 1 || stGap.Errors != 0 || walAfter != 0 {
+			t.Fatalf("S3a counters/WAL mismatch: %+v walAfter=%d", stGap, walAfter)
+		}
+		if stGap.GapWaitTimeouts == 0 {
+			// Proves R_replacement entered offerSnapshotGap BEFORE gap_open_released
+			// and stayed blocked across gap_before_passive + gap_before_reset until
+			// req.done closed.
+			evLog.AssertOrder(t,
+				"gap_open_entered",
+				"r_cancel_returned",
+				"r_repl_before_gap_enter",
+				"gap_open_released",
+				"gap_before_passive",
+				"gap_before_reset",
+				"r_repl_before_gap_exit",
+				"r_repl_keep_entered",
+			)
+		} else {
+			t.Fatalf("S3a expected shared window to finish before 250ms timeout on already-backfilled WAL, got GapWaitTimeouts=%d events=%v", stGap.GapWaitTimeouts, evLog.Snapshot())
+		}
+		ev0524AssertParity(t, ctx, s, ev0524SeedPadMiB, 0)
+
+		t.Logf("ASSERT S3a PASS: GapOffers=%d GapRuns=%d GapResets=%d GapWaitTimeouts=%d WALAfter=%d Events=%v",
+			stGap.GapOffers, stGap.GapRuns, stGap.GapResets, stGap.GapWaitTimeouts, walAfter, evLog.Snapshot())
+		t.Logf("OBSERVE S3a: GapWaitMillis=%d LastCycle=%+v", stGap.GapWaitMillis, stGap.LastMaintenance)
+	})
+
+	t.Run("S3b_ShortDeadlineSkip_And_DeterministicGapWaitTimeouts", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		s, _ := ev0524OpenStore(t, ctx)
+		evLog := &ev0524EventLog{}
+
+		// Prepare >128 MiB WAL: open holdTx BEFORE PASSIVE backfill so SQLite
+		// assigns a real WAL read mark (aReadMark > 0), then timed cycle backfills
+		// all 132 MiB and hits ResetBusy -> arms gapEligible with WAL already backfilled.
+		earlyTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatalf("begin earlyTx: %v", err)
+		}
+		var dummy int64
+		if err := earlyTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+			_ = earlyTx.Rollback()
+			t.Fatalf("earlyTx read mark: %v", err)
+		}
+		_ = ev0524WritePadMiB(t, ctx, s, "s3b-pin", ev0524SeedPadMiB)
+		_ = earlyTx.Rollback()
+
+		holdTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatalf("begin holdTx: %v", err)
+		}
+		if err := holdTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+			_ = holdTx.Rollback()
+			t.Fatalf("holdTx read mark: %v", err)
+		}
+		stTimed := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed", nil)
+		if stTimed.LastMaintenance == nil || !stTimed.LastMaintenance.ResetBusy {
+			_ = holdTx.Rollback()
+			t.Fatalf("S3b timed cycle did not arm ResetBusy: %+v", stTimed.LastMaintenance)
+		}
+		_ = holdTx.Rollback()
+
+		// 1. Short-deadline caller (<= 250ms remaining) MUST skip offerSnapshotGap
+		// without consuming gapEligible or incrementing GapOffers/GapWaitTimeouts.
+		shortCtx, shortCancel := context.WithTimeout(ctx, 150*time.Millisecond)
+		objsShort, err := s.ogReadStore.ReadObjectSnapshotFiltered(shortCtx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+		shortCancel()
+		if err != nil || len(objsShort) != ev0524SeedObjs {
+			t.Fatalf("S3b short-deadline read = (%d, %v), want (%d, nil)", len(objsShort), err, ev0524SeedObjs)
+		}
+		if st := s.walMaintenanceStatsSnapshot(); st.GapOffers != 0 || st.GapWaitTimeouts != 0 || st.GapRuns != 0 {
+			t.Fatalf("S3b short-deadline caller consumed gap: %+v", st)
+		}
+
+		// 2. Wrap SetBeforeSnapshot and block worker openHook until AFTER R_timeout
+		// finishes (so R_timeout can ONLY reach keep when snapshotGapWait expires).
+		var timeoutPhase atomic.Bool
+		s.ogReadStore.SetBeforeSnapshot(func(gctx context.Context) {
+			if timeoutPhase.Load() {
+				evLog.Record("r_timeout_before_gap_enter")
+				s.offerSnapshotGap(gctx)
+				evLog.Record("r_timeout_before_gap_exit")
+				return
+			}
+			s.offerSnapshotGap(gctx)
+		})
+		gapOpenEntered := make(chan struct{})
+		gapOpenRelease := make(chan struct{})
+		var openOnce, gapPassiveOnce, gapResetOnce sync.Once
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.openHook = func(statePath string) (*sql.DB, error) {
+				openOnce.Do(func() {
+					evLog.Record("gap_open_entered")
+					close(gapOpenEntered)
+					<-gapOpenRelease
+				})
+				return defaultOpenWALMaintenanceDB(statePath)
+			}
+			c.beforePassive = func(round int) {
+				gapPassiveOnce.Do(func() { evLog.Record("gap_before_passive") })
+			}
+			c.beforeReset = func(attempt int) {
+				gapResetOnce.Do(func() { evLog.Record("gap_before_reset") })
+			}
+		})
+
+		// Start R_cancel -> wait gapOpenEntered -> cancel R_cancel.
+		cctx, ccancel := context.WithCancel(ctx)
+		cancelDone := make(chan error, 1)
+		go func() {
+			_, err := s.ogReadStore.ReadObjectSnapshotFiltered(cctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+			cancelDone <- err
+		}()
+		select {
+		case <-gapOpenEntered:
+		case <-ctx.Done():
+			ccancel()
+			t.Fatalf("S3b gap did not enter openHook: %v", ctx.Err())
+		}
+		ccancel()
+		if err := <-cancelDone; !errors.Is(err, context.Canceled) {
+			t.Fatalf("S3b R_cancel err = %v, want context.Canceled", err)
+		}
+		evLog.Record("r_cancel_returned")
+
+		// Start R_timeout while openHook remains blocked: R_timeout shares the
+		// remaining m.window, hits timer.C (expired=true), increments
+		// GapWaitTimeouts==1, and completes its read with exact parity.
+		timeoutPhase.Store(true)
+		var rTimeoutOnce sync.Once
+		objsTimeout, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+			rTimeoutOnce.Do(func() { evLog.Record("r_timeout_keep_entered") })
+			return true
+		})
+		if err != nil || len(objsTimeout) != ev0524SeedObjs {
+			close(gapOpenRelease)
+			t.Fatalf("S3b R_timeout = (%d, %v), want (%d, nil)", len(objsTimeout), err, ev0524SeedObjs)
+		}
+		timeoutPhase.Store(false)
+
+		// Assert GapWaitTimeouts == 1 while worker openHook is STILL blocked.
+		stMid := s.walMaintenanceStatsSnapshot()
+		if stMid.GapOffers != 1 || stMid.GapWaitTimeouts != 1 || stMid.GapWaitMillis <= 0 || stMid.GapRuns != 0 {
+			close(gapOpenRelease)
+			t.Fatalf("S3b mid-blocked stats mismatch: %+v", stMid)
+		}
+
+		// A third read after window expiry MUST NOT extend the window or re-offer.
+		objsAfter, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+		if err != nil || len(objsAfter) != ev0524SeedObjs {
+			close(gapOpenRelease)
+			t.Fatalf("S3b R_after_expiry = (%d, %v), want (%d, nil)", len(objsAfter), err, ev0524SeedObjs)
+		}
+		stAfterExpiry := s.walMaintenanceStatsSnapshot()
+		if stAfterExpiry.GapOffers != 1 || stAfterExpiry.GapWaitTimeouts != 1 {
+			close(gapOpenRelease)
+			t.Fatalf("S3b post-expiry read re-offered or timed out again: %+v", stAfterExpiry)
+		}
+
+		// Release worker openHook: background gap cycle finishes cleanly and resets WAL.
+		evLog.Record("gap_open_released")
+		close(gapOpenRelease)
+		stFinal := ev0524WaitGapRunsAtLeast(t, ctx, s, 1, "S3b-gap")
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.openHook = nil
+			c.beforePassive = nil
+			c.beforeReset = nil
+		})
+		walAfter := s.walFileBytes()
+
+		if stFinal.GapOffers != 1 || stFinal.GapRuns != 1 || stFinal.GapResets != 1 || stFinal.GapWaitTimeouts != 1 || stFinal.Resets != 1 || stFinal.Errors != 0 || walAfter != 0 {
+			t.Fatalf("S3b final stats/WAL mismatch: %+v walAfter=%d", stFinal, walAfter)
+		}
+		evLog.AssertOrder(t,
+			"timed_before_passive",
+			"gap_open_entered",
+			"r_cancel_returned",
+			"r_timeout_before_gap_enter",
+			"r_timeout_before_gap_exit",
+			"r_timeout_keep_entered",
+			"gap_open_released",
+			"gap_before_passive",
+			"gap_before_reset",
+		)
+		ev0524AssertParity(t, ctx, s, ev0524SeedPadMiB, 0)
+
+		t.Logf("ASSERT S3b PASS: ShortDeadlineSkipped=true GapOffers=%d GapRuns=%d GapResets=%d GapWaitTimeouts=%d GapWaitMillis=%d WALAfter=%d Events=%v",
+			stFinal.GapOffers, stFinal.GapRuns, stFinal.GapResets, stFinal.GapWaitTimeouts, stFinal.GapWaitMillis, walAfter, evLog.Snapshot())
+	})
+
+	t.Run("S4_UnrelatedLongReaderNonSpin_And_MaintenanceErrorIsolation", func(t *testing.T) {
+		t.Run("UnrelatedLongReaderNonSpin", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			s, _ := ev0524OpenStore(t, ctx)
+			evLog := &ev0524EventLog{}
+
+			// Unrelated ReadDB transaction pins frame 0 across >128 MiB write.
+			unrelatedTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			if err != nil {
+				t.Fatalf("begin unrelatedTx: %v", err)
+			}
+			defer func() { _ = unrelatedTx.Rollback() }()
+			var dummy int64
+			if err := unrelatedTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+				t.Fatalf("unrelatedTx read mark: %v", err)
+			}
+			walPinned := ev0524WritePadMiB(t, ctx, s, "s4a-pin", ev0524SeedPadMiB)
+			if walPinned <= defaultWALMaintenanceTriggerBytes {
+				t.Fatalf("pinned WAL = %d B, want > %d B", walPinned, defaultWALMaintenanceTriggerBytes)
+			}
+
+			// Timed pass hits BackfillIncomplete (Runs==1) -> arms gapEligible.
+			stTimed := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed_pin", nil)
+			if stTimed.Runs != 1 || stTimed.LastMaintenance == nil || !stTimed.LastMaintenance.BackfillIncomplete {
+				t.Fatalf("S4a timed pass mismatch: %+v", stTimed)
+			}
+
+			// First filtered snapshot offers 1 gap while unrelatedTx still pins WAL.
+			objs1, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+			if err != nil || len(objs1) != ev0524SeedObjs {
+				t.Fatalf("S4a R1 = (%d, %v), want (%d, nil)", len(objs1), err, ev0524SeedObjs)
+			}
+			stGap := ev0524WaitGapRunsAtLeast(t, ctx, s, 1, "S4a-gap")
+			if stGap.GapOffers != 1 || stGap.GapRuns != 1 || stGap.GapResets != 0 || stGap.Runs != 2 || stGap.LastMaintenance == nil || !stGap.LastMaintenance.SnapshotGap || !stGap.LastMaintenance.BackfillIncomplete {
+				t.Fatalf("S4a first gap stats mismatch: %+v (last=%+v)", stGap, stGap.LastMaintenance)
+			}
+
+			// Second filtered snapshot under the same continuing unrelated pin MUST NOT spin.
+			objs2, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+			if err != nil || len(objs2) != ev0524SeedObjs {
+				t.Fatalf("S4a R2 = (%d, %v), want (%d, nil)", len(objs2), err, ev0524SeedObjs)
+			}
+			stNoSpin := s.walMaintenanceStatsSnapshot()
+			if stNoSpin.GapOffers != 1 || stNoSpin.GapRuns != 1 || stNoSpin.Runs != 2 {
+				t.Fatalf("S4a second filtered read spun gap retry: %+v", stNoSpin)
+			}
+
+			// Release unrelated reader -> single-shot timed recovery resets WAL -> 0 B.
+			_ = unrelatedTx.Rollback()
+			stRec := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed_recover", nil)
+			walAfter := s.walFileBytes()
+			if stRec.Resets != 1 || stRec.Errors != 0 || walAfter != 0 {
+				t.Fatalf("S4a post-release recovery mismatch: %+v walAfter=%d", stRec, walAfter)
+			}
+			ev0524AssertParity(t, ctx, s, ev0524SeedPadMiB, 0)
+			t.Logf("ASSERT S4a PASS: GapOffers=%d GapRuns=%d GapResets=%d RunsAfterRecovery=%d Resets=%d WALAfter=%d",
+				stRec.GapOffers, stRec.GapRuns, stRec.GapResets, stRec.Runs, stRec.Resets, walAfter)
+		})
+
+		t.Run("MaintenanceOpenHookErrorIsolation", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			s, _ := ev0524OpenStore(t, ctx)
+			evLog := &ev0524EventLog{}
+
+			pinTx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			if err != nil {
+				t.Fatalf("begin pinTx: %v", err)
+			}
+			var dummy int64
+			if err := pinTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ev0524_pad`).Scan(&dummy); err != nil {
+				_ = pinTx.Rollback()
+				t.Fatalf("pinTx read mark: %v", err)
+			}
+			_ = ev0524WritePadMiB(t, ctx, s, "s4b-pin", ev0524SeedPadMiB)
+			stTimed := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed_arm", nil)
+			if stTimed.Runs != 1 || stTimed.LastMaintenance == nil || !stTimed.LastMaintenance.BackfillIncomplete {
+				_ = pinTx.Rollback()
+				t.Fatalf("S4b timed arm mismatch: %+v", stTimed)
+			}
+			_ = pinTx.Rollback()
+
+			// Inject maintenance openHook error on gap cycle.
+			s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+				c.openHook = func(string) (*sql.DB, error) {
+					return nil, errors.New("injected open maintenance db failure")
+				}
+			})
+			objs1, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+			if err != nil || len(objs1) != ev0524SeedObjs {
+				t.Fatalf("S4b R1 failed under maintenance error: (%d, %v)", len(objs1), err)
+			}
+			stErr := ev0524WaitGapRunsAtLeast(t, ctx, s, 1, "S4b-gap-err")
+			if stErr.GapOffers != 1 || stErr.GapRuns != 1 || stErr.GapResets != 0 || stErr.Errors != 1 || stErr.ConsecutiveFailures != 1 {
+				t.Fatalf("S4b error stats mismatch: %+v", stErr)
+			}
+
+			// Second read MUST NOT re-offer after an error cycle.
+			objs2, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+			if err != nil || len(objs2) != ev0524SeedObjs {
+				t.Fatalf("S4b R2 = (%d, %v), want (%d, nil)", len(objs2), err, ev0524SeedObjs)
+			}
+			if stCheck := s.walMaintenanceStatsSnapshot(); stCheck.GapOffers != 1 || stCheck.Runs != 2 {
+				t.Fatalf("S4b error cycle spuriously re-armed gap: %+v", stCheck)
+			}
+
+			// Clear error hook and recover cleanly on single-shot timed cycle.
+			s.configureWALMaintenance(func(c *walMaintenanceConfig) { c.openHook = nil })
+			stRec := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed_recover", nil)
+			walAfter := s.walFileBytes()
+			if stRec.Resets != 1 || stRec.ConsecutiveFailures != 0 || walAfter != 0 {
+				t.Fatalf("S4b recovery mismatch: %+v walAfter=%d", stRec, walAfter)
+			}
+			ev0524AssertParity(t, ctx, s, ev0524SeedPadMiB, 0)
+			t.Logf("ASSERT S4b PASS: GapOffers=%d GapRuns=%d Errors=%d ConsecutiveFailuresAfterRecovery=%d Resets=%d WALAfter=%d",
+				stRec.GapOffers, stRec.GapRuns, stRec.Errors, stRec.ConsecutiveFailures, stRec.Resets, walAfter)
+		})
+	})
+
+	t.Run("S5_MixedConcurrentTraffic_ContinuingWriter_AdjacentFilteredReaders_Over128MiB", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		s, _ := ev0524OpenStore(t, ctx)
+		evLog := &ev0524EventLog{}
+
+		// R1 pins WAL at frame 0 while >128 MiB is written.
+		r1Entered := make(chan struct{})
+		r1Release := make(chan struct{})
+		r1Done := make(chan error, 1)
+		go func() {
+			var once sync.Once
+			_, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+				once.Do(func() {
+					evLog.Record("r1_keep_entered")
+					close(r1Entered)
+					<-r1Release
+				})
+				return true
+			})
+			r1Done <- err
+		}()
+		select {
+		case <-r1Entered:
+		case <-ctx.Done():
+			t.Fatalf("S5 R1 did not enter keep: %v", ctx.Err())
+		}
+
+		walPinned := ev0524WritePadMiB(t, ctx, s, "s5-pin", ev0524SeedPadMiB)
+		if walPinned <= defaultWALMaintenanceTriggerBytes {
+			close(r1Release)
+			t.Fatalf("S5 pinned WAL = %d B, want > %d B", walPinned, defaultWALMaintenanceTriggerBytes)
+		}
+
+		// Start continuing writer committing real rows across timed pass + R1->R2->R3 handoffs.
+		var (
+			phase         atomic.Int32 // 0=pin, 1=handoff
+			writesPin     atomic.Int64
+			writesHandoff atomic.Int64
+			writeErrs     atomic.Int64
+			latMu         sync.Mutex
+			latencies     []time.Duration
+		)
+		writeStop := make(chan struct{})
+		writeDone := make(chan struct{})
+		var pinWriteSeen sync.Once
+		pinWriteReady := make(chan struct{})
+		var handoffWriteSeen sync.Once
+		handoffWriteReady := make(chan struct{})
+
+		go func() {
+			defer close(writeDone)
+			var seq int64
+			for {
+				select {
+				case <-writeStop:
+					return
+				case <-ctx.Done():
+					return
+				default:
+				}
+				seq++
+				ph := "pin"
+				if phase.Load() == 1 {
+					ph = "handoff"
+				}
+				t0 := time.Now()
+				wctx, wcancel := context.WithTimeout(ctx, 10*time.Second)
+				_, err := s.db.ExecContext(wctx, `INSERT INTO ev0524_writes (phase, seq) VALUES (?, ?)`, ph, seq)
+				wcancel()
+				dur := time.Since(t0)
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					writeErrs.Add(1)
+					continue
+				}
+				latMu.Lock()
+				latencies = append(latencies, dur)
+				latMu.Unlock()
+				if ph == "pin" {
+					writesPin.Add(1)
+					pinWriteSeen.Do(func() { close(pinWriteReady) })
+				} else {
+					writesHandoff.Add(1)
+					handoffWriteSeen.Do(func() { close(handoffWriteReady) })
+				}
+				// Small steady cadence (~5ms) so writers remain continuously active without
+				// saturating CPU or monopolizing SQLite commits.
+				timer := time.NewTimer(5 * time.Millisecond)
+				select {
+				case <-writeStop:
+					timer.Stop()
+					return
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+			}
+		}()
+
+		select {
+		case <-pinWriteReady:
+		case <-ctx.Done():
+			close(writeStop)
+			close(r1Release)
+			t.Fatalf("S5 continuing writer did not commit during pin: %v", ctx.Err())
+		}
+
+		// Single-shot timed cycle during pin + continuing writer -> BackfillIncomplete.
+		stTimed := ev0524RunSingleTimedCycle(t, ctx, s, evLog, "timed", nil)
+		if stTimed.Runs != 1 || stTimed.LastMaintenance == nil || !stTimed.LastMaintenance.BackfillIncomplete {
+			close(writeStop)
+			close(r1Release)
+			t.Fatalf("S5 timed cycle mismatch: %+v (last=%+v)", stTimed, stTimed.LastMaintenance)
+		}
+
+		// Enter handoff phase: release R1, run adjacent R2 and R3 while writer continues.
+		phase.Store(1)
+		r2Done := make(chan error, 1)
+		go func() {
+			var once sync.Once
+			objs, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, func(_ objectgraph.ObjectKind, _ json.RawMessage) bool {
+				once.Do(func() { evLog.Record("r2_keep_entered") })
+				return true
+			})
+			if err == nil && len(objs) != ev0524SeedObjs {
+				err = fmt.Errorf("R2 count = %d, want %d", len(objs), ev0524SeedObjs)
+			}
+			r2Done <- err
+		}()
+		evLog.Record("r1_released")
+		close(r1Release)
+		if err := <-r1Done; err != nil {
+			close(writeStop)
+			t.Fatalf("S5 R1 failed: %v", err)
+		}
+		if err := <-r2Done; err != nil {
+			close(writeStop)
+			t.Fatalf("S5 R2 failed: %v", err)
+		}
+		walAfterR2 := s.walFileBytes()
+
+		// Ensure continuing writer actually committed during handoff phase before R3.
+		select {
+		case <-handoffWriteReady:
+		case <-ctx.Done():
+			close(writeStop)
+			t.Fatalf("S5 continuing writer did not commit during handoff: %v", ctx.Err())
+		}
+
+		objs3, err := s.ogReadStore.ReadObjectSnapshotFiltered(ctx, ev0524Owner, ev0524Computer, ev0524Kinds, nil)
+		if err != nil || len(objs3) != ev0524SeedObjs {
+			close(writeStop)
+			t.Fatalf("S5 R3 = (%d, %v), want (%d, nil)", len(objs3), err, ev0524SeedObjs)
+		}
+		walAfterR3 := s.walFileBytes()
+
+		stGap := ev0524WaitGapRunsAtLeast(t, ctx, s, 1, "S5-gap")
+		close(writeStop)
+		<-writeDone
+		walFinal := s.walFileBytes()
+
+		// Compute writer latency percentiles.
+		latMu.Lock()
+		sortedLat := slices.Clone(latencies)
+		latMu.Unlock()
+		sort.Slice(sortedLat, func(i, j int) bool { return sortedLat[i] < sortedLat[j] })
+		pct := func(p float64) time.Duration {
+			if len(sortedLat) == 0 {
+				return 0
+			}
+			idx := int(float64(len(sortedLat)-1) * p)
+			return sortedLat[idx]
+		}
+
+		totalWrites := writesPin.Load() + writesHandoff.Load()
+
+		// Deterministic ASSERTIONS ONLY (never force a mixed-traffic reset outcome):
+		if stGap.TriggerBytes != defaultWALMaintenanceTriggerBytes {
+			t.Fatalf("S5 TriggerBytes = %d, want %d", stGap.TriggerBytes, defaultWALMaintenanceTriggerBytes)
+		}
+		if writeErrs.Load() != 0 {
+			t.Fatalf("S5 continuing writer errors = %d, want 0", writeErrs.Load())
+		}
+		if writesPin.Load() <= 0 || writesHandoff.Load() <= 0 {
+			t.Fatalf("S5 continuing writer coverage insufficient: pin=%d handoff=%d", writesPin.Load(), writesHandoff.Load())
+		}
+		if stGap.GapOffers < 1 || stGap.GapRuns < 1 || stGap.Errors != 0 {
+			t.Fatalf("S5 gap counters mismatch: %+v", stGap)
+		}
+		ev0524AssertParity(t, ctx, s, ev0524SeedPadMiB, totalWrites)
+
+		t.Logf("ASSERT S5 PASS: TriggerBytes=%d WriteErrs=0 WritesPin=%d WritesHandoff=%d TotalWrites=%d GapOffers=%d GapRuns=%d Errors=%d Parity=OK",
+			stGap.TriggerBytes, writesPin.Load(), writesHandoff.Load(), totalWrites, stGap.GapOffers, stGap.GapRuns, stGap.Errors)
+		t.Logf("OBSERVE S5 (NON-FORCED): WALPinned=%d WALAfterR2=%d WALAfterR3=%d WALFinal=%d GapResets=%d Resets=%d GapWaitTimeouts=%d GapWaitMillis=%d BusySkips=%d IncompleteBackfills=%d WriterLat(p50=%s,p95=%s,max=%s) LastCycle=%+v",
+			walPinned, walAfterR2, walAfterR3, walFinal, stGap.GapResets, stGap.Resets, stGap.GapWaitTimeouts, stGap.GapWaitMillis, stGap.BusySkips, stGap.IncompleteBackfills,
+			pct(0.50).Round(time.Microsecond), pct(0.95).Round(time.Microsecond), pct(1.0).Round(time.Microsecond), stGap.LastMaintenance)
+	})
+}
