@@ -19,3 +19,10 @@ sample, zero counters, a missing middle sample and a damaged last day.
 This yields two inputs only. It cannot establish host provenance, guest
 clock correctness, identities across placements, or complete intake and
 usage evidence. A verified copy under custodian control is still required.
+
+The first predecessor may be outside the copied week. Its scheduled slot
+is one hour before midnight and an observed sample may lag by at most
+60 seconds. Check that boundary and one nanosecond beyond, a missing
+edition, wrong computer, and edition fields on standalone backlog rows.
+The projection alone cannot establish custody. Keep the source copy and
+the expected scope and reproduce the arrays before use.

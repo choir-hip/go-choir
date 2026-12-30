@@ -43,7 +43,7 @@ func TestPaperWindow(t *testing.T) {
 					r.WindowStart = stamp(sample.Add(-time.Hour))
 					r.Edition = &platform.PaperEditionObservation{Status: "observed", ClockNote: platform.PaperEditionClockNoteLiveSample, SampleClock: r.SampleClock, CanonicalDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("null"))), QuietInterval: true}
 				}
-				if mutate != nil && i == 144 && !mutate(&r) {
+				if mutate != nil && (day == 0 && i == 0 || day != 0 && i == 144) && !mutate(&r) {
 					continue
 				}
 				data, err := json.Marshal(r)
@@ -99,7 +99,33 @@ func TestPaperWindow(t *testing.T) {
 	if len(got.Editions) != 168 || len(got.Samples) != 2016 || got.Editions[0].Clock != stamp(start.Add(time.Second)) || got.Samples[0].At != got.Editions[0].Clock {
 		t.Fatal("lost grid or measured clock")
 	}
+	for _, lag := range []time.Duration{time.Minute, time.Minute + time.Nanosecond} {
+		t.Run(lag.String(), func(t *testing.T) {
+			writeDay(0, func(r *platform.PaperObservationRecord) bool {
+				if r.Edition != nil {
+					r.WindowStart = stamp(start.Add(-time.Hour + lag))
+				}
+				return true
+			})
+			invoke(t, lag == time.Minute)
+		})
+	}
+	writeDay(0, nil)
 	for name, edit := range map[string]func(*platform.PaperObservationRecord) bool{
+		"missing_edition": func(r *platform.PaperObservationRecord) bool { return r.Edition == nil },
+		"wrong_computer":  func(r *platform.PaperObservationRecord) bool { r.Scope.ComputerID = "other"; return true },
+		"backlog_edition": func(r *platform.PaperObservationRecord) bool {
+			if r.Edition == nil {
+				r.EditionID = "stray"
+			}
+			return true
+		},
+		"backlog_window": func(r *platform.PaperObservationRecord) bool {
+			if r.Edition == nil {
+				r.WindowStart = r.SlotClock
+			}
+			return true
+		},
 		"missing":      func(r *platform.PaperObservationRecord) bool { return r.Edition != nil },
 		"unknown_wait": func(r *platform.PaperObservationRecord) bool { r.Backlog.QueueWaitMS = nil; return true },
 		"partial":      func(r *platform.PaperObservationRecord) bool { r.Backlog.Status = "partial"; return true },

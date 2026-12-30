@@ -24,6 +24,10 @@ check requires a closed seven-day grid, the independently expected computer
 and owner-set hash, consistent sample and interval clocks, observed editions
 and exact nonnegative standalone queue observations. The ambiguous digest
 of a null owner set is refused. Embedded edition backlogs provide no credit.
+Standalone backlog records cannot carry edition IDs or interval starts.
+The first interval starts within 60 seconds of the prior hourly slot, even
+if the preceding day is outside the copy. Every subsequent interval starts
+at the previous measured sample.
 
 Replaced: Manual copying of host view fields for these two arrays. Existing
 freeze and usage commands still accept separately supplied evidence. The
@@ -36,7 +40,9 @@ tests passed for the command and newsroomfreeze. A disposable PostgreSQL
 fixture ran the host scheduler on a synthetic week with a day-four restart
 and yielded 2,184 verified records. The CLI fixture tests missing, partial,
 unavailable, damaged and mis-scoped observations, measured times, private
-output and refusal to overwrite. No deployed week has been observed.
+output and refusal to overwrite. The prior verifier accepted a first start
+one nanosecond past the drift limit and both stray edition fields. The
+regression suite now refuses all three and accepts exactly 60 seconds. No deployed week has been observed.
 
 Red evidence change. The protected surfaces are host observation reads
 and offline freeze input selection. There is no new host route, guest
