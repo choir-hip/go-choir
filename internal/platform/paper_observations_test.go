@@ -3040,6 +3040,22 @@ func TestPaperObservationEditionDamageVsGenuineEmpty(t *testing.T) {
 		wantReason string
 		corrupt    func(t *testing.T, svc *Service, store *Store, pubCID, verCID string)
 	}{
+
+		{name: "unknown_parent_state", wantReason: "edition_parent_state_unestablished", corrupt: func(t *testing.T, _ *Service, store *Store, pubCID, _ string) {
+			if _, err := store.corpus().Exec(`UPDATE og_objects SET metadata = (metadata::jsonb || '{"state":"unknown"}'::jsonb)::text WHERE canonical_id = ?`, pubCID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "invalid_policy", wantReason: "edition_corrupt_manifest_policy", corrupt: func(t *testing.T, _ *Service, store *Store, _, verCID string) {
+			if _, err := store.corpus().Exec(`UPDATE og_objects SET body = ?, body_ref = '' WHERE canonical_id IN (SELECT to_id FROM og_edges WHERE from_id = ? AND kind = 'has_manifest')`, []byte(`{"access_policy":{"visibility":42}}`), verCID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "missing_external_manifest", wantReason: "edition_missing_manifest", corrupt: func(t *testing.T, _ *Service, store *Store, _, verCID string) {
+			if _, err := store.corpus().Exec(`UPDATE og_objects SET body_ref = 'missing/manifest' WHERE canonical_id IN (SELECT to_id FROM og_edges WHERE from_id = ? AND kind = 'has_manifest')`, verCID); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{
 			name:       "corrupt_has_version_edge_metadata",
 			wantReason: "edition_corrupt_version_edge",
