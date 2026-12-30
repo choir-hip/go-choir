@@ -1463,37 +1463,172 @@ type podcastStory struct {
 	VersionID string
 }
 
-// latestVersionIsPublic is the front list's access rule (frontRow) without the
-// rest of the row: false for a publication with no version, a version that is
-// gone, or a latest version whose policy keeps it off public routes.
-func (s *Service) latestVersionIsPublic(ctx context.Context, og *ObjectGraphStore, publicationCanonicalID string) (bool, error) {
-	versions, err := publishedVersions(ctx, og, publicationCanonicalID)
-	if err != nil {
-		return false, fmt.Errorf("corpusd podcast front: list versions of %s: %w", publicationCanonicalID, err)
+// oldestManifestsOf reads the oldest live has_manifest edge for each version
+// in chunked statements, matching frontManifest's selection of the oldest live
+// edge without failing when a version carries multiple live has_manifest edges.
+// Binding versionIDs directly to og_edges.from_id keeps PostgreSQL on
+// idx_og_edges_from without a cross-collation join against og_objects.
+func (s *Store) oldestManifestsOf(ctx context.Context, versionIDs []string) (map[string]string, error) {
+	out := make(map[string]string, len(versionIDs))
+	if len(versionIDs) == 0 {
+		return out, nil
 	}
-	if len(versions) == 0 {
-		return false, nil
-	}
-	latest := versions[len(versions)-1]
-	versionObj, err := og.GetObject(ctx, latest.CanonicalID)
-	if err != nil {
-		if isNotFound(err) {
-			return false, nil
+	for start := 0; start < len(versionIDs); start += ogGetObjectsChunk {
+		chunk := versionIDs[start:min(start+ogGetObjectsChunk, len(versionIDs))]
+		if err := s.oldestManifestsChunk(ctx, chunk, out); err != nil {
+			return nil, err
 		}
-		return false, fmt.Errorf("corpusd podcast front: get v%d of %s: %w", latest.Revision, publicationCanonicalID, err)
 	}
-	manifest, err := s.frontManifest(ctx, og, versionObj.CanonicalID)
+	return out, nil
+}
+
+func (s *Store) oldestManifestsChunk(ctx context.Context, chunk []string, out map[string]string) (err error) {
+	done := s.retrievalTimer(retrievalListEdges)
+	got := 0
+	defer func() { done("has_manifest_chunk", got, err) }()
+	args := make([]any, len(chunk))
+	for i, id := range chunk {
+		args[i] = id
+	}
+	rows, err := s.corpus().QueryContext(ctx, `SELECT DISTINCT ON (from_id) from_id, to_id FROM og_edges
+		WHERE kind = 'has_manifest' AND tombstone = FALSE AND from_id IN (?`+strings.Repeat(",?", len(chunk)-1)+`)
+		ORDER BY from_id, created_at ASC, edge_id ASC`, args...)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy), nil
+	defer rows.Close()
+	for rows.Next() {
+		var fromID, toID string
+		if err := rows.Scan(&fromID, &toID); err != nil {
+			return err
+		}
+		out[fromID] = toID
+		got++
+	}
+	return rows.Err()
+}
+
+// latestVersionsArePublic applies the front list's access rule (frontRow) to
+// many publications in batched reads: a publication is public iff its latest
+// has_version edge points to a live (non-tombstoned) version object whose
+// oldest live has_manifest edge points to a live manifest object whose
+// access_policy allows public routes. Publications with no versions, missing
+// or tombstoned versions/manifests, corrupt manifests, or non-public access
+// policies map to false (strictly fail-closed) without failing the batch.
+func (s *Service) latestVersionsArePublic(ctx context.Context, og *ObjectGraphStore, publicationCanonicalIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(publicationCanonicalIDs))
+	if len(publicationCanonicalIDs) == 0 {
+		return out, nil
+	}
+	uniquePubIDs := make([]string, 0, len(publicationCanonicalIDs))
+	seenPub := make(map[string]bool, len(publicationCanonicalIDs))
+	for _, id := range publicationCanonicalIDs {
+		if id != "" && !seenPub[id] {
+			seenPub[id] = true
+			uniquePubIDs = append(uniquePubIDs, id)
+		}
+	}
+	if len(uniquePubIDs) == 0 {
+		return out, nil
+	}
+
+	latestVersionByPub := make(map[string]string, len(uniquePubIDs))
+	versionIDs := make([]string, 0, len(uniquePubIDs))
+	seenVersion := make(map[string]bool, len(uniquePubIDs))
+	for start := 0; start < len(uniquePubIDs); start += ogGetObjectsChunk {
+		chunk := uniquePubIDs[start:min(start+ogGetObjectsChunk, len(uniquePubIDs))]
+		byPub, err := s.store.publishedVersionsOf(ctx, chunk)
+		if err != nil {
+			return nil, fmt.Errorf("corpusd podcast front: list versions: %w", err)
+		}
+		for _, pubID := range chunk {
+			versions := byPub[pubID]
+			if len(versions) == 0 {
+				continue
+			}
+			latestID := versions[len(versions)-1].CanonicalID
+			latestVersionByPub[pubID] = latestID
+			if !seenVersion[latestID] {
+				seenVersion[latestID] = true
+				versionIDs = append(versionIDs, latestID)
+			}
+		}
+	}
+	if len(versionIDs) == 0 {
+		return out, nil
+	}
+
+	versionObjs, err := og.GetObjects(ctx, versionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("corpusd podcast front: get versions: %w", err)
+	}
+	liveVersionIDs := make([]string, 0, len(versionObjs))
+	for _, vid := range versionIDs {
+		obj, ok := versionObjs[vid]
+		if !ok || obj.Tombstone {
+			continue
+		}
+		liveVersionIDs = append(liveVersionIDs, vid)
+	}
+	if len(liveVersionIDs) == 0 {
+		return out, nil
+	}
+
+	manifestIDByVersion, err := s.store.oldestManifestsOf(ctx, liveVersionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("corpusd podcast front: list manifests: %w", err)
+	}
+	manifestIDs := make([]string, 0, len(manifestIDByVersion))
+	seenManifest := make(map[string]bool, len(manifestIDByVersion))
+	for _, vid := range liveVersionIDs {
+		mid, ok := manifestIDByVersion[vid]
+		if !ok || seenManifest[mid] {
+			continue
+		}
+		seenManifest[mid] = true
+		manifestIDs = append(manifestIDs, mid)
+	}
+	if len(manifestIDs) == 0 {
+		return out, nil
+	}
+
+	manifestObjs, err := og.GetObjects(ctx, manifestIDs)
+	if err != nil {
+		return nil, fmt.Errorf("corpusd podcast front: get manifests: %w", err)
+	}
+	manifestPublic := make(map[string]bool, len(manifestObjs))
+	for id, obj := range manifestObjs {
+		if obj.Tombstone {
+			continue
+		}
+		var m struct {
+			AccessPolicy json.RawMessage `json:"access_policy"`
+		}
+		if json.Unmarshal(obj.Body, &m) != nil {
+			continue
+		}
+		if publicationAccessPolicyAllowsPublicRoute(m.AccessPolicy) {
+			manifestPublic[id] = true
+		}
+	}
+
+	for pubID, vid := range latestVersionByPub {
+		mid, ok := manifestIDByVersion[vid]
+		if !ok {
+			continue
+		}
+		if manifestPublic[mid] {
+			out[pubID] = true
+		}
+	}
+	return out, nil
 }
 
 // recentPodcastStoryRoutes scans choir.publication metadata rows inside window,
 // stopping once og_objects.updated_at falls before the cutoff or
-// podcastRecentFrontScanMax rows are scanned. Each story row inside the window
-// costs a version and manifest read for the access check (no hero or entity
-// queries).
+// podcastRecentFrontScanMax rows are scanned. Access checks for each metadata
+// batch run in batched version and manifest reads (no per-story N+1 queries and
+// no hero or entity queries).
 func (s *Service) recentPodcastStoryRoutes(ctx context.Context, window time.Duration) ([]string, error) {
 	og, err := s.podcastStore()
 	if err != nil {
@@ -1507,6 +1642,10 @@ func (s *Service) recentPodcastStoryRoutes(ctx context.Context, window time.Dura
 	scanMax := podcastRecentFrontScanMax
 	if scanMax < 1 {
 		scanMax = 1
+	}
+	type candidate struct {
+		pubID string
+		route string
 	}
 	var out []string
 	seen := make(map[string]bool, frontMaxLimit)
@@ -1526,6 +1665,8 @@ func (s *Service) recentPodcastStoryRoutes(ctx context.Context, window time.Dura
 			reachedCutoff = true
 			break
 		}
+		candidates := make([]candidate, 0, len(batch))
+		candidateIDs := make([]string, 0, len(batch))
 		for _, pub := range batch {
 			scanned++
 			after = frontCursorAt(pub)
@@ -1553,15 +1694,21 @@ func (s *Service) recentPodcastStoryRoutes(ctx context.Context, window time.Dura
 			if route == "" || seen[route] {
 				continue
 			}
-			public, err := s.latestVersionIsPublic(ctx, og, pub.CanonicalID)
+			candidates = append(candidates, candidate{pubID: pub.CanonicalID, route: route})
+			candidateIDs = append(candidateIDs, pub.CanonicalID)
+		}
+		if len(candidateIDs) > 0 {
+			isPublic, err := s.latestVersionsArePublic(ctx, og, candidateIDs)
 			if err != nil {
 				return nil, err
 			}
-			if !public {
-				continue
+			for _, c := range candidates {
+				if seen[c.route] || !isPublic[c.pubID] {
+					continue
+				}
+				seen[c.route] = true
+				out = append(out, c.route)
 			}
-			seen[route] = true
-			out = append(out, route)
 		}
 		if reachedCutoff || len(batch) < n {
 			reachedCutoff = true

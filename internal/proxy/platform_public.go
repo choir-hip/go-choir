@@ -40,8 +40,19 @@ type publicationProposalClientResponse struct {
 	State                string   `json:"state"`
 }
 
+const (
+	// publicResolveCacheControl lets browsers and mobile HTTP caches serve
+	// article reopens and back-navigation immediately while bounding staleness
+	// on revisions or retractions. view=nav polls bypass this with no-store.
+	publicResolveCacheControl = "public, max-age=60, stale-while-revalidate=300"
+	// publicFrontCacheControl caches the public Store B front list briefly for
+	// fast reloads and tab switches.
+	publicFrontCacheControl = "public, max-age=30, stale-while-revalidate=120"
+)
+
 func (h *Handler) HandlePlatformPublicationResolve(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
 		return
@@ -63,12 +74,14 @@ func (h *Handler) HandlePlatformPublicationResolve(w http.ResponseWriter, r *htt
 	}
 	q := u.Query()
 	q.Set("route", routePath)
+	cacheControl := publicResolveCacheControl
 	if r.URL.Query().Get("view") == "nav" {
-		// The reader's poll for a newer version: nav alone.
+		// The reader's poll for a newer version: nav alone, never cached.
 		q.Set("view", "nav")
+		cacheControl = "no-store"
 	}
 	u.RawQuery = q.Encode()
-	status, err := h.relayPlatformResolve(w, r, u.String(), routePath)
+	status, err := h.relayPlatformResolve(w, r, u.String(), routePath, cacheControl)
 	if err != nil {
 		if platformErr, ok := err.(*platformStatusError); ok && platformErr.status == http.StatusNotFound {
 			http.NotFound(w, r)
@@ -103,7 +116,7 @@ const resolveBundleLogBytes = 1 << 20
 //     with a short body looks complete to the client. So it is logged and the
 //     connection is aborted (http.ErrAbortHandler), and the client sees a
 //     transport error, not a clean 200.
-func (h *Handler) relayPlatformResolve(w http.ResponseWriter, r *http.Request, target, route string) (int, error) {
+func (h *Handler) relayPlatformResolve(w http.ResponseWriter, r *http.Request, target, route, cacheControl string) (int, error) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
 	if err != nil {
 		return 0, fmt.Errorf("build platform request: %w", err)
@@ -123,6 +136,9 @@ func (h *Handler) relayPlatformResolve(w http.ResponseWriter, r *http.Request, t
 		return resp.StatusCode, fmt.Errorf("corpusd answered %d with an empty or unreadable body: %v", resp.StatusCode, err)
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if resp.StatusCode == http.StatusOK && cacheControl != "" {
+		w.Header().Set("Cache-Control", cacheControl)
+	}
 	w.WriteHeader(resp.StatusCode)
 	n, err := io.Copy(w, body)
 	if n >= resolveBundleLogBytes {
@@ -142,6 +158,7 @@ func (h *Handler) relayPlatformResolve(w http.ResponseWriter, r *http.Request, t
 // paper computer is stopped (Cut 2 unit 2b, Reader W3a).
 func (h *Handler) HandlePlatformFrontStories(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
+	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
 		return
@@ -179,6 +196,9 @@ func (h *Handler) HandlePlatformFrontStories(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "failed to list stories"})
 		h.lifecycle.record("platform_front.list", "platform_error", time.Since(started))
 		return
+	}
+	if status == http.StatusOK {
+		w.Header().Set("Cache-Control", publicFrontCacheControl)
 	}
 	writeJSON(w, status, out)
 	h.lifecycle.record("platform_front.list", lifecycleHTTPStatus(status), time.Since(started))

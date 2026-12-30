@@ -352,3 +352,149 @@ func TestPublicEventsReadOnly(t *testing.T) {
 		}
 	}
 }
+
+// Failure list for public resolve & front Cache-Control headers:
+//
+//	CC1. Normal 200 /api/platform/publications/resolve omits
+//	     "public, max-age=60, stale-while-revalidate=300".
+//	CC2. /api/platform/publications/resolve?view=nav caches publicly instead of
+//	     sending "no-store".
+//	CC3. Error responses (404, 502, 400, 405) from resolve or front leak public
+//	     max-age headers.
+//	CC4. Normal 200 /api/platform/publications/front omits
+//	     "public, max-age=30, stale-while-revalidate=120".
+//	CC5. Visitor Authorization or Cookie headers leak to corpusd on resolve or
+//	     front requests.
+func TestPlatformPublicResolveAndFrontCacheControlAndNoCredentialLeak(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	var gotAuth, gotCookie string
+	corpusd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotCookie = r.Header.Get("Cookie")
+		switch r.URL.Path {
+		case "/internal/platform/publications/resolve":
+			switch r.URL.Query().Get("route") {
+			case "/pub/texture/missing":
+				http.NotFound(w, r)
+				return
+			case "/pub/texture/error":
+				http.Error(w, `{"error":"boom"}`, http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(platform.PublicationBundle{
+				Route:       platform.PublicationRoute{Path: r.URL.Query().Get("route"), State: "active"},
+				Publication: platform.PublicationSummary{ID: "pub-1", Title: "Public"},
+			})
+		case "/internal/platform/publications/front":
+			switch r.URL.Query().Get("cursor") {
+			case "bad":
+				http.Error(w, `{"error":"invalid cursor"}`, http.StatusBadRequest)
+				return
+			case "boom":
+				http.Error(w, `{"error":"db down"}`, http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(platform.FrontPage{
+				Stories: []platform.FrontStory{{PublicationID: "pub-1", Title: "Harbor"}},
+			})
+		default:
+			t.Fatalf("unexpected corpusd path: %s", r.URL.Path)
+		}
+	}))
+	defer corpusd.Close()
+
+	h, err := NewHandler(&Config{
+		AllowDirectAutoputerForTests: true,
+		Port:                         "0",
+		ComputerURL:                  "http://127.0.0.1:1",
+		AuthPublicKeyPath:            "/unused/in/test",
+		CorpusdURL:                   corpusd.URL,
+	}, pub)
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+
+	call := func(method, target string) *httptest.ResponseRecorder {
+		gotAuth, gotCookie = "", ""
+		req := httptest.NewRequest(method, target, nil)
+		req.Header.Set("Authorization", "Bearer visitor-secret")
+		req.Header.Set("Cookie", "choir_access=visitor-secret")
+		w := httptest.NewRecorder()
+		h.HandleAPI(w, req)
+		if gotAuth != "" || gotCookie != "" {
+			t.Fatalf("CC5 credentials leaked to corpusd for %s: auth=%q cookie=%q", target, gotAuth, gotCookie)
+		}
+		return w
+	}
+
+	// CC1: normal 200 resolve gets public max-age=60, stale-while-revalidate=300.
+	w := call(http.MethodGet, "/api/platform/publications/resolve?route=/pub/texture/story")
+	if w.Code != http.StatusOK {
+		t.Fatalf("resolve status = %d", w.Code)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=60, stale-while-revalidate=300" {
+		t.Fatalf("CC1 resolve Cache-Control = %q, want %q", cc, "public, max-age=60, stale-while-revalidate=300")
+	}
+
+	// CC2: view=nav poll must send no-store so newer revisions are never stale.
+	w = call(http.MethodGet, "/api/platform/publications/resolve?route=/pub/texture/story&view=nav")
+	if w.Code != http.StatusOK {
+		t.Fatalf("resolve nav status = %d", w.Code)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("CC2 resolve view=nav Cache-Control = %q, want no-store", cc)
+	}
+
+	// CC3: resolve errors (404, 502, 400, 405) must explicitly send no-store.
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		want   int
+	}{
+		{"resolve 404", http.MethodGet, "/api/platform/publications/resolve?route=/pub/texture/missing", http.StatusNotFound},
+		{"resolve 502", http.MethodGet, "/api/platform/publications/resolve?route=/pub/texture/error", http.StatusBadGateway},
+		{"resolve 400", http.MethodGet, "/api/platform/publications/resolve", http.StatusBadRequest},
+		{"resolve 405", http.MethodPost, "/api/platform/publications/resolve?route=/pub/texture/story", http.StatusMethodNotAllowed},
+	} {
+		w = call(tc.method, tc.path)
+		if w.Code != tc.want {
+			t.Fatalf("%s: status = %d, want %d", tc.name, w.Code, tc.want)
+		}
+		if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("CC3 %s Cache-Control = %q, want no-store", tc.name, cc)
+		}
+	}
+
+	// CC4: normal 200 front gets public max-age=30, stale-while-revalidate=120.
+	w = call(http.MethodGet, "/api/platform/publications/front?limit=20")
+	if w.Code != http.StatusOK {
+		t.Fatalf("front status = %d", w.Code)
+	}
+	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=30, stale-while-revalidate=120" {
+		t.Fatalf("CC4 front Cache-Control = %q, want %q", cc, "public, max-age=30, stale-while-revalidate=120")
+	}
+
+	// CC3 for front: 400, 502, 405 must explicitly send no-store.
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		want   int
+	}{
+		{"front 400", http.MethodGet, "/api/platform/publications/front?cursor=bad", http.StatusBadRequest},
+		{"front 502", http.MethodGet, "/api/platform/publications/front?cursor=boom", http.StatusBadGateway},
+		{"front 405", http.MethodPost, "/api/platform/publications/front", http.StatusMethodNotAllowed},
+	} {
+		w = call(tc.method, tc.path)
+		if w.Code != tc.want {
+			t.Fatalf("%s: status = %d, want %d", tc.name, w.Code, tc.want)
+		}
+		if cc := w.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("CC3 %s Cache-Control = %q, want no-store", tc.name, cc)
+		}
+	}
+}

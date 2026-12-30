@@ -20,11 +20,16 @@ const (
 	podcastClipsMaxRoutes    = 60
 	podcastClipsDefaultLimit = 180
 	podcastClipsMaxLimit     = 300
-	podcastReadCacheTTL      = 30 * time.Second
 	podcastReadCacheEntries  = 256
 	podcastReadLoadTimeout   = 30 * time.Second
 	// PodcastClipsDefaultWindow is how far back the unfiltered read looks.
 	PodcastClipsDefaultWindow = 72 * time.Hour
+)
+
+// Variables so tests can shorten cache windows cleanly.
+var (
+	podcastReadCacheTTL      = 30 * time.Second
+	podcastReadCacheStaleTTL = 5 * time.Minute
 )
 
 // podcastReadCache holds recent answers of the public reads for a short time
@@ -32,9 +37,13 @@ const (
 // requests bound work at 60 routes of at most podcastClipsPerStory (6) clips
 // each (or 100 popular feeds); the unfiltered 72-hour read scans lightweight
 // publication metadata rows up to podcastRecentFrontScanMax and coalesces
-// concurrent refreshes here. A reset() bumps gen so an in-flight read started
-// before a write or delisting never writes a stale answer back. It holds at
-// most podcastReadCacheEntries answers and evicts the oldest one when full.
+// concurrent refreshes here. Entries past podcastReadCacheTTL but within
+// podcastReadCacheStaleTTL are served immediately while a singleflight
+// background refresh updates the cache, unless reset() cleared them. A reset()
+// clears entries/inflight and bumps gen so no stale answer is served after a
+// write or delisting and no in-flight read started before reset() writes back.
+// It holds at most podcastReadCacheEntries answers and evicts the oldest one
+// when full.
 type podcastReadCache struct {
 	mu       sync.Mutex
 	gen      uint64
@@ -61,50 +70,64 @@ func (c *podcastReadCache) reset() {
 	c.mu.Unlock()
 }
 
+func (c *podcastReadCache) startLocked(ctx context.Context, key string, fn func(context.Context) (any, error)) *podcastCacheCall {
+	if call, ok := c.inflight[key]; ok {
+		return call
+	}
+	if c.inflight == nil {
+		c.inflight = map[string]*podcastCacheCall{}
+	}
+	call := &podcastCacheCall{done: make(chan struct{})}
+	c.inflight[key] = call
+	startGen := c.gen
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), podcastReadLoadTimeout)
+	go func() {
+		defer cancel()
+		var (
+			val any
+			err error
+		)
+		defer func() {
+			if r := recover(); r != nil {
+				val = nil
+				err = fmt.Errorf("podcast read cache: loader panicked: %v", r)
+			}
+			c.mu.Lock()
+			call.value, call.err = val, err
+			if err == nil && c.gen == startGen {
+				c.putLocked(key, val)
+			}
+			if c.inflight[key] == call {
+				delete(c.inflight, key)
+			}
+			close(call.done)
+			c.mu.Unlock()
+		}()
+		val, err = fn(loadCtx)
+	}()
+	return call
+}
+
 func (c *podcastReadCache) do(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
-	if e, ok := c.entries[key]; ok && time.Since(e.at) <= podcastReadCacheTTL {
-		val := e.value
-		c.mu.Unlock()
-		return val, nil
-	}
-	call, ok := c.inflight[key]
-	if !ok {
-		if c.inflight == nil {
-			c.inflight = map[string]*podcastCacheCall{}
+	if e, ok := c.entries[key]; ok {
+		age := time.Since(e.at)
+		if age <= podcastReadCacheTTL {
+			val := e.value
+			c.mu.Unlock()
+			return val, nil
 		}
-		call = &podcastCacheCall{done: make(chan struct{})}
-		c.inflight[key] = call
-		startGen := c.gen
-		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), podcastReadLoadTimeout)
-		go func() {
-			defer cancel()
-			var (
-				val any
-				err error
-			)
-			defer func() {
-				if r := recover(); r != nil {
-					val = nil
-					err = fmt.Errorf("podcast read cache: loader panicked: %v", r)
-				}
-				c.mu.Lock()
-				call.value, call.err = val, err
-				if err == nil && c.gen == startGen {
-					c.putLocked(key, val)
-				}
-				if c.inflight[key] == call {
-					delete(c.inflight, key)
-				}
-				close(call.done)
-				c.mu.Unlock()
-			}()
-			val, err = fn(loadCtx)
-		}()
+		if age <= podcastReadCacheStaleTTL {
+			val := e.value
+			c.startLocked(ctx, key, fn)
+			c.mu.Unlock()
+			return val, nil
+		}
 	}
+	call := c.startLocked(ctx, key, fn)
 	c.mu.Unlock()
 
 	select {
