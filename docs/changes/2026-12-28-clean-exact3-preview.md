@@ -2797,3 +2797,8 @@ programme. Separate browsing from audio selection in shared Exact.
 Check front order, no eager resolves or extra speech, refusal of a bad
 pin or a substituted correction, return to Paper, and the programme
 shortcut. Device proof pending. Revert this change for queue-only access.
+
+On the Moto the first Paper candidate gave every button its minimum
+162 pixels while the leading text extended over 1,200 pixels. The next
+field covered most of each story. Size each row from its text and
+stretch the tap target over it. Check the accessible bounds on device.

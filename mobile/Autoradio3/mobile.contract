@@ -141,11 +141,11 @@ component Autoradio:
             scroll display=(page == "" ? "flex" : "none") flex=1 width="100%" overflow="scroll" testId="mobile-front":
               column gap=0 width="100%":
                 for story, i in front.stories.slice(0, paperLimit) key=i:
-                  button press=readStory(i) disabled=(pending(readable) || failed(readable) || !(readable.at(i) ?? false)) testId=`paper-read-${i}` appearance="none" text-align="left" position="relative" padding=18 width="100%" box-sizing="border-box" min-height=48:
+                  column width="100%" padding=18 position="relative" gap=8 box-sizing="border-box" min-height=48:
                     // ground on-air
-                    column gap=8 width="100%" position="relative" z-index=1:
-                      text story.title testId=`paper-title-${i}` font-family="serif" font-size=(i == 0 ? 25 : 21) font-weight=700 color="#F4ECE2"
-                      text story.dek font-family="serif" font-size=17 line-height=1.4 color="#D6BEA6"
+                    text story.title position="relative" z-index=1 testId=`paper-title-${i}` font-family="serif" font-size=(i == 0 ? 25 : 21) font-weight=700 color="#F4ECE2"
+                    text story.dek position="relative" z-index=1 font-family="serif" font-size=17 line-height=1.4 color="#D6BEA6"
+                    button "" aria-label=`Read ${story.title}` press=readStory(i) disabled=(pending(readable) || failed(readable) || !(readable.at(i) ?? false)) testId=`paper-read-${i}` appearance="none" position="absolute" inset=0 width="100%" height="100%" z-index=2
                 if paperLimit < count:
                   button "More stories" press=morePaper testId="paper-more" min-height=48 color="#E8C67D"
           for selected in front.stories.slice(index, !paper && page == "" ? index + 1 : index) key=selected.route.permalink:
