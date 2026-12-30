@@ -2897,3 +2897,19 @@ failure. Both host checks and 30 Exact tests passed, including
 repeated refresh and recovery. The [Moto and Apple simulator checks](../evidence/k26-ui-perf-2026-12-29.md#independent-native-paper-refresh)
 returned to the lead and retained paused narration. Android reported
 1,896 ms before and after the first post-main refresh.
+
+### Shared native field admission
+
+The shared App stage fails on both native targets. Repeated SVG loops
+and measured view boxes account for 50 drawing findings per host in
+the shared field and on-air bloom, plus five loop findings in the
+window lights. Host viewer refusals also infer void where App needs a
+slot string. Check identical contour coordinates in display space,
+coat order, opacity and color, include the Web staging control and
+require the refusal paths to stay closed. Proof pending. Roll back
+the native staging change by reverting it.
+
+The queue ornament applies motion to five SVG children that neither
+pinned native catalogue accepts. Check that all ten shapes retain order
+and all five moving shapes retain their transform and spring when
+animation is applied to centered native layout layers.

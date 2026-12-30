@@ -1341,6 +1341,15 @@ helpers private in app.ts unless declared as Contract operations.
 The native hosts still refuse the fingerprint FFT. The stage includes
 the real audio path and must never substitute the old diagnostic stub.
 
+The host stage keeps the shared App and uses stage-fields.mjs to
+draw each measured coat in its own SVG. The literal 4096-unit viewport
+uses the same M/l/z contour with both axes normalized independently.
+The queue ornament moves its layout layers because the native catalogue
+rejects spring transforms on individual shapes. Check for motion, colors
+and clipping on devices before calling this visual parity. The pinned
+Android renderer still rejects live path data. Web stages the original
+SVG tree. Native viewer bindings throw until a platform viewer exists.
+
 ### Exact 3 native public listening build
 
 The full-client admission check above remains a separate parity gate.

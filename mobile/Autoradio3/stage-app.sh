@@ -22,3 +22,11 @@ if [[ ${2:-host} == web ]]; then mv "$stage/surface-web.ts" "$stage/surface-host
 cp "$here/upload-${2:-host}.ts" "$stage/upload-host.ts"
 sed -E "s#(from ['\"])\\.\\./AutoradioLab/([a-z-]+)\\.ts(['\"])#\\1./\\2\\3#g" "$here/record-${2:-host}.ts" >"$stage/record-host.ts"
 bun "$here/policy-data.mjs" "$stage/app.ts"
+if [[ ${2:-host} == host ]]; then
+  # Native App exports only declared operations. The test helper is
+  # called internally by publicationSteps and has no host binding.
+  sed 's/^export function previousRevision(/function previousRevision(/' "$stage/app.ts" >"$stage/internal.ts"
+  mv "$stage/internal.ts" "$stage/app.ts"
+  cp "$here/field-host.ts" "$stage/"
+  node "$here/stage-fields.mjs" "$stage"
+fi
