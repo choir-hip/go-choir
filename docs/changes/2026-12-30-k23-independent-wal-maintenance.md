@@ -90,3 +90,20 @@ The isolated maintenance connection now opens existing files only, sets
 zero busy timeout from connection setup and leaves journal mode unchanged.
 The regression initially observed file creation, 30000 ms and WAL conversion.
 Invalid frame counts cannot establish catch-up or a successful reset.
+
+### WAL size drill
+
+On the Mac, 160 inserts of 64 MiB zero blobs behind one reader produced
+10,813,768,152 WAL bytes. With that reader released and no more writes,
+one maintenance cycle reset the WAL to zero in 20.398 seconds on 0165e0900.
+All 160 rows, their total length and quick_check passed. This measures
+a disposable database with zero-filled payloads and idle writers. It
+does not predict guest latency, overlapping-reader behavior or host reclaim.
+Allow disk space for both a 10 GiB WAL and its database. Run from repo root.
+
+```sh
+overlay=$(mktemp)
+trap 'rm -f "$overlay"' EXIT
+printf '{"Replace":{"%s/internal/store/wal_size_drill_test.go":"%s/docs/evidence/k23-wal-size-drill.go.txt"}}' "$PWD" "$PWD" >"$overlay"
+go test -overlay="$overlay" -timeout=18m -count=1 -v -run '^TestPaperSizeWALDrill$' ./internal/store
+```

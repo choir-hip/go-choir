@@ -1,0 +1,59 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// Failure controls: short seed, an ordinary writer resetting instead of
+// maintenance, an over-budget checkpoint, data loss, and corrupt pages.
+func TestPaperSizeWALDrill(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.stopWALMaintenance(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "CREATE TABLE drill(id INTEGER PRIMARY KEY, body BLOB NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+	pin, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pin.Rollback()
+	var n, b int64
+	if err := pin.QueryRowContext(ctx, "SELECT count(*) FROM drill").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 160; i++ {
+		if _, err := s.db.ExecContext(ctx, "INSERT INTO drill VALUES(?,zeroblob(67108864))", i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := pin.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	c := s.relieveWALOnce(ctx)
+	elapsed := time.Since(start)
+	t.Logf("cycle=%+v elapsed=%v", c, elapsed)
+	if c.WALBefore < 10<<30 || c.WALAfter != 0 || !c.ResetSucceeded || c.Error != "" || elapsed >= 2*time.Minute {
+		t.Error("reset or budget failed")
+	}
+	if err := s.ReadDB().QueryRowContext(ctx, "SELECT count(*),sum(length(body)) FROM drill").Scan(&n, &b); err != nil {
+		t.Fatal(err)
+	}
+	if n != 160 || b != 10<<30 {
+		t.Fatalf("rows %d bytes %d", n, b)
+	}
+	assertQuickCheckOK(t, ctx, s)
+	t.Logf("rows=%d bytes=%d quick_check=ok", n, b)
+}
