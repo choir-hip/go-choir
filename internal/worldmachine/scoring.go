@@ -267,6 +267,8 @@ type TrustEstimate struct {
 //     supersession cannot double-count observations or inflate Samples; sealed,
 //     capture-compression, and (for CorpusEntityID) owner-private forecasts are
 //     excluded.
+//  3. Decisive attributed claims by the target speaker or reported by the
+//     target outlet, once per statement and excluding self-trust.
 func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEstimate {
 	trusterEntityID = strings.TrimSpace(trusterEntityID)
 	targetEntityID = strings.TrimSpace(targetEntityID)
@@ -322,10 +324,22 @@ func SourceTrust(snap *Snapshot, trusterEntityID, targetEntityID string) TrustEs
 		obs = append(obs, weightedObs{val: sc.Value, w: w})
 	}
 
+	var claimIDs []string
 	var evIDs []string
 	for id, ev := range snap.Events {
+		if trusterEntityID != targetEntityID && strings.HasPrefix(id, claimPrefix) {
+			claimIDs = append(claimIDs, id)
+		}
 		if ev.Envelope.Stroke == StrokeForecast && ev.Envelope.AuthorEntityID == targetEntityID {
 			evIDs = append(evIDs, id)
+		}
+	}
+	sort.Strings(claimIDs)
+	// Settled public statements contribute once to speaker and outlet trust in
+	// deterministic ID order (Law L1/L5 replay determinism).
+	for _, id := range claimIDs {
+		if value, ok := attributedTrust(snap, snap.Events[id], targetEntityID); ok {
+			obs = append(obs, weightedObs{val: value, w: 1})
 		}
 	}
 	sort.Strings(evIDs)
