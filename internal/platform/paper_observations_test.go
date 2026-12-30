@@ -2522,6 +2522,8 @@ func TestPaperObservationClockParity(t *testing.T) {
 	_, store, _ := newPaperObsFixture(t)
 	created := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, raw := range []string{
+		`{"note":"\ud83d\ude00","published_at":"2026-12-29T09:00:00Z"}`,
+		`{"published_at":"2026-12-29T09:00:00Z","\uD83D\uDE00":"title"}`,
 		`{"note":"\u0000","published_at":"2026-12-29T09:00:00Z"}`,
 		`{"note":"\ud800","published_at":"2026-12-29T09:00:00Z"}`,
 		`{"\uDC00":"other","published_at":"2026-12-29T09:00:00Z"}`,
