@@ -93,6 +93,8 @@ CREATE TABLE IF NOT EXISTS capture_readiness (
 	last_seen_at      TIMESTAMPTZ NOT NULL,
 	owner_private     BOOLEAN NOT NULL DEFAULT FALSE
 );
+CREATE INDEX IF NOT EXISTS idx_capture_readiness_scope_id
+ ON capture_readiness (owner_id, computer_id, capture_id) INCLUDE (ingested_at, ready_at, owner_private);
 CREATE INDEX IF NOT EXISTS idx_capture_readiness_scope_ingested
 	ON capture_readiness (owner_id, computer_id, ingested_at DESC NULLS LAST, capture_id DESC);
 CREATE INDEX IF NOT EXISTS idx_capture_readiness_scope_ready
@@ -263,7 +265,11 @@ func (s *Store) updateCaptureObjectReadinessRows(ctx context.Context, exec sqlEx
 		}
 		private := captureMetadataIsOwnerPrivate(obj.Metadata)
 		live := !obj.Tombstone && strings.TrimSpace(obj.SupersededBy) == ""
-		var err error
+		// Never transfer a previous scope's observations to the new one.
+		_, err := exec.ExecContext(ctx, `DELETE FROM capture_readiness WHERE capture_id = ? AND (owner_id <> ? OR computer_id <> ?)`, obj.CanonicalID, obj.OwnerID, obj.ComputerID)
+		if err != nil {
+			return fmt.Errorf("discard moved observation: %w", err)
+		}
 		if live && private {
 			_, err = exec.ExecContext(ctx, `UPDATE capture_readiness SET
 				owner_private = TRUE,
@@ -378,7 +384,7 @@ func (s *Store) recordCaptureVectorReadyTxSavepoint(ctx context.Context, tx *sql
 				SELECT ?, ?, ?, NULL, '', NULL, ?, ?, ?, ?, 0, ?, FALSE
 				WHERE EXISTS (
 					SELECT 1 FROM og_objects o
-					WHERE o.canonical_id = ? AND o.object_kind = ? AND o.owner_id = ?
+					WHERE o.canonical_id = ? AND o.object_kind = ? AND o.owner_id = ? AND o.computer_id = ?
 					  AND NOT o.tombstone AND COALESCE(o.superseded_by, '') = ''
 				)
 				ON CONFLICT (capture_id) DO UPDATE SET
@@ -388,7 +394,7 @@ func (s *Store) recordCaptureVectorReadyTxSavepoint(ctx context.Context, tx *sql
 					ready_error_class = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_error_class ELSE capture_readiness.ready_error_class END,
 					last_seen_at = GREATEST(capture_readiness.last_seen_at, EXCLUDED.last_seen_at)`,
 				ev.CaptureID, ev.OwnerID, ev.ComputerID, ev.Reason, ev.Source, ev.Model, ev.ErrorClass, now,
-				ev.CaptureID, string(objectgraph.WebCaptureObjectKind), ev.OwnerID); err != nil {
+				ev.CaptureID, string(objectgraph.WebCaptureObjectKind), ev.OwnerID, ev.ComputerID); err != nil {
 				return fmt.Errorf("capture=%s: %w", ev.CaptureID, err)
 			}
 		}
@@ -414,13 +420,13 @@ func (s *Store) confirmCaptureVisibility(ctx context.Context, events []captureVe
 	}
 	args := []any{fixtureClock, CaptureReadyReasonVectorStored, CaptureReadyReasonVectorRefused}
 	for _, ev := range events {
-		args = append(args, ev.CaptureID)
+		args = append(args, ev.CaptureID, ev.OwnerID, ev.ComputerID)
 	}
-	ids := strings.TrimSuffix(strings.Repeat("?,", len(events)), ",")
+	ids := strings.TrimSuffix(strings.Repeat("(?,?,?),", len(events)), ",")
 	if _, err := s.corpus().ExecContext(writeCtx, `UPDATE capture_readiness SET
  ready_at=GREATEST(COALESCE(?::timestamptz,clock_timestamp()),ingested_at,last_seen_at)
  WHERE ready_at IS NULL AND NOT owner_private AND ready_reason IN (?,?)
- AND capture_id IN (`+ids+`)`, args...); err != nil {
+ AND (capture_id,owner_id,computer_id) IN (`+ids+`)`, args...); err != nil {
 		s.vec.readinessWriteErrors.Add(1)
 		log.Printf("corpusd capture_readiness visibility confirmation failed: %v", err)
 	}
@@ -484,7 +490,7 @@ type CaptureReadinessPage struct {
 	NextCursor              string                   `json:"next_cursor,omitempty"`
 }
 
-// captureReadinessPageKeys limits each disjoint source before fetching
+// captureReadinessPageKeys limits each source before fetching
 // metadata or joining vectors. Historic objects lack both observation clocks.
 func captureReadinessPageKeys(req CaptureReadinessQuery, ids []string, after string, size int) (string, []any) {
 	var args []any
@@ -493,8 +499,12 @@ func captureReadinessPageKeys(req CaptureReadinessQuery, ids []string, after str
 		var where []string
 		if historic {
 			id, table = "canonical_id", "og_objects"
-			where = append(where, "object_kind = ?", "NOT tombstone", "COALESCE(superseded_by,'') = ''", "NOT EXISTS (SELECT 1 FROM capture_readiness cr WHERE cr.capture_id = og_objects.canonical_id)")
-			args = append(args, string(objectgraph.WebCaptureObjectKind))
+			// A constant predicate also matches the partial index in generic plans.
+			where = append(where, "object_kind = 'choir.web_capture'", "NOT tombstone", "COALESCE(superseded_by,'') = ''",
+				`NOT EXISTS (SELECT 1 FROM capture_readiness cr
+                    WHERE cr.capture_id = og_objects.canonical_id
+                    AND cr.owner_id = og_objects.owner_id
+                    AND cr.computer_id = og_objects.computer_id)`)
 		} else {
 			if !req.IncludePrivate {
 				where = append(where, "NOT owner_private")
@@ -539,7 +549,8 @@ func captureReadinessPageKeys(req CaptureReadinessQuery, ids []string, after str
 	}
 	q := arm(false)
 	if req.IngestedSince.IsZero() && req.IngestedUntil.IsZero() && req.ReadySince.IsZero() && req.ReadyUntil.IsZero() {
-		q = "(" + q + ") UNION ALL (" + arm(true) + ") ORDER BY capture_id LIMIT ?"
+		// A stale scope can place the same key in both limited arms.
+		q = "(" + q + ") UNION (" + arm(true) + ") ORDER BY capture_id LIMIT ?"
 		args = append(args, size)
 	}
 	return q, args
@@ -634,8 +645,9 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 					COALESCE(cr.ready_model, ''), COALESCE(cr.ready_error_class, ''),
 					COALESCE(cr.redelivery_count, 0), cr.last_seen_at, ` + vecCols + `
 				FROM k
+                LEFT JOIN og_objects o ON o.canonical_id=k.capture_id AND o.object_kind = ?
                 LEFT JOIN capture_readiness cr ON cr.capture_id=k.capture_id
-                LEFT JOIN og_objects o ON o.canonical_id=k.capture_id AND o.object_kind = ?` + vecJoin + `
+                  AND (o.canonical_id IS NULL OR (o.owner_id=cr.owner_id AND o.computer_id=cr.computer_id))` + vecJoin + `
                 ORDER BY k.capture_id`
 		} else {
 			vecJoin := ""
@@ -714,6 +726,10 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 				return page, fmt.Errorf("capture readiness: scan: %w", err)
 			}
 			lastID = r.CaptureID
+			// A stale scoped key alone cannot satisfy a time window.
+			if !hasReadiness && (!req.IngestedSince.IsZero() || !req.IngestedUntil.IsZero() || !req.ReadySince.IsZero() || !req.ReadyUntil.IsZero()) {
+				continue
+			}
 			// Recheck the current object's scope after joining historical keys.
 			if owner := strings.TrimSpace(req.OwnerID); owner != "" && owner != r.OwnerID {
 				continue

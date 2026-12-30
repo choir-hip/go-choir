@@ -1329,7 +1329,7 @@ func TestCaptureReadinessVisibilityBoundary(t *testing.T) {
 	if err != nil || len(page.Records) != 1 || page.Records[0].ReadyAt != nil || page.Records[0].AvailabilityStatus != CaptureAvailabilityMissingObservation {
 		t.Fatalf("unconfirmed write must withhold readiness: %+v err=%v", page, err)
 	}
-	events := []captureVectorReadyEvent{{CaptureID: cap.CanonicalID}}
+	events := []captureVectorReadyEvent{{CaptureID: cap.CanonicalID, OwnerID: readyOwner, ComputerID: readyComputer}}
 	f.store.confirmCaptureVisibility(ctx, events)
 	if n := read(); n != 0 {
 		t.Fatalf("post-commit proof leaked into prior edition: %d", n)
@@ -1443,6 +1443,99 @@ func TestCaptureReadinessPageKeys(t *testing.T) {
 		}
 		if strings.Contains(plan, "Seq Scan") || !strings.Contains(plan, "Index Cond:") || strings.Contains(plan, "og_objects") == window {
 			t.Fatalf("window=%t plan %s", window, plan)
+		}
+	}
+}
+
+func TestCaptureReadinessMove(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	obj := f.capture(t, readyOwner, readyComputer, "moved", "Moved", "body", now, false)
+	obj.ComputerID = "other"
+	if err := f.og.PutObject(ctx, obj); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		for _, tc := range []struct {
+			comp  string
+			since time.Time
+			want  int
+		}{
+			{"other", time.Time{}, 1}, {readyComputer, time.Time{}, 0}, {"", time.Time{}, 1}, {"", now.Add(-time.Hour), 0},
+		} {
+			page, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{OwnerID: readyOwner, ComputerID: tc.comp, IngestedSince: tc.since, Limit: 1})
+			if err != nil || len(page.Records) != tc.want {
+				t.Fatalf("scope %q got %d want %d err=%v", tc.comp, len(page.Records), tc.want, err)
+			}
+			if tc.want == 1 {
+				r := page.Records[0]
+				if r.ComputerID != "other" || r.IngestedStatus != ObservationStatusMissing || r.ReadyStatus != ObservationStatusMissing || page.NextCursor != "" {
+					t.Fatal("inherited or duplicated observation")
+				}
+			}
+		}
+	}
+	check()
+	// Simulate a failed best-effort cleanup leaving old scope evidence.
+	if _, err := f.store.corpus().ExecContext(ctx, `INSERT INTO capture_readiness(capture_id,owner_id,computer_id,last_seen_at,ingested_at,ready_at) VALUES(?,?,?,now(),now(),now())`, obj.CanonicalID, readyOwner, readyComputer); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+// R16. Exercise keyset pagination without explicit IDs on sparse and
+// dense scopes. Dense windows can use an ordered primary key scan.
+func TestCaptureReadinessScopedPlan(t *testing.T) {
+	for _, scopes := range []int{8, 64} {
+		t.Run(fmt.Sprintf("scopes-%d", scopes), func(t *testing.T) { checkReadinessPlan(t, scopes) })
+	}
+}
+func checkReadinessPlan(t *testing.T, scopes int) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	db := f.store.corpus()
+	for _, q := range []string{
+		fmt.Sprintf(`INSERT INTO og_objects(canonical_id,object_kind,owner_id,computer_id,content_hash,metadata,created_at,updated_at)
+ SELECT 'probe-'||i,'choir.web_capture','probe','machine-'||(i%%%d),'x','{}',now(),now() FROM generate_series(10000,29999) i`, scopes),
+		`INSERT INTO capture_readiness(capture_id,owner_id,computer_id,ingested_at,last_seen_at)
+ SELECT canonical_id,owner_id,computer_id,now(),now() FROM og_objects WHERE canonical_id<'probe-20000'`,
+		"VACUUM ANALYZE og_objects", "VACUUM ANALYZE capture_readiness",
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.store.ensureCaptureScopeIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	req := CaptureReadinessQuery{OwnerID: "probe", ComputerID: "machine-1"}
+	for _, window := range []bool{true, false} {
+		req.IngestedSince = time.Time{}
+		if window {
+			req.IngestedSince = time.Now().Add(-time.Hour)
+		}
+		q, args := captureReadinessPageKeys(req, nil, "probe-16800", 11)
+		rows, err := db.QueryContext(ctx, "EXPLAIN (COSTS OFF) "+q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			plan += line + "\n"
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		ordered := strings.Contains(plan, "idx_capture_readiness_scope_id") || (scopes == 8 && strings.Contains(plan, "capture_readiness_pkey"))
+		if !ordered || (window && strings.Contains(plan, "Sort")) || (!window && !strings.Contains(plan, "idx_og_capture_scope_id")) || strings.Contains(plan, "Seq Scan") {
+			t.Errorf("window %v plan %s", window, plan)
 		}
 	}
 }

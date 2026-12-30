@@ -211,7 +211,7 @@ func (s *Store) readyCaptures(ctx context.Context, owner, computer string, since
 	if hasReadiness {
 		readinessCols = `, cr.ingested_at, cr.ready_at, COALESCE(cr.ready_reason, '')`
 		readinessJoin = `
-		LEFT JOIN ` + captureReadinessTable + ` cr ON cr.capture_id = v.capture_id`
+		LEFT JOIN ` + captureReadinessTable + ` cr ON cr.capture_id = v.capture_id AND cr.owner_id = v.owner_id AND cr.computer_id = v.computer_id`
 	}
 	q := `SELECT v.capture_id, v.title, v.host, v.language, v.fetched_at,
 			vc.capture_id IS NOT NULL AS has_vec, (vc.capture_id IS NOT NULL AND vc.embedding IS NULL) AS refused,

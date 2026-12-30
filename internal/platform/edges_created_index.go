@@ -132,6 +132,11 @@ func (s *Store) kickPaperEventIndex(ctx context.Context) {
 	}
 	go func() {
 		defer s.retrievalState.paperIndexBuilding.Store(false)
+		// Serialize these builds since PostgreSQL allows one concurrent
+		// index build per table at a time.
+		if err := s.ensureCaptureScopeIndex(ctx); err != nil {
+			log.Printf("corpusd capture scope index: %v (retry on periodic step)", err)
+		}
 		err := s.buildCorpusIndexConcurrently(ctx, "og_objects", "idx_paper_event_clock_v3",
 			`CREATE INDEX CONCURRENTLY idx_paper_event_clock_v3 ON og_objects
 			(paper_publication_epoch_v3(metadata,created_at), owner_id)
@@ -140,4 +145,10 @@ func (s *Store) kickPaperEventIndex(ctx context.Context) {
 			log.Printf("corpusd paper event index: %v (retry on periodic step)", err)
 		}
 	}()
+}
+
+func (s *Store) ensureCaptureScopeIndex(ctx context.Context) error {
+	return s.buildCorpusIndexConcurrently(ctx, "og_objects", "idx_og_capture_scope_id",
+		`CREATE INDEX CONCURRENTLY idx_og_capture_scope_id ON og_objects
+ (owner_id,computer_id,canonical_id) WHERE object_kind='choir.web_capture' AND NOT tombstone AND COALESCE(superseded_by,'')=''`, 7330212470820, 20*time.Minute)
 }
