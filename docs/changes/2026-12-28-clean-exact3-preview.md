@@ -2830,3 +2830,16 @@ pushed transport offscreen. Reproduced without playback on iPhone.
 Exact selects platform bar handling for keyed screens by default.
 Use its documented navigationBar="none" for the custom header and
 verify the header and transport stay in the same places through Back.
+
+### Keep Android programme ownership through prepared story boundaries
+
+On b70f7950d1 the Moto lost its background session after one summary
+even though its next file was ready. The pinned host releases the
+player on completion and defers new offscreen players. This also
+explains why reducing preparation time improved only foreground gaps.
+Test two offscreen advances without losing session visibility, working
+system Pause and Play afterwards, no advance on pause, and retirement on
+Stop or failure. Only a natural end and a prepared successor belonging
+to that exact file should continue. Keep queue decisions in Exact.
+Device proof pending. Revert this Android change to restore per-file
+transport retirement. The separate Apple host remains open.

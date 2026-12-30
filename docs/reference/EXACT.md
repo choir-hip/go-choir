@@ -1385,7 +1385,7 @@ On Apple use the standalone build with the generated speech provider.
 Test offscreen resume and advancing to a different file separately.
 Apple video/AudioPlayer.swift defers a changed source in the background.
 Android ExactAudioHost.sync requires a visible host or existing player
-ownership to start. Neither implies continuous offscreen sequencing.
+ownership to start. See [Android continuation](#android-continuation-for-native-public-summaries) for the local host change. Apple still defers a changed source.
 
 Simplex on the pinned static Web compiler uses dynamic polygon points.
 A continuous fill-opacity or a fill taken from a projected row was refused
@@ -1514,3 +1514,26 @@ respect withdrawal. Compare version.id to publicationVersionID from
 internal/platform/publication_versions.go (publication ID plus -v and
 the revision number). Also require any explicit front revision_id to
 agree. The live front omits this field and the K27 replay supplies it.
+
+### Android continuation for native public summaries
+
+At f120c7b3c7, android/hybrid's ExactAudioHost releases StoryHost at
+natural completion. Its next player cannot start offscreen. Only this
+host can transfer Android media focus and the session. build-mobile.sh
+applies android-continuation.patch to an output copy of that Kotlin
+source, substitutes it in the builder's Kotlin input list, and keeps
+the shared pinned checkout untouched. Exact's host-products.sh hashes
+the provided source paths and bytes. A pin update must recheck the
+patch and the host input list. Remove the patch once the pinned host
+supports continuing a queued programme directly.
+
+The writer names an initial WAV with its own UUID. For a retained
+predecessor, append an underscore and the predecessor's UUID before the
+extension. Never copy arbitrary keep text into a filename. The programme
+still advances in mobile.contract on ended. Only an owned player at
+natural completion can reset for that linked successor. The host drops
+the session on removal, failure or teardown. If the engine never answers
+completion, retire stale controls after two seconds. This grace period
+does not schedule playback. System callbacks locate the current sound by
+player identity. Check with check-android-transport.py --background-advance
+on a long lead, and run its default same-story pause test separately.

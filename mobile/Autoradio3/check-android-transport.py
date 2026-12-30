@@ -63,9 +63,35 @@ def measure_advance(title):
     raise RuntimeError('No new playing title observed in 100 seconds')
 
 
+def background_advance(title):
+    # Continue only while this test app owns the media buttons. A missing
+    # sample at a boundary is a failure even if a new session appears later.
+    for i in range(2):
+        deadline = time.monotonic() + 100
+        while time.monotonic() < deadline:
+            time.sleep(0.25)
+            state, _, current = snapshot()
+            if state != 'PLAYING':
+                raise RuntimeError('Programme stopped offscreen')
+            if current == title:
+                continue
+            if re.search(r'mCurrentFocus=.*' + re.escape(APP) + '/', shell('dumpsys', 'window')):
+                raise RuntimeError('Programme returned to the foreground')
+            print('Offscreen transition', i + 1, 'observed', flush=True)
+            title = current
+            break
+        else:
+            raise RuntimeError('No offscreen transition observed in 100 seconds')
+    time.sleep(1.5)
+    return title
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--advance', action='store_true',
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--background-advance', action='store_true',
+                      help='Require two offscreen title changes before testing system transport')
+    mode.add_argument('--advance', action='store_true',
                         help='Observe the next playing title in foreground and leave it playing')
     args = parser.parse_args()
     state, _, title = snapshot()
@@ -78,6 +104,8 @@ def main():
     time.sleep(2)
     if re.search(r'mCurrentFocus=.*' + re.escape(APP) + '/', shell('dumpsys', 'window')):
         raise RuntimeError('Autoradio is still in front')
+    if args.background_advance:
+        title = background_advance(title)
     paused = dispatch('pause', 'PAUSED', title)
     time.sleep(1)
     resumed = dispatch('play', 'PLAYING', title)

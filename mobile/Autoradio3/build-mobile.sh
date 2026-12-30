@@ -45,6 +45,22 @@ else
   exact check android --json >"$out/check.json"
   id=$(node -p 'require("./app.json").app.id')
   cd "$EXACT3"
-  sh android/hybrid/build.sh "$out/app" --out "$out/Autoradio.apk" --pkg "$id" --name Autoradio --profile release --core --steps
+  # Stage only the host that owns Android audio focus outside the pin.
+  # Exact fingerprints the actual Kotlin inputs and verifies the APK.
+  export CHOIR_AUDIO_HOST="$out/ExactAudioHost.kt"
+  cp android/hybrid/app/src/main/java/exact/android/audio/ExactAudioHost.kt "$CHOIR_AUDIO_HOST"
+  patch -F 0 -s "$CHOIR_AUDIO_HOST" < "$here/android-continuation.patch"
+  python3 - "$out/build.sh" <<'PY'
+from pathlib import Path
+import sys
+s = Path('android/hybrid/build.sh').read_text()
+for old, new in [('root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)', 'root="$EXACT3"'),
+                 ('"$host_dir/audio/ExactAudioHost.kt"', '"$CHOIR_AUDIO_HOST"')]:
+    if s.count(old) != 1:
+        raise SystemExit("Exact Android builder changed")
+    s = s.replace(old, new)
+Path(sys.argv[1]).write_text(s)
+PY
+  sh "$out/build.sh" "$out/app" --out "$out/Autoradio.apk" --pkg "$id" --name Autoradio --profile release --core --steps
 fi
 BUILD

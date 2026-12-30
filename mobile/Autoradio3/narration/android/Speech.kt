@@ -64,7 +64,10 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
             val dir = File(app.cacheDir, "tmp/autoradio")
             check(dir.isDirectory || dir.mkdirs())
             dir.listFiles()?.filter { it.extension == "wav" && it != retained }?.forEach { it.delete() }
-            file = File(dir, "$id.wav")
+            // Bind look-ahead output to its retained predecessor. Both IDs
+            // come from this writer, never from caller-supplied paths.
+            val previous = retained?.nameWithoutExtension?.substringBefore('_')
+            file = File(dir, if (previous == null) "$id.wav" else "${id}_$previous.wav")
             if (engine == null) {
                 initializing = true
                 engine = TextToSpeech(app) { result ->
