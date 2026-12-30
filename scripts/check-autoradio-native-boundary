@@ -3,11 +3,14 @@
 station XG). Owner rule (CLAUDE.md, Product): the phone app is Exact; only voice is native.
 
 It counts, on the tree it is run in:
-  files, lines  Swift (and Kotlin) source under mobile/AutoradioKit/, mobile/exact-package/apple/ and mobile/AutoradioLab/modules/ (the app's own native module, ModelsEntry.swift),
-                Tests/ excluded, that is NOT on the voice-and-deck list;
+  files, lines  Swift (and Kotlin) source under mobile/AutoradioKit/, mobile/exact-package/apple/,
+                mobile/AutoradioLab/modules/ (the app's own native module, ModelsEntry.swift),
+                and mobile/Autoradio3/, Tests/ excluded, that is NOT on the voice-and-deck list;
   names         names in the native interface (mobile/exact-package/exact.json plus the lane
                 fragments in mobile/exact-package/interface/) that are NOT on the list.
 Kotlin: every .kt/.kts file under mobile/ is counted the same way.
+Exact 3 single-source rule: under mobile/Autoradio3/, any .patch file and any .contract file
+other than app.contract or deck/module.contract is refused unconditionally.
 
 The voice-and-deck list is scripts/autoradio-native-voice-list.txt (one entry per line, each with
 the reason it is native). The ceiling is scripts/autoradio-native-ceiling.txt. A count above its
@@ -22,7 +25,8 @@ Run with python3 -I (scripts/gates does).
 """
 import argparse, fnmatch, json, os, subprocess, sys
 
-ROOTS = ("mobile/AutoradioKit/", "mobile/exact-package/apple/", "mobile/AutoradioLab/modules/")
+ROOTS = ("mobile/AutoradioKit/", "mobile/exact-package/apple/", "mobile/AutoradioLab/modules/", "mobile/Autoradio3/")
+ALLOWED_AUTORADIO3_CONTRACTS = ("mobile/Autoradio3/app.contract", "mobile/Autoradio3/deck/module.contract")
 EXACT_JSON = "mobile/exact-package/exact.json"
 FRAGMENTS = "mobile/exact-package/interface/"
 KEYS = ("files", "lines", "names")
@@ -81,7 +85,14 @@ def interface_names(root):
 
 def count(root, paths, names):
     nonvoice, listed_hits, name_hits = [], {e: 0 for e, _ in paths}, {e: 0 for e, _ in names}
+    autoradio3_violations = []
     for p in tracked(root):
+        if p.startswith("mobile/Autoradio3/"):
+            low = p.lower()
+            if low.endswith(".patch"):
+                autoradio3_violations.append("Exact host patch forbidden under mobile/Autoradio3 (use a local/ voice module): " + p)
+            elif low.endswith(".contract") and p not in ALLOWED_AUTORADIO3_CONTRACTS:
+                autoradio3_violations.append("Secondary app contract forbidden under mobile/Autoradio3 (Web, iOS and Android must share app.contract): " + p)
         is_src = (p.endswith(".swift") and p.startswith(ROOTS) and "/Tests/" not in p) or \
                  (p.startswith("mobile/") and p.endswith((".kt", ".kts")))
         if not is_src:
@@ -101,7 +112,7 @@ def count(root, paths, names):
         if not hit:
             nonvoice_names.append(n)
     stale = [e for e, c in list(listed_hits.items()) + list(name_hits.items()) if c == 0]
-    return nonvoice, nonvoice_names, stale
+    return nonvoice, nonvoice_names, stale, autoradio3_violations
 
 
 def read_ceiling(path):
@@ -128,7 +139,7 @@ def main():
     vl = a.voice_list or os.path.join(root, "scripts/autoradio-native-voice-list.txt")
     cf = a.ceiling or os.path.join(root, "scripts/autoradio-native-ceiling.txt")
     paths, names = parse_list(vl)
-    files, nnames, stale = count(root, paths, names)
+    files, nnames, stale, autoradio3_violations = count(root, paths, names)
     got = {"files": len(files), "lines": sum(n for _, n in files), "names": len(nnames)}
     ceil = read_ceiling(cf) if os.path.exists(cf) else None
 
@@ -139,7 +150,7 @@ def main():
     for p, n in sorted(files, key=lambda x: (-x[1], x[0]))[:10]:
         print("  %6d  %s" % (n, p))
 
-    bad = []
+    bad = list(autoradio3_violations)
     for e in stale:
         bad.append("voice list entry matches nothing (delete it): " + e)
     if a.update:
