@@ -589,7 +589,7 @@ func scanResidueObject(row interface{ Scan(...any) error }) (objectgraph.Object,
 	var metadata string
 	if err := row.Scan(
 		&obj.CanonicalID, &obj.ObjectKind, &obj.OwnerID, &obj.ComputerID,
-		&obj.VersionID, &obj.ContentHash, &obj.Body, &metadata,
+		&obj.VersionID, &obj.ContentHash, objectgraph.ScanBody(&obj.Body), &metadata,
 		&obj.CreatedAt, &obj.UpdatedAt, &obj.Tombstone, &obj.SupersededBy,
 	); err != nil {
 		return objectgraph.Object{}, fmt.Errorf("store: scan residue object: %w", err)

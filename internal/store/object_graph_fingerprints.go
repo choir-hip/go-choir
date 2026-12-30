@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
 // ObjectGraphFingerprint is one og_objects row reduced to comparable digests
@@ -70,7 +72,7 @@ func (s *Store) listObjectGraphFingerprints(ctx context.Context, q readQuerier) 
 			metadata  string
 			updatedAt any
 		)
-		if err := rows.Scan(&fp.CanonicalID, &fp.ObjectKind, &fp.VersionID, &fp.ContentHash, &body, &metadata,
+		if err := rows.Scan(&fp.CanonicalID, &fp.ObjectKind, &fp.VersionID, &fp.ContentHash, objectgraph.ScanBody(&body), &metadata,
 			&updatedAt, &fp.Tombstone, &fp.SupersededBy); err != nil {
 			return nil, fmt.Errorf("scan object graph fingerprint: %w", err)
 		}

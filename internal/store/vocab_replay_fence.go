@@ -35,6 +35,7 @@ import (
 	"sync"
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/vocabmigrate"
 )
 
@@ -238,7 +239,7 @@ func (s *Store) vocabReplayStaysFenced(ctx context.Context, prior *MigrationRepo
 		var kind, versionID, supersededBy string
 		var body, metadata []byte
 		err := s.db.QueryRowContext(ctx, `SELECT h.object_kind, h.version_id, h.superseded_by, b.body, h.metadata FROM `+objectRowTables[0].Header+` h LEFT JOIN `+objectRowTables[0].Body+` b ON b.`+objectRowTables[0].Key+` = h.`+objectRowTables[0].Key+` WHERE h.canonical_id=?`, id).
-			Scan(&kind, &versionID, &supersededBy, &body, &metadata)
+			Scan(&kind, &versionID, &supersededBy, objectgraph.ScanBody(&body), &metadata)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

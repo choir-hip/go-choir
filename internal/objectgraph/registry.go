@@ -28,6 +28,10 @@ const (
 	OwnerAutoradio = "autoradio (reserved, no writer yet)"
 )
 
+// legacyPackageInstallKind is the pre-MA2.4 install kind kept readable in
+// legacy tapes until converted (see internal/store/package_install_legacy.go).
+const legacyPackageInstallKind ObjectKind = "choir.release_adoption"
+
 // KindRegistration is one object kind the graph accepts. Owner names the
 // package that writes it; Schema, when recorded, names the Go type of its
 // body. Reserved marks a kind kept for planned work that no code writes
@@ -153,7 +157,7 @@ func DefaultRegistry() *Registry {
 		{Kind: "choir.system_prompt", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.SystemPrompt"},
 		{Kind: "choir.package_install", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.PackageInstall"},
 		{Kind: "choir.package_install_pending", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.PackageInstallPending"},
-		{Kind: "choir.release_adoption", Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.PackageInstall"},
+		{Kind: legacyPackageInstallKind, Store: StoreTypeDolt, IdentityMode: IdentityExternalKey, Owner: OwnerVMStore, Schema: "store.PackageInstall"},
 		// The file object (I27; docs/design/file-object-2026-10-24.md): a file
 		// with a stable id and its plaintext digest, and the path view from a
 		// live path to that id. Written by the runtime for the Files API and

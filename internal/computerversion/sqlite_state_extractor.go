@@ -110,6 +110,9 @@ type LogicalTable struct {
 	Query string
 	// Members are the physical tables the logical table is read from.
 	Members []string
+	// DecodeBlob restores a logical BLOB before canonical encoding. NULL and
+	// non-BLOB SQLite values retain their original storage class.
+	DecodeBlob func(column string, raw []byte) ([]byte, error)
 }
 
 var _ Extractor = SQLiteStateExtractor{}
@@ -249,7 +252,7 @@ func (e SQLiteStateExtractor) DigestsTx(ctx context.Context, tx *sql.Tx) (StateD
 		var err error
 		if lt, ok := active[table]; ok {
 			out.TableSchemas[table] = schemaDigestOf(entries, append([]string{table}, lt.Members...))
-			digest, err = e.queryDigest(ctx, tx, table, lt.Query, nil, false)
+			digest, err = e.queryDigest(ctx, tx, table, lt.Query, nil, false, lt.DecodeBlob)
 		} else {
 			out.TableSchemas[table] = schemaDigest(entries, table)
 			digest, err = e.tableDigest(ctx, tx, table)
@@ -444,14 +447,14 @@ func (e SQLiteStateExtractor) tableDigest(ctx context.Context, tx *sql.Tx, table
 	for i, c := range cols {
 		colNames[i] = c.name
 	}
-	return e.queryDigest(ctx, tx, table, query, colNames, len(pk) == 0)
+	return e.queryDigest(ctx, tx, table, query, colNames, len(pk) == 0, nil)
 }
 
 // queryDigest digests the rows of query as table's rows. colNames names the
 // result columns for the ignored-column exclusions (nil reads them from the
 // result, for a logical table); needSort digests the sorted row encodings
 // (a table without a primary key) instead of the query order.
-func (e SQLiteStateExtractor) queryDigest(ctx context.Context, tx *sql.Tx, table, query string, colNames []string, needSort bool) (string, error) {
+func (e SQLiteStateExtractor) queryDigest(ctx context.Context, tx *sql.Tx, table, query string, colNames []string, needSort bool, decodeBlob func(string, []byte) ([]byte, error)) (string, error) {
 	ignored := e.IgnoredContentColumns[table]
 	emptyArray := e.EmptyJSONArrayColumns[table]
 	rows, err := tx.QueryContext(ctx, query)
@@ -493,6 +496,13 @@ func (e SQLiteStateExtractor) queryDigest(ctx context.Context, tx *sql.Tx, table
 				continue
 			}
 			value := values[i]
+			if b, ok := value.([]byte); ok && decodeBlob != nil {
+				decoded, err := decodeBlob(name, b)
+				if err != nil {
+					return "", fmt.Errorf("decode %s.%s: %w", table, name, err)
+				}
+				value = decoded
+			}
 			if _, listed := emptyArray[name]; listed {
 				value = EmptyJSONArrayFromNull(value)
 			}

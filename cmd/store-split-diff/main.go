@@ -429,15 +429,16 @@ type fpRow struct {
 // fpCursor streams a query as (key, id, fingerprint) rows in query order.
 // keyCols is how many leading columns form the ordering key.
 type fpCursor struct {
-	rows    *sql.Rows
-	n       int
-	keyCols int
-	idCol   int
-	vals    []any
-	ptrs    []any
-	cur     fpRow
-	ok      bool
-	err     error
+	objectColumns []string
+	rows          *sql.Rows
+	n             int
+	keyCols       int
+	idCol         int
+	vals          []any
+	ptrs          []any
+	cur           fpRow
+	ok            bool
+	err           error
 }
 
 func newFPCursor(ctx context.Context, db *sql.DB, query string, keyCols, idCol int) (*fpCursor, error) {
@@ -451,6 +452,9 @@ func newFPCursor(ctx context.Context, db *sql.DB, query string, keyCols, idCol i
 		return nil, err
 	}
 	c := &fpCursor{rows: rows, n: len(cols), keyCols: keyCols, idCol: idCol, vals: make([]any, len(cols)), ptrs: make([]any, len(cols))}
+	if query == objectgraph.ObjectsWitnessQuery {
+		c.objectColumns = cols
+	}
 	for i := range c.vals {
 		c.ptrs[i] = &c.vals[i]
 	}
@@ -471,6 +475,14 @@ func (c *fpCursor) advance() {
 	h := sha256.New()
 	key := make([]any, c.keyCols)
 	for i, v := range c.vals {
+		if b, ok := v.([]byte); ok && c.objectColumns != nil {
+			decoded, err := objectgraph.DecodeWitnessBlob(c.objectColumns[i], b)
+			if err != nil {
+				c.ok, c.err = false, err
+				return
+			}
+			v = decoded
+		}
 		enc := encodeValue(v)
 		var l [binary.MaxVarintLen64]byte
 		h.Write(l[:binary.PutUvarint(l[:], uint64(len(enc)))])

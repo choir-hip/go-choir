@@ -527,7 +527,7 @@ const textureSourceSetRetireRefByIDSQL = `SELECT b.body
 // ref_field_* spare diagnostics without retaining full records during scans.
 func loadTextureSourceSetRetireRefByID(ctx context.Context, q textureRetireQuerier, canonicalID string) (TextureSourceRefGraphRecord, bool, error) {
 	var body []byte
-	err := q.QueryRowContext(ctx, textureSourceSetRetireRefByIDSQL, canonicalID).Scan(&body)
+	err := q.QueryRowContext(ctx, textureSourceSetRetireRefByIDSQL, canonicalID).Scan(objectgraph.ScanBody(&body))
 	if errors.Is(err, sql.ErrNoRows) {
 		return TextureSourceRefGraphRecord{}, false, nil
 	}
@@ -655,7 +655,7 @@ func loadTextureSourceSetRetireRevision(ctx context.Context, q textureRetireQuer
 		createdAt, updatedAt                                     time.Time
 		supersededBy                                             string
 	)
-	err := row.Scan(&canonical, &kind, &owner, &computer, &versionID, &contentHash, &tombstone, &body, &metadata, &createdAt, &updatedAt, &supersededBy)
+	err := row.Scan(&canonical, &kind, &owner, &computer, &versionID, &contentHash, &tombstone, objectgraph.ScanBody(&body), &metadata, &createdAt, &updatedAt, &supersededBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return objectgraph.Object{}, false, nil
 	}
@@ -1058,7 +1058,7 @@ func textureSourceSetRetireLoadRows(ctx context.Context, q textureRetireQuerier,
 			var id, metadata string
 			var metaRev, metaDoc sql.NullString
 			var body []byte
-			if err := rows.Scan(&id, &metadata, &metaRev, &metaDoc, &body); err != nil {
+			if err := rows.Scan(&id, &metadata, &metaRev, &metaDoc, objectgraph.ScanBody(&body)); err != nil {
 				return count, err
 			}
 			var rec TextureSourceRefGraphRecord
@@ -1352,7 +1352,7 @@ func textureSourceSetRetireLoadEntities(ctx context.Context, q textureRetireQuer
 			count++
 			var id, kind, owner, computer, metadata string
 			var bodyBlob []byte
-			if err := rows.Scan(&id, &kind, &owner, &computer, &metadata, &bodyBlob); err != nil {
+			if err := rows.Scan(&id, &kind, &owner, &computer, &metadata, objectgraph.ScanBody(&bodyBlob)); err != nil {
 				rows.Close()
 				return nil, err
 			}

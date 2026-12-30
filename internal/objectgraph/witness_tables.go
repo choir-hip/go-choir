@@ -16,6 +16,14 @@ const ObjectsWitnessQuery = `SELECT h.canonical_id, h.object_kind, h.owner_id, h
 // witness (computerversion.SQLiteStateExtractor.LogicalTables).
 func WitnessLogicalTables() map[string]computerversion.LogicalTable {
 	return map[string]computerversion.LogicalTable{
-		"og_objects": {Query: ObjectsWitnessQuery, Members: []string{"og_objects", "og_bodies"}},
+		"og_objects": {Query: ObjectsWitnessQuery, Members: []string{"og_objects", "og_bodies"}, DecodeBlob: DecodeWitnessBlob},
 	}
+}
+
+// DecodeWitnessBlob is shared with the split comparison's row diagnostics.
+func DecodeWitnessBlob(column string, raw []byte) ([]byte, error) {
+	if column == "body" {
+		return DecodeBody(raw)
+	}
+	return raw, nil
 }

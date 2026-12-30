@@ -1949,7 +1949,7 @@ func attachBodiesWithStats(ctx context.Context, tx *sql.Tx, headers []HeaderRow,
 		for rows.Next() {
 			var id int64
 			var body []byte
-			if err := rows.Scan(&id, &body); err != nil {
+			if err := rows.Scan(&id, ScanBody(&body)); err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("objectgraph sql: scan body: %w", err)
 			}
@@ -2313,7 +2313,7 @@ func scanObject(row rowScanner) (Object, error) {
 	var bodyID sql.NullInt64
 	if err := row.Scan(
 		&obj.CanonicalID, &obj.ObjectKind, &obj.OwnerID, &obj.ComputerID,
-		&obj.VersionID, &obj.ContentHash, &bodyID, &obj.Body, &metadata,
+		&obj.VersionID, &obj.ContentHash, &bodyID, ScanBody(&obj.Body), &metadata,
 		&obj.CreatedAt, &obj.UpdatedAt, &obj.Tombstone, &obj.SupersededBy,
 	); err != nil {
 		if err == sql.ErrNoRows {

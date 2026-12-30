@@ -359,7 +359,7 @@ func (s *Store) planOGMigration(ctx context.Context, rep *MigrationReport, seed 
 		}
 		o := &ogObjectRow{fields: map[string]string{}}
 		var tomb int
-		if err := rows.Scan(&o.canonicalID, &o.kind, &o.ownerID, &o.computerID, &o.versionID, &o.body, &o.metadata, &o.createdAt, &o.updatedAt, &tomb, &o.supersededBy); err != nil {
+		if err := rows.Scan(&o.canonicalID, &o.kind, &o.ownerID, &o.computerID, &o.versionID, objectgraph.ScanBody(&o.body), &o.metadata, &o.createdAt, &o.updatedAt, &tomb, &o.supersededBy); err != nil {
 			rows.Close()
 			return nil, nil, fmt.Errorf("og migrate scan: %w", err)
 		}
@@ -663,7 +663,7 @@ func (s *Store) planOGMigration(ctx context.Context, rep *MigrationReport, seed 
 		var liveVer, liveSup string
 		err := s.db.QueryRowContext(ctx,
 			`SELECT b.body, h.metadata, h.tombstone, h.version_id, h.superseded_by FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`,
-			o.newID).Scan(&liveBody, &liveMeta, &liveTomb, &liveVer, &liveSup)
+			o.newID).Scan(objectgraph.ScanBody(&liveBody), &liveMeta, &liveTomb, &liveVer, &liveSup)
 		if err != nil {
 			return nil, nil, fmt.Errorf("og migrate: external convergence check %s → %s: %w", o.canonicalID, o.newID, err)
 		}
@@ -731,7 +731,7 @@ func (s *Store) ogResolveLiveCollision(ctx context.Context, rep *MigrationReport
 	var liveUpdated string
 	err := s.db.QueryRowContext(ctx, `SELECT live.updated_at >= old.updated_at, live.updated_at, ob.body, old.metadata
 		FROM og_objects live, og_objects old LEFT JOIN og_bodies ob ON ob.obj_id = old.obj_id WHERE live.canonical_id = ? AND old.canonical_id = ?`,
-		o.newID, o.canonicalID).Scan(&liveNotOlder, &liveUpdated, &origBody, &origMeta)
+		o.newID, o.canonicalID).Scan(&liveNotOlder, &liveUpdated, objectgraph.ScanBody(&origBody), &origMeta)
 	if err != nil {
 		return fmt.Errorf("og migrate: live collision check %s → %s: %w", o.canonicalID, o.newID, err)
 	}
@@ -948,7 +948,11 @@ func (s *Store) servingRoleFieldsOf(ctx context.Context, t objectRowTable, progr
 		}
 		var id, kind string
 		var body, meta []byte
-		if err := rows.Scan(&id, &kind, &body, &meta); err != nil {
+		var bodyDest any = &body
+		if t.Body == "og_bodies" {
+			bodyDest = objectgraph.ScanBody(&body)
+		}
+		if err := rows.Scan(&id, &kind, bodyDest, &meta); err != nil {
 			return fmt.Errorf("vocab fence %s scan: %w", table, err)
 		}
 		ogRoleFieldsFromJSON(kind, meta, "metadata.", fields)
@@ -1040,7 +1044,7 @@ func (s *Store) revertOGMigration(ctx context.Context, rep *MigrationReport) err
 		var tomb int
 		err := tx.QueryRowContext(ctx,
 			`SELECT h.object_kind, h.owner_id, h.computer_id, h.version_id, h.superseded_by, b.body, h.metadata, h.tombstone FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.canonical_id = ?`,
-			entry.NewCanonicalID).Scan(&kind, &ownerID, &computerID, &versionID, &supersededBy, &body, &meta, &tomb)
+			entry.NewCanonicalID).Scan(&kind, &ownerID, &computerID, &versionID, &supersededBy, objectgraph.ScanBody(&body), &meta, &tomb)
 		if err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("og revert load %s: %w", entry.NewCanonicalID, err)
