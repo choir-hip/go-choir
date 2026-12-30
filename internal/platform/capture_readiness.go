@@ -412,19 +412,15 @@ func (s *Store) confirmCaptureVisibility(ctx context.Context, events []captureVe
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), captureReadinessWriteTimeout)
 	defer cancel()
-	// Sample on the database after the statement snapshot has been acquired.
-	// Deterministic fixtures supply the same clock as the other host events.
-	var fixtureClock any
-	if s.nowFn != nil {
-		fixtureClock = ceilMicrosecond(s.clockNow())
-	}
-	args := []any{fixtureClock, CaptureReadyReasonVectorStored, CaptureReadyReasonVectorRefused}
+	// Sample the edition host clock after commit. Never substitute a
+	// reconstruction for first visibility when this confirmation fails.
+	args := []any{ceilMicrosecond(s.clockNow()), CaptureReadyReasonVectorStored, CaptureReadyReasonVectorRefused}
 	for _, ev := range events {
 		args = append(args, ev.CaptureID, ev.OwnerID, ev.ComputerID)
 	}
 	ids := strings.TrimSuffix(strings.Repeat("(?,?,?),", len(events)), ",")
 	if _, err := s.corpus().ExecContext(writeCtx, `UPDATE capture_readiness SET
- ready_at=GREATEST(COALESCE(?::timestamptz,clock_timestamp()),ingested_at,last_seen_at)
+ ready_at=GREATEST(?::timestamptz,ingested_at,last_seen_at)
  WHERE ready_at IS NULL AND NOT owner_private AND ready_reason IN (?,?)
  AND (capture_id,owner_id,computer_id) IN (`+ids+`)`, args...); err != nil {
 		s.vec.readinessWriteErrors.Add(1)

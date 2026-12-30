@@ -38,6 +38,7 @@ import (
 func setTestClock(store *Store, start time.Time) *time.Time {
 	now := start.UTC()
 	store.nowFn = func() time.Time { return now }
+	store.usageStartedAt = start
 	return &now
 }
 
@@ -1537,5 +1538,37 @@ func checkReadinessPlan(t *testing.T, scopes int) {
 		if !ordered || (window && strings.Contains(plan, "Sort")) || (!window && !strings.Contains(plan, "idx_og_capture_scope_id")) || strings.Contains(plan, "Seq Scan") {
 			t.Errorf("window %v plan %s", window, plan)
 		}
+	}
+}
+
+func TestCaptureReadinessStaleVector(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	if err := f.store.ensureVectorTables(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	obj := f.capture(t, readyOwner, readyComputer, "stale", "Stale", "body", now, false)
+	moved := obj
+	moved.ComputerID = "moved"
+	if err := f.og.PutObject(ctx, moved); err != nil {
+		t.Fatal(err)
+	}
+	live, err := f.store.livePublicCaptureIDs(ctx, []objectgraph.Object{obj})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live) != 0 {
+		t.Error("stale scope accepted before embedding")
+	}
+	if err := f.store.writeCaptureVectors(ctx, []captureVectorRow{{ID: obj.CanonicalID, Owner: obj.OwnerID, Computer: obj.ComputerID, TextSHA: embedder.TextSHA("body"), Day: now, Vec: embedder.FakeVector("body")}}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := f.store.corpus().QueryRowContext(ctx, "SELECT count(*) FROM vec_captures WHERE capture_id=?", obj.CanonicalID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Error("stored a vector prepared for another computer")
 	}
 }

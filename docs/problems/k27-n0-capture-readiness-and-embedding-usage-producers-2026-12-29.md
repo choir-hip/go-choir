@@ -172,3 +172,19 @@ disabled. Check populated, analyzed PostgreSQL plans with a cursor and
 no IDs for both historical and observed arms. Selective time windows,
 private rows and sparse historic gaps can still require scanning many
 keys. Completeness across producer restarts needs independent evidence.
+
+## Reframe the producer boundary after integrated re-review
+
+Scope must survive both sides of the external embedding call. A computer
+change can pass both ID and owner checks while invalidating the prepared
+embedding. Check the complete tuple before dispatch and under the write
+lock. A missed post-commit observation must remain explicitly missing.
+Sampling with the same host clock as edition selection after commit avoids
+a second clock domain. A later observation cannot recover first visibility.
+
+The async usage writer has no durable record of unfinished calls or
+drops after a crash. A zero loss counter only describes this Store.
+Refuse complete coverage on exports without a lower bound or starting
+before the writer instance. This conservative choice sacrifices
+multi-boot completeness until a durable continuity proof exists. It
+assumes one corpusd writer and a monotone host clock.

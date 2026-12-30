@@ -16,7 +16,8 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	usageStartedAt time.Time // earliest coverage boundary for this writer instance
+	db             *sql.DB
 	// vec is the vector index's state (vector_store.go).
 	vec vectorState
 	// leads is the search leads table's readiness (search_leads.go).
@@ -218,7 +219,7 @@ func NewStore(db, graph *sql.DB) *Store {
 	if graph == nil {
 		graph = db
 	}
-	return &Store{db: db, corpusDB: graph,
+	return &Store{db: db, corpusDB: graph, usageStartedAt: ceilMicrosecond(time.Now().UTC()),
 		retrieval:      &RetrievalMetrics{since: time.Now().UTC()},
 		retrievalState: retrievalSchemaState{reconcileKick: make(chan struct{}, 1)}}
 }
