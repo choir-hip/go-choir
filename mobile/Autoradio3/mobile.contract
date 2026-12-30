@@ -54,15 +54,15 @@ component Autoradio:
               column gap=0 width="100%":
                 column position="relative" padding=18 gap=12:
                   // ground on-air
-                  text (speaking ? "On air" : interrupted ? "Interrupted" : "Selected") color="#E8C67D" font-size=14
-                  text selected.title font-family="serif" testId="mobile-headline" font-size=25 font-weight=700 color="#F4ECE2"
-                  text selected.dek font-family="serif" font-size=18 line-height=1.4 color="#F4ECE2"
+                  text (speaking ? "On air" : interrupted ? "Interrupted" : "Selected") color="#E8C67D" font-size=14 position="relative" z-index=1
+                  text selected.title font-family="serif" testId="mobile-headline" font-size=25 font-weight=700 color="#F4ECE2" position="relative" z-index=1
+                  text selected.dek font-family="serif" font-size=18 line-height=1.4 color="#F4ECE2" position="relative" z-index=1
                 if index + 1 < count:
                   text "UP NEXT" padding="18px 0px" font-size=13 color="#E8C67D"
                   for item, i in front.stories.slice(index + 1, index + 1 + limit) key=item.route.bare:
                     button press=start(index + 1 + i) appearance="none" min-height=54 width="100%" box-sizing="border-box" text-align="left" padding="12px 16px" position="relative":
                       // ground up-next
-                      row gap=10 align-items="center":
+                      row gap=10 align-items="center" position="relative" z-index=1:
                         text `${index + 2 + i}` color="#E8C67D" width=28 font-size=14
                         text item.title flex=1 min-width=0 color="#F4ECE2" font-size=17
                   if index + 1 + limit < count:

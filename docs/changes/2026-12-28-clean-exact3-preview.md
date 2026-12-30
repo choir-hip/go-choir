@@ -2676,3 +2676,8 @@ an Android phone. On the phone, selecting story 13 reset the scroll
 position and natural completion advanced to 14. The Mac proof helpers
 passed with iPad selection and mismatched type refusal. Painted device
 checks and background playback remain unproved at this point.
+
+The first painted iPhone build exposed the headline through accessibility
+but its absolute SVG covered the ink. Give all four foreground siblings
+a positive stacking order as in Exact's reach example. Check the staged
+source for the explicit order and inspect actual pixels on each host.
