@@ -1296,12 +1296,16 @@ func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID
 	}
 	// A route refusal only establishes exclusion for a readable policy.
 	// Keep the actual routing decision with the public front predicate.
-	var policy struct {
-		Visibility string `json:"visibility"`
-		Route      string `json:"route"`
-	}
-	if err := json.Unmarshal(out.AccessPolicy, &policy); err != nil || strings.TrimSpace(policy.Visibility) == "" {
+	var policy map[string]json.RawMessage
+	if err := json.Unmarshal(out.AccessPolicy, &policy); err != nil || policy == nil {
 		return out, "corrupt_manifest_policy", nil
+	}
+	// An object may omit either field. Explicit null is not a string,
+	// even though decoding null into a Go string leaves the zero value.
+	for key, value := range policy {
+		if (strings.EqualFold(key, "visibility") || strings.EqualFold(key, "route")) && (len(value) == 0 || value[0] != '"') {
+			return out, "corrupt_manifest_policy", nil
+		}
 	}
 	return out, "", nil
 }

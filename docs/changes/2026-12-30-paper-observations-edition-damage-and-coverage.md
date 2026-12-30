@@ -65,11 +65,11 @@ collection; do not mix pre-change and post-change prospective baselines. No
 schema/DDL, capture readiness, embedding usage, live front ranking, or gateway
 paths were modified.
 
-The observer checks access policy field types and requires visibility
+The observer checks supplied visibility and route fields for string values
 before applying the existing public route predicate. Merged stories stay
 off the front. Unknown Autopaper parent states refuse the snapshot.
 A missing external manifest now follows the same refusal path as a
 missing object, including when hydration wraps the file error. Before
 this follow-up, two regression cases yielded false quiet editions and
 a third surfaced a raw storage error. Revert the follow-up to undo these
-three classifications. Live ranking and access decisions are unchanged.
+three classifications. Empty and route-only policy objects remain valid exclusions. Explicit null fields refuse the observation. Live ranking and access decisions are unchanged.
