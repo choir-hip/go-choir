@@ -6,17 +6,50 @@ here=$(cd "$(dirname "$0")" && pwd)
 stage=${1:?usage: stage-app.sh new-directory}
 mkdir "$stage"
 cp -R "$here"/{app.json,app.contract,themes} "$stage/"
+mkdir -p "$stage/modules"
+cp -R "$here/deck" "$stage/modules/autoradio-deck"
 mkdir "$stage/assets"
 cp -R "$here/../AutoradioLab/assets/brush" "$stage/assets/"
 platform=${2:-host}
 port_platform=host
 if [[ $platform == web ]]; then port_platform=web; fi
 if [[ $platform == android ]]; then
-  mkdir -p "$stage/assets/fonts"
-  cp "$here"/android-fonts/*.ttf "$stage/assets/fonts/"
+  mkdir -p "$stage/assets/fonts" "$stage/android"
+  cp "$here"/android-fonts/*.ttf "$here/android-fonts/LICENSE.txt" "$stage/assets/fonts/"
+  cat >"$stage/android/AndroidManifest.xml" <<'XML'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <service android:name="exact.local.autoradio_deck.DeckService"
+             android:exported="false"
+             android:foregroundServiceType="mediaPlayback"/>
+  </application>
+</manifest>
+XML
   bun "$here/theme-data.mjs" "$stage/app.contract" --android-serif
 else
   bun "$here/theme-data.mjs" "$stage/app.contract"
+fi
+if [[ $platform != web ]]; then
+  # Native hosts delegate playback, audio session and media service ownership
+  # solely to local/autoradio-deck so Exact's stock audio host does not compete.
+  node -e '
+    const fs = require("node:fs");
+    const p = process.argv[1];
+    const plat = process.argv[2];
+    const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+    delete cfg.audio_session;
+    if (plat === "android") {
+      cfg.android = {
+        ...(cfg.android || {}),
+        permissions: [
+          "android.permission.FOREGROUND_SERVICE",
+          "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+          "android.permission.POST_NOTIFICATIONS",
+        ],
+      };
+    }
+    fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
+  ' "$stage/app.json" "$platform"
 fi
 stage_ts() {
   # Native TypeScript rejects explicit .ts suffixes (TS5097). Limit the

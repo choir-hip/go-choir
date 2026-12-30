@@ -213,8 +213,8 @@ export function scopedHTML(input) {
  width:calc(100% + var(--field-extra))!important;
  height:calc(100% + var(--field-extra))!important;
 }
-/* Composite the three desktop Paper strokes within their shared clip. */
-@media (min-width:840px){[data-testid^="paper-field-"] [data-testid="field-strokes"],[data-testid^="paper-field-"] [data-testid="field-strokes"]>svg{transform:translateZ(0)}}
+/* Composite desktop Paper contours and strokes consistently across overlay dismissal. */
+@media (min-width:840px){[data-testid^="paper-field-"] [data-testid="field-contour"],[data-testid^="paper-field-"] [data-testid="field-contour"]>svg,[data-testid^="paper-field-"] [data-testid="field-strokes"],[data-testid^="paper-field-"] [data-testid="field-strokes"]>svg{transform:translateZ(0)}}
 /* Keep brushTiles' excess and seeded origins until measurement catches up. */
 [data-testid="field-contour"]~[data-testid="field-strokes"]>svg:first-child{
  min-width:calc(100% + var(--pigment-x));min-height:calc(100% + var(--pigment-y))
@@ -254,7 +254,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     } else if(f!=='routes.json') {
       if(/\.webmanifest$|(?:^|\/)manifest(?:\.[a-f0-9]+)?\.json$/i.test(f)) throw Error('Unsupported install manifest '+f)
       if(f.endsWith('.mjs')) verifyScope(fs.readFileSync(path.join(dir,f),'utf8'))
-      if(!/[./][0-9a-f]{12}[./]/.test(f)) throw Error('Unknown asset '+f)
+      if(!/[./][0-9a-f]{12}(?:[0-9a-f]{52})?[./]/.test(f)) throw Error('Unknown asset '+f)
       files[f]=f
     }
   }

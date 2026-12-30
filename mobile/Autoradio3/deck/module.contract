@@ -1,0 +1,30 @@
+type DeckItem = {
+  id: string,
+  kind: string,
+  title: string,
+  artist: string,
+  text: string,
+  url: string,
+  start: number,
+  end: number,
+  voice: string,
+}
+
+type DeckSnapshot = {
+  state: string,
+  itemId: string,
+  elapsed: number,
+  duration: number,
+  rate: number,
+  seq: number,
+  ticket: number,
+  endedIds: string[],
+  error: string,
+}
+
+module:
+  async deckPlay(item: DeckItem, queue: DeckItem[], rate: number, ticket: number) -> DeckSnapshot
+  async deckSyncQueue(queue: DeckItem[]) -> DeckSnapshot
+  async deckAct(op: string, value: number) -> DeckSnapshot
+  async deckWipe() -> DeckSnapshot
+  stream deckObserve: DeckSnapshot latest-value

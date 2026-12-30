@@ -1,3 +1,5 @@
+use deckPlay, deckSyncQueue, deckAct, deckWipe, deckObserve, DeckItem, DeckSnapshot from "local/autoradio-deck"
+
 // Autoradio 3 — the clean Exact 3 first-journey client. The working spec is
 // docs/design/autoradio-1.md; this app is not the parked staged preview and
 // shares the renderer-independent clip locator. Public front stories and podcast
@@ -361,6 +363,15 @@ fn trackAt(tracks: Track[], at: number) -> Track:
 
 fn summaryOf(item: Track) -> Track:
   Track(imageUrl="", imageAlt="", imageCredit="", id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
+
+fn deckItemOf(track: Track, voice: string, startOverride: number) -> DeckItem:
+  let isEp = track.record.startsWith("episode:https://")
+  let mediaUrl = isEp ? track.record.slice(8) : ""
+  let spoken = track.dek != "" ? `${track.title}. ${track.dek}` : track.title
+  DeckItem(id=track.id, kind=(isEp ? "audio" : "speech"), title=(track.title != "" ? track.title : (isEp ? "Episode" : "Autoradio")), artist=(track.show != "" ? track.show : (isEp ? "Shows" : "Autoradio")), text=(isEp ? "" : spoken.trim()), url=mediaUrl, start=(isEp ? (startOverride > 0 ? startOverride : max(0, track.start)) : 0), end=(isEp ? max(0, track.end) : 0), voice=(isEp ? "" : (voice != "" ? voice : "heart")))
+
+fn deckQueueOf(rows: Track[], voice: string) -> DeckItem[]:
+  rows.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8).map(r => deckItemOf(r, voice, 0))
 
 // A matching archive excerpt may come from a different revision.
 fn editionHit(hit: SearchHit, rows: Track[]) -> SearchHit:
@@ -1791,6 +1802,8 @@ component App:
       let item = Track(imageUrl="", imageAlt="", imageCredit="", id=key, title=title, dek="", route="", clipVersion=0, articleRevision=0, show="YouTube", episodeTitle="", quote="", record=key, start=start, end=0, durationSeconds=0)
       if now:
         stopSample()
+        if page.platform != "web" && deckPlayedSeq > 0:
+          send deckCmd = deckAct(op="pause", value=0)
         if current.id == key:
           retryTrack()
           tracks = tracks.slice(0, index).concat([item]).concat(upcoming)
@@ -1947,10 +1960,18 @@ component App:
   derive radioLoading = !seeded && !failed(front) && !failed(prepared) && (!sourceReady || pending(prepared) || prepared.length > 0)
   derive audioKey = `${current.id}|${playSeq}`
   derive titleSpace = !trayOpen && !asking && (hasTrack || (visitingPaper && radioLoading))
-  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
-  derive cutReady = hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != ""
-  derive cutFailed = hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
-  derive clipLength = fullEpisode && duration > 0 ? duration : cutReady && !fullEpisode ? cut.seconds : max(0, current.end - current.start)
+  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when page.platform == "web" && hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
+  derive nativeDeckReady = page.platform != "web" && hasTrack && !isVideo && playSeq > 0 && status != "Failed" && status != "Finished"
+  derive cutReady = page.platform == "web" ? (hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != "") : nativeDeckReady
+  derive cutFailed = page.platform == "web" && hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
+  derive clipLength = page.platform == "web" ? (fullEpisode && duration > 0 ? duration : cutReady && !fullEpisode ? cut.seconds : max(0, current.end - current.start)) : (duration > 0 ? duration : max(0, current.end - current.start))
+  mutation deckCmd as shape DeckSnapshot queue
+  mutation deckQueueSync as shape DeckSnapshot
+  resource deck = deckObserve() when page.platform != "web" as shape DeckSnapshot else empty()
+  state deckSeenSeq = 0
+  state deckPlayedSeq = 0
+  state deckSyncedSig = ""
+  derive nativeQueueSig = page.platform != "web" && playSeq > 0 ? upcoming.slice(0, 8).map(t => t.id).join("|") : ""
   derive clampedElapsed = min(clipLength, max(0, elapsed))
   derive remaining = max(0, clipLength - clampedElapsed)
   derive progressPct = clipLength > 0 ? `${min(100, max(0, clampedElapsed / clipLength * 100))}%` : "0%"
@@ -2247,6 +2268,8 @@ component App:
       if playing:
         playing = false
         status = "Paused"
+        if page.platform != "web" && deckPlayedSeq > 0:
+          send deckCmd = deckAct(op="pause", value=0)
       else:
         error = ""
         if status == "Finished":
@@ -2266,8 +2289,95 @@ component App:
         elif playSeq == 0:
           cutVoice = narrator
           playSeq = 1
+        elif page.platform != "web" && deckPlayedSeq == playSeq:
+          send deckCmd = deckAct(op="resume", value=0)
         playing = true
         status = "Starting"
+
+  action startNativeDeck:
+    if page.platform != "web" && hasTrack && !isVideo && playing && playSeq > deckPlayedSeq:
+      let startSec = fullEpisode ? (requestedItem == current.id && requestedLine >= 0 ? requestedLine : savedTop(listening, current.id)) : 0
+      let nextQueue = deckQueueOf(upcoming, cutVoice)
+      deckPlayedSeq = playSeq
+      deckSyncedSig = upcoming.slice(0, 8).map(t => t.id).join("|")
+      if fullEpisode:
+        requestedItem = ""
+        requestedLine = -1
+      send deckCmd = deckPlay(item=deckItemOf(current, cutVoice, startSec), queue=nextQueue, rate=speed, ticket=playSeq)
+
+  task dispatchNativePlay when page.platform != "web" && hasTrack && !isVideo && playing && playSeq > deckPlayedSeq:
+    after(1, startNativeDeck)
+
+  action pushNativeQueue:
+    if page.platform != "web" && deckPlayedSeq > 0 && nativeQueueSig != deckSyncedSig:
+      deckSyncedSig = nativeQueueSig
+      send deckQueueSync = deckSyncQueue(queue=deckQueueOf(upcoming, cutVoice))
+
+  task syncNativeQueue when page.platform != "web" && deckPlayedSeq > 0 && nativeQueueSig != deckSyncedSig:
+    after(1, pushNativeQueue)
+
+  action applyDeck:
+    if page.platform != "web" && current(deck) && deck.seq > deckSeenSeq:
+      deckSeenSeq = deck.seq
+      if deck.ticket == playSeq:
+        let finishedRows = deck.endedIds.length > 0 ? tracks.filter(t => deck.endedIds.indexOf(t.id) >= 0) : []
+        let nextListening0 = finishedRows.length > 0 ? listening.filter(place => deck.endedIds.indexOf(place.page) < 0) : listening
+        if finishedRows.length > 0:
+          heard = finishedRows.concat(heard.filter(old => deck.endedIds.indexOf(old.id) < 0)).slice(0, 8)
+        let matchedPos = deck.itemId != "" && deck.itemId != current.id ? tracks.map(t => t.id).indexOf(deck.itemId) : -1
+        let nextIndex = matchedPos >= 0 ? matchedPos : index
+        let activeTrack = trackAt(tracks, nextIndex)
+        let activeIsEpisode = activeTrack.record.startsWith("episode:")
+        if matchedPos >= 0:
+          index = matchedPos
+          if tracks.length - matchedPos - 2 < 7 && !pending(front) && !pending(clips):
+            retrySources()
+        if deck.rate >= 0.5 && deck.rate <= 3:
+          speed = deck.rate
+        if deck.duration > 0:
+          duration = deck.duration
+        if deck.elapsed >= 0:
+          if activeIsEpisode && deck.elapsed > 0 && floor(deck.elapsed) != floor(savedTop(nextListening0, activeTrack.id)):
+            let savedEpisodes = nextListening0.filter(place => place.page != activeTrack.id).concat([ReaderPlace(page=activeTrack.id, top=deck.elapsed)])
+            listening = savedEpisodes.length > 12 ? savedEpisodes.slice(savedEpisodes.length - 12) : savedEpisodes
+          elif finishedRows.length > 0:
+            listening = nextListening0
+          elapsed = deck.elapsed
+        elif finishedRows.length > 0:
+          listening = nextListening0
+        if deck.state == "playing":
+          playing = true
+          sounded = true
+          error = ""
+          status = "On air"
+        elif deck.state == "starting":
+          playing = true
+          error = ""
+          status = "Starting"
+        elif deck.state == "paused":
+          playing = false
+          status = "Paused"
+        elif deck.state == "finished":
+          playing = false
+          sounded = false
+          status = "Finished"
+        elif deck.state == "failed":
+          playing = false
+          sounded = false
+          status = "Failed"
+          error = deck.error != "" ? deck.error : "Audio is unavailable for this story."
+        elif deck.state == "idle" && deck.itemId == "":
+          playing = false
+          sounded = false
+          status = "Ready"
+          elapsed = 0
+          duration = 0
+          playSeq = 0
+          deckPlayedSeq = 0
+          deckSyncedSig = ""
+
+  task followDeck when page.platform != "web" && current(deck) key=deck.seq:
+    change(applyDeck)
 
   action advance(autoplay: bool):
     if index + 1 < tracks.length:
@@ -2284,6 +2394,8 @@ component App:
       status = autoplay ? "Starting" : "Paused"
       cutVoice = narrator
       playSeq = playSeq + 1
+      if !autoplay && page.platform != "web" && deckPlayedSeq > 0:
+        send deckCmd = deckAct(op="pause", value=0)
     elif tracks.length > 0:
       if !pending(front) && !pending(clips):
         retrySources()
@@ -2293,6 +2405,8 @@ component App:
       sounded = false
       status = "Finished"
       elapsed = duration
+      if page.platform != "web" && deckPlayedSeq > 0:
+        send deckCmd = deckAct(op="stop", value=0)
 
   action nextTrack:
     advance(true)
@@ -2432,8 +2546,11 @@ component App:
   action rateSize(width: number, height: number):
     rateWidth = width
   action changeRate(value: number):
-    speed = max(0.5, min(3, floor(value * 20 + 0.5) / 20))
+    let nextRate = max(0.5, min(3, floor(value * 20 + 0.5) / 20))
+    speed = nextRate
     movingRate = 0
+    if page.platform != "web" && deckPlayedSeq > 0:
+      send deckCmd = deckAct(op="rate", value=nextRate)
   action dragRate(x: number, y: number):
     if rateWidth > 0:
       let start = movingRate > 0 ? movingRate : speed
@@ -2463,7 +2580,10 @@ component App:
   action jumpTo(seconds: number):
     if cutReady && duration > 0 && status != "Finished" && status != "Failed":
       let target = max(0, min(seconds, duration - 1))
-      fastSeek("radio-audio", target)
+      if page.platform == "web":
+        fastSeek("radio-audio", target)
+      else:
+        send deckCmd = deckAct(op="seek", value=target)
       elapsed = target
 
   action onTime(seconds: number):
@@ -2725,15 +2845,16 @@ component App:
       elif theme.material == "glass":
         box position="absolute" inset=0 background-image=theme.glow aria-hidden=true
 
-      if takeVisible && takePlaying != "":
-        for listenKey in [takePlaying] key=listenKey:
-          audio ("https://choir.news/api/platform/takes/" + listenKey.slice(listenKey.indexOf(":") + 1) + "/audio") paused=false ended=stopTake error=takeError height=0 width=0 aria-label="Take"
-      if sampleKey != "" && !pending(sample) && !failed(sample) && sample.key == sampleKey && sample.url != "":
-        for ticket in [sampleKey] key=ticket:
-          audio sample.url paused=false ended=stopSample error=sampleFailed testId="voice-sample" height=0 width=0 aria-label="Narrator sample"
-      if cutReady && recordingKey == "" && status != "Failed" && status != "Finished":
-        for load in [audioKey] key=load:
-          audio cut.url id="radio-audio" metadata=MediaMetadata(title=current.title, artist=(fullEpisode ? "Shows" : "Autoradio"), album="Choir", artwork="") playbackRate=speed paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-label="Current programme audio"
+      if page.platform == "web":
+        if takeVisible && takePlaying != "":
+          for listenKey in [takePlaying] key=listenKey:
+            audio ("https://choir.news/api/platform/takes/" + listenKey.slice(listenKey.indexOf(":") + 1) + "/audio") paused=false ended=stopTake error=takeError height=0 width=0 aria-label="Take"
+        if sampleKey != "" && !pending(sample) && !failed(sample) && sample.key == sampleKey && sample.url != "":
+          for ticket in [sampleKey] key=ticket:
+            audio sample.url paused=false ended=stopSample error=sampleFailed testId="voice-sample" height=0 width=0 aria-label="Narrator sample"
+        if cutReady && recordingKey == "" && status != "Failed" && status != "Finished":
+          for load in [audioKey] key=load:
+            audio cut.url id="radio-audio" metadata=MediaMetadata(title=current.title, artist=(fullEpisode ? "Shows" : "Autoradio"), album="Choir", artwork="") playbackRate=speed paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-label="Current programme audio"
 
       if policyOpen:
         scroll testId="policy-page" navigationKey=`${top(nav).id}` position="absolute" inset=0 width="100%" height="100%":

@@ -43,7 +43,7 @@ const fontDecl=androidSerif
 const stacks=[...new Set(cards.flat().map(c=>c.read))]
 if(stacks.some(stack=>!stack)) throw Error('Empty reading family')
 const styles=fontDecl+stacks.map((stack,i)=>{
-  const family=androidSerif && /\b(ui-)?serif\b/i.test(stack)?'"Noto Serif", '+stack:stack
+  const family=androidSerif && /(?:^|,\s*)(?:ui-)?serif(?:\s*,|$)/i.test(stack)?'"Noto Serif", '+stack:stack
   return 'style Reading'+i+':\n  font-family='+literal(family)
 }).join('\n\n')
 function reading(selector) {

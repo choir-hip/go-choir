@@ -1585,3 +1585,29 @@ programme after cold launch. Pass its UDID, idb companion
 socket, and Play x and y coordinates. Observe Home before foreground
 return and confirm the third title after the fourth render. System
 sound and interruptions require separate hardware checks.
+
+### Shared single-source native deck (`local/autoradio-deck`)
+
+The single-source client (`mobile/Autoradio3/stage-app.sh` + `app.contract`)
+links `local/autoradio-deck` (`mobile/Autoradio3/deck/`) across Web, iOS and
+Android without patching the Exact 3 host:
+
+- Web keeps its existing `<audio>` + `cut-web.ts` + `surface-web.ts` path
+  untouched (`deck/web/index.mjs` is an idle stub never called when
+  `page.platform == "web"`).
+- Native stages (`stage-app.sh <dir> ios|android`) omit `audio_session` from
+  staged `app.json` and guard `<audio>` under `page.platform == "web"`, so
+  `local/autoradio-deck` has sole ownership of audio focus, `AVAudioSession`,
+  `MPNowPlayingInfoCenter`/`MPRemoteCommandCenter` (iOS) and `MediaSession` +
+  foreground `mediaPlayback` `DeckService` (Android, approved in both
+  `modules/autoradio-deck/android/AndroidManifest.xml` and app root
+  `android/AndroidManifest.xml` with `FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_MEDIA_PLAYBACK` and `POST_NOTIFICATIONS` in `app.json`).
+- Both native providers play validated HTTPS podcast enclosures directly and
+  synthesize spoken story summaries to local files (`.caf` on iOS via
+  `AVSpeechSynthesizer.write`, `.wav` on Android via
+  `TextToSpeech.synthesizeToFile`) with look-ahead synthesis for the next queued
+  item so background story transitions and lock-screen Play/Pause/Next/Seek/Stop
+  work without host patches. `app.contract` reconciles `deckObserve()` stream
+  snapshots back into shared state using `playSeq` tickets to ignore stale ticks.
+

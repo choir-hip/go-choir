@@ -13,7 +13,7 @@ const between = (start: string, end: string) => {
 
 test('a pending cut or narration failure surfaces while paused and retries on Play', () => {
   const cut = between('  derive cutReady =', '  derive playLabel =');
-  expect(cut).toContain('derive cutFailed = hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))');
+  expect(cut).toContain('derive cutFailed = page.platform == "web" && hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))');
   const failure = between('  action refuseCut:', '  action retryReader:');
   expect(failure).toContain('if cutFailed && status != "Failed":');
   expect(failure).toContain('task cutFailure when cutFailed && status != "Failed":');
@@ -22,4 +22,11 @@ test('a pending cut or narration failure surfaces while paused and retries on Pl
   const toggle = between('  action togglePlay:', '  action advance(');
   expect(toggle).toContain('elif status == "Failed" || cutFailed:');
   expect(toggle.split('elif status == "Failed" || cutFailed:')[1]).toContain('elapsed = 0\n          duration = 0\n          sounded = false\n          cutVoice = narrator\n          playSeq = playSeq + 1');
+});
+
+test('native hosts delegate playback to local/autoradio-deck while Web keeps audio elements', () => {
+  expect(contract).toContain('use deckPlay, deckSyncQueue, deckAct, deckWipe, deckObserve, DeckItem, DeckSnapshot from "local/autoradio-deck"');
+  expect(contract).toContain('resource deck = deckObserve() when page.platform != "web" as shape DeckSnapshot else empty()');
+  expect(contract).toContain('task followDeck when page.platform != "web" && current(deck) key=deck.seq:');
+  expect(contract).toContain('if page.platform == "web":\n        if takeVisible && takePlaying != "":');
 });
