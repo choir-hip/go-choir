@@ -36,3 +36,12 @@ Paper nor relief of its WAL. After deployment compare scope deadlines,
 successful loads, publication health and allocated log bytes.
 
 Undo: Revert the change if reader costs or health regress. No migration to undo.
+
+Review follow-up preserves the fetch-bodies diagnostic prefix on early
+cancellation. Plans for 1, 3, 255 and 256 keys used rowid seeks without
+a temporary sort. After a writer deleted and reused key 257 in a single
+commit, the original read transaction returned the old body in its last
+batch while the writer saw the new body. The uncached objectgraph and
+worldmachine suites, focused race suite and objectgraph vet passed.
+Duplicate header keys still return ErrMissingBody for compatibility.
+If multiple rows are missing the first reported one follows lookup order.
