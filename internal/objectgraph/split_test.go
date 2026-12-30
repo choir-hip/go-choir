@@ -353,15 +353,17 @@ func idsOf(t *testing.T, db *sql.DB, query string, args ...any) []string {
 	return out
 }
 
-// The mark identities of the four families at the split: unchanged from the
+// The mark identities of the four families at the split are unchanged from the
 // pre-split code, so TrustDerivedKeyMarks trusts the copied marks at the
-// first split boot.
+// first split boot; source_ref.texture_revision_id is the fifth family added
+// for bounded large-document K23-B2 retirement.
 func TestMarkIdentityGolden(t *testing.T) {
 	want := map[string]string{
-		"actor_wake_outbox.projected": "og_key_index mark g1 ecb480a78a946ea9",
-		"run.agent_id":                "og_key_index mark g1 25fa1e738a5bb1aa",
-		"commitment_record.addressee": "og_key_index mark g1 1a5fad15f41c6dc2",
-		"source_ref.doc_id":           "og_key_index mark g1 f0a841878f6483da",
+		"actor_wake_outbox.projected":    "og_key_index mark g1 ecb480a78a946ea9",
+		"run.agent_id":                   "og_key_index mark g1 25fa1e738a5bb1aa",
+		"commitment_record.addressee":    "og_key_index mark g1 1a5fad15f41c6dc2",
+		"source_ref.doc_id":              "og_key_index mark g1 f0a841878f6483da",
+		"source_ref.texture_revision_id": "og_key_index mark g1 6fc00a9a5b4aed3c",
 	}
 	if len(derivedFamilies) != len(want) {
 		t.Fatalf("%d families, golden has %d", len(derivedFamilies), len(want))

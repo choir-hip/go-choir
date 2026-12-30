@@ -78,6 +78,15 @@ const (
 	// derivedKeyDutyCycle caps the share of time the pass may hold the
 	// engine; the desks' reads fit between pages.
 	derivedKeyDutyCycle = 0.25
+	// derivedKeyRepairBatchSize bounds how many missing/stale rows a single
+	// online repair/backfill write transaction inserts on the write connection
+	// when validating via readDB. Keeping repair writes to 50 rows keeps each
+	// single-writer lock hold tiny during first-time backfill of a new family.
+	derivedKeyRepairBatchSize = 50
+	// derivedKeyRepairDutyCycle caps the share of wall-clock time repair write
+	// transactions may hold the single SQLite writer (<= 10%), leaving >= 90%
+	// of writer capacity free for live traffic and passive WAL checkpoints.
+	derivedKeyRepairDutyCycle = 0.10
 )
 
 // derivedKeys returns the side-table state, or nil on a store with no object
@@ -124,10 +133,12 @@ func (s *Store) StartDerivedKeyValidation(ctx context.Context) {
 			if !allFamiliesValidated(d) || (anyRepairPending(d) && time.Since(lastPass) >= repairGap) {
 				start := time.Now()
 				err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{
-					PageSize:   derivedKeyPageSize,
-					DutyCycle:  derivedKeyDutyCycle,
-					ReadDB:     s.readDB,
-					OnlyNeeded: true,
+					PageSize:       derivedKeyPageSize,
+					DutyCycle:      derivedKeyDutyCycle,
+					WriteBatchSize: derivedKeyRepairBatchSize,
+					WriteDutyCycle: derivedKeyRepairDutyCycle,
+					ReadDB:         s.readDB,
+					OnlyNeeded:     true,
 				})
 				lastPass = time.Now()
 				if err != nil && ctx.Err() == nil {
@@ -140,9 +151,11 @@ func (s *Store) StartDerivedKeyValidation(ctx context.Context) {
 				start := time.Now()
 				log.Printf("store: derived keys: the periodic full pass starts")
 				err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{
-					PageSize:  derivedKeyPageSize,
-					DutyCycle: derivedKeyDutyCycle,
-					ReadDB:    s.readDB,
+					PageSize:       derivedKeyPageSize,
+					DutyCycle:      derivedKeyDutyCycle,
+					WriteBatchSize: derivedKeyRepairBatchSize,
+					WriteDutyCycle: derivedKeyRepairDutyCycle,
+					ReadDB:         s.readDB,
 				})
 				lastPass = time.Now()
 				if err != nil && ctx.Err() == nil {
@@ -179,7 +192,13 @@ func (s *Store) StartDerivedKeyValidation(ctx context.Context) {
 	}()
 }
 
-var derivedKeyFamilies = []string{objectgraph.KeyActorWakeOutboxProjected, objectgraph.KeyRunAgentID, objectgraph.KeyCommitmentAddressee, objectgraph.KeySourceRefDocID}
+var derivedKeyFamilies = []string{
+	objectgraph.KeyActorWakeOutboxProjected,
+	objectgraph.KeyRunAgentID,
+	objectgraph.KeyCommitmentAddressee,
+	objectgraph.KeySourceRefDocID,
+	objectgraph.KeySourceRefRevisionID,
+}
 
 func allFamiliesValidated(d *objectgraph.DerivedKeys) bool {
 	for _, name := range derivedKeyFamilies {

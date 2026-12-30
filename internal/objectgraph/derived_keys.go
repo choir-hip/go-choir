@@ -52,11 +52,21 @@ const (
 	KeyRunAgentID          = "run.agent_id"
 	KeyCommitmentAddressee = "commitment_record.addressee"
 	KeySourceRefDocID      = "source_ref.doc_id"
+	// KeySourceRefRevisionID indexes choir.source_ref rows by their trimmed
+	// text $.texture_revision_id so K23-B2 retirement can verify and delete
+	// large documents in bounded revision batches without doc-wide scans.
+	KeySourceRefRevisionID = "source_ref.texture_revision_id"
 	// KeyActorWakeOutboxProjected answers the open-wakes list (projected =
 	// "false") without reading every outbox row ever written
 	// (docs/problems/actor-wake-outbox-list-full-scan-2026-10-23.md).
 	KeyActorWakeOutboxProjected = "actor_wake_outbox.projected"
 )
+
+// sourceRefRevisionIDKeyExpr extracts a trimmed non-empty text
+// $.texture_revision_id from og_objects.metadata and yields NULL for missing,
+// non-text, or empty/whitespace-only values (malformed JSON errors and stores
+// derive_ok = 0, key_value = NULL), matching textureSourceSetRetireRevFilterSQL.
+const sourceRefRevisionIDKeyExpr = `CASE json_type(metadata, '$.texture_revision_id') WHEN 'text' THEN NULLIF(trim(CAST(json_extract(metadata, '$.texture_revision_id') AS TEXT), char(9, 10, 11, 12, 13, 32)), '') ELSE NULL END`
 
 // ActorWakeOutboxKind is the object kind of the durable actor wake outbox.
 const ActorWakeOutboxKind = ObjectKind("choir.actor_wake_outbox")
@@ -125,6 +135,7 @@ var derivedFamilies = []derivedFamily{
 	{Name: KeyRunAgentID, Kind: "choir.run", expr: jsonTextSQL(`metadata`, `'$.agent_id'`)},
 	{Name: KeyCommitmentAddressee, Kind: commitmentRecordKind, expr: jsonTextSQL(bodyTextSQL, `'$.addressee'`), ordered: true, needsBody: true},
 	{Name: KeySourceRefDocID, Kind: "choir.source_ref", expr: jsonTextSQL(`metadata`, `'$.doc_id'`)},
+	{Name: KeySourceRefRevisionID, Kind: "choir.source_ref", expr: sourceRefRevisionIDKeyExpr},
 }
 
 func derivedFamilyByName(name string) *derivedFamily {
@@ -413,11 +424,12 @@ func (d *DerivedKeys) Maintain(ctx context.Context, x DerivedKeyExecer, canonica
 	if d == nil || !d.tableReady.Load() {
 		return
 	}
-	fam := derivedFamilyForKind(kind)
-	if fam == nil {
-		return
+	for i := range derivedFamilies {
+		fam := &derivedFamilies[i]
+		if fam.Kind == kind {
+			d.deriveOne(ctx, x, fam, canonicalID)
+		}
 	}
-	d.deriveOne(ctx, x, fam, canonicalID)
 }
 
 // deriveOne derives one row, tolerating an expression error.
@@ -685,6 +697,15 @@ type DerivedKeyValidation struct {
 	// validated): the background loop's pass for one withdrawn family does
 	// not re-read the others.
 	OnlyNeeded bool
+	// WriteBatchSize, when > 0 and ReadDB is set, bounds how many differing
+	// rows one repair write transaction on the write connection updates at
+	// once. Defaults to PageSize when <= 0.
+	WriteBatchSize int
+	// WriteDutyCycle, when in (0, 1) and ReadDB is set, paces repair write
+	// transactions separately from read-pool comparison pages so an online
+	// first-time backfill of a new family leaves the single SQLite writer
+	// mostly free for live traffic and WAL checkpoints.
+	WriteDutyCycle float64
 }
 
 // derivedKeyRange bounds the canonical ids of a kind: every id built by
@@ -893,7 +914,7 @@ func (s *SQLStore) validateFamily(ctx context.Context, fam *derivedFamily, opt D
 		var last string
 		if err := p.page(ctx, func() (n, fixed, dropped int, bad bool, err error) {
 			if opt.ReadDB != nil {
-				n, last, done, fixed, dropped, bad, err = s.validatePageOnReadPool(ctx, opt.ReadDB, fam, cursor, hi, p.pageSize)
+				n, last, done, fixed, dropped, bad, err = s.validatePageOnReadPool(ctx, opt.ReadDB, fam, cursor, hi, p.pageSize, opt.WriteBatchSize, opt.WriteDutyCycle)
 			} else {
 				n, last, done, fixed, dropped, bad, err = s.validatePage(ctx, fam, cursor, hi, p.pageSize)
 			}
@@ -930,7 +951,7 @@ func (s *SQLStore) validateFamily(ctx context.Context, fam *derivedFamily, opt D
 		chunk := strays[start:min(start+p.pageSize, len(strays))]
 		if err := p.page(ctx, func() (n, fixed, dropped int, bad bool, err error) {
 			if opt.ReadDB != nil {
-				return s.validateIDsOnReadPool(ctx, opt.ReadDB, fam, chunk)
+				return s.validateIDsOnReadPool(ctx, opt.ReadDB, fam, chunk, opt.WriteBatchSize, opt.WriteDutyCycle)
 			}
 			return s.validateIDs(ctx, fam, chunk)
 		}); err != nil {
@@ -1064,8 +1085,11 @@ func (s *SQLStore) validatePage(ctx context.Context, fam *derivedFamily, cursor,
 // sends the ids that differ to validateIDs, which re-reads both sides on the
 // write connection and repairs them. A writer that maintains the table never
 // leaves a difference inside one snapshot, so a page with nothing to repair
-// never takes the write connection.
-func (s *SQLStore) validatePageOnReadPool(ctx context.Context, readDB *sql.DB, fam *derivedFamily, cursor, before string, pageSize int) (n int, last string, done bool, fixed, dropped int, bad bool, err error) {
+// never takes the write connection. When writeBatch > 0, repair writes are
+// chunked to at most writeBatch rows per write transaction, and when
+// writeDutyCycle is in (0, 1), each repair chunk yields after committing so a
+// first-time backfill cannot starve live writers or WAL checkpoints.
+func (s *SQLStore) validatePageOnReadPool(ctx context.Context, readDB *sql.DB, fam *derivedFamily, cursor, before string, pageSize, writeBatch int, writeDutyCycle float64) (n int, last string, done bool, fixed, dropped int, bad bool, err error) {
 	tx, err := readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, cursor, false, 0, 0, false, err
@@ -1078,12 +1102,30 @@ func (s *SQLStore) validatePageOnReadPool(ctx context.Context, readDB *sql.DB, f
 	redo, orphans, bad := diffSide(fam, heads, side, sideOrder)
 	ids := append(redo, orphans...)
 	sort.Strings(ids)
-	for start := 0; start < len(ids); start += pageSize {
-		_, f, d, b, err := s.validateIDs(ctx, fam, ids[start:min(start+pageSize, len(ids))])
+	chunkSize := pageSize
+	if writeBatch > 0 && writeBatch < chunkSize {
+		chunkSize = writeBatch
+	}
+	for start := 0; start < len(ids); start += chunkSize {
+		if err := ctx.Err(); err != nil {
+			return 0, cursor, false, 0, 0, false, err
+		}
+		writeStart := time.Now()
+		_, f, d, b, err := s.validateIDs(ctx, fam, ids[start:min(start+chunkSize, len(ids))])
 		if err != nil {
 			return 0, cursor, false, 0, 0, false, err
 		}
 		fixed, dropped, bad = fixed+f, dropped+d, bad || b
+		if writeDutyCycle > 0 && writeDutyCycle < 1 {
+			pause := time.Duration(float64(time.Since(writeStart)) * (1 - writeDutyCycle) / writeDutyCycle)
+			if pause > 0 {
+				select {
+				case <-time.After(pause):
+				case <-ctx.Done():
+					return 0, cursor, false, 0, 0, false, ctx.Err()
+				}
+			}
+		}
 	}
 	last = cursor
 	if len(raw) > 0 {
@@ -1232,7 +1274,7 @@ func (s *SQLStore) validateIDs(ctx context.Context, fam *derivedFamily, ids []st
 
 // validateIDsOnReadPool compares a chunk of ids in a read snapshot on readDB
 // and repairs only the ids that differ, through validateIDs.
-func (s *SQLStore) validateIDsOnReadPool(ctx context.Context, readDB *sql.DB, fam *derivedFamily, ids []string) (n, fixed, dropped int, bad bool, err error) {
+func (s *SQLStore) validateIDsOnReadPool(ctx context.Context, readDB *sql.DB, fam *derivedFamily, ids []string, writeBatch int, writeDutyCycle float64) (n, fixed, dropped int, bad bool, err error) {
 	tx, err := readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, 0, 0, false, err
@@ -1245,11 +1287,31 @@ func (s *SQLStore) validateIDsOnReadPool(ctx context.Context, readDB *sql.DB, fa
 	redo, orphans, bad := diffSide(fam, heads, side, sideOrder)
 	if diff := append(redo, orphans...); len(diff) > 0 {
 		sort.Strings(diff)
-		_, f, d, b, err := s.validateIDs(ctx, fam, diff)
-		if err != nil {
-			return 0, 0, 0, false, err
+		chunkSize := len(diff)
+		if writeBatch > 0 && writeBatch < chunkSize {
+			chunkSize = writeBatch
 		}
-		fixed, dropped, bad = f, d, bad || b
+		for start := 0; start < len(diff); start += chunkSize {
+			if err := ctx.Err(); err != nil {
+				return 0, 0, 0, false, err
+			}
+			writeStart := time.Now()
+			_, f, d, b, err := s.validateIDs(ctx, fam, diff[start:min(start+chunkSize, len(diff))])
+			if err != nil {
+				return 0, 0, 0, false, err
+			}
+			fixed, dropped, bad = fixed+f, dropped+d, bad || b
+			if writeDutyCycle > 0 && writeDutyCycle < 1 {
+				pause := time.Duration(float64(time.Since(writeStart)) * (1 - writeDutyCycle) / writeDutyCycle)
+				if pause > 0 {
+					select {
+					case <-time.After(pause):
+					case <-ctx.Done():
+						return 0, 0, 0, false, ctx.Err()
+					}
+				}
+			}
+		}
 	}
 	return len(heads), fixed, dropped, bad, nil
 }

@@ -160,7 +160,7 @@ func TestReopenWithManyRowsDoesNotTouchOgObjects(t *testing.T) {
 		t.Fatalf("Open filled the side table: %d rows, %v", side, err)
 	}
 	d := reopened.derivedKeys()
-	if allFamiliesValidated(d) || d.Validated(objectgraph.KeyRunAgentID) || d.Validated(objectgraph.KeyCommitmentAddressee) || d.Validated(objectgraph.KeySourceRefDocID) {
+	if allFamiliesValidated(d) || d.Validated(objectgraph.KeyRunAgentID) || d.Validated(objectgraph.KeyCommitmentAddressee) || d.Validated(objectgraph.KeySourceRefDocID) || d.Validated(objectgraph.KeySourceRefRevisionID) {
 		t.Fatal("a family is validated straight after Open; the check is online, after the listener")
 	}
 	t.Logf("Open over %d rows: %s", rows, took.Round(time.Millisecond))

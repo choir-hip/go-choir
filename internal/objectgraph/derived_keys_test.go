@@ -469,8 +469,9 @@ func TestEveryObjectWriterMaintainsDerivedKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSideMatchesTruth(t, db)
-	if len(readSideRows(t, db)) != 3 {
-		t.Fatalf("PutObject and PutBatch left %d side rows, want 3", len(readSideRows(t, db)))
+	// 1 run key + 1 commitment_record key + 2 source_ref keys (doc_id + texture_revision_id).
+	if len(readSideRows(t, db)) != 4 {
+		t.Fatalf("PutObject and PutBatch left %d side rows, want 4", len(readSideRows(t, db)))
 	}
 
 	// An update that changes the key replaces the row; a conditional batch
@@ -1145,12 +1146,16 @@ func TestValidatorFirstPassAndRepeatPassOnManyRows(t *testing.T) {
 func assertSideMatchesTruthSample(t *testing.T, db *sql.DB) {
 	t.Helper()
 	got := readSideRows(t, db)
-	var n int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM og_objects WHERE object_kind IN ('choir.run','choir.commitment_record','choir.source_ref')`).Scan(&n); err != nil {
-		t.Fatal(err)
+	var expected int
+	for _, fam := range derivedFamilies {
+		var c int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM og_objects WHERE object_kind = ?`, string(fam.Kind)).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		expected += c
 	}
-	if len(got) != n {
-		t.Fatalf("%d key rows for %d keyed objects", len(got), n)
+	if len(got) != expected {
+		t.Fatalf("%d key rows for %d expected family-object pairs", len(got), expected)
 	}
 	for _, fam := range derivedFamilies {
 		rows, err := db.Query(`SELECT canonical_id, substr(`+fam.expr+`, 1, 255) FROM og_objects LEFT JOIN og_bodies USING (obj_id) WHERE object_kind = ? ORDER BY canonical_id LIMIT 300`, string(fam.Kind))
@@ -1187,7 +1192,11 @@ func projectorPut(t *testing.T, db *sql.DB, d *DerivedKeys, obj Object, failMain
 		t.Fatalf("projector put %s: %v", obj.CanonicalID, err)
 	}
 	if failMaintain {
-		d.Invalidate(derivedFamilyForKind(obj.ObjectKind).Name, "test: maintenance failed")
+		for _, fam := range derivedFamilies {
+			if fam.Kind == obj.ObjectKind {
+				d.Invalidate(fam.Name, "test: maintenance failed")
+			}
+		}
 	} else {
 		d.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
 	}

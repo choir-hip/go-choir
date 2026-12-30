@@ -142,7 +142,13 @@ func (h *marksHarness) replay(ops ...computerevent.ProjectionOp) {
 	h.loadHead()
 }
 
-var allFamilies = []string{objectgraph.KeyActorWakeOutboxProjected, objectgraph.KeyRunAgentID, objectgraph.KeyCommitmentAddressee, objectgraph.KeySourceRefDocID}
+var allFamilies = []string{
+	objectgraph.KeyActorWakeOutboxProjected,
+	objectgraph.KeyRunAgentID,
+	objectgraph.KeyCommitmentAddressee,
+	objectgraph.KeySourceRefDocID,
+	objectgraph.KeySourceRefRevisionID,
+}
 
 func (h *marksHarness) validated() map[string]bool {
 	out := map[string]bool{}
@@ -511,8 +517,8 @@ func TestReplayOntoAnUnvalidatedStoreFillsTheTable(t *testing.T) {
 		t.Fatalf("an unvalidated replay stamped %d marks", got)
 	}
 	var n int
-	if err := h.s.db.QueryRow(`SELECT COUNT(*) FROM og_key_index WHERE canonical_id <> ''`).Scan(&n); err != nil || n != 4 {
-		t.Fatalf("the replay left %d key rows (%v), want 4", n, err)
+	if err := h.s.db.QueryRow(`SELECT COUNT(*) FROM og_key_index WHERE canonical_id <> ''`).Scan(&n); err != nil || n != 5 {
+		t.Fatalf("the replay left %d key rows (%v), want 5 (4 kinds; choir.source_ref maintains doc_id and texture_revision_id)", n, err)
 	}
 	h.wantCurrent("after a replay onto an unvalidated store")
 }

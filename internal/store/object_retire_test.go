@@ -579,14 +579,20 @@ func withRetireKnobs(t *testing.T) {
 	pause := telemetryRetireChunkPause
 	rest := telemetryRetireRest
 	maxDocRefs := textureSourceSetRetireMaxDocRefs
+	maxRevRefs := textureSourceSetRetireMaxRevRefs
 	maxRefsPerPass := textureSourceSetRetireMaxRefsPerPass
 	maxRefsPerOp := textureSourceSetRetireMaxRefsPerOp
+	candPage := textureSourceSetRetireCandidatePage
+	maxCandScan := textureSourceSetRetireMaxCandidateScanRows
 	telemetryRetireChunkPause, telemetryRetireRest = time.Millisecond, 0
 	t.Cleanup(func() {
 		telemetryRetireChunkPause, telemetryRetireRest = pause, rest
 		textureSourceSetRetireMaxDocRefs = maxDocRefs
+		textureSourceSetRetireMaxRevRefs = maxRevRefs
 		textureSourceSetRetireMaxRefsPerPass = maxRefsPerPass
 		textureSourceSetRetireMaxRefsPerOp = maxRefsPerOp
+		textureSourceSetRetireCandidatePage = candPage
+		textureSourceSetRetireMaxCandidateScanRows = maxCandScan
 	})
 }
 

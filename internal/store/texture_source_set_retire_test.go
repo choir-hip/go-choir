@@ -1584,7 +1584,7 @@ func TestTextureSourceSetRetireIgnoresCursorSentinel(t *testing.T) {
 	t.Cleanup(func() { textureRetireScanHook = oldHook })
 
 	// Planner: the sentinel must not spare the revision.
-	candidates, _, _, err := s.textureSourceSetRetireFindCandidates(ctx, 64, 64, nil)
+	candidates, _, _, _, err := s.textureSourceSetRetireFindCandidates(ctx, 64, 64, nil)
 	if err != nil {
 		t.Fatalf("find candidates: %v", err)
 	}
@@ -3320,6 +3320,10 @@ func TestTextureSourceSetRetireSkipsMegaDocAndDrainsNormalDocs(t *testing.T) {
 	textureRetireSeedRevisionScoped(t, s, owner, computer, "doc-b-small", "rev-small-0", caller.RunID, "Small.",
 		[]texturedoc.SourceEntity{a}, []string{"src-a", "src-a"})
 	validateTextureRetireDerivedKeys(t, s)
+	// Pin the fallback mega-doc guard when source_ref.texture_revision_id is
+	// not yet validated (when validated, multi-rev large docs retire in bounded
+	// revision batches and single >MaxRevRefs revisions are spared as rev_too_large).
+	s.derivedKeys().Invalidate(objectgraph.KeySourceRefRevisionID, "test: exercise doc_too_large fallback")
 
 	out := captureRetireLog(t)
 	ops, _, err := s.RetireTextureSourceSetsBacklog(ctx, time.Now().UTC(), time.Millisecond, nil)
@@ -3598,7 +3602,7 @@ func BenchmarkTextureSourceSetRetireMegaDocScale(b *testing.B) {
 		var memBefore, memAfter runtime.MemStats
 		runtime.ReadMemStats(&memBefore)
 		loadStart := time.Now()
-		loaded, err := textureSourceSetRetireLoadRows(ctx, s.retireReader(), targets, true, false)
+		loaded, err := textureSourceSetRetireLoadRows(ctx, s.retireReader(), targets, true, true, false, false)
 		loadElapsed := time.Since(loadStart)
 		runtime.ReadMemStats(&memAfter)
 		if err != nil {
