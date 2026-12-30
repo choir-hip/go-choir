@@ -1380,6 +1380,33 @@ try {
     }
 
     const cite=page.getByTestId('reader-cite-body-1')
+    const citeStyle=await cite.evaluate(el=>{
+      const cs=getComputedStyle(el)
+      return {text:el.textContent,verticalAlign:cs.verticalAlign,lineHeight:cs.lineHeight,whiteSpace:cs.whiteSpace,role:el.getAttribute('role')}
+    })
+    check(citeStyle.text==='2' && citeStyle.verticalAlign==='super' && citeStyle.lineHeight==='0px' && citeStyle.whiteSpace==='nowrap' && citeStyle.role==='button',
+      'inline citation is a bracketless non-wrapping superscript button: ' + JSON.stringify(citeStyle))
+    // Sweep narrow widths so the sentence wraps right across the citation boundary and prove it never detaches onto a new line.
+    for(const w of [316,320,328,336,348,360,376,390]){
+      await page.setViewportSize({width:w,height:800})
+      const attached=await page.getByTestId('reader-block-body').evaluate(block=>{
+        const citeEl=block.querySelector('[data-testid="reader-cite-body-1"]')
+        if(!citeEl)return false
+        const prevText=citeEl.previousSibling?.textContent||''
+        const prevNode=citeEl.previousSibling
+        const r=document.createRange()
+        // Last visible non-glue character before the citation (the period in "reader.")
+        let idx=prevText.length-1
+        while(idx>0 && prevText[idx]==='\u2060')idx--
+        r.setStart(prevNode.nodeType===3?prevNode:prevNode.firstChild,idx)
+        r.setEnd(prevNode.nodeType===3?prevNode:prevNode.firstChild,idx+1)
+        const charRect=r.getBoundingClientRect()
+        const citeRect=citeEl.getBoundingClientRect()
+        return citeRect.width>0 && citeRect.left>=charRect.right-1 && Math.abs(citeRect.bottom-charRect.bottom)<charRect.height && citeRect.top<charRect.top+4
+      })
+      check(attached,'inline citation stays glued to its word without line-wrapping at '+w+'px')
+    }
+    await page.setViewportSize({width:390,height:800})
     await cite.click()
     const expanded=page.getByTestId('reader-field-expanded')
     await expanded.getByTestId('field-contour').waitFor()
