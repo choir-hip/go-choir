@@ -2796,7 +2796,12 @@ opens Reader. Reading a different headline therefore interrupts the
 programme. Separate browsing from audio selection in shared Exact.
 Check front order, no eager resolves or extra speech, refusal of a bad
 pin or a substituted correction, return to Paper, and the programme
-shortcut. Device proof pending. Revert this change for queue-only access.
+shortcut. Both platform checks and 25 contract tests passed. The
+[device replay](../evidence/k26-ui-perf-2026-12-29.md#native-paper-during-playback)
+kept the lead playing while the second article opened on the Moto.
+System Back restored identical viewport pixels. Pause and Back worked
+with the transport visible on iPhone and iPad simulators.
+Revert this change for queue-only access.
 
 On the Moto the first Paper candidate gave every button its minimum
 162 pixels while the leading text extended over 1,200 pixels. The next
