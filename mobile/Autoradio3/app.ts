@@ -274,7 +274,16 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
 import { samples, readCut, playableClip } from './cut-host.ts';
 
 import { resolveVoice, voiceSampleLine, VOICES } from '../AutoradioLab/voice-catalog.ts';
-export function narrators(): {id:string; label:string}[] {
+export function narrators(platform?: string): {id:string; label:string}[] {
+  if (platform && platform !== 'web') {
+    return [
+      { id: 'auto', label: 'Auto (rotate cast)' },
+      ...['heart', 'miles', 'maeve', 'hadley'].map(id => {
+        const v = resolveVoice(id);
+        return { id: v.id, label: v.label };
+      }),
+    ];
+  }
   return VOICES.map(({id,label}) => ({id,label}));
 }
 

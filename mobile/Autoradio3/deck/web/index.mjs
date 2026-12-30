@@ -43,6 +43,8 @@ export function implementation() {
     async deckSyncQueue() { return idle; },
     async deckAct() { return idle; },
     async deckWipe() { return idle; },
+    async deckSample() { return { ok: false }; },
+    async deckStopSample() { return { ok: false }; },
     deckObserve() { return subscribe(); },
     destroy() {
       for (const reader of readers) reader.return();

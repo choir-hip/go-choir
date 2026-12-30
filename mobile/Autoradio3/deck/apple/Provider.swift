@@ -37,6 +37,20 @@ final class AutoradioDeckModule: ExactModule {
     deck.wipe()
   }
 
+  func deckSample(
+    context: CallContext, args: LocalAutoradioDeck_DeckSampleArgs
+  ) async throws -> DeckAck {
+    deck.playSample(text: args.text, voice: args.voice, rate: args.rate)
+    return DeckAck(ok: true)
+  }
+
+  func deckStopSample(
+    context: CallContext, args: LocalAutoradioDeck_DeckStopSampleArgs
+  ) async throws -> DeckAck {
+    deck.stopSample()
+    return DeckAck(ok: true)
+  }
+
   func deckObserve(context: CallContext) -> AsyncStream<DeckSnapshot> {
     deck.observe()
   }
@@ -68,9 +82,10 @@ private func observeNotification(
   }
 }
 
-private struct ReadySpeech {
+private struct ReadyMedia {
   let id: String
-  let text: String
+  let kind: String
+  let key: String
   let voice: String
   let url: URL
 }
@@ -104,10 +119,22 @@ private final class DeckController {
 
   private var activeWriter: SpeechWriter?
   private var activeSynthesizer: AVSpeechSynthesizer?
+  private var activeTask: Task<Void, Never>?
   private var prefetchWriter: SpeechWriter?
   private var prefetchSynthesizer: AVSpeechSynthesizer?
+  private var prefetchTask: Task<Void, Never>?
   private var prefetchTargetId: String?
-  private var prefetched: ReadySpeech?
+  private var prefetchGeneration: UInt64 = 0
+  private var prefetched: ReadyMedia?
+  private var sampleTask: Task<Void, Never>?
+  private var samplePlayer: AVAudioPlayer?
+  private var sampleFile: URL?
+  private var sampleGeneration: UInt64 = 0
+  private lazy var clipLocator: ClipLocator = {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("autoradio-clips", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return ClipLocator(directory: dir)
+  }()
 
   private var subscribers: [UUID: AsyncStream<DeckSnapshot>.Continuation] = [:]
 
@@ -125,6 +152,7 @@ private final class DeckController {
   }
 
   func play(item: DeckItem, queue: [DeckItem], rate: Double, ticket: Double) -> DeckSnapshot {
+    stopSample()
     self.rate = clampRate(rate)
     self.ticket = ticket
     self.upcoming = queue
@@ -140,7 +168,7 @@ private final class DeckController {
     let firstId = upcoming.first?.id
     if let ready = prefetched, ready.id != firstId {
       discardPrefetch()
-    } else if prefetchWriter != nil && prefetchTargetId != firstId {
+    } else if (prefetchWriter != nil || prefetchTask != nil) && prefetchTargetId != firstId {
       discardPrefetch()
     }
     if state == "playing" {
@@ -174,11 +202,13 @@ private final class DeckController {
 
   func wipe() -> DeckSnapshot {
     stopAll()
+    clipLocator.wipe()
     return snapshot()
   }
 
   func close() {
     stopAll()
+    clipLocator.wipe()
     removeRemoteCommands()
     for token in sessionObservers {
       NotificationCenter.default.removeObserver(token)
@@ -266,6 +296,7 @@ private final class DeckController {
       }
       switch type {
       case .began:
+        stopSample()
         if state == "playing" || state == "starting" {
           interrupted = true
           player?.pause()
@@ -289,6 +320,7 @@ private final class DeckController {
         let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason),
         reason == .oldDeviceUnavailable
       else { return }
+      stopSample()
       if state == "playing" || state == "starting" {
         pauseByUser()
       }
@@ -391,6 +423,8 @@ private final class DeckController {
   }
 
   private func startItem(_ item: DeckItem, preserveEnded: Bool) {
+    stopSample()
+    cancelInflightPrefetch()
     generation &+= 1
     let gen = generation
     teardownPlayerOnly()
@@ -418,6 +452,43 @@ private final class DeckController {
       return
     }
 
+    if item.kind == "clip" {
+      guard let clip = PodcastClip.parse(record: item.clipRecord), clip.isRelocatable else {
+        failCurrent(gen: gen, message: "No verifiable excerpt.")
+        return
+      }
+      if let ready = prefetched,
+        ready.id == item.id,
+        ready.kind == "clip",
+        ready.key == item.clipRecord,
+        FileManager.default.fileExists(atPath: ready.url.path)
+      {
+        prefetched = nil
+        loadAndPlay(url: ready.url, localFile: ready.url, start: 0, gen: gen)
+        return
+      }
+      let locator = clipLocator
+      activeTask = Task { [weak self] in
+        let result = await locator.locate(clip)
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+          guard let self, self.generation == gen else { return }
+          self.activeTask = nil
+          switch result {
+          case .located(let located):
+            if let owned = self.copyToOwnedFile(from: located.file) {
+              self.loadAndPlay(url: owned, localFile: owned, start: 0, gen: gen)
+            } else {
+              self.failCurrent(gen: gen, message: "Could not load this excerpt.")
+            }
+          case .refused:
+            self.failCurrent(gen: gen, message: "Could not verify this excerpt.")
+          }
+        }
+      }
+      return
+    }
+
     let spoken = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !spoken.isEmpty else {
       failCurrent(gen: gen, message: "No spoken summary is available for this story.")
@@ -426,12 +497,46 @@ private final class DeckController {
 
     if let ready = prefetched,
       ready.id == item.id,
-      ready.text == spoken,
+      ready.kind == "speech",
+      ready.key == spoken,
       ready.voice == item.voice,
       FileManager.default.fileExists(atPath: ready.url.path)
     {
       prefetched = nil
       loadAndPlay(url: ready.url, localFile: ready.url, start: max(0, item.start), gen: gen)
+      return
+    }
+
+    if MesmDeckSynthesizer.shared.isAvailable() {
+      let itemId = item.id
+      let voice = item.voice
+      let startAt = max(0, item.start)
+      activeTask = Task { [weak self] in
+        do {
+          let file = try await MesmDeckSynthesizer.shared.synthesizeToWav(
+            itemId: itemId, text: spoken, voice: voice, rate: 1.0)
+          guard !Task.isCancelled else {
+            try? FileManager.default.removeItem(at: file)
+            return
+          }
+          await MainActor.run {
+            guard let self, self.generation == gen else {
+              try? FileManager.default.removeItem(at: file)
+              return
+            }
+            self.activeTask = nil
+            self.loadAndPlay(url: file, localFile: file, start: startAt, gen: gen)
+          }
+        } catch is CancellationError {
+          return
+        } catch {
+          await MainActor.run {
+            guard let self, self.generation == gen else { return }
+            self.activeTask = nil
+            self.failCurrent(gen: gen, message: "Could not read this summary.")
+          }
+        }
+      }
       return
     }
 
@@ -603,6 +708,7 @@ private final class DeckController {
   }
 
   private func resumeByUser() {
+    stopSample()
     guard let item = current else { return }
     userPaused = false
     interrupted = false
@@ -646,13 +752,80 @@ private final class DeckController {
     #endif
   }
 
+  private func copyToOwnedFile(from source: URL) -> URL? {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("autoradio-deck", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let ext = source.pathExtension.isEmpty ? "mp3" : source.pathExtension
+    let dst = dir.appendingPathComponent("clip-\(UUID().uuidString).\(ext)")
+    do {
+      try FileManager.default.copyItem(at: source, to: dst)
+      return dst
+    } catch {
+      return nil
+    }
+  }
+
+  func playSample(text: String, voice: String, rate: Double) {
+    stopSample()
+    let sGen = sampleGeneration
+    if state == "playing" || state == "starting" {
+      pauseByUser()
+    }
+    let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !spoken.isEmpty else { return }
+    let spd = Float(clampRate(rate))
+    guard MesmDeckSynthesizer.shared.isAvailable() else { return }
+    sampleTask = Task { [weak self] in
+      do {
+        let file = try await MesmDeckSynthesizer.shared.synthesizeToWav(
+          itemId: "", text: spoken, voice: voice, rate: Double(spd))
+        guard !Task.isCancelled else {
+          try? FileManager.default.removeItem(at: file)
+          return
+        }
+        await MainActor.run {
+          guard let self, self.sampleGeneration == sGen, !Task.isCancelled else {
+            try? FileManager.default.removeItem(at: file)
+            return
+          }
+          self.ensureSession()
+          do {
+            let p = try AVAudioPlayer(contentsOf: file)
+            p.prepareToPlay()
+            p.play()
+            self.samplePlayer = p
+            self.sampleFile = file
+          } catch {
+            try? FileManager.default.removeItem(at: file)
+          }
+        }
+      } catch {
+        // Sample errors stay silent on native settings screen.
+      }
+    }
+  }
+
+  func stopSample() {
+    sampleGeneration &+= 1
+    sampleTask?.cancel()
+    sampleTask = nil
+    samplePlayer?.stop()
+    samplePlayer = nil
+    if let old = sampleFile {
+      try? FileManager.default.removeItem(at: old)
+      sampleFile = nil
+    }
+  }
+
   private func stopAll() {
     generation &+= 1
     userPaused = true
     interrupted = false
+    stopSample()
     teardownPlayerOnly()
     cancelActiveSynthesis()
     discardPrefetch()
+    MesmDeckSynthesizer.shared.resetRotation()
     current = nil
     upcoming = []
     endedIds = []
@@ -695,6 +868,8 @@ private final class DeckController {
   }
 
   private func cancelActiveSynthesis() {
+    activeTask?.cancel()
+    activeTask = nil
     activeSynthesizer?.delegate = nil
     activeSynthesizer?.stopSpeaking(at: .immediate)
     activeSynthesizer = nil
@@ -702,13 +877,20 @@ private final class DeckController {
     activeWriter = nil
   }
 
-  private func discardPrefetch() {
+  private func cancelInflightPrefetch() {
+    prefetchGeneration &+= 1
+    prefetchTask?.cancel()
+    prefetchTask = nil
     prefetchSynthesizer?.delegate = nil
     prefetchSynthesizer?.stopSpeaking(at: .immediate)
     prefetchSynthesizer = nil
     prefetchWriter?.discard()
     prefetchWriter = nil
     prefetchTargetId = nil
+  }
+
+  private func discardPrefetch() {
+    cancelInflightPrefetch()
     if let ready = prefetched {
       try? FileManager.default.removeItem(at: ready.url)
       prefetched = nil
@@ -717,16 +899,82 @@ private final class DeckController {
 
   private func maybePrefetchNext() {
     guard let next = upcoming.first, next.kind != "audio" else { return }
-    let spoken = next.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !spoken.isEmpty else { return }
-    if let ready = prefetched, ready.id == next.id, ready.text == spoken, ready.voice == next.voice {
+    if next.kind == "clip" {
+      guard let clip = PodcastClip.parse(record: next.clipRecord), clip.isRelocatable else { return }
+      if let ready = prefetched, ready.id == next.id, ready.kind == "clip", ready.key == next.clipRecord {
+        return
+      }
+      if prefetchTask != nil && prefetchTargetId == next.id { return }
+      discardPrefetch()
+      let targetId = next.id
+      let record = next.clipRecord
+      prefetchTargetId = targetId
+      prefetchGeneration &+= 1
+      let pgen = prefetchGeneration
+      let locator = clipLocator
+      prefetchTask = Task { [weak self] in
+        let result = await locator.locate(clip)
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+          guard let self, self.prefetchGeneration == pgen, self.prefetchTargetId == targetId else { return }
+          self.prefetchTask = nil
+          self.prefetchTargetId = nil
+          guard self.upcoming.first?.id == targetId else {
+            if self.state == "playing" { self.maybePrefetchNext() }
+            return
+          }
+          if case .located(let located) = result, let owned = self.copyToOwnedFile(from: located.file) {
+            self.prefetched = ReadyMedia(id: targetId, kind: "clip", key: record, voice: "", url: owned)
+          }
+        }
+      }
       return
     }
-    if prefetchWriter != nil && prefetchTargetId == next.id { return }
+    let spoken = next.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !spoken.isEmpty else { return }
+    if let ready = prefetched, ready.id == next.id, ready.kind == "speech", ready.key == spoken, ready.voice == next.voice {
+      return
+    }
+    if (prefetchWriter != nil || prefetchTask != nil) && prefetchTargetId == next.id { return }
     discardPrefetch()
     let targetId = next.id
     let targetVoice = next.voice
     prefetchTargetId = targetId
+    prefetchGeneration &+= 1
+    let pgen = prefetchGeneration
+    if MesmDeckSynthesizer.shared.isAvailable() {
+      prefetchTask = Task { [weak self] in
+        do {
+          let file = try await MesmDeckSynthesizer.shared.synthesizeToWav(
+            itemId: targetId, text: spoken, voice: targetVoice, rate: 1.0)
+          guard !Task.isCancelled else {
+            try? FileManager.default.removeItem(at: file)
+            return
+          }
+          await MainActor.run {
+            guard let self, self.prefetchGeneration == pgen, self.prefetchTargetId == targetId else {
+              try? FileManager.default.removeItem(at: file)
+              return
+            }
+            self.prefetchTask = nil
+            self.prefetchTargetId = nil
+            guard self.upcoming.first?.id == targetId else {
+              try? FileManager.default.removeItem(at: file)
+              if self.state == "playing" { self.maybePrefetchNext() }
+              return
+            }
+            self.prefetched = ReadyMedia(id: targetId, kind: "speech", key: spoken, voice: targetVoice, url: file)
+          }
+        } catch {
+          await MainActor.run {
+            guard let self, self.prefetchGeneration == pgen, self.prefetchTargetId == targetId else { return }
+            self.prefetchTask = nil
+            self.prefetchTargetId = nil
+          }
+        }
+      }
+      return
+    }
     synthesize(text: spoken, voice: targetVoice, isPrefetch: true) { [weak self] url in
       guard let self else {
         if let url { try? FileManager.default.removeItem(at: url) }
@@ -741,7 +989,7 @@ private final class DeckController {
         }
         return
       }
-      self.prefetched = ReadySpeech(id: targetId, text: spoken, voice: targetVoice, url: url)
+      self.prefetched = ReadyMedia(id: targetId, kind: "speech", key: spoken, voice: targetVoice, url: url)
     }
   }
 

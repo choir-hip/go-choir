@@ -30,14 +30,36 @@ else
   bun "$here/theme-data.mjs" "$stage/app.contract"
 fi
 if [[ $platform != web ]]; then
+  # Bundle compact on-device Mesm voices (Heart, Miles, Maeve, Hadley) + glue
+  # into assets/mesm and assets/mesm-glue when staged on the build host.
+  mesm_src="${MESM_RESOURCES:-}"
+  if [[ -z $mesm_src ]]; then
+    if [[ -d "$here/../AutoradioLab/mesm-resources/Mesm" ]]; then
+      mesm_src="$here/../AutoradioLab/mesm-resources"
+    else
+      common_dir=$(git -C "$here" rev-parse --git-common-dir 2>/dev/null || true)
+      if [[ -n $common_dir && -d "$common_dir/../.lane/trees/qa-mac/mobile/AutoradioLab/mesm-resources/Mesm" ]]; then
+        mesm_src="$common_dir/../.lane/trees/qa-mac/mobile/AutoradioLab/mesm-resources"
+      fi
+    fi
+  fi
+  if [[ -n $mesm_src && -d "$mesm_src/Mesm" && -f "$mesm_src/glue/mesm.bundle.js" ]]; then
+    mkdir -p "$stage/assets/mesm" "$stage/assets/mesm-glue"
+    cp -RL "$mesm_src/Mesm/." "$stage/assets/mesm/"
+    cp -L "$mesm_src/glue/mesm.bundle.js" "$stage/assets/mesm-glue/mesm.bundle.js"
+  fi
   # Native hosts delegate playback, audio session and media service ownership
   # solely to local/autoradio-deck so Exact's stock audio host does not compete.
   bun -e '
     const fs = require("node:fs");
+    const path = require("node:path");
     const p = process.argv[1];
     const plat = process.argv[2];
     const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
     delete cfg.audio_session;
+    if (fs.existsSync(path.join(path.dirname(p), "assets/mesm/v3/models/v3.pdn"))) {
+      cfg.assets = [...new Set([...(cfg.assets || []), "assets/mesm", "assets/mesm-glue"])];
+    }
     if (plat === "android") {
       cfg.android = {
         ...(cfg.android || {}),

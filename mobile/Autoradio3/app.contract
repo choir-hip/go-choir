@@ -1,4 +1,4 @@
-use deckPlay, deckSyncQueue, deckAct, deckWipe, deckObserve, DeckItem, DeckSnapshot from "local/autoradio-deck"
+use deckPlay, deckSyncQueue, deckAct, deckWipe, deckSample, deckStopSample, deckObserve, DeckItem, DeckSnapshot, DeckAck from "local/autoradio-deck"
 
 // Autoradio 3 — the clean Exact 3 first-journey client. The working spec is
 // docs/design/autoradio-1.md; this app is not the parked staged preview and
@@ -393,11 +393,15 @@ fn trackAt(tracks: Track[], at: number) -> Track:
 fn summaryOf(item: Track) -> Track:
   Track(imageUrl="", imageAlt="", imageCredit="", id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
 
+fn voiceSampleText(id: string, label: string) -> string:
+  id == "auto" ? "Autoradio rotates naturally across studio voices. This is how a briefing sounds." : `Hi, I'm ${label}. This is how Autoradio sounds with my voice.`
+
 fn deckItemOf(track: Track, voice: string, startOverride: number) -> DeckItem:
   let isEp = track.record.startsWith("episode:")
+  let isClip = !isEp && track.record.startsWith("{")
   let mediaUrl = track.record.startsWith("episode:https://") ? track.record.slice(8) : ""
   let spoken = track.dek != "" ? `${track.title}. ${track.dek}` : track.title
-  DeckItem(id=track.id, kind=(isEp ? "audio" : "speech"), title=(track.title != "" ? track.title : (isEp ? "Episode" : "Autoradio")), artist=(track.show != "" ? track.show : (isEp ? "Shows" : "Autoradio")), text=(isEp ? "" : spoken.trim()), url=mediaUrl, start=(isEp ? (startOverride > 0 ? startOverride : max(0, track.start)) : 0), end=(isEp ? max(0, track.end) : 0), voice=(isEp ? "" : (voice != "" ? voice : "heart")))
+  DeckItem(id=track.id, kind=(isEp ? "audio" : (isClip ? "clip" : "speech")), title=(track.title != "" ? track.title : (isEp ? "Episode" : "Autoradio")), artist=(track.show != "" ? track.show : (isEp ? "Shows" : "Autoradio")), text=(isEp ? "" : spoken.trim()), url=mediaUrl, clipRecord=(isClip ? track.record : ""), start=(isEp ? (startOverride > 0 ? startOverride : max(0, track.start)) : 0), end=(isEp ? max(0, track.end) : 0), voice=(isEp || isClip ? "" : (voice != "" ? voice : "auto")))
 
 fn deckQueueOf(rows: Track[], voice: string, places: ReaderPlace[]) -> DeckItem[]:
   rows.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8).map(r => deckItemOf(r, voice, savedTop(places, r.id)))
@@ -666,7 +670,7 @@ component App:
   state elapsed = 0
   state speed = 1 persist
   state duration = 0
-  state narrator = "heart" persist
+  state narrator = "" persist
   state cutVoice = "heart"
   state settingsPane = "Settings"
   derive appearanceOpen = settingsPane == "Appearance"
@@ -1065,19 +1069,26 @@ component App:
   resource texturesTile = fieldLayers(texturesPaint, texturesTileWidth, 52, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper) when (colorField) && texturesTileWidth > 0 as shape FieldLayer[] else empty()
   state sampleVisit = 0
   state sampling = false
+  state nativeSampling = false
   state sampleError = false
   action sampleFailed(message: string):
     sampleError = true
     stopSample()
   derive sampleKey = sampling && !trayOpen && frontWindow == "Settings" && settingsOpen && !playing && page.visibilityState != "hidden" ? `${narratorId}|${sampleVisit}` : ""
-  resource sample = voicePreview(narratorId, sampleKey) as shape VerifiedCut else empty()
+  resource sample = voicePreview(narratorId, sampleKey) when page.platform == "web" as shape VerifiedCut else empty()
   action stopSample:
     sampling = false
+  action haltNativeSample:
+    if nativeSampling:
+      nativeSampling = false
+      send nativeSampleCmd = deckStopSample()
   task sampleInterrupted when sampling && sampleKey == "":
     after(1, stopSample)
-  resource voices = narrators() as shape Narrator[] else empty()
-  derive narratorId = voices.filter(v => v.id == narrator).at(0)?.id ?? "heart"
-  derive voiceLabel = voices.filter(v => v.id == narrator).at(0)?.label ?? "Heart"
+  task stopNativeSample when page.platform != "web" && nativeSampling && !sampling:
+    after(1, haltNativeSample)
+  resource voices = narrators(page.platform) as shape Narrator[] else empty()
+  derive narratorId = voices.filter(v => v.id == narrator).at(0)?.id ?? (page.platform == "web" ? "heart" : "auto")
+  derive voiceLabel = voices.filter(v => v.id == narratorId).at(0)?.label ?? (page.platform == "web" ? "Heart" : "Auto (rotate cast)")
   state playSeq = 0
   state error = ""
   state seeded = false
@@ -2005,6 +2016,7 @@ component App:
   derive clipLength = page.platform == "web" ? (fullEpisode && duration > 0 ? duration : cutReady && !fullEpisode ? cut.seconds : max(0, current.end - current.start)) : (duration > 0 ? duration : max(0, current.end - current.start))
   mutation deckCmd as shape DeckSnapshot queue
   mutation deckQueueSync as shape DeckSnapshot
+  mutation nativeSampleCmd as shape DeckAck queue
   resource deck = deckObserve() when page.platform != "web" as shape DeckSnapshot else empty()
   state deckSeenSeq = 0
   state deckPlayedSeq = 0
@@ -2220,12 +2232,17 @@ component App:
   action chooseVoice(value: string):
     sampleError = false
     narrator = value
-    if page.platform == "web":
-      if playing:
-        playing = false
-        status = "Paused"
-      sampleVisit = sampleVisit + 1
-      sampling = true
+    if playing:
+      playing = false
+      status = "Paused"
+      if page.platform != "web" && !isVideo && deckPlayedSeq > 0:
+        send deckCmd = deckAct(op="pause", value=0)
+    sampleVisit = sampleVisit + 1
+    sampling = true
+    if page.platform != "web":
+      let pickedLabel = voices.filter(v => v.id == value).at(0)?.label ?? "Heart"
+      nativeSampling = true
+      send nativeSampleCmd = deckSample(text=voiceSampleText(value, pickedLabel), voice=value, rate=speed)
 
   action chooseMode(value: string):
     appearanceMode = value
@@ -2329,16 +2346,16 @@ component App:
           elapsed = 0
           duration = 0
           sounded = false
-          cutVoice = narrator
+          cutVoice = narratorId
           playSeq = playSeq + 1
         elif status == "Failed" || cutFailed:
           elapsed = 0
           duration = 0
           sounded = false
-          cutVoice = narrator
+          cutVoice = narratorId
           playSeq = playSeq + 1
         elif playSeq == 0:
-          cutVoice = narrator
+          cutVoice = narratorId
           playSeq = 1
         elif page.platform != "web" && !isVideo && deckPlayedSeq == playSeq:
           send deckCmd = deckAct(op="resume", value=0)
@@ -2455,7 +2472,7 @@ component App:
       sounded = false
       playing = autoplay
       status = autoplay ? "Starting" : "Paused"
-      cutVoice = narrator
+      cutVoice = narratorId
       playSeq = playSeq + 1
       if !autoplay && page.platform != "web" && deckPlayedSeq > 0:
         send deckCmd = deckAct(op="pause", value=0)
@@ -2580,7 +2597,7 @@ component App:
       sounded = false
       playing = true
       status = "Starting"
-      cutVoice = narrator
+      cutVoice = narratorId
       playSeq = playSeq + 1
 
   action readSummary:
@@ -3922,12 +3939,11 @@ component App:
                 elif voicesOpen:
                   column width="100%" flex-shrink=0:
                     column testId="voices-field" gap=0 width="100%" padding=16 box-sizing="border-box":
-                      if sampleKey != "" && pending(sample):
+                      if page.platform == "web" && sampleKey != "" && pending(sample):
                         text "Preparing sample…" role="status" color=theme.muted margin-bottom=12
-                      elif sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == ""))):
+                      elif page.platform == "web" && (sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == "")))):
                         text "Could not play the sample. Choose a voice to try again." role="status" color=theme.muted margin-bottom=12
-                      if page.platform == "web":
-                        text "Choose a voice to hear a sample. This pauses playback." color=theme.muted margin-bottom=12
+                      text "Choose a voice to hear a sample. This pauses playback." color=theme.muted margin-bottom=12
                       for voice in voices key=voice.id:
                         button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none":
                           text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg)

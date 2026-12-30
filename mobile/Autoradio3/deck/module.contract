@@ -5,6 +5,7 @@ type DeckItem = {
   artist: string,
   text: string,
   url: string,
+  clipRecord: string,
   start: number,
   end: number,
   voice: string,
@@ -22,9 +23,15 @@ type DeckSnapshot = {
   error: string,
 }
 
+type DeckAck = {
+  ok: bool,
+}
+
 module:
   async deckPlay(item: DeckItem, queue: DeckItem[], rate: number, ticket: number) -> DeckSnapshot
   async deckSyncQueue(queue: DeckItem[]) -> DeckSnapshot
   async deckAct(op: string, value: number) -> DeckSnapshot
   async deckWipe() -> DeckSnapshot
+  async deckSample(text: string, voice: string, rate: number) -> DeckAck
+  async deckStopSample() -> DeckAck
   stream deckObserve: DeckSnapshot latest-value
