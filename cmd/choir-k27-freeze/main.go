@@ -27,12 +27,14 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: choir-k27-freeze <freeze|paper-window|certify-holdout|cut|audit-decisions|blind-pack|seal-labels|audit-labels|account-usage|evaluate-acceptance|gaps> [flags]")
+		fmt.Fprintln(stderr, "usage: choir-k27-freeze <freeze|paper-window|verify-readiness|certify-holdout|cut|audit-decisions|blind-pack|seal-labels|audit-labels|account-usage|evaluate-acceptance|gaps> [flags]")
 		return 2
 	}
 	sub := args[0]
 	rest := args[1:]
 	switch sub {
+	case "verify-readiness":
+		return runVerifyReadiness(rest, stdout, stderr)
 	case "paper-window":
 		return runPaperWindow(rest, stderr)
 	case "freeze":

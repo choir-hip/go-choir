@@ -649,8 +649,7 @@ func TestCLIRejectsExistingKeyAndSymlinkAndHandlesNumericEditionID(t *testing.T)
 	}
 }
 
-func TestCLIEvaluateAcceptanceValid7DayHoldoutWithheldWithoutAuthority(t *testing.T) {
-	tmp := t.TempDir()
+func cliHoldoutFixture() (newsroomfreeze.IntakeStream, []newsroomfreeze.BacklogSample, []newsroomfreeze.UsageRecord) {
 	start := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	end := start.Add(7 * 24 * time.Hour)
 
@@ -733,6 +732,13 @@ func TestCLIEvaluateAcceptanceValid7DayHoldoutWithheldWithoutAuthority(t *testin
 		DayMonitoring: monitoring, Arrivals: arrivals, Editions: editions,
 	}
 
+	return intake, backlog, usageRecs
+}
+
+func TestCLIEvaluateAcceptanceValid7DayHoldoutWithheldWithoutAuthority(t *testing.T) {
+	tmp := t.TempDir()
+	intake, backlog, usageRecs := cliHoldoutFixture()
+	monitoring := intake.DayMonitoring
 	writeJSON := func(p string, v any) {
 		t.Helper()
 		b, err := json.Marshal(v)
