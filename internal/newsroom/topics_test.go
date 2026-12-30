@@ -3,6 +3,8 @@ package newsroom
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -216,17 +218,94 @@ func TestNewSharedQuestionReadsBothHistories(t *testing.T) {
 func TestMissingParentRefused(t *testing.T) {
 	sc := mustScenario(t)
 	sc.Beats = append(sc.Beats, worldmachine.NewsroomBeatSpec{Slug: "missing/child", TopicEntities: []string{"entity:child"}})
-	if _, err := normalizeScenario(sc); err == nil {
+	path := filepath.Join(t.TempDir(), "must-not-open")
+	if _, err := RunOffline(context.Background(), sc, RunOptions{ProjectionPath: path}); err == nil {
 		t.Fatal("missing parent accepted")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("projection opened before parent validation: %v", err)
 	}
 }
 
 func TestCachedReplyHasDistinctCredit(t *testing.T) {
-	run := findResearch(t, mustReceipt(t), "arena-closure-cause")
-	for i, report := range run.Reports {
-		cached := run.Casts[i].Precommit.ForecastKind == "research_reuse"
-		if run.Attributions[i].ResultUse != report.SubjectRefs["result_use"] || (report.SubjectRefs["result_use"] == "reuse") != cached {
-			t.Fatal("ambiguous report")
+	seen := map[string]int{}
+	for _, run := range mustReceipt(t).ResearchRuns {
+		if run.Status != "completed" {
+			continue
+		}
+		n := len(run.Requests)
+		if len(run.Reports) != n || len(run.Attributions) != n || len(run.Casts) != n {
+			t.Fatalf("incomplete replies for %s", run.ID)
+		}
+		for i, req := range run.Requests {
+			cast, report, attr := run.Casts[i], run.Reports[i], run.Attributions[i]
+			use := "investigation"
+			if cast.Precommit.ForecastKind == "research_reuse" {
+				use = "reuse"
+			}
+			if req.DeliveryID == "" || cast.SubjectRefs["delivery_id"] != req.DeliveryID || report.SubjectRefs["delivery_id"] != req.DeliveryID ||
+				report.ParentID != cast.RecordID || attr.RequestID != req.ID || attr.ResultUse != use || report.SubjectRefs["result_use"] != use {
+				t.Fatalf("incorrect %s provenance for %s", use, req.ID)
+			}
+			seen[use]++
 		}
 	}
+	if seen["reuse"] == 0 || seen["investigation"] == 0 {
+		t.Fatalf("missing provenance controls: %v", seen)
+	}
+}
+
+// Two annotations per document, in separate batches. Each terminal must
+// independently meet density and workload thresholds for its own child.
+func TestTwoVerticalPressure(t *testing.T) {
+	sc := mustScenario(t)
+	w := worldmachine.DefaultBeatWindowDays * 24 * time.Hour
+	sc.Batches = nil
+	for i := 0; i < 10; i++ {
+		at := sc.Start.Add(w/2 + time.Duration(i/5)*w + time.Duration(i)*time.Hour)
+		id := fmt.Sprintf("wire-%d", i)
+		d := Delivery{Title: "Flood rescue trials", Body: "New equipment", Publisher: []string{"apnews.com", "reuters.com"}[i%2], URL: "https://example.invalid/" + id, Questions: []string{id}}
+		for j, entities := range [][]string{{"entity:weather", "entity:flooding"}, {"entity:basketball", "entity:robotics"}} {
+			d.CaptureID = fmt.Sprintf("%s-%d", id, j)
+			d.DeliveryID = d.CaptureID
+			d.Entities = entities
+			sc.Batches = append(sc.Batches, Batch{ID: d.CaptureID, At: at.Add(time.Duration(j) * time.Minute), Deliveries: []Delivery{d}})
+		}
+	}
+	sc.Batches = append(sc.Batches, Batch{ID: "end", At: sc.Start.Add(2 * w)})
+	check := func(wantSports bool) {
+		t.Helper()
+		r, err := RunOffline(context.Background(), sc, RunOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"geography": "flooding"}
+		if wantSports {
+			want["sports"] = "robotics"
+		}
+		if len(r.ResearchRuns) != 10 || len(r.TopicSplits) != len(want) {
+			t.Fatalf("runs %d proposals %+v, want %v", len(r.ResearchRuns), r.TopicSplits, want)
+		}
+		for _, p := range r.TopicSplits {
+			parent := worldmachine.NewsroomBeatSlug(p.Parent)
+			child, ok := want[parent]
+			if !ok || p.Child != worldmachine.NewsroomBeatEntityID(parent+"/"+child) ||
+				p.Evidence.Events != 5 || p.Evidence.Sources != 5 || p.Evidence.Outlets != 2 ||
+				p.Previous != (TopicLoad{Started: 5}) || p.Current != (TopicLoad{Started: 5}) || p.Pending != 10 {
+				t.Fatalf("incorrect proposal %+v", p)
+			}
+			delete(want, parent)
+		}
+	}
+	check(true)
+	// A sixth old document seen only by Geography. Its first Sports
+	// annotation is genuinely current. Only its report identity is old.
+	old := sc.Batches[0].Deliveries[0]
+	old.DeliveryID, old.CaptureID, old.URL, old.Questions = "old", "old", "https://example.invalid/old", nil
+	sc.Batches[0].Deliveries = append(sc.Batches[0].Deliveries, old)
+	last := &sc.Batches[19]
+	last.Deliveries[0].URL = old.URL
+	last.Deliveries[0].DeliveredAt = last.At
+	last.Deliveries[0].Publisher = old.Publisher
+	check(false)
 }
