@@ -552,6 +552,11 @@ func captureReadinessPageKeys(req CaptureReadinessQuery, ids []string, after str
 	return q, args
 }
 
+func (q CaptureReadinessQuery) invalidIntervals() bool {
+	return (!q.IngestedSince.IsZero() && !q.IngestedUntil.IsZero() && !q.IngestedSince.Before(q.IngestedUntil)) ||
+		(!q.ReadySince.IsZero() && !q.ReadyUntil.IsZero() && !q.ReadySince.Before(q.ReadyUntil))
+}
+
 // ListCaptureReadiness reads web captures joined with capture_readiness (and
 // vec_captures presence when the vector table exists), honestly reporting
 // missing historic observations without fabricating timestamps and NEVER
@@ -567,6 +572,9 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 	page := CaptureReadinessPage{Records: []CaptureReadinessRecord{}, WriteErrors: s.CaptureReadinessWriteErrors()}
 	if s == nil {
 		return page, fmt.Errorf("capture readiness: nil store")
+	}
+	if req.invalidIntervals() {
+		return page, fmt.Errorf("capture readiness: invalid interval")
 	}
 	limit := req.Limit
 	if limit <= 0 {
@@ -816,12 +824,17 @@ func (h *Handler) HandleCaptureReadiness(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "platform service unavailable"})
 		return
 	}
-	q := r.URL.Query()
-	req := CaptureReadinessQuery{
-		OwnerID:    strings.TrimSpace(q.Get("owner_id")),
-		ComputerID: strings.TrimSpace(q.Get("computer_id")),
-		After:      strings.TrimSpace(q.Get("after")),
+	var req CaptureReadinessQuery
+	q, ok := evidenceQuery(w, r, map[string]*time.Time{
+		"ingested_since": &req.IngestedSince, "ingested_until": &req.IngestedUntil,
+		"ready_since": &req.ReadySince, "ready_until": &req.ReadyUntil,
+	})
+	if !ok {
+		return
 	}
+	req.OwnerID = strings.TrimSpace(q.Get("owner_id"))
+	req.ComputerID = strings.TrimSpace(q.Get("computer_id"))
+	req.After = strings.TrimSpace(q.Get("after"))
 	if raw := strings.TrimSpace(q.Get("capture_ids")); raw != "" {
 		for _, part := range strings.Split(raw, ",") {
 			if id := strings.TrimSpace(part); id != "" {
@@ -849,41 +862,9 @@ func (h *Handler) HandleCaptureReadiness(w http.ResponseWriter, r *http.Request)
 		}
 		req.Limit = n
 	}
-	if strings.TrimSpace(q.Get("since")) != "" || strings.TrimSpace(q.Get("until")) != "" {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "ambiguous time window: use ingested_since/ingested_until or ready_since/ready_until"})
+	if q.Has("since") || q.Has("until") || req.invalidIntervals() {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "use ordered ingested_since/ingested_until or ready_since/ready_until bounds"})
 		return
-	}
-	if raw := strings.TrimSpace(q.Get("ingested_since")); raw != "" {
-		t, err := parseRFC3339Param(raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid ingested_since: " + err.Error()})
-			return
-		}
-		req.IngestedSince = t
-	}
-	if raw := strings.TrimSpace(q.Get("ingested_until")); raw != "" {
-		t, err := parseRFC3339Param(raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid ingested_until: " + err.Error()})
-			return
-		}
-		req.IngestedUntil = t
-	}
-	if raw := strings.TrimSpace(q.Get("ready_since")); raw != "" {
-		t, err := parseRFC3339Param(raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid ready_since: " + err.Error()})
-			return
-		}
-		req.ReadySince = t
-	}
-	if raw := strings.TrimSpace(q.Get("ready_until")); raw != "" {
-		t, err := parseRFC3339Param(raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid ready_until: " + err.Error()})
-			return
-		}
-		req.ReadyUntil = t
 	}
 	page, err := h.service.store.ListCaptureReadiness(r.Context(), req)
 	if err != nil {
@@ -892,13 +873,4 @@ func (h *Handler) HandleCaptureReadiness(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
-}
-
-func parseRFC3339Param(raw string) (time.Time, error) {
-	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t.UTC(), nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("want RFC3339 timestamp")
 }

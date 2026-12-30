@@ -503,3 +503,26 @@ func TestPaperObservationHTTPAnomalyHandlingAligned(t *testing.T) {
 		t.Fatalf("window spanning corrupt prior day status=%d want 500 body=%s", wSpan.Code, wSpan.Body.String())
 	}
 }
+
+func TestPaperObservationAmbiguousEvidenceQueries(t *testing.T) {
+	svc, _, _ := newPaperObsFixture(t)
+	h := NewHandler(svc)
+	for _, tc := range []struct {
+		fn      http.HandlerFunc
+		queries []string
+	}{
+		{h.HandleCaptureReadiness, []string{"ready_since=", "ready_since=%zz", "ingested_since=0001-01-01T00:00:00Z", "ready_since=2026-12-29T12:00:00Z&ready_until=2026-12-29T11:00:00Z", "ingested_since=2026-12-29T12:00:00Z&ingested_until=2026-12-29T12:00:00Z", "ready_until=2026-12-29T12:00:00Z&ready_until="}},
+		{h.HandleInternalPaperObservations, []string{"from=", "to=", "from=%zz", "from=2026-12-29T12:00:00Z&from="}},
+		{h.HandleInternalPaperObservationSnapshot, []string{"at=", "at=%zz", "at=0001-01-01T00:00:00Z", "at=2026-12-29T12:00:00Z&at=", "window_start="}},
+	} {
+		for _, q := range tc.queries {
+			req := httptest.NewRequest(http.MethodGet, "/?"+q, nil)
+			hostauth.MarkInternal(req)
+			w := httptest.NewRecorder()
+			tc.fn(w, req)
+			if w.Code != 400 {
+				t.Errorf("%s returned %d", q, w.Code)
+			}
+		}
+	}
+}

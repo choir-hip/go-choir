@@ -61,3 +61,15 @@ API accepts an empty object or route alone. That would turn valid nonpublic
 stories into a refusal. Validate the object and the types of supplied
 fields separately from eligibility. A null route cannot prove public
 access even though the public reader decodes it to a zero string.
+
+### Shared evidence boundary
+
+Three endpoints interpreted missing and malformed query values differently.
+A blank historical at could silently select live data. Parse the complete
+query once and require each supplied time to name one nonzero instant.
+Apply the same interval ordering rule to capture readiness. Preserve
+tombstoned version edges for chain validation because live-only filtering
+can make a surviving second revision appear to be the first. A missing
+edge with no tombstone outside the interval remains unprovable from the
+surviving chain alone. The front checks the selected manifest and the
+interval checks its events, without certifying every historical artifact.

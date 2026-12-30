@@ -3509,7 +3509,7 @@ func TestPaperObservationPolicyBoundary(t *testing.T) {
 			t.Errorf("valid exclusion %s failed, err=%v", raw, err)
 		}
 	}
-	for _, raw := range []string{`null`, `{"visibility":null}`, `{"visibility":"public","route":null}`, `{"visibility":42}`} {
+	for _, raw := range []string{`{"visibility":null,"visibility":"public"}`, `{"route":42,"route":"public"}`, `null`, `{"visibility":null}`, `{"visibility":"public","route":null}`, `{"visibility":42}`} {
 		rec, err := observe(raw, "")
 		if err != nil || rec.Edition == nil || rec.Edition.Status != PaperEditionUnavailable || rec.Edition.UnavailableReason != "edition_corrupt_manifest_policy" {
 			t.Errorf("invalid policy %s escaped refusal, err=%v", raw, err)
@@ -3517,5 +3517,30 @@ func TestPaperObservationPolicyBoundary(t *testing.T) {
 	}
 	if _, err := observe("{}", "../invalid-ref"); err == nil || errors.Is(err, os.ErrNotExist) {
 		t.Errorf("invalid reference should remain a storage error, got %v", err)
+	}
+}
+
+func TestPaperObservationTombstonedPriorEdge(t *testing.T) {
+	svc, store, _ := newPaperObsFixture(t)
+	slot := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	svc.paperObsClock = func() time.Time { return slot }
+	doc := "doc-torn-history"
+	for i := 1; i <= 2; i++ {
+		v := publishAs(t, svc, "paper-owner", PublishModeAuto, doc, i, "History", "", structuredBody(t, doc, "History", fmt.Sprintf("Body %d", i)))
+		setVersionPublishedAt(t, store, "paper-owner", v.PublicationVersionID, slot.Add(time.Duration(i-5)*time.Hour))
+		if i == 1 {
+			cid, err := publicationVersionCanonicalID("paper-owner", v.PublicationVersionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.corpus().Exec(`UPDATE og_edges SET tombstone=TRUE WHERE kind='has_version' AND to_id=?`, cid); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	setPublicationTimes(t, store, "paper-owner", doc, slot.Add(-4*time.Hour), slot.Add(-3*time.Hour))
+	rec, err := svc.ObservePaperEditionCutoff(context.Background(), slot, slot.Add(-time.Hour), "", false)
+	if err != nil || rec.Edition == nil || rec.Edition.UnavailableReason != "edition_broken_version_chain" {
+		t.Fatalf("truncated chain did not refuse: %v %+v", err, rec.Edition)
 	}
 }
