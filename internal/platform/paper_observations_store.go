@@ -19,14 +19,26 @@ import (
 
 const paperObsMaxQuerySpan = 31 * 24 * time.Hour
 
-// PaperObservationCoverage summarizes observed, quiet, missing, and partial
-// slots across the requested [from, to) fixed UTC clock grid.
+// PaperObservationCoverage summarizes observed, quiet, unavailable, and
+// unrecorded (missing) slots across the requested [from, to) fixed UTC clock
+// grid. Edition slots form an exact disjoint partition:
+//
+//	ExpectedEditionSlots == ObservedEditionSlots + UnavailableEditionSlots + MissingEditionSlotCount
+//
+// where UnavailableEditionClocks lists slots with a durable edition.status =
+// "unavailable" record and MissingEditionSlots lists ONLY slots with no valid
+// edition_cutoff record (e.g. downtime or rejected lines). Backlog slots
+// partition ExpectedBacklogSlots == ObservedBacklogSlots + len(MissingBacklogSlots),
+// with ObservedBacklogSlots (recorded grid slots) broken down into
+// BacklogObservedCount + BacklogPartialCount + BacklogMissingCount.
 type PaperObservationCoverage struct {
-	ExpectedEditionSlots    int      `json:"expected_edition_slots"`
-	ObservedEditionSlots    int      `json:"observed_edition_slots"`
-	UnavailableEditionSlots int      `json:"unavailable_edition_slots"`
-	QuietEditionSlots       int      `json:"quiet_edition_slots"`
-	MissingEditionSlots     []string `json:"missing_edition_slots"`
+	ExpectedEditionSlots     int      `json:"expected_edition_slots"`
+	ObservedEditionSlots     int      `json:"observed_edition_slots"`
+	UnavailableEditionSlots  int      `json:"unavailable_edition_slots"`
+	MissingEditionSlotCount  int      `json:"missing_edition_slot_count"`
+	QuietEditionSlots        int      `json:"quiet_edition_slots"`
+	UnavailableEditionClocks []string `json:"unavailable_edition_clocks"`
+	MissingEditionSlots      []string `json:"missing_edition_slots"`
 
 	ExpectedBacklogSlots int      `json:"expected_backlog_slots"`
 	ObservedBacklogSlots int      `json:"observed_backlog_slots"`
@@ -108,8 +120,13 @@ func (s *Service) RecordPaperObservation(rec PaperObservationRecord) error {
 	if slotTime.After(s.paperObsNow()) {
 		return fmt.Errorf("%w: slot_clock %s", ErrPaperObservationFutureClock, rec.SlotClock)
 	}
-	if rec.Kind == PaperObservationKindEditionCutoff && rec.Edition == nil {
-		return fmt.Errorf("paper observations: edition_cutoff requires edition payload")
+	if rec.Kind == PaperObservationKindEditionCutoff {
+		if rec.Edition == nil {
+			return fmt.Errorf("paper observations: edition_cutoff requires edition payload")
+		}
+		if rec.Edition.Status != PaperEditionObserved && rec.Edition.Status != PaperEditionUnavailable {
+			return fmt.Errorf("paper observations: invalid edition status %q", rec.Edition.Status)
+		}
 	}
 	if rec.Kind == PaperObservationKindBacklogSample && rec.Backlog == nil {
 		return fmt.Errorf("paper observations: backlog_sample requires backlog payload")
@@ -243,10 +260,12 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 	var anomalies []string
 
 	s.paperObs.fileMu.RLock()
-	startDay := from.Truncate(24 * time.Hour)
-	endDay := to.Add(-time.Nanosecond).UTC().Truncate(24 * time.Hour)
+	startDay := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
+	endT := to.Add(-time.Nanosecond).UTC()
+	endDay := time.Date(endT.Year(), endT.Month(), endT.Day(), 0, 0, 0, 0, time.UTC)
 	for day := startDay; !day.After(endDay); day = day.AddDate(0, 0, 1) {
-		plainPath := filepath.Join(dir, day.Format("2006-01-02")+".jsonl")
+		expectedDay := day.Format("2006-01-02")
+		plainPath := filepath.Join(dir, expectedDay+".jsonl")
 		rc, err := openArtifactGCLog(plainPath)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -266,28 +285,38 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 			}
 			var rec PaperObservationRecord
 			if err := json.Unmarshal([]byte(text), &rec); err != nil {
-				anomalies = append(anomalies, fmt.Sprintf("%s:%d: corrupt JSON: %v", day.Format("2006-01-02"), lineNo, err))
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: corrupt JSON: %v", expectedDay, lineNo, err))
 				continue
 			}
 			if rec.Schema != PaperObservationSchema {
-				anomalies = append(anomalies, fmt.Sprintf("%s:%d: unsupported schema %q", day.Format("2006-01-02"), lineNo, rec.Schema))
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: unsupported schema %q", expectedDay, lineNo, rec.Schema))
 				continue
 			}
 			if rec.Kind != PaperObservationKindEditionCutoff && rec.Kind != PaperObservationKindBacklogSample {
-				anomalies = append(anomalies, fmt.Sprintf("%s:%d: invalid kind %q", day.Format("2006-01-02"), lineNo, rec.Kind))
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: invalid kind %q", expectedDay, lineNo, rec.Kind))
 				continue
 			}
-			if rec.Kind == PaperObservationKindEditionCutoff && rec.Edition == nil {
-				anomalies = append(anomalies, fmt.Sprintf("%s:%d: edition_cutoff missing edition payload", day.Format("2006-01-02"), lineNo))
-				continue
+			if rec.Kind == PaperObservationKindEditionCutoff {
+				if rec.Edition == nil {
+					anomalies = append(anomalies, fmt.Sprintf("%s:%d: edition_cutoff missing edition payload", expectedDay, lineNo))
+					continue
+				}
+				if rec.Edition.Status != PaperEditionObserved && rec.Edition.Status != PaperEditionUnavailable {
+					anomalies = append(anomalies, fmt.Sprintf("%s:%d: invalid edition status %q", expectedDay, lineNo, rec.Edition.Status))
+					continue
+				}
 			}
 			if rec.Kind == PaperObservationKindBacklogSample && rec.Backlog == nil {
-				anomalies = append(anomalies, fmt.Sprintf("%s:%d: backlog_sample missing backlog payload", day.Format("2006-01-02"), lineNo))
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: backlog_sample missing backlog payload", expectedDay, lineNo))
 				continue
 			}
 			slotAt, err := parsePaperTimestamp(rec.SlotClock)
 			if err != nil {
-				anomalies = append(anomalies, fmt.Sprintf("%s:%d: invalid slot_clock %q", day.Format("2006-01-02"), lineNo, rec.SlotClock))
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: invalid slot_clock %q", expectedDay, lineNo, rec.SlotClock))
+				continue
+			}
+			if gotDay := slotAt.UTC().Format("2006-01-02"); gotDay != expectedDay {
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: slot_clock %q belongs to UTC day %s", expectedDay, lineNo, rec.SlotClock, gotDay))
 				continue
 			}
 			if slotAt.Before(from) || !slotAt.Before(to) {
@@ -295,7 +324,7 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 			}
 			wantSHA, err := computePaperObservationSHA256(rec)
 			if err != nil || strings.TrimSpace(rec.ContentSHA256) == "" || rec.ContentSHA256 != wantSHA {
-				anomalies = append(anomalies, fmt.Sprintf("%s:%d: content_sha256 mismatch (stored=%q computed=%q)", day.Format("2006-01-02"), lineNo, rec.ContentSHA256, wantSHA))
+				anomalies = append(anomalies, fmt.Sprintf("%s:%d: content_sha256 mismatch (stored=%q computed=%q)", expectedDay, lineNo, rec.ContentSHA256, wantSHA))
 				continue
 			}
 			id := strings.TrimSpace(rec.ObservationID)
@@ -357,23 +386,29 @@ func (s *Service) ReadPaperObservationsWithIntervals(from, to time.Time, kind st
 	expectedBacklog := fixedUTCGrid(from, to, backlogInterval)
 
 	cov := PaperObservationCoverage{
-		ExpectedEditionSlots: len(expectedEdition),
-		MissingEditionSlots:  []string{},
-		ExpectedBacklogSlots: len(expectedBacklog),
-		MissingBacklogSlots:  []string{},
+		ExpectedEditionSlots:     len(expectedEdition),
+		UnavailableEditionClocks: []string{},
+		MissingEditionSlots:      []string{},
+		ExpectedBacklogSlots:     len(expectedBacklog),
+		MissingBacklogSlots:      []string{},
 	}
 	for _, slot := range expectedEdition {
 		if rec, ok := editionSeen[slot]; ok && rec.Edition != nil {
-			if rec.Edition.Status == PaperEditionUnavailable {
+			switch rec.Edition.Status {
+			case PaperEditionUnavailable:
 				cov.UnavailableEditionSlots++
-				cov.MissingEditionSlots = append(cov.MissingEditionSlots, slot)
-			} else {
+				cov.UnavailableEditionClocks = append(cov.UnavailableEditionClocks, slot)
+			case PaperEditionObserved:
 				cov.ObservedEditionSlots++
 				if rec.Edition.QuietInterval {
 					cov.QuietEditionSlots++
 				}
+			default:
+				cov.MissingEditionSlotCount++
+				cov.MissingEditionSlots = append(cov.MissingEditionSlots, slot)
 			}
 		} else {
+			cov.MissingEditionSlotCount++
 			cov.MissingEditionSlots = append(cov.MissingEditionSlots, slot)
 		}
 	}

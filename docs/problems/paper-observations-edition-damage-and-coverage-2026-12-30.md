@@ -1,6 +1,6 @@
 # K27 fixed-clock Paper observations: silent edition damage omission, unrecorded build failures, coupled backlog/edition writes, coverage double-counting, and UTC day placement (2026-12-30)
 
-Status: open. Problem and structural assessment recorded before code changes, extending [paper-fixed-clock-observations-missing-2026-12-29.md](paper-fixed-clock-observations-missing-2026-12-29.md) and [paper-observations-edition-boundaries-2026-12-30.md](paper-observations-edition-boundaries-2026-12-30.md).
+Status: mitigated locally (pending independent seat review, CI, and staging deploy). Problem and structural assessment recorded before code changes, extending [paper-fixed-clock-observations-missing-2026-12-29.md](paper-fixed-clock-observations-missing-2026-12-29.md) and [paper-observations-edition-boundaries-2026-12-30.md](paper-observations-edition-boundaries-2026-12-30.md).
 
 ## Problem
 

@@ -6,7 +6,11 @@ kind: diagnosis
 p: 0.9
 settle_by: 2026-12-31T05:03Z
 evidence_source: local sequential disposable PostgreSQL GOMAXPROCS=2 go test -p=1 -count=1 against 2de251ec91 reproducing the DeepSeek K27 edition-damage, scheduler, coverage, and UTC-day findings before the fix
-status: open
+status: settled
+settled: 2026-12-30T05:05Z
+outcome: true
+evidence: Local sequential disposable PostgreSQL run (GOMAXPROCS=2 go test -p=1 -count=1) against 2de251ec91 at 2026-12-30T05:05Z passed genuine_empty_and_non_eligible_remain_observed and failed all 16 defect subtests (12 edition-damage cases silently emitted observed or returned raw errors, RunSlot left [] on build failure and blocked edition on backlog write failure, coverage double-counted 11:00Z unavailable inside missing_edition_slots, and single-day read missed misplaced UTC-day record with anomalies=[]).
+brier: 0.01
 ---
 On 2de251ec91 before the fix, the new reproducing tests on disposable
 PostgreSQL will fail on all targeted defect classes while genuine empty
