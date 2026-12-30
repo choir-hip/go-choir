@@ -2769,7 +2769,11 @@ The native listening build stops at a summary. Reading must query the
 displayed version, survive programme advance, and preserve the player
 on return. Fail closed on a malformed pin, substitution, withdrawal,
 or a reply from a previous selection. Test the K27 correction pair,
-including the same route with a new score. Proof pending. Revert the
+including the same route with a new score. Both platform checks and 22
+contract tests passed. On the Moto, the first post-main live story opened
+at v3 and kept playing. On iPhone and iPad simulators, Next changed the
+programme while Reader stayed on v3. See the [device replay](../evidence/k26-ui-perf-2026-12-29.md#native-reader-during-playback).
+Revert the
 native article change to return to summary-only playback.
 
 Use the Web validator before offering Read story. Capture the row, fetch
