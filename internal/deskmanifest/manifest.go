@@ -505,12 +505,12 @@ var system = []Desk{
 		// reads its region and checks/writes only its own beat index Texture
 		// (beat.index), never a story Texture custodian kind, and holds
 		// neither research's world grants nor its taint.
-		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"), G("desk.cast.read"),
+		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"), G("desk.cast.read"), G("act.report_packet"), G("act.precommit"), G("act.reply"),
 			G("act.cast"), G("act.ask"), G("act.report"), G("captures.read")},
 		Sandbox:   Sandbox{Profile: "desk_cell", UID: 61004},
 		Taint:     TaintPrivileged,
 		Memory:    Memory{WorkerMaxBytes: 768 * mib},
-		ModelRole: Front, Restart: RestartContract,
+		ModelRole: Front, Restart: RestartContract, Profile: true,
 	},
 	{
 		Name: Beat, Kind: KindRole, Carrier: CarrierDeskWorker, Parent: GrantBeatSpawn,
@@ -519,7 +519,7 @@ var system = []Desk{
 		// grants (the same narrow set, with beat.spawn so a beat can spawn
 		// sub-beats bounded by depth), 384 MiB, privileged taint, and no
 		// ownership of another desk's custodian kinds.
-		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"), G("desk.cast.read"),
+		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"), G("desk.cast.read"), G("act.report_packet"), G("act.precommit"), G("act.reply"),
 			G("act.cast"), G("act.report"), G("captures.read")},
 		Sandbox:   Sandbox{Profile: "desk_cell", UID: 61004},
 		Taint:     TaintPrivileged,
@@ -1163,4 +1163,28 @@ func (d Desk) Equal(o Desk) bool {
 		d.Profile == o.Profile && d.Prompt == o.Prompt && d.Identity == o.Identity && d.OwnChannel == o.OwnChannel &&
 		d.CellDeadline == o.CellDeadline && same(d.Modules, o.Modules) &&
 		sameGrants(d.Grants, o.Grants) && d.EndsRun == o.EndsRun && d.Parent == o.Parent
+}
+
+const FrontInbox = Front + ":" + Front
+
+var beatSlug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*(/[a-z0-9]+(-[a-z0-9]+)*){0,3}$`)
+
+func IsNewsroomInbox(id string) bool {
+	if id == FrontInbox {
+		return true
+	}
+	slug, ok := strings.CutPrefix(id, Beat+":")
+	if !ok || len(slug) > 96 || !beatSlug.MatchString(slug) {
+		return false
+	}
+	for _, s := range strings.Split(slug, "/") {
+		if s == Front || s == "offbeats" && s != slug {
+			return false
+		}
+	}
+	return true
+}
+func IsNewsroomHostInbox(id string) bool {
+	role, slug, ok := strings.Cut(id, "-host:")
+	return ok && IsNewsroomInbox(role+":"+slug)
 }

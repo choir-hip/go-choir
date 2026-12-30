@@ -1,0 +1,363 @@
+package agentcore
+
+// Failure list before implementation. Duplicate or failed publication wakes,
+// shared Beat identity, private context in Front, forged sender or revision,
+// premature cursor advancement, lost predecessor on export retry, missing
+// transclusions and cross-desk factors all break the publication contract.
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/toolregistry"
+	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
+	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
+)
+
+type newsroomPublisher struct {
+	failed   bool
+	frontErr error
+	editions []types.FrontEditionRequest
+}
+
+func (p *newsroomPublisher) PublishVersion(context.Context, StoryVersion) (bool, error) {
+	if p.failed {
+		return false, errors.New("publication refused")
+	}
+	return true, nil
+}
+func (p *newsroomPublisher) PublishVerdicts(context.Context, types.StoryVerdictsRequest) error {
+	return nil
+}
+func (p *newsroomPublisher) PublishedRoute(_, _, doc string) (string, bool) {
+	return "/pub/texture/" + doc, true
+}
+func (p *newsroomPublisher) PublishFrontEdition(_ context.Context, r types.FrontEditionRequest) error {
+	p.editions = append(p.editions, r)
+	if p.frontErr != nil {
+		return p.frontErr
+	}
+	if p.failed {
+		return errors.New("retry export")
+	}
+	return types.ValidateFrontEdition(r.Edition)
+}
+
+func TestLiveNewsroom(t *testing.T) {
+	ctx := context.Background()
+	rt, s := testRuntime(t)
+	o, c := "newsroom-test", rt.cfg.ComputerID
+	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	pub := &newsroomPublisher{failed: true}
+	rt.SetStoryPublisher(pub)
+	head := func(d string) int64 {
+		n, e := s.InboxHead(ctx, o, c, d)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return n
+	}
+	claim := types.ThreeCastForecastClaim{Claim: "Ships return", HorizonHours: 24, Probability: .72, Falsifier: "No ships", SettlementRule: "Port register"}
+	claims := []types.ThreeCastForecastClaim{claim}
+	tc := types.ThreeCast{SchemaVersion: types.ThreeCastSchemaV1, Pastcast: &types.CastFactor{Summary: "Closed"}, Nowcast: &types.CastFactor{Summary: "Open"}, Forecast: claims}
+	for _, slug := range []string{"tech", "world"} {
+		desk := "beat:" + slug
+		if _, err := rt.RegisterNewsroomBeat(ctx, o, c, worldmachine.NewsroomBeatSpec{Slug: slug, Label: slug, BeatOrigin: worldmachine.BeatOriginOwnerSeed}, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		doc := seedStory(t, s, o, c, slug, "Harbor", "Harbor opens today.", mustCanonicalJSON(map[string]any{"three_cast": tc, "autoradio": "private-signal", "clicks": 999}))
+		if _, e := rt.RegisterNewsroomStory(ctx, o, c, doc, slug, "Harbor", time.Now()); e != nil {
+			t.Fatal(e)
+		}
+		v := StoryVersion{o, c, doc, "rev-" + doc, 1}
+		pub.failed = true
+		rt.publishStoryVersion(ctx, pub, v)
+		if head(desk) != 0 {
+			t.Fatal("failed publication woke Beat")
+		}
+		pub.failed = false
+		rt.publishStoryVersion(ctx, pub, v)
+		rt.publishStoryVersion(ctx, pub, v)
+		if head(desk) != 1 {
+			t.Fatalf("%s head %d", desk, head(desk))
+		}
+		if wmAuthorEntityID(&types.RunRecord{AgentID: desk, AgentProfile: "beat"}, "", "") != "desk:newsroom:"+desk || wmTargetEntityID(desk) != "desk:newsroom:"+desk {
+			t.Fatal("shared identity")
+		}
+	}
+	reply := func(desk, host, key string, decision any) string {
+		run, e := rt.WakeRecordsInbox(ctx, o, c, desk)
+		if e != nil || run == nil || run.AgentID != desk {
+			t.Fatalf("wake %s %+v %v", desk, run, e)
+		}
+		if second, e := rt.WakeRecordsInbox(ctx, o, c, desk); e != nil || second != nil {
+			t.Fatal("active run not coalesced", e)
+		}
+		page, err := rt.loadCellRecords(ctx, o, c, desk, run.RunID)
+		if err != nil || len(page.view) != 1 || strings.Contains(page.view[0].Body, "private-signal") {
+			t.Fatal("unexpected newsroom context", desk, err)
+		}
+		packet, _ := json.Marshal(map[string]any{"kind": "evidence_update", "summary": "Port update", "work_disposition": "completed", key: decision})
+		r := rlmCallReduction{mb: rt, ledger: s, records: page, scope: ReductionScope{OwnerID: o, ComputerID: c, FromAgentID: desk, DeskAgentID: desk, FromRole: run.AgentProfile, RunID: run.RunID, CellID: "cell-" + desk}, rec: run}
+		if e := r.commitTray(ctx, []yaegikernel.StagedIntent{{Kind: yaegikernel.IntentReport, LocalID: "r1", ToDesk: host, Packet: string(packet)}}, 0); e != nil {
+			t.Fatal(e)
+		}
+		rs, e := s.ListInboxRecords(ctx, o, c, host, 0, 1)
+		if e != nil || len(rs) != 1 {
+			t.Fatal("missing reply", e)
+		}
+		return rs[0].RecordID
+	}
+	pin := types.NewsroomEntry{PublicationID: types.StoryPublicationID(o, "tech"), RevisionID: "rev-tech", VersionNumber: 1, Rank: 1, Prominence: .8}
+	beat := types.BeatDecision{SchemaVersion: types.BeatDecisionSchemaV1, BeatSlug: "tech", OrderedEntries: []types.NewsroomEntry{pin}, ThreeCast: tc, Nominations: []types.BeatNomination{{PublicationID: pin.PublicationID, Significance: "Trade", Uncertainty: "Weather", Falsifier: "Storm", Predictions: claims}}}
+	forged := pin
+	forged.VersionNumber++
+	if _, err := rt.publishedPin(ctx, o, c, "tech", forged); err == nil {
+		t.Fatal("unpublished version passed")
+	}
+	world := beat
+	world.BeatSlug = "world"
+	world.ThreeCast.Nowcast = &types.CastFactor{Summary: "World brief"}
+	world.OrderedEntries = []types.NewsroomEntry{{PublicationID: types.StoryPublicationID(o, "world"), VersionNumber: 1, RevisionID: "rev-world", Rank: 1, Prominence: .4}}
+	world.Nominations = nil
+	wid := reply("beat:world", "beat-host:world", "beat_decision", world)
+	if err := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:world"); err != nil {
+		t.Fatal(err)
+	}
+	ref := reply("beat:tech", "beat-host:tech", "beat_decision", beat)
+	if e := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:tech"); e != nil {
+		t.Fatal(e)
+	}
+	if head("front:front") != 1 {
+		t.Fatal("missing nomination")
+	}
+	pin.Lead = true
+	pin.BeatSlug = "tech"
+	front := types.FrontDecision{SchemaVersion: types.FrontDecisionSchemaV1, EditionID: "edition-1", Entries: []types.NewsroomEntry{pin}, ThreeCast: tc, NominationRefs: []string{ref}, Forecasts: claims}
+	bad := front
+	bad.NominationRefs = []string{"invented"}
+	candidate := types.CommitmentRecord{SenderInbox: "front:front", Inbox: "front-host:front", Final: true, Provenance: types.CommitmentProvenance{AgentID: "front:front", Desk: "front:front", Origin: types.OriginDeskRun}, Report: &types.CommitmentReport{FrontDecision: &bad}}
+	if err := rt.validateNewsReply(ctx, o, c, "front:front", candidate); err == nil {
+		t.Fatal("forged nomination admitted")
+	}
+	candidate.Report.FrontDecision = &front
+	candidate.SenderInbox = "beat:tech"
+	if err := rt.validateNewsReply(ctx, o, c, "front:front", candidate); err == nil {
+		t.Fatal("wrong sender admitted")
+	}
+	fid := reply("front:front", "front-host:front", "front_decision", front)
+	pub.failed = true
+	if e := rt.HandleNewsroomHostInbox(ctx, o, c, "front-host:front"); e == nil {
+		t.Fatal("export failure swallowed")
+	}
+	if n, _ := s.ReaderCursor(ctx, o, c, "front-host:front", "front-host:front"); n != 0 {
+		t.Fatal("advanced on failure")
+	}
+	pub.failed = false
+	if e := rt.HandleNewsroomHostInbox(ctx, o, c, "front-host:front"); e != nil {
+		t.Fatal(e)
+	}
+	if len(pub.editions) != 2 || string(mustCanonicalJSON(pub.editions[0])) != string(mustCanonicalJSON(pub.editions[1])) {
+		t.Fatal("replay diverged")
+	}
+	candidate.SenderInbox = "front:front"
+	if err := rt.validateNewsReply(ctx, o, c, "front:front", candidate); err == nil {
+		t.Fatal("stale predecessor accepted")
+	}
+	next := front
+	next.EditionID = "edition-2"
+	next.PredecessorEditionID = "edition-1"
+	candidate.Report.FrontDecision = &next
+	if err := rt.validateNewsReply(ctx, o, c, "front:front", candidate); err != nil {
+		t.Fatal("valid successor rejected", err)
+	}
+	rev, e := s.GetTextureRevisionOG(ctx, o, pub.editions[1].Edition.FrontRevisionID)
+	if e != nil || !strings.Contains(string(rev.BodyDoc), "transclusion") {
+		t.Fatal("index", e)
+	}
+	if _, err := rt.AssignSubbeatResearch(ctx, o, c, types.ResearchSubbeatAssignment{AssignmentID: "port-1", Subbeat: "port", Question: "Open?", CaptureIDs: []string{"d1"}}); err != nil {
+		t.Fatal(err)
+	}
+	commitSubbeatFinalReportForTest(t, rt, o, c, "port", "port-1", types.ResearchSubbeatRecommendation{AssignmentID: "port-1", Subbeat: "port", Action: types.ResearchSubbeatActionHold, Reason: "Monitoring", ThreeCast: &tc})
+	for desk, id := range map[string]string{"beat:tech": ref, "beat:world": wid, "front:front": fid, "texture:tech": "rev-tech", "research:subbeat:port": "port-1"} {
+		if strings.HasPrefix(desk, "beat:") || desk == "front:front" {
+			ev, found, err := s.WorldMachine(o, c).GetEvent(wmKernelContext(ctx), "news:"+id+":0")
+			if err != nil || !found || ev.Envelope.AuthorEntityID != newsEntity(desk) || ev.Envelope.Horizon.Sub(ev.Envelope.CreatedAt) != 24*time.Hour {
+				t.Fatal("world forecast", desk, err)
+			}
+		}
+		for _, factor := range []string{"pastcast", "nowcast", "forecast"} {
+			latest, err := rt.readDeskCastEgress(ctx, "research", toolregistry.ExecutionContext{OwnerID: o, ComputerID: c}, mustCanonicalJSON(map[string]string{"desk_id": desk, "factor": factor}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, e := rt.readDeskCastEgress(ctx, "research", toolregistry.ExecutionContext{OwnerID: o, ComputerID: c}, mustCanonicalJSON(map[string]string{"desk_id": desk, "factor": factor, "revision_ref": id}))
+			if desk == "beat:world" && factor == "nowcast" && !strings.Contains(string(raw), "World brief") {
+				t.Fatal("shared beat cast")
+			}
+			if e != nil || string(latest) != string(raw) || !strings.Contains(string(raw), desk) {
+				t.Fatal(desk, factor, e)
+			}
+		}
+	}
+}
+
+func TestNewsroomIsolation(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"beat:tech", "beat-host:world"},
+		{"beat:tech", "front:front"},
+		{"front:front", "beat:tech"},
+		{"management:o", "front-host:front"},
+		{"front:front", "texture:x"},
+		{"beat:tech", "beat:world"},
+		{"front:other", "beat:tech"},
+	} {
+		if _, e := ResolveAddress(pair[0], "o", pair[1]); e == nil {
+			t.Fatal("accepted", pair)
+		}
+	}
+	rt, _ := testRuntime(t)
+	r := &types.RunRecord{AgentID: "front:front", AgentProfile: "front"}
+	before := rt.runContextForRun(r)
+	r.Metadata = map[string]any{"autoradio": "secret", "clicks": 99, "subscriptions": "secret"}
+	if after := rt.runContextForRun(r); after != before || strings.Contains(after, "secret") {
+		t.Fatal("reader context leaked")
+	}
+}
+
+func TestNewsroomHostHardeningRegressions(t *testing.T) {
+	ctx := context.Background()
+	rt, s := testRuntime(t)
+	o, c := "newsroom-harden", rt.cfg.ComputerID
+	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	pub := &newsroomPublisher{}
+	rt.SetStoryPublisher(pub)
+
+	// 1. Canonical offbeats world-machine identity (never desk:newsroom:beat:offbeats).
+	if got := newsEntity("beat:offbeats"); got != worldmachine.NewsroomOffbeatsEntityID {
+		t.Fatalf("newsEntity(beat:offbeats) = %q, want %q", got, worldmachine.NewsroomOffbeatsEntityID)
+	}
+	if got := wmTargetEntityID("beat:offbeats"); got != worldmachine.NewsroomOffbeatsEntityID {
+		t.Fatalf("wmTargetEntityID(beat:offbeats) = %q, want %q", got, worldmachine.NewsroomOffbeatsEntityID)
+	}
+
+	claim := types.ThreeCastForecastClaim{Claim: "Port stays open", HorizonHours: 24, Probability: .75, Falsifier: "Closes", SettlementRule: "Port bulletin"}
+	claims := []types.ThreeCastForecastClaim{claim}
+	tc := types.ThreeCast{SchemaVersion: types.ThreeCastSchemaV1, Pastcast: &types.CastFactor{Summary: "Past"}, Nowcast: &types.CastFactor{Summary: "Now"}, Forecast: claims}
+
+	// Publish an offbeat story (no registered beat -> falls back to offbeats).
+	doc := seedStory(t, s, o, c, "off1", "Offbeat Port", "Offbeat port stays open.", mustCanonicalJSON(map[string]any{"three_cast": tc}))
+	rt.publishStoryVersion(ctx, pub, StoryVersion{o, c, doc, "rev-" + doc, 1})
+
+	// 2. A6 trust boundary: persisted OriginSystem Cast has empty Directive.Body.
+	assigned, err := s.ListInboxRecords(ctx, o, c, "beat:offbeats", 0, 10)
+	if err != nil || len(assigned) != 1 {
+		t.Fatalf("offbeats assignments = %d, err = %v", len(assigned), err)
+	}
+	if assigned[0].Directive == nil || assigned[0].Directive.Body != "" {
+		t.Fatalf("OriginSystem Cast carried non-empty Directive.Body: %q", assigned[0].Directive.Body)
+	}
+
+	// 3. Crash-restart round closure on beat-host:offbeats must advance cursor without wedging.
+	closure := types.NewRoundClosureRecord("beat-host:offbeats", "beat:offbeats", 1, "interrupted_by_restart", time.Now().UTC().Format(time.RFC3339Nano))
+	closure.ComputerID = c
+	if err := rt.commitNews(ctx, types.CommitInboxRecordsRequest{OwnerID: o, ComputerID: c, CommandID: "test-closure-1", Records: []types.CommitmentRecord{closure}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:offbeats"); err != nil {
+		t.Fatalf("closure wedged host inbox: %v", err)
+	}
+	if cur, _ := s.ReaderCursor(ctx, o, c, "beat-host:offbeats", "beat-host:offbeats"); cur != 1 {
+		t.Fatalf("cursor after closure = %d, want 1", cur)
+	}
+
+	// Publish a second offbeat story opening round 2 after the crash closure.
+	doc2 := seedStory(t, s, o, c, "off2", "Offbeat Port 2", "Offbeat port round 2 stays open.", mustCanonicalJSON(map[string]any{"three_cast": tc}))
+	rt.publishStoryVersion(ctx, pub, StoryVersion{o, c, doc2, "rev-" + doc2, 1})
+
+	// Submit valid offbeats Beat decision on round 2 (proving closure did not wedge host).
+	pin := types.NewsroomEntry{PublicationID: types.StoryPublicationID(o, doc2), RevisionID: "rev-" + doc2, VersionNumber: 1, Rank: 1, Prominence: .7}
+	beatDec := types.BeatDecision{
+		SchemaVersion:  types.BeatDecisionSchemaV1,
+		BeatSlug:       worldmachine.NewsroomRoleOffbeats,
+		OrderedEntries: []types.NewsroomEntry{pin},
+		ThreeCast:      tc,
+		Nominations:    []types.BeatNomination{{PublicationID: pin.PublicationID, Significance: "Trade", Uncertainty: "Weather", Falsifier: "Storm", Predictions: claims}},
+	}
+	run, err := rt.WakeRecordsInbox(ctx, o, c, "beat:offbeats")
+	if err != nil || run == nil {
+		t.Fatalf("wake beat:offbeats: %v", err)
+	}
+	page, err := rt.loadCellRecords(ctx, o, c, "beat:offbeats", run.RunID)
+	if err != nil || len(page.view) < 2 || !strings.Contains(page.view[len(page.view)-1].Body, "Offbeat port round 2 stays open.") {
+		t.Fatalf("hydrated newsAssignmentView missing public story text: %v %+v", err, page.view)
+	}
+	packet, _ := json.Marshal(map[string]any{"kind": "evidence_update", "summary": "Offbeat update", "work_disposition": "completed", "beat_decision": beatDec})
+	red := rlmCallReduction{mb: rt, ledger: s, records: page, scope: ReductionScope{OwnerID: o, ComputerID: c, FromAgentID: "beat:offbeats", DeskAgentID: "beat:offbeats", FromRole: run.AgentProfile, RunID: run.RunID, CellID: "cell-off"}, rec: run}
+	if err := red.commitTray(ctx, []yaegikernel.StagedIntent{{Kind: yaegikernel.IntentReport, LocalID: "r1", ToDesk: "beat-host:offbeats", Packet: string(packet)}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:offbeats"); err != nil {
+		t.Fatal(err)
+	}
+	beatApplied, err := rt.appliedNews(ctx, o, c, "beat:offbeats", "")
+	if err != nil || beatApplied == nil {
+		t.Fatalf("applied offbeats decision missing: %v", err)
+	}
+	ev, found, err := s.WorldMachine(o, c).GetEvent(wmKernelContext(ctx), "news:"+beatApplied.RecordID+":0")
+	if err != nil || !found || ev.Envelope.AuthorEntityID != worldmachine.NewsroomOffbeatsEntityID {
+		t.Fatalf("offbeats WM event author = %q (found=%v err=%v), want %q", ev.Envelope.AuthorEntityID, found, err, worldmachine.NewsroomOffbeatsEntityID)
+	}
+
+	// Verify Front nomination OriginSystem Cast also has empty Directive.Body.
+	frontAssigned, err := s.ListInboxRecords(ctx, o, c, "front:front", 0, 10)
+	if err != nil || len(frontAssigned) != 1 || frontAssigned[0].Directive.Body != "" {
+		t.Fatalf("Front OriginSystem Cast violated A6: %v %+v", err, frontAssigned)
+	}
+
+	// 4. Permanent Store B 409 Conflict advances cursor, emits zero orphaned WM claims, and leaves Front unblocked.
+	pin.Lead = true
+	pin.BeatSlug = worldmachine.NewsroomRoleOffbeats
+	front1 := types.FrontDecision{
+		SchemaVersion:  types.FrontDecisionSchemaV1,
+		EditionID:      "edition-conflict",
+		Entries:        []types.NewsroomEntry{pin},
+		ThreeCast:      tc,
+		NominationRefs: []string{beatApplied.RecordID},
+		Forecasts:      claims,
+	}
+	frun, err := rt.WakeRecordsInbox(ctx, o, c, "front:front")
+	if err != nil || frun == nil {
+		t.Fatalf("wake front: %v", err)
+	}
+	fpage, err := rt.loadCellRecords(ctx, o, c, "front:front", frun.RunID)
+	if err != nil || len(fpage.view) != 1 || !strings.Contains(fpage.view[0].Body, "Offbeat port round 2 stays open.") {
+		t.Fatalf("hydrated front view missing story text: %v %+v", err, fpage.view)
+	}
+	fpacket, _ := json.Marshal(map[string]any{"kind": "evidence_update", "summary": "Front 1", "work_disposition": "completed", "front_decision": front1})
+	fred := rlmCallReduction{mb: rt, ledger: s, records: fpage, scope: ReductionScope{OwnerID: o, ComputerID: c, FromAgentID: "front:front", DeskAgentID: "front:front", FromRole: frun.AgentProfile, RunID: frun.RunID, CellID: "cell-f1"}, rec: frun}
+	if err := fred.commitTray(ctx, []yaegikernel.StagedIntent{{Kind: yaegikernel.IntentReport, LocalID: "r1", ToDesk: "front-host:front", Packet: string(fpacket)}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	hostRecs, _ := s.ListInboxRecords(ctx, o, c, "front-host:front", 0, 10)
+	rejectedID := hostRecs[0].RecordID
+	pub.frontErr = &platformStatusError{Path: types.FrontEditionPath, Status: 409, Body: "front edition conflict"}
+	if err := rt.HandleNewsroomHostInbox(ctx, o, c, "front-host:front"); err != nil {
+		t.Fatalf("permanent 409 wedged front-host: %v", err)
+	}
+	headNow, _ := s.InboxHead(ctx, o, c, "front-host:front")
+	curNow, _ := s.ReaderCursor(ctx, o, c, "front-host:front", "front-host:front")
+	if curNow != headNow {
+		t.Fatalf("cursor=%d != head=%d after permanent 409", curNow, headNow)
+	}
+	if _, found, _ := s.WorldMachine(o, c).GetEvent(wmKernelContext(ctx), "news:"+rejectedID+":0"); found {
+		t.Fatal("rejected Front edition left orphaned WM forecast event")
+	}
+	if applied, err := rt.appliedNews(ctx, o, c, "front:front", ""); err != nil || applied != nil {
+		t.Fatalf("rejected Front decision treated as applied: %+v %v", applied, err)
+	}
+}

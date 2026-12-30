@@ -45,7 +45,7 @@ func (rt *Runtime) corePrompt() string {
 // prompt must not carry: its identifiers, its requester, its assignment, the
 // operation it supervises. Empty when the run has none.
 func (rt *Runtime) runContextForRun(rec *types.RunRecord) string {
-	if rec == nil {
+	if rec == nil || deskmanifest.IsNewsroomInbox(rec.AgentID) {
 		return ""
 	}
 	var b strings.Builder

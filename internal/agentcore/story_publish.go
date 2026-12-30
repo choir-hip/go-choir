@@ -752,3 +752,22 @@ func (p *httpStoryPublisher) EntityCandidates(ctx context.Context, req types.Ent
 func (p *httpStoryPublisher) PublishVerdicts(ctx context.Context, req types.StoryVerdictsRequest) error {
 	return p.post(ctx, p.platformURL, types.StoryVerdictsPath, req, nil)
 }
+
+type FrontEditionPublisher interface {
+	PublishFrontEdition(context.Context, types.FrontEditionRequest) error
+}
+
+func (p *httpStoryPublisher) PublishFrontEdition(ctx context.Context, req types.FrontEditionRequest) error {
+	var ack struct {
+		EditionID string `json:"edition_id"`
+		Digest    string `json:"decision_digest"`
+		Recorded  int    `json:"recorded"`
+	}
+	if err := p.post(ctx, p.platformURL, types.FrontEditionPath, req, &ack); err != nil {
+		return err
+	}
+	if ack.EditionID != req.Edition.EditionID || ack.Digest != req.Edition.DecisionDigest || ack.Recorded != len(req.Edition.Entries) {
+		return fmt.Errorf("front edition acknowledgement mismatch")
+	}
+	return nil
+}

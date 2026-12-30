@@ -201,6 +201,15 @@ func ResolveAddress(fromAgentID, ownerID, toDesk string) (Route, error) {
 		return Route{}, nil
 	}
 
+	if fromDesk == deskmanifest.Beat || fromDesk == deskmanifest.Front {
+		if deskmanifest.IsNewsroomInbox(fromAgentID) && to == newsHost(fromAgentID) {
+			return Route{Inbox: to, OnRoute: true}, nil
+		}
+		return Route{}, fmt.Errorf("invalid scoped newsroom route %s to %s", fromAgentID, to)
+	}
+	if toName == deskmanifest.Beat || toName == deskmanifest.Front || deskmanifest.IsNewsroomHostInbox(to) {
+		return Route{}, fmt.Errorf("reserved newsroom inbox %s", to)
+	}
 	// Scoped subbeat Research routing: a subbeat Research desk may address
 	// its own host inbox research-host:<subbeat> OR a distinct peer subbeat
 	// Research desk research:subbeat:<peer> for four-stroke cross-subbeat

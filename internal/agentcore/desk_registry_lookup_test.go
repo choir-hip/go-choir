@@ -17,7 +17,13 @@ import (
 // registry, and each answers as the list it replaced.
 
 func TestDeskCarrierLiveEqualsTheClosedList(t *testing.T) {
-	live := map[string]bool{agentprofile.Management: true, agentprofile.Texture: true, agentprofile.Research: true}
+	live := map[string]bool{
+		agentprofile.Management: true,
+		agentprofile.Texture:    true,
+		agentprofile.Research:   true,
+		deskmanifest.Beat:       true,
+		deskmanifest.Front:      true,
+	}
 	for _, name := range deskmanifest.Names() {
 		d, _ := deskmanifest.Lookup(name)
 		if d.Kind == deskmanifest.KindApp {

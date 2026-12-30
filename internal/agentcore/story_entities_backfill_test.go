@@ -33,7 +33,7 @@ import (
 
 // seedStory starts a story lifecycle whose head is text, as a story looks
 // once Texture has written it, and returns its doc id.
-func seedStory(t *testing.T, s *store.Store, owner, computer, docID, title, text string) string {
+func seedStory(t *testing.T, s *store.Store, owner, computer, docID, title, text string, metadata ...json.RawMessage) string {
 	t.Helper()
 	trajectoryID, texture := "trajectory-"+docID, agentprofile.Texture+":"+docID
 	now := time.Now().UTC()
@@ -45,6 +45,9 @@ func seedStory(t *testing.T, s *store.Store, owner, computer, docID, title, text
 		InitialDocument: types.Document{DocID: docID, OwnerID: owner, ComputerID: computer, TrajectoryID: trajectoryID, Title: title, CreatedAt: now, UpdatedAt: now},
 		InitialRevision: types.Revision{RevisionID: "rev-" + docID, DocID: docID, OwnerID: owner, ComputerID: computer, TrajectoryID: trajectoryID, AuthorKind: types.AuthorUser, AuthorLabel: owner, Content: text, CreatedAt: now},
 		Agent:           types.AgentRecord{AgentID: texture, OwnerID: owner, ComputerID: computer, Profile: agentprofile.Texture, Role: agentprofile.Texture, ChannelID: docID, CreatedAt: now, UpdatedAt: now},
+	}
+	if len(metadata) > 0 {
+		start.InitialRevision.Metadata = metadata[0]
 	}
 	start.StartRequestDigest, _ = store.ComputeStartLifecycleRequestDigest(start)
 	if _, err := s.StartLifecycle(context.Background(), start); err != nil {

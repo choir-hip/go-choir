@@ -87,6 +87,9 @@ func NormalizeBeatSubject(raw string) (slug, subject string, depth int, isFront 
 	}
 	s = strings.TrimPrefix(s, "beat:")
 	s = strings.TrimPrefix(s, worldmachine.NewsroomBeatPrefix)
+	if s == worldmachine.NewsroomRoleOffbeats {
+		return s, worldmachine.NewsroomOffbeatsEntityID, 1, false, nil
+	}
 	norm, err := worldmachine.NormalizeBeatSlug(s)
 	if err != nil {
 		return "", "", 0, false, beatIndexErr("invalid beat subject %q: %v", raw, err)
@@ -1223,6 +1226,9 @@ func (rt *Runtime) persistBeatIndexV2(ctx context.Context, ownerID, computerID, 
 	} else {
 		if strings.TrimSpace(docRec.TrajectoryID) != "" {
 			return "", beatIndexErr("document %q is a lifecycle story Texture; a beat never writes a story", docID)
+		}
+		if docRec.ComputerID != "" && docRec.ComputerID != computerID {
+			return "", beatIndexErr("index belongs to another computer")
 		}
 		if docRec.OwnerID != ownerID {
 			return "", beatIndexErr("document %q belongs to another owner", docID)

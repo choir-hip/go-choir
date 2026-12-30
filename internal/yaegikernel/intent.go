@@ -183,6 +183,7 @@ type TextureWrite struct {
 	Entities []string `json:"entities,omitempty"`
 	// ProminenceHorizons optionally declares multi-horizon prominence forecasts
 	// over the story's topical entities (K9 Station WM6, R56-R58).
+	ThreeCast          *types.ThreeCast               `json:"three_cast,omitempty"`
 	ProminenceHorizons []types.ProminenceForecastSpec `json:"prominence_horizons,omitempty"`
 	// CitedStories optionally names cited Choir story doc/event IDs to link via
 	// CiteTranscludes on the world-machine hypergraph (K9 Station WM6, R62/R64).

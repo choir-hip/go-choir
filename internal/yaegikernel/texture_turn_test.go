@@ -150,3 +150,18 @@ func TestTextureWriteRejectsHorizonOverflowAndUnboundedEntities(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteStagesValidatedThreeCast(t *testing.T) {
+	scope, hooks := textureTurnScope(t)
+	if _, err := scope.Write("@insert end\nA claim.", "story", `{"three_cast":{"schema_version":"forged"}}`); err == nil {
+		t.Fatal("invalid cast staged")
+	}
+	if _, err := scope.Write("@insert end\nA claim.", "story", `{"three_cast":{"schema_version":"choir.three_cast.v1","nowcast":{"summary":"Harbor opens"}}}`); err != nil {
+		t.Fatal(err)
+	}
+	intents := hooks.End()
+	var turn TextureTurn
+	if len(intents) != 1 || json.Unmarshal([]byte(intents[0].Body), &turn) != nil || turn.Write == nil || turn.Write.ThreeCast == nil || turn.Write.ThreeCast.Nowcast.Summary != "Harbor opens" {
+		t.Fatal("lost story cast")
+	}
+}

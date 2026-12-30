@@ -780,11 +780,19 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			// R4: the acting desk's commitment pack rides the same frame —
 			// score-free by construction (types.ActingPack), so the
 			// epistemic boundary holds on the wire.
-			pack := actingCommitmentPackForDesk(ctx, rt, execCtx)
+			newsroom := deskRole == deskmanifest.Front || deskRole == deskmanifest.Beat
+			var pack *types.ActingPack
+			if !newsroom {
+				pack = actingCommitmentPackForDesk(ctx, rt, execCtx)
+			}
 			// RLM prompt-as-variable: pending update_coagent records ride the
 			// frame so choir.Updates() exposes them inside the cell. The chat
 			// wake turn carries only ids.
-			updates, updatesRemaining, updatesTooLarge := pendingCellUpdatesWindow(ctx, rt, execCtx)
+			var updates []yaegikernel.PendingUpdate
+			var updatesRemaining, updatesTooLarge int
+			if !newsroom {
+				updates, updatesRemaining, updatesTooLarge = pendingCellUpdatesWindow(ctx, rt, execCtx)
+			}
 			// A story's research desk reads its story's entity analysis,
 			// built at the run's first cell (slice c0 §4).
 			analysis := rt.storyAnalysisFor(ctx, deskRole, execCtx)
@@ -820,7 +828,14 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			// A run on a session that earlier runs read into starts with
 			// their labels: the values they defined are still defined.
 			rt.seedRunLabels(execCtx.RunID, workers.sessionLabels(lease))
-			shownCalibration, delivery := rt.calibrationReadableForRun(ctx, execCtx.RunRecord)
+			var shownCalibration *types.CalibrationDigest
+			var delivery string
+			if newsroom {
+				// Editorial cells consume only the validated records projection.
+				reduction.inbox = nil
+			} else {
+				shownCalibration, delivery = rt.calibrationReadableForRun(ctx, execCtx.RunRecord)
+			}
 			res, evalErr := w.EvalFrame(evalCtx, yaegikernel.SessionFrame{Source: input.Source, RunID: execCtx.RunID, Inbox: reduction.inbox, Doc: docSnapshot, Pack: pack,
 				Updates: updates, Records: reduction.records.view, RecordsAfter: reduction.records.after, Analysis: analysis, Calibration: shownCalibration,
 				Backlog: frameBacklog(reduction.records.remaining, updatesRemaining, updatesTooLarge)})
@@ -1561,6 +1576,9 @@ func (rt *Runtime) deskEgress(egrCtx context.Context, deskRole string, cellExec 
 
 // deskEgressRead dispatches one egress call; deskEgress labels its result.
 func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellExec toolregistry.ExecutionContext, action yaegikernel.BrokerAction, payload json.RawMessage) (json.RawMessage, error) {
+	if (deskRole == deskmanifest.Front || deskRole == deskmanifest.Beat) && action != yaegikernel.ActionReadDeskCast && action != yaegikernel.ActionTextureCheck {
+		return nil, fmt.Errorf("newsroom desks read only published assignments and casts")
+	}
 	if action == yaegikernel.ActionSystem1 {
 		return rt.system1Egress(egrCtx, deskRole, cellExec, payload)
 	}

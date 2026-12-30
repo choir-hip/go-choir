@@ -57,14 +57,40 @@ func (rt *Runtime) readDeskCastEgress(ctx context.Context, deskRole string, cell
 	}
 	isMgmt := role == deskmanifest.AdmitterName()
 
+	if role == deskmanifest.Front && !deskmanifest.IsNewsroomInbox(targetDesk) {
+		return nil, fmt.Errorf("refused: Front reads only committed newsroom casts")
+	}
 	var view types.DeskCastView
 	switch {
+	case deskmanifest.IsNewsroomInbox(targetDesk):
+		var rec *types.CommitmentRecord
+		rec, err = rt.appliedNews(withKernelReader(ctx), ownerID, computerID, targetDesk, revisionRef)
+		if err == nil && rec == nil {
+			err = fmt.Errorf("no applied decision on %s", targetDesk)
+		}
+		if err == nil {
+			var tc types.ThreeCast
+			if targetDesk == deskmanifest.FrontInbox {
+				tc = rec.Report.FrontDecision.ThreeCast
+				tc.Scale = types.ThreeCastScaleFront
+			} else {
+				tc = rec.Report.BeatDecision.ThreeCast
+				tc.Scale = types.ThreeCastScaleBeat
+			}
+			tc.DeskID, tc.RevisionRef, tc.CutoffAt = targetDesk, rec.RecordID, rec.Provenance.CommittedAt
+			labels := types.NewLabelSet(rec.Provenance.Labels...).Union(types.NewLabelSet(types.LabelWorldUntrusted))
+			var okCast bool
+			view, okCast = tc.ExtractDeskCastView(factor, rec.RecordID, labels.Strings())
+			if !okCast {
+				err = fmt.Errorf("missing cast factor")
+			}
+		}
 	case deskmanifest.IsResearchSubbeatInbox(targetDesk):
 		view, err = rt.readSubbeatResearchDeskCast(ctx, ownerID, computerID, targetDesk, factor, revisionRef, isMgmt)
 	case deskmanifest.IsDocumentInbox(targetDesk):
 		view, err = rt.readTextureDeskCast(ctx, ownerID, computerID, targetDesk, factor, revisionRef, cellExec.AgentID, isMgmt)
 	default:
-		return nil, fmt.Errorf("choir.ReadDeskCast: unsupported target desk %q (supported: research:subbeat:<slug>, texture:<doc_id>)", targetDesk)
+		return nil, fmt.Errorf("choir.ReadDeskCast: unsupported target desk %q (supported: research:subbeat:<slug>, texture:<doc_id>, beat:<slug>, front:front)", targetDesk)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("choir.ReadDeskCast(%s, %s): %w", targetDesk, factor, err)

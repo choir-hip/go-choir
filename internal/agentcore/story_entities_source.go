@@ -233,6 +233,13 @@ func (rt *Runtime) publishStoryVersion(ctx context.Context, publisher StoryPubli
 	}
 	log.Printf("story publish: %s published v%d (revision %s)", v.DocID, v.Revision, v.RevisionID)
 	rt.paperFunnel.recordPublished(v.DocID, first)
+	if rt.store != nil {
+		assignCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storyPublishTimeout)
+		defer cancel()
+		if err := rt.assignPublication(assignCtx, publisher, v); err != nil {
+			log.Printf("newsroom assignment %s v%d: %v", v.DocID, v.Revision, err)
+		}
+	}
 	if entities, ok := publisher.(StoryEntityPublisher); ok {
 		// The export has its own deadline: a publish a retry recovered ran on a
 		// fresh context, and the job's may be spent.

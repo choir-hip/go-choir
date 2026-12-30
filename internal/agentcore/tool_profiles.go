@@ -320,10 +320,10 @@ func buildRLMAssignedEngineeringRegistry(rt *Runtime) (*toolregistry.ToolRegistr
 // is per-profile so each desk owns its promoted carrier state.
 func deskCarrierLive(profile string) bool {
 	// The desk registry says (MA2.5, desks design F3): a confined desk-worker
-	// carrier that is a root desk runs on the cell carrier. A run role is not
-	// a desk anyone starts work on; an unknown name is false.
+	// carrier normally runs at a root desk. Beat is the subject-scoped
+	// role with its own persistent inbox and independent cell runs.
 	d, ok := deskmanifest.Lookup(profile)
-	return ok && d.Profile && d.Kind != deskmanifest.KindRole && d.Carrier == deskmanifest.CarrierDeskWorker
+	return ok && d.Profile && (d.Kind != deskmanifest.KindRole || profile == deskmanifest.Beat) && d.Carrier == deskmanifest.CarrierDeskWorker
 }
 
 // buildDeskCellRegistry is the host-cell sealed overlay for a non-capsule desk

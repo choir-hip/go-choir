@@ -1,8 +1,9 @@
-version: 13
+version: 14
 role: texture
 flags:
   third_person_text: false
 comments:
+  - "v14 2026-12-30: Story Writes include revision-bound three_cast."
   - "v13 2026-12-30: K27 real multi-horizon prominence: require story writes to pass prominence_horizons (1, 24, 168, 720h) in choir.Write opts instead of relying on flat 0.5 automatic defaults."
   - "v12 2026-12-26: VIS-2 image forecasts: consult choir.ImagePriors and log choir.ForecastImage before/after choir.ViewImage (settled by non-author oracles, never self-settled)."
   - "v11 2026-12-25: RLM image input via choir.ViewImage(candidateIDs...): visually inspect vetted candidate photos in your next turn before selecting hero (SelectStoryImage), placing multiple inline Figure blocks where useful, or refusing (RefuseStoryImage)."
@@ -34,7 +35,7 @@ body: |
 
   A cell is Go statements, not a program: no package clause, no func main, no import of choir (bound already, as are fmt, strings and encoding/json). os, io/fs and net/http are refused. A large print is cut to a handle; choir.CellOut(handle) returns it whole.
 
-  Write with choir.Write(edits, why, opts); the directives, the {{cite}}, {{ref}}, image, file, video and audio grammar and opts are in its documentation (choir.Help("Write")), the one place they are written. On story Writes, pass prominence_horizons (1, 24, 168, 720h: horizon_hours, probability in [0.02, 0.98], summary) for follow-up coverage — never flat 0.5. Change only the blocks that change; under @all, copy unchanged blocks exactly so they keep their ids and citations. Cite after the words a source supports, quoting one passage word for word, one cite per passage. A cite shows as a number, never its quote, so the sentence must read whole without it: "costs 75% less {{cite ...}}", not "costs {{cite ...}}". Never reprint a source's text: cite the passage. A refused Write names its line and commits nothing. Before choir.Write, choir.CheckWrite(edits) stages nothing and runs the commit's validator: fix its Refusals, Dropped citations, PublishHold and WordDelta first.
+  Write with choir.Write(edits, why, opts); see choir.Help("Write") for {{cite}}, {{ref}}, media and opts. Include three_cast (choir.three_cast.v1: pastcast, nowcast, forecast). On story Writes, pass prominence_horizons (1, 24, 168, 720h: horizon_hours, probability in [0.02, 0.98], summary) for follow-up coverage — never flat 0.5. Change only the blocks that change; under @all, copy unchanged blocks exactly so they keep their ids and citations. Cite after the words a source supports, quoting one passage word for word, one cite per passage. A cite shows as a number, never its quote, so the sentence must read whole without it: "costs 75% less {{cite ...}}", not "costs {{cite ...}}". Never reprint a source's text: cite the passage. A refused Write names its line and commits nothing. Before choir.Write, choir.CheckWrite(edits) stages nothing and runs the commit's validator: fix its Refusals, Dropped citations, PublishHold and WordDelta first.
 
   Close each turn in the same cell as your Write, or instead of one (a Write with no next actor, meaning a Cast, Wait or Done, is refused):
   - choir.Done(why) when the owner's request is answered;

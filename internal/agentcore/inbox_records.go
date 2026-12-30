@@ -112,6 +112,9 @@ func (rt *Runtime) loadCellRecords(ctx context.Context, ownerID, computerID, des
 		}
 		skipped := int64(0)
 		for _, rec := range page {
+			if deskmanifest.IsNewsroomInbox(inbox) && !trustedNewsAssignment(rec, inbox) {
+				return cellRecords{}, fmt.Errorf("untrusted newsroom input %s", rec.RecordID)
+			}
 			if !isSupersededTaskReport(rec) {
 				recs = append(recs, rec)
 			} else if rec.InboxSeq > after {
@@ -136,6 +139,11 @@ func (rt *Runtime) loadCellRecords(ctx context.Context, ownerID, computerID, des
 		// the Texture request it serves (engineering cannot read the
 		// parent's inbox).
 		rt.engineeringRequestView(ctx, ownerID, computerID, rec, &view)
+		if deskmanifest.IsNewsroomInbox(inbox) && trustedNewsAssignment(rec, inbox) {
+			if err := rt.newsAssignmentView(ctx, ownerID, computerID, inbox, rec, &view); err != nil {
+				return cellRecords{}, err
+			}
+		}
 		if rec.Support != nil && len(rec.Support.Pairs) > 0 {
 			// A support_pairs list minted before support judgement left
 			// management (support-judgement-to-jev-design-2026-10-14): its
@@ -526,6 +534,7 @@ func reportBodyFromPacket(rawPacket, claim string) (*types.CommitmentReport, boo
 	for _, c := range packet.Claims {
 		report.Claims = append(report.Claims, types.ReportClaim{Text: c.Text, Sources: c.SourceIDs})
 	}
+	report.BeatDecision, report.FrontDecision = packet.BeatDecision, packet.FrontDecision
 	report.Summary = clipReportText(packet.Summary, reportSummaryRunes)
 	for _, n := range packet.Notes {
 		if n = clipReportText(n, reportNoteRunes); n != "" && len(report.Notes) < reportNotesMax {
@@ -741,6 +750,24 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 		if err != nil {
 			return nil, err
 		}
+		if deskmanifest.IsNewsroomInbox(r.scope.DeskAgentID) {
+			// Do not close a second round against a predecessor awaiting export.
+			host := newsHost(r.scope.DeskAgentID)
+			h, err := rt.store.InboxHead(ctx, r.scope.OwnerID, r.scope.ComputerID, host)
+			if err != nil {
+				return nil, err
+			}
+			cur, err := rt.store.ReaderCursor(ctx, r.scope.OwnerID, r.scope.ComputerID, host, host)
+			if err != nil {
+				return nil, err
+			}
+			if h > cur {
+				return nil, fmt.Errorf("prior editorial decision still applying")
+			}
+			if err := rt.validateNewsReply(ctx, r.scope.OwnerID, r.scope.ComputerID, r.scope.DeskAgentID, rec); err != nil {
+				return nil, err
+			}
+		}
 		if deskmanifest.IsResearchSubbeatInbox(r.scope.DeskAgentID) && rec.Report != nil {
 			if err := r.bindResearchSubbeatReply(ctx, &rec, toInbox, in); err != nil {
 				return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
@@ -783,7 +810,7 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 	// the cell's own records so each localIDs index still names its record.
 	records = append(records, r.engineeringProgressRelays(ctx, records)...)
 	cursor := r.records.cursorAdvance()
-	if len(records) == 0 && deskmanifest.AdmitsAssignments(deskProfile) {
+	if len(records) == 0 && (deskmanifest.AdmitsAssignments(deskProfile) || deskmanifest.IsNewsroomInbox(r.scope.DeskAgentID)) {
 		// A management cell that only read marks nothing; its turn's end
 		// does (markTurnRecordsRead). A turn that read captures and then
 		// failed left them marked read and never disposed
@@ -1090,6 +1117,8 @@ const admitterInboxPrompt = "Your inbox has new records: read them with choir.Re
 // desk holds now; ok is false for a desk that is not a records desk.
 func recordsInboxPromptFor(profile string) (string, bool) {
 	switch {
+	case profile == deskmanifest.Beat || profile == deskmanifest.Front:
+		return newsroomPrompt(profile), true
 	case deskmanifest.SpawnsResearch(profile):
 		return researchInboxPrompt, true
 	case deskmanifest.AdmitsAssignments(profile):
@@ -1106,6 +1135,10 @@ const researchStoryEntitiesPrompt = "When you send your final Report the platfor
 // desk's prompt, and for a story's research desk under the finish rule the
 // ask to record the story's entities.
 func (rt *Runtime) recordsInboxPrompt(ctx context.Context, ownerID, computerID, deskAgentID string) string {
+	if deskmanifest.IsNewsroomInbox(deskAgentID) {
+		role, _, _ := strings.Cut(deskAgentID, ":")
+		return newsroomPrompt(role)
+	}
 	if deskmanifest.IsResearchSubbeatInbox(deskAgentID) {
 		return subbeatResearchInboxPrompt
 	}
@@ -1155,6 +1188,8 @@ func (rt *Runtime) WakeRecordsInbox(ctx context.Context, ownerID, computerID, de
 	var err error
 	if isApp {
 		agent, err = rt.ensureAppDeskAgent(ctx, ownerID, computerID, deskAgentID, appDesk)
+	} else if profile == deskmanifest.Beat || profile == deskmanifest.Front {
+		agent, err = rt.ensureNewsDesk(ctx, ownerID, computerID, deskAgentID)
 	} else if deskmanifest.IsResearchSubbeatInbox(deskAgentID) {
 		agent, err = rt.ensureResearchSubbeatDeskAgent(ctx, ownerID, computerID, deskAgentID)
 	} else if deskmanifest.AdmitsAssignments(profile) {

@@ -91,3 +91,24 @@ func TestStoryVersionWithoutAProxyURLIsAGapThatSaysSo(t *testing.T) {
 		t.Fatalf("verdicts without a proxy URL: %v", err)
 	}
 }
+
+func TestNewsroomFrontPublisherRequiresMatchingReceipt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req types.FrontEditionRequest
+		if r.Method != "POST" || r.URL.Path != types.FrontEditionPath || json.NewDecoder(r.Body).Decode(&req) != nil || req.Edition.PredecessorEditionID != "prior" || req.ComputerID != "paper" {
+			http.Error(w, "wrong request", 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"edition_id": "edition", "decision_digest": "digest", "recorded": 1})
+	}))
+	defer srv.Close()
+	p := NewHTTPStoryPublisher("", srv.URL).(FrontEditionPublisher)
+	req := types.FrontEditionRequest{OwnerID: "owner", ComputerID: "paper", Edition: types.FrontEdition{EditionID: "edition", DecisionDigest: "digest", PredecessorEditionID: "prior", Entries: []types.FrontEditionEntry{{}}}}
+	if err := p.PublishFrontEdition(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	req.Edition.DecisionDigest = "other"
+	if err := p.PublishFrontEdition(context.Background(), req); err == nil {
+		t.Fatal("unmatched receipt accepted")
+	}
+}

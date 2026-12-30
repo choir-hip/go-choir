@@ -364,6 +364,25 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 	if meta == nil {
 		meta = map[string]any{}
 	}
+	// A cast belongs to this exact revision. Never inherit a prior cast.
+	delete(meta, "three_cast")
+	if tc := turn.Write.ThreeCast; tc != nil {
+		if err := types.ValidateThreeCast(tc); err != nil {
+			return "", err
+		}
+		clean := types.NormalizeThreeCast(tc)
+		if clean == nil {
+			return "", fmt.Errorf("empty three_cast")
+		}
+		clean.DeskID, clean.Scale, clean.RevisionRef, clean.CutoffAt = "", types.ThreeCastScaleStory, "", ""
+		meta["three_cast"] = clean
+	}
+	if len(turn.Write.ProminenceHorizons) > 0 {
+		meta["prominence_horizons"] = turn.Write.ProminenceHorizons
+	}
+	if len(turn.Write.Entities) > 0 {
+		meta["topical_entities"] = turn.Write.Entities
+	}
 	meta["texture_write_why"] = strings.TrimSpace(turn.Write.Why)
 	if len(turn.Reports) > 0 {
 		meta["texture_research_reports"] = turn.Reports

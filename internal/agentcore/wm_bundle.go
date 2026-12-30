@@ -75,6 +75,13 @@ func wmStoryDeskEntityID(docID string) string {
 // trusted host run record (matching declareWriter / objectgraph.DeskWriter).
 // Never reads cell-authored fields.
 func wmAuthorEntityID(rec *types.RunRecord, fallbackRole, fallbackAgentID string) string {
+	agent := fallbackAgentID
+	if rec != nil && rec.AgentID != "" {
+		agent = rec.AgentID
+	}
+	if deskmanifest.IsNewsroomInbox(agent) {
+		return newsEntity(agent)
+	}
 	role := ""
 	if rec != nil {
 		role = strings.TrimSpace(rec.AgentProfile)
@@ -105,6 +112,9 @@ func wmAuthorEntityID(rec *types.RunRecord, fallbackRole, fallbackAgentID string
 
 func wmTargetEntityID(toDesk string) string {
 	toDesk = strings.TrimSpace(toDesk)
+	if deskmanifest.IsNewsroomInbox(toDesk) {
+		return newsEntity(toDesk)
+	}
 	if toDesk == "" {
 		return ""
 	}
@@ -234,6 +244,11 @@ func (r *rlmCallReduction) bundleWorldMachineForAct(ctx context.Context, in yaeg
 		return nil
 	}
 	wm := rt.store.WorldMachine(ownerID, computerID)
+	// A newsroom report has its own explicit horizon claims. The applier
+	// records them after validation, without an inferred answer self-score.
+	if deskmanifest.IsNewsroomInbox(r.scope.DeskAgentID) && in.Kind == yaegikernel.IntentReport {
+		return nil
+	}
 	authorID := wmAuthorEntityID(r.rec, r.scope.FromRole, r.scope.DeskAgentID)
 	createdAt := wmRecordCommittedAt(rec)
 	if err := wmEnsureEntity(ctx, wm, worldmachine.Entity{

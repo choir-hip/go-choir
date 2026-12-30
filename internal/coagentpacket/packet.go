@@ -138,6 +138,16 @@ func Validate(packet types.SourcePacket) error {
 			return fmt.Errorf("update_coagent recommendation: %w", err)
 		}
 	}
+	if packet.BeatDecision != nil {
+		if err := types.ValidateBeatDecision(*packet.BeatDecision); err != nil {
+			return err
+		}
+	}
+	if packet.FrontDecision != nil {
+		if err := types.ValidateFrontDecision(*packet.FrontDecision); err != nil {
+			return err
+		}
+	}
 	if Empty(packet) {
 		return fmt.Errorf("update_coagent requires at least one of claims, sources, actions, questions, or notes")
 	}
@@ -327,7 +337,7 @@ func Empty(packet types.SourcePacket) bool {
 		len(packet.Actions) == 0 &&
 		len(packet.Questions) == 0 &&
 		len(packet.Notes) == 0 &&
-		packet.Recommendation == nil
+		packet.Recommendation == nil && packet.BeatDecision == nil && packet.FrontDecision == nil
 }
 
 func trimNonEmpty(items []string) []string {

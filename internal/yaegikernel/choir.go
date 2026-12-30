@@ -1667,6 +1667,7 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 	if len(opts) > 2 {
 		return "", fmt.Errorf("choir: Write refused, nothing staged: expected at most 2 optional arguments (pSupported, tense or options map), got %d", len(opts))
 	}
+	var threeCast *types.ThreeCast
 	for _, arg := range opts {
 		if arg == nil {
 			continue
@@ -1688,6 +1689,7 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 				Tense              string                         `json:"tense"`
 				HorizonHours       float64                        `json:"horizon_hours"`
 				Entities           []string                       `json:"entities"`
+				ThreeCast          *types.ThreeCast               `json:"three_cast"`
 				ProminenceHorizons []types.ProminenceForecastSpec `json:"prominence_horizons"`
 				CitedStories       []string                       `json:"cited_stories"`
 				CitedPredictions   []string                       `json:"cited_predictions"`
@@ -1714,6 +1716,15 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 			cleanEntities, err := types.ValidateTextureWriteBounds(m.HorizonHours, combinedEntities)
 			if err != nil {
 				return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
+			}
+			if m.ThreeCast != nil {
+				if err := types.ValidateThreeCast(m.ThreeCast); err != nil {
+					return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
+				}
+				threeCast = types.NormalizeThreeCast(m.ThreeCast)
+				if threeCast == nil {
+					return fmt.Errorf("choir: Write refused, nothing staged: empty three_cast")
+				}
 			}
 			combinedProm := append(append([]types.ProminenceForecastSpec(nil), prominenceHorizons...), m.ProminenceHorizons...)
 			cleanProm, err := types.ValidateProminenceForecastSpecs(combinedProm)
@@ -1781,15 +1792,15 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 			return fmt.Errorf("choir: this cell already called Wait, which records a turn without a revision; a cell either Writes or Waits")
 		}
 		turn.Write = &TextureWrite{
-			Edits:              edits,
-			Why:                strings.TrimSpace(why),
-			PSupported:         selfP,
-			Tense:              tense,
-			HorizonHours:       horizonHours,
-			Entities:           entities,
-			ProminenceHorizons: prominenceHorizons,
-			CitedStories:       citedStories,
-			CitedPredictions:   citedPredictions,
+			Edits:        edits,
+			Why:          strings.TrimSpace(why),
+			PSupported:   selfP,
+			Tense:        tense,
+			HorizonHours: horizonHours,
+			Entities:     entities,
+			ThreeCast:    threeCast, ProminenceHorizons: prominenceHorizons,
+			CitedStories:     citedStories,
+			CitedPredictions: citedPredictions,
 		}
 		return nil
 	})

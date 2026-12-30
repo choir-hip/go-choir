@@ -30,6 +30,7 @@ import (
 
 func main() {
 	var (
+		check     = flag.Bool("check", false, "check the current surface against its lock (default)")
 		base      = flag.String("base", "", "git ref the lock history is checked against")
 		locksOnly = flag.Bool("locks-only", false, "check lock files and history only")
 		write     = flag.Bool("write", false, "write the lock for Version")
@@ -37,6 +38,9 @@ func main() {
 		root      = flag.String("root", ".", "the checkout")
 	)
 	flag.Parse()
+	if *check && (*write || *asJSON || *locksOnly) {
+		fail(fmt.Errorf("--check requires the full read-only surface check"))
+	}
 	abs, err := filepath.Abs(*root)
 	if err != nil {
 		fail(err)

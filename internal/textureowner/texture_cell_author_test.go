@@ -158,13 +158,19 @@ func TestWriteCommitsACitedParagraphAndKeepsUntouchedBlocks(t *testing.T) {
 	base := headOf(t, s, rec)
 	first := turnBody(t, yaegikernel.TextureTurn{BaseRevisionID: base.RevisionID, Wait: "the regulator's appeal", InboxRecords: []types.CommitmentRecord{researchCast(rec, "texture-cell:cast:appeal")}, Write: &yaegikernel.TextureWrite{
 		Edits: "@replace b2\nThe court ruled that the merger may proceed {{cite https://example.org/court \"the court ruled that the merger may proceed\"}}.",
-		Why:   "state the ruling",
+		Why:   "state the ruling", ThreeCast: &types.ThreeCast{SchemaVersion: types.ThreeCastSchemaV1, DeskID: "front:front", Nowcast: &types.CastFactor{Summary: "The merger may proceed"}},
 	}})
 	receipt, err := h.CommitCellTextureAuthor(ctx, &rec, first, "write-1")
 	if err != nil {
 		t.Fatalf("first Write: %v", err)
 	}
 	v1 := headOf(t, s, rec)
+	var metadata struct {
+		Cast *types.ThreeCast `json:"three_cast"`
+	}
+	if err := json.Unmarshal(v1.Metadata, &metadata); err != nil || metadata.Cast == nil || metadata.Cast.Nowcast.Summary != "The merger may proceed" || metadata.Cast.DeskID != "" {
+		t.Fatal("lost or misattributed story cast", err)
+	}
 	if v1.RevisionID == base.RevisionID || v1.AuthorKind != types.AuthorAppAgent || !strings.Contains(receipt, v1.RevisionID) {
 		t.Fatalf("first Write did not commit an appagent revision: %s", receipt)
 	}
