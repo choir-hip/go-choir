@@ -97,7 +97,7 @@ the SQL method during a cold load independently of the shared counter.
 The two batch loops remain separate, so future body representation
 changes need parity tests on both.
 
-Undo by reverting the follow-up and then the projection commit
+Undo: Revert the follow-up and then the projection commit
 `c4315ab153` on the verification lane. The joined reader remains at
 `b38e4a328e`. No schema or stored values change.
 
