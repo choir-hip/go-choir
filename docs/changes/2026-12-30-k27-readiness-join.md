@@ -5,7 +5,7 @@ class: red
 ---
 What: The offline command checks one public owner and computer against a
 verified seven-day intake. It prints the manifest digest, the digest of
-the supplied page bytes and counts of unique captures and deliveries.
+the supplied page bytes, checked owner and computer digests, and counts of unique captures and deliveries.
 On refusal it emits a generic diagnostic and no report.
 
 ```sh
@@ -20,8 +20,15 @@ For more than 500 IDs, concatenate sorted batches, preserving each
 response's original JSON encoding. Follow each cursor through its final
 page. Use a consistent source copy. A cursor must equal the last ID on
 its page. Receipt order, scope and set equality are checked across batches.
-The caller must independently bind the selected owner to the manifest's
-owner scope and establish provenance of both input sources.
+Use the canonical og_objects.canonical_id from the host as capture_id.
+Each ID must round-trip through the object graph constructor for
+choir.web_capture and encode the selected owner. Before freezing, set
+owner_scope to objectgraph.SHA256 of the UTF-8 bytes of
+`choir.readiness.owner.v1`, one NUL byte and the exact owner ID. This
+includes the sha256: prefix. The report uses that digest and the same
+construction with `choir.readiness.computer.v1` for the computer.
+These are comparison keys. Protect the inputs and establish provenance
+independently. The encoded owner in a capture ID is reversible.
 
 Why: Every delivery must agree with its capture's first observed ready
 time. A stored vector or refusal can establish readiness after the last
@@ -29,6 +36,11 @@ edition. A repeat may arrive later than readiness. The comparison never
 replaces a delivery clock with ingestion, last seen or publication time.
 It refuses missing ingestion or readiness, private or non-live objects,
 mis-scoped records, ambiguous counters and recorded writer losses.
+Later deletion or supersession invalidates this live-only comparison even
+when historical evidence remains. The stored ready time bounds visibility
+from above after commit. It does not identify the instant of commit.
+The command requires UTC microsecond host clocks, the compiled embedding
+model and a known refusal class for a refused vector.
 
 Replaced: Manual clock comparison. Existing acceptance commands remain
 unchanged. The result does not certify delivery completeness or order,
@@ -39,7 +51,11 @@ Proof: TestCLIReadinessJoin first failed on an unknown command. Two
 independently exhausted batches initially failed as well. Uncached local
 race suites passed for the freeze command and newsroomfreeze, including
 a one-microsecond mismatch, a repeated delivery and a late vector.
-Local vet passed for the command.
+The pages are encoded synthetic structs. They do not exercise PostgreSQL
+or the HTTP handler. Before the scope fix the verifier accepted five
+refrozen fixtures with inconsistent ownership, kind or ID format. The
+corrected refusal tests and both uncached race suites passed locally,
+as did vet for the command.
 
 Protected surfaces are offline evidence verification and aggregate
 output. No new authority or heresy exception.

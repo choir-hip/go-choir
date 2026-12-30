@@ -12,13 +12,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/newsroomfreeze"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/platform"
 )
 
 // Readiness is capture-scoped. Delivery clocks and order remain independently
 // supplied by the guest tape, including repeats after first eligibility.
 type readinessComparison struct {
+	Owner      string `json:"owner_sha256"`
+	Computer   string `json:"computer_sha256"`
 	Manifest   string `json:"manifest_sha256"`
 	Pages      string `json:"pages_sha256"`
 	Captures   int    `json:"captures"`
@@ -56,7 +60,8 @@ func runVerifyReadiness(args []string, stdout, stderr io.Writer) int {
 func compareReadiness(intake, manifest, pages, owner, computer string) (readinessComparison, bool) {
 	var invalid readinessComparison
 	m, err := readManifest(manifest)
-	if err != nil || m.Scope.ComputerID != computer {
+	ownerDigest := objectgraph.SHA256([]byte("choir.readiness.owner.v1\x00" + owner))
+	if err != nil || m.Scope.ComputerID != computer || m.Scope.OwnerScope != ownerDigest {
 		return invalid, false
 	}
 	raw, err := os.ReadFile(intake)
@@ -64,11 +69,19 @@ func compareReadiness(intake, manifest, pages, owner, computer string) (readines
 		return invalid, false
 	}
 	in, err := newsroomfreeze.ParseIntakeJSON(raw)
-	if err != nil || len(in.Arrivals) == 0 {
+	if err != nil || in.Scope != m.Scope || len(in.Arrivals) == 0 {
 		return invalid, false
 	}
 	want := make(map[string]time.Time)
 	for _, a := range in.Arrivals {
+		kind, who, suffix, err := objectgraph.ParseCanonicalID(a.CaptureID)
+		if err != nil || kind != objectgraph.WebCaptureObjectKind || who != owner {
+			return invalid, false
+		}
+		canonical, err := objectgraph.BuildCanonicalID(kind, who, suffix)
+		if err != nil || canonical != a.CaptureID {
+			return invalid, false
+		}
 		t, err := time.Parse(time.RFC3339Nano, a.AvailableAt)
 		if err != nil || t.IsZero() {
 			return invalid, false
@@ -78,7 +91,7 @@ func compareReadiness(intake, manifest, pages, owner, computer string) (readines
 		}
 		want[a.CaptureID] = t
 	}
-	result := readinessComparison{Manifest: m.ManifestSHA256, Captures: len(want), Deliveries: len(in.Arrivals)}
+	result := readinessComparison{Owner: ownerDigest, Computer: objectgraph.SHA256([]byte("choir.readiness.computer.v1\x00" + computer)), Manifest: m.ManifestSHA256, Captures: len(want), Deliveries: len(in.Arrivals)}
 	f, err := os.Open(pages)
 	if err != nil {
 		return invalid, false
@@ -99,7 +112,7 @@ func compareReadiness(intake, manifest, pages, owner, computer string) (readines
 		if err != nil {
 			return invalid, false
 		}
-		// Accept exactly the producer's response encoding. Re-encoding also
+		// Require the compact page representation. Re-encoding also
 		// catches duplicate keys and omitted zero-valued counters.
 		var p platform.CaptureReadinessPage
 		if json.Unmarshal(data, &p) != nil {
@@ -137,12 +150,23 @@ func matchesReadyClock(r platform.CaptureReadinessRecord, want time.Time) bool {
 		r.LastSeenAt == nil || r.LastSeenAt.Before(*r.IngestedAt) || r.RedeliveryCount < 0 {
 		return false
 	}
+	for _, clock := range []*time.Time{r.IngestedAt, r.LastSeenAt, r.ReadyAt} {
+		if clock.Location() != time.UTC || clock.Nanosecond()%1000 != 0 {
+			return false
+		}
+	}
+	if r.ReadyModel != embedder.ModelHash {
+		return false
+	}
 	if r.IngestedSource != platform.CaptureIngestSourceWrite && r.IngestedSource != platform.CaptureIngestSourcePut {
 		return false
 	}
 	switch r.ReadySource {
 	case platform.CaptureReadySourceWorkerFast, platform.CaptureReadySourceWorkerBackfill, platform.CaptureReadySourceVectorImport:
-		return r.ReadyReason == platform.CaptureReadyReasonVectorStored || r.ReadyReason == platform.CaptureReadyReasonVectorRefused
+		if r.ReadyReason == platform.CaptureReadyReasonVectorStored {
+			return r.ReadyErrorClass == ""
+		}
+		return r.ReadyReason == platform.CaptureReadyReasonVectorRefused && (r.ReadyErrorClass == platform.CaptureRefusalClassInputTooLarge || r.ReadyErrorClass == platform.CaptureRefusalClassEmptyInput || r.ReadyErrorClass == platform.CaptureRefusalClassOther)
 	default:
 		return false
 	}

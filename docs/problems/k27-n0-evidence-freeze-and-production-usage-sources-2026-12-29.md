@@ -494,8 +494,8 @@ real verifier exists. These checks cannot establish production custody.
 The intake verifier binds supplied clocks but cannot tell whether a guest
 fetch timestamp was substituted for host readiness. The host stores first
 ingestion and readiness per capture. Its redelivery count and mutable last
-seen clock cannot reconstruct ordered deliveries. Sourcegraph counts both
-repeated lookup and insert races. Keep the delivery tape independent.
+seen clock cannot reconstruct ordered deliveries. The capture writer records a redelivery
+when lookup finds an existing capture or another insert wins the race. Keep the delivery tape independent.
 
 Before using any freeze, check a single public owner and computer against
 an exact, ordered copy of readiness responses for the requested IDs. Refuse
@@ -505,3 +505,10 @@ availability, or an intake/manifest mismatch. Exercise both stored vectors
 and refusals, repeated deliveries and availability after the holdout.
 These checks cannot establish the completeness of the supplied delivery
 population, authenticity of the copy or continuity across process restarts.
+
+Review found that a page and selector could agree while the frozen owner
+scope disagreed. Matching opaque IDs on both sides could also hide the wrong
+capture kind or owner. Refreeze each bad case with matching pages. Require a
+single owner binding, canonical web capture IDs, producer clock precision
+and the recorded model and refusal vocabulary. These checks cannot prove
+that the supplied key came from the original source.
