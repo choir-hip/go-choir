@@ -545,3 +545,12 @@ The report and its outlet remain one piece of evidence. Test that a tag
 arriving next window cannot backdate density or refresh an old report.
 Also test that the exact delivery raising a new question survives the
 round trip and that a reused result retains the subscriber's justification.
+
+### Evidence gap on c0c3f2cd63
+
+Weather alone is an owned Geography tag, so the prior fixture could
+only demonstrate one proposal. Require two distinct children from the
+same reports, exact workload counts, and a separate current-stamped
+retag of an old report. Check exact delivery joins on all completed
+requests including reuse and duplicate sources. These are yellow
+test changes. No claim of a new production failure.

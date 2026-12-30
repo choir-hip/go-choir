@@ -254,3 +254,20 @@ Uncached local newsroom and CLI suites passed after reproducing the missed
 vertical and provenance failures. CI on this revision is pending. The
 archive remains a replay input with a digest, not proof of past decisions.
 Revert and regenerate disposable artifacts to undo. No live change.
+
+### Two independent verticals, December 30
+
+The new control asks Geography and Sports about ten identical reports
+in different batches. It checks ten investigations, two proposed children,
+five starts per window for each, two outlets and zero finishes. Giving
+Sports a currently stamped copy of a previous Geography report in place
+of one new report leaves only Geography eligible. Two temporary Go
+overlays broke the original-arrival check and the per-beat grouping in
+turn. Each made TestTwoVerticalPressure fail at the expected assertion.
+
+Completed fixture replies must match the exact request delivery through
+the cast, reply and attribution join. Reuse and investigation are distinct.
+Check archive v5 and refuse v2 through v4. Missing parents must fail before
+a projection file appears. The local newsroom and CLI suites and focused
+race tests passed, with the expanded legacy archive case rerun separately.
+These are offline tests only. Revert the test commit to undo.
