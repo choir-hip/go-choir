@@ -221,10 +221,10 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
         if(prev?.url && /^[,.;:!?)]/.test(seg))seg='\u2060'+seg
         const glued=seg.replace(/[ \t]+$/,'')
         if(glued){
-          plain(glued+'\u2060')
+          plain(glued.endsWith('\n')?glued:glued+'\u2060')
         }else if(prev && !prev.url && prev.text){
           prev.text=prev.text.replace(/[ \t]+$/,'')
-          if(prev.text && !prev.text.endsWith('\u2060'))prev.text+='\u2060'
+          if(prev.text && !prev.text.endsWith('\n') && !prev.text.endsWith('\u2060'))prev.text+='\u2060'
         }
       }
       const id=ids.get(Number(hit[1]))
@@ -563,7 +563,7 @@ export async function controlComputer(owner:string,id:string,op:string):Promise<
   return computerAction(fetch,browserOrigin(),owner,id,op)
 }
 
-import {evaluatePanel,readDesk,liveDesk,documentPanels,type Panel} from './desk.ts'
+import {evaluatePanel,readDesk,liveDesk,documentPanels,superLabel,type Panel} from './desk.ts'
 export async function deskReading(generation:number,live:boolean,owner:string):Promise<{rows:Panel[],stale:boolean,measured:string,generation:number}>{
   return {...await (live?liveDesk(fetch,browserOrigin(),owner):readDesk()),generation}
 }
@@ -668,7 +668,10 @@ export async function storyPanels(schema:string,bare:string,permalink:string,rev
     run.title=source.title
     run.url=source.url
     run.excerpt=source.excerpt
-    if(source.numbers)run.text='['+source.numbers+']'
+    if(source.numbers){
+      run.text=source.numbers
+      run.sup=superLabel(source.numbers)
+    }
   }
   return rows
 }

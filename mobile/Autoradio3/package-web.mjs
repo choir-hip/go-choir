@@ -150,7 +150,7 @@ export function scopedHTML(input) {
 [data-testid="radio-page"]{scroll-padding-bottom:var(--radio-clear)}
 #radio-panes{scroll-behavior:var(--panes-scroll)}
 [data-testid="reader-page"]{user-select:text}
-[data-testid^="reader-cite-"],[data-testid="typed-citation"],[data-testid="typed-citation-plain"]{vertical-align:super!important;font-size:.68em!important;line-height:0!important;white-space:nowrap!important;font-variant-numeric:lining-nums;padding:0 .14em}
+[data-testid^="reader-cite-"],[data-testid="typed-citation"],[data-testid="typed-citation-plain"]{vertical-align:super!important;font-size:.68em!important;line-height:0!important;white-space:nowrap!important;font-variant-numeric:lining-nums;padding:.2em .18em}
 [data-testid^="reader-cite-"],[data-testid="typed-citation"]{cursor:pointer}
 @media(min-width:840px){[data-testid="desk-scroll"],[data-testid="workspace-scroll"]{overflow-y:auto!important}}
  /* Keep phone input text at its authored size, without restricting page zoom. */
@@ -162,7 +162,6 @@ export function scopedHTML(input) {
 [data-testid="theme-root"] [data-testid="ask-draft"]:focus{outline:none;background:color-mix(in srgb,var(--focus-ink) 7%,transparent)!important}
 [data-testid="theme-root"] [data-testid="mail-body"]{resize:none;caret-color:var(--focus-ink);font-size:max(var(--entry-minimum,17px),18px)!important}
 [data-testid="theme-root"] :is([data-testid="mail-body"],[data-testid="mail-to"],[data-testid="mail-subject"]):focus{outline:none;caret-color:var(--focus-ink)}
-[data-testid^="reader-block-"]>button{font-family:system-ui,sans-serif!important}
 /* Source colors depend on the cited text. The shared generator supplies
    only computed hex colors, never arbitrary author CSS. */
 [data-testid="source-paint"] [data-testid="coat-body"]{fill:var(--field-body)!important}

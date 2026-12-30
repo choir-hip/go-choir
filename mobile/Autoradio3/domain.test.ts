@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { paperChoices, publicationSteps, revisionLink, prepareQueue, presentBlocks, presentSources } from './app.ts';
+import { paperChoices, publicationSteps, revisionLink, prepareQueue, presentBlocks, presentSources, storyPanels } from './app.ts';
 import { previousRevision } from './publication-route.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
@@ -274,6 +274,44 @@ test('story citations use only unambiguous public evidence, render bracketless n
   expect(read(refs,{...fallback,access_policy:{visibility:'private',route:'owner'}})[0].runs[1].pigmentQuote).toBe('')
   expect(read(refs,{...proof,access_policy:{visibility:'private',route:'owner'}})[0].runs[1].excerpt).not.toBe('Full evidence')
   expect(read([...refs,{...refs[0],url:'https://different.example/'}])[0].runs.some(x=>x.text==='1'&&x.url)).toBe(false)
+  const edgeBlock={id:'edge',span_id:'s',text_hash:'h',kind:'paragraph',text:'[1] Start\n[2]   gap [12] [3] [1].',start:0,end:10}
+  const edgeRuns=presentBlocks([edgeBlock],'Title',refs,[proof],'/pub/texture/here')[0].runs
+  expect(edgeRuns.map(x=>x.text).join('')).toBe('1 Start\n2   gap\u206012 [3]\u20601\u2060.')
+})
+
+test('storyPanels preserves bracketless citation numbers and aligned superscripts for typed public stories',async ()=>{
+  const origFetch=globalThis.fetch
+  const bare='/pub/texture/typed'
+  const permalink=`${bare}/v2`
+  globalThis.fetch=(async ()=>new Response(JSON.stringify({
+    route:{bare,permalink},
+    version:{id:'ver-2',revision:2,projection_hash:'proj-2'},
+    artifact:{body_doc:{schema:'choir.texture_doc.v4',doc:{content:[
+      {type:'paragraph',content:[
+        {type:'text',text:'Reported '},
+        {type:'source_ref',attrs:{source_entity_id:'second'}},
+        {type:'text',text:' '},
+        {type:'source_ref',attrs:{source_entity_id:'first'}},
+        {type:'text',text:'.'},
+      ]},
+    ]}}},
+    references:[
+      {id:'second',kind:'cited',target_kind:'external',url:'https://two.example/r',title:'Two',excerpt:'B',citation_numbers:[2,3]},
+      {id:'first',kind:'cited',target_kind:'external',url:'https://one.example/r',title:'One',excerpt:'A',citation_numbers:[1]},
+    ],
+  }),{status:200,headers:{'content-type':'application/json'}})) as typeof fetch
+  try{
+    const rows=await storyPanels('choir.texture_doc.v4',bare,permalink,2,'ver-2','proj-2')
+    expect(rows).toHaveLength(1)
+    const cited=rows[0].runs.filter(r=>r.source)
+    expect(cited.map(r=>[r.text,r.sup,r.url])).toEqual([
+      ['2, 3','²,\u202F³','https://two.example/r'],
+      ['1','¹','https://one.example/r'],
+    ])
+    expect(rows[0].runs.map(r=>r.text).join('')).toBe('Reported\u20602, 3\u2060\u202F\u20601\u2060.')
+  }finally{
+    globalThis.fetch=origFetch
+  }
 })
 test('multiple quotations from one source stay attached to their paragraph anchors',()=>{
  const refs=[{id:'a',kind:'cited',target_kind:'external',url:'https://example.org/doc',title:'Example',citation_numbers:[1]}]

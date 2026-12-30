@@ -1,7 +1,7 @@
 import chart from "./desk-chart.test.json"
 import {test,expect} from 'bun:test'
 import {fallbackChoirDeskV4Bundles} from '../AutoradioLab/choir-desk-v4-model.ts'
-import {deskPage} from './desk.ts'
+import {deskPage,superLabel} from './desk.ts'
 const sample={schemaVersion:'choir.desk.textures.v4',tier:'public',textures:fallbackChoirDeskV4Bundles(),measuredAt:'2026-12-29T06:00:00Z'}
 test('all public panels evaluate, stale is explicit, owner and incomplete bundles refuse',()=>{
  const view=deskPage(sample,Date.parse(sample.measuredAt))
@@ -116,4 +116,24 @@ test('mixed marks and public evidence stay attached to the visible block',()=>{
  const owner=documentPanels('choir.texture_doc.v4',nodes,false,entities)
  expect(owner[1].runs[0].url).toBe('https://example.invalid/one')
  expect(owner[2].runs[0].url).toBe('')
+})
+
+test('desk inline citations glue across whitespace text nodes, punctuation, paragraph starts and multi-number labels',()=>{
+ const nodes=[
+   {type:'paragraph',content:[
+     {type:'source_ref',attrs:{source_entity_id:'s1'}},
+     {type:'text',text:' Lead   '},
+     {type:'source_ref',attrs:{source_entity_id:'s1'}},
+     {type:'text',text:' '},
+     {type:'source_ref',attrs:{source_entity_id:'s1'}},
+     {type:'text',text:'   '},
+     {type:'source_ref',attrs:{source_entity_id:'s2'}},
+     {type:'text',text:'.'},
+   ]},
+ ]
+ const [row]=documentPanels('choir.texture_doc.v4',nodes,true)
+ expect(row.runs.some(r=>r.text==='')).toBe(false)
+ expect(row.runs.map(r=>r.text).join('')).toBe('1 Lead\u20601\u2060\u202F\u20602\u2060.')
+ expect(row.runs.filter(r=>r.source).map(r=>[r.text,r.sup])).toEqual([['1','¹'],['1','¹'],['2','²']])
+ expect(superLabel('2, 12')).toBe('²,\u202F¹²')
 })
