@@ -2788,3 +2788,12 @@ current programme near its independent controls.
 Android packaging required the pinned standalone TS driver despite
 both admission checks passing. Build it in the lead checkout under the
 existing lock and stage a private tools directory with the build.
+
+### Browse the native front during playback
+
+The native queue binds a row tap to start and only the current summary
+opens Reader. Reading a different headline therefore interrupts the
+programme. Separate browsing from audio selection in shared Exact.
+Check front order, no eager resolves or extra speech, refusal of a bad
+pin or a substituted correction, return to Paper, and the programme
+shortcut. Device proof pending. Revert this change for queue-only access.

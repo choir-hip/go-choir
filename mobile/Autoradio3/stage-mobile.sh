@@ -21,7 +21,8 @@ const source=name=>declaration('source '+name).replace('  origin serving\n  url 
 const types=['type FrontRoute =','type FrontEntity =','type ImageCredit =','type PaperSection =','type FrontFeed =','type ResolvedRoute =','type ResolvedPublication =','type ResolvedVersion =','type RenderBlock =','type ArticleReference ='].map(declaration).join('').replace(/^type Edition = .*$/m,'')
 fs.writeFileSync(dst+'/app.contract',fs.readFileSync(src+'/mobile.contract','utf8').replace('// Public feed declarations',types+source('publicFront()')+source('resolveStory(')))
 fs.copyFileSync(src+'/publication-route.ts',dst+'/publication-route.ts')
-fs.writeFileSync(dst+'/app.ts','export {verifiedRevision} from "./publication-route"\n')
+fs.copyFileSync(src+'/mobile-front.ts',dst+'/mobile-front.ts')
+fs.writeFileSync(dst+'/app.ts','export {readableRows} from "./mobile-front"\n')
 JS
 (cd "$out" && exact module install speech-synthesis)
 # Register the pinned module as usual, then use file synthesis on both hosts.

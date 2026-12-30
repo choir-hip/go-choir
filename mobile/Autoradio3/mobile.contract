@@ -24,12 +24,10 @@ component Autoradio:
   derive title = front.stories.at(index)?.title ?? ""
   // Pin the row independently of the programme. Advance changes only the audio.
   state reading: FrontStory[] = []
-  derive selectedStory = front.stories.at(index)
-  resource pin = verifiedRevision(selectedStory?.route?.bare ?? "", selectedStory?.route?.permalink ?? "", selectedStory?.latest_revision ?? 0) when count > 0 as shape number else empty()
-  derive publication = selectedStory?.publication_id ?? ""
-  // The live front omits revision_id. Mirror platform.publicationVersionID.
-  derive versionID = `${publication}-v${pin}`
-  derive canRead = !pending(pin) && !failed(pin) && pin > 0 && pin == (selectedStory?.latest_revision ?? 0) && publication != "" && (selectedStory?.revision_id ?? versionID) == versionID
+  state paper = false
+  state paperLimit = 12
+  resource readable = readableRows(front.stories) when count > 0 as shape bool[] else empty()
+  derive canRead = !pending(readable) && !failed(readable) && (readable.at(index) ?? false)
   derive addressed = reading.at(0)
   derive page = addressed?.route?.permalink ?? ""
   resource article = resolveStory(page) when page != "" as shape Resolved else empty()
@@ -38,9 +36,16 @@ component Autoradio:
   derive expectedID = `${addressed?.publication_id ?? ""}-v${addressed?.latest_revision ?? 0}`
   derive sameVersion = article.version.revision == (addressed?.latest_revision ?? 0) && article.version.id == expectedID
   derive available = sameRoute && sameStory && sameVersion && (article.artifact.media_type == "text/plain" || article.artifact.media_type.startsWith("text/plain;")) && article.artifact.content.trim() != ""
-  action readStory:
-    if canRead:
-      reading = front.stories.slice(index, index + 1)
+  action showPaper:
+    paper = true
+  action morePaper:
+    paperLimit = paperLimit + 12
+  action readStory(at: number):
+    if !pending(readable) && !failed(readable) && (readable.at(at) ?? false):
+      reading = front.stories.slice(at, at + 1)
+  action radio:
+    reading = []
+    paper = false
   action back:
     reading = []
   action retry:
@@ -98,11 +103,15 @@ component Autoradio:
       column width="100%" max-width=760 box-sizing="border-box" min-height=0 flex=1 padding="16px 20px" gap=12:
         row align-items="center" justify-content="space-between":
           if page != "":
-            button "‹ Autoradio" press=back testId="mobile-back" appearance="none" min-height=48 font-size=17 color="#27B2AA"
+            button (paper ? "‹ Paper" : "‹ Autoradio") press=back testId="mobile-back" appearance="none" min-height=48 font-size=17 color="#27B2AA"
             text `Version ${addressed?.latest_revision ?? 0}` font-size=14 color="#E8C67D"
+          elif paper:
+            text "AUTOPAPER" font-family="serif" font-size=23 font-weight=700 color="#F4ECE2"
+            button "Radio" press=radio testId="paper-radio" appearance="none" min-height=48 font-size=17 color="#27B2AA"
           else:
             text "AUTORADIO" font-family="serif" font-size=23 font-weight=700 color="#F4ECE2"
-          if count > 0 && page == "":
+          if count > 0 && page == "" && !paper:
+            button "Paper" press=showPaper testId="mobile-paper" appearance="none" min-width=52 min-height=48 font-size=17 color="#27B2AA"
             text `${index + 1} of ${count}` font-size=14 color="#E8C67D"
         if pending(front):
           text "Loading the front page…" color="#D6BEA6"
@@ -128,7 +137,18 @@ component Autoradio:
                   for ref, i in (article.references ?? []) key=i:
                     if (ref.target_kind ?? "") == "external" && (ref.title ?? "") != "" && (ref.citation_numbers ?? []).length > 0:
                       text `[${(ref.citation_numbers ?? []).join(", ")}] ${ref.title ?? ""}` testId=`mobile-source-${i}` font-size=15 color="#E8C67D"
-          for selected in front.stories.slice(index, page == "" ? index + 1 : index) key=selected.route.permalink:
+          if paper:
+            scroll display=(page == "" ? "flex" : "none") flex=1 width="100%" overflow="scroll" testId="mobile-front":
+              column gap=0 width="100%":
+                for story, i in front.stories.slice(0, paperLimit) key=i:
+                  button press=readStory(i) disabled=(pending(readable) || failed(readable) || !(readable.at(i) ?? false)) testId=`paper-read-${i}` appearance="none" text-align="left" position="relative" padding=18 width="100%" box-sizing="border-box" min-height=48:
+                    // ground on-air
+                    column gap=8 width="100%" position="relative" z-index=1:
+                      text story.title testId=`paper-title-${i}` font-family="serif" font-size=(i == 0 ? 25 : 21) font-weight=700 color="#F4ECE2"
+                      text story.dek font-family="serif" font-size=17 line-height=1.4 color="#D6BEA6"
+                if paperLimit < count:
+                  button "More stories" press=morePaper testId="paper-more" min-height=48 color="#E8C67D"
+          for selected in front.stories.slice(index, !paper && page == "" ? index + 1 : index) key=selected.route.permalink:
             scroll flex=1 width="100%" overflow="scroll":
               column gap=0 width="100%":
                 column position="relative" padding=18 gap=12:
@@ -137,7 +157,7 @@ component Autoradio:
                   text selected.title font-family="serif" testId="mobile-headline" font-size=25 font-weight=700 color="#F4ECE2" position="relative" z-index=1
                   text selected.dek font-family="serif" font-size=18 line-height=1.4 color="#F4ECE2" position="relative" z-index=1
                   if canRead:
-                    button "Read story" press=readStory appearance="none" min-height=44 text-align="left" font-size=17 color="#27B2AA" position="relative" z-index=1 testId="mobile-read"
+                    button "Read story" press=readStory(index) appearance="none" min-height=44 text-align="left" font-size=17 color="#27B2AA" position="relative" z-index=1 testId="mobile-read"
                 if index + 1 < count:
                   text "UP NEXT" padding="18px 0px" font-size=13 color="#E8C67D"
                   for item, i in front.stories.slice(index + 1, index + 1 + limit) key=item.route.bare:
@@ -148,8 +168,8 @@ component Autoradio:
                         text item.title flex=1 min-width=0 color="#F4ECE2" font-size=17
                   if index + 1 + limit < count:
                     button "More stories" press=more min-height=48 color="#E8C67D"
-          if page != "":
-            button title press=back testId="mobile-programme" aria-label=`Return to Autoradio, ${title}` appearance="none" min-height=44 text-align="left" color="#E8C67D" font-size=14 text-overflow="ellipsis" white-space="nowrap" overflow="hidden"
+          if paper || page != "":
+            button title press=radio testId="mobile-programme" aria-label=`Return to Autoradio, ${title}` appearance="none" min-height=44 text-align="left" color="#E8C67D" font-size=14 text-overflow="ellipsis" white-space="nowrap" overflow="hidden"
           if broken || (requested && !ready && failed(rendered)):
             text "Couldn’t start narration. Check your device voice." color="#E8C67D"
           row width="100%" align-items="center" justify-content="space-between" background-color="#2C060A":

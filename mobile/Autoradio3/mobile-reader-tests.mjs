@@ -100,3 +100,49 @@ test "Reject empty ${field}":
   expect tree missing "mobile-read"
   expect enabled "mobile-play"
   expect no failures`)
+
+const paperFeed=JSON.stringify({stories:A.stories.map(row=>({...row,dek:'Summary'}))})
+console.log(`
+test "Browse the second headline without changing the first programme":
+  answer fetch "${front}" with 200 ${paperFeed}
+  answer fetch "${url(a)}" with 200 ${answer(a)}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  tap "mobile-play"
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
+  tap "report-play"
+  tap "mobile-paper"
+  expect text "paper-title-0" == ${JSON.stringify(A.stories[0].title)}
+  expect text "paper-title-1" == ${JSON.stringify(a.title)}
+  expect fetch "${url(a)}" times == 0
+  tap "paper-read-1"
+  expect text "mobile-body" == ${JSON.stringify(a.body)}
+  expect state index == 0
+  expect state sourceURL == "app:/tmp/first.wav"
+  expect tree has "mobile-audio"
+  tap "mobile-back"
+  expect enabled "paper-read-1"
+  tap "mobile-programme"
+  expect text "mobile-headline" == ${JSON.stringify(A.stories[0].title)}
+  expect sent renderSpeech times == 2
+  expect fetch "${front}" times == 1
+  expect no failures
+
+test "Paper rejects a later correction and returns directly to the programme":
+  answer fetch "${front}" with 200 ${paperFeed}
+  answer fetch "${url(a)}" with 200 ${answer(b)}
+  tap "mobile-paper"
+  tap "paper-read-1"
+  expect tree has "mobile-unavailable"
+  tap "mobile-programme"
+  expect enabled "mobile-paper"
+  expect sent renderSpeech times == 0
+  expect no failures
+
+test "Bad Paper pin cannot open latest or prevent a neighbour opening":
+  answer fetch "${front}" with 200 ${feed({...a,route:b.route})}
+  tap "mobile-paper"
+  expect disabled "paper-read-0"
+  expect enabled "paper-read-1"
+  tap "paper-radio"
+  expect enabled "mobile-paper"
+  expect no failures`)
