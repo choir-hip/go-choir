@@ -43,3 +43,10 @@ respective changes and passed locally with the readiness tests.
 Red host evidence and deletion boundary. No new authority. Revert this
 change to undo the writer and reader behavior. Exclude any observations
 made under the earlier write-clock semantics from a prospective freeze.
+
+The readiness reader now pages disjoint observed and historic keys
+before loading metadata. Time windows visit only observed keys. A local
+PostgreSQL control traversed seven mixed captures in pages of two and
+checked that targeted key selection can use indexes with sequential
+scans discouraged. It does not measure a production query plan or
+latency. Revert the page query change to restore the full outer join.
