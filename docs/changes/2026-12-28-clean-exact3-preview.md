@@ -2749,7 +2749,7 @@ immediate successor. Preserve the current file and title during the
 write and on refusal. Never repeat synthesis on Resume, reuse pending
 or ready work on Next, discard a superseded result on a jump and
 release both files on Stop. Test terminal playback separately. The
-pinned hosts still defer new playback in background. Proof pending.
+pinned hosts still defer new playback in background.
 Revert this change to render only on selection.
 
 Review found a failed successor exposed Play in place of Stop during
@@ -2758,4 +2758,7 @@ a current source exists. Both host checks, five selection tests and six
 transport tests pass. The first Android comparison measured a 315 ms
 median title transition against 1,019 ms before preparation. See the
 [device replay](../evidence/k26-ui-perf-2026-12-29.md#natural-title-transition-on-android).
-Final post-main device replay pending.
+The post-main foreground replay at b70f7950d1 observed 170 ms.
+Both Apple simulators advanced while visible and retired both files on
+Stop. On the Moto the media session still disappeared at completion
+in background. Returning to Autoradio brought up story two.
