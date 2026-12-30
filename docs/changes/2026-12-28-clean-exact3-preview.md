@@ -2912,3 +2912,23 @@ packaged `regressions.mjs` plus Chromium and WebKit `theme-check.mjs` passing
 with zero Web visual or functional regressions. Native device builds and the
 remaining shared contract/TS admission work follow next. Undo by reverting the
 pin and `package-web.mjs` commit.
+
+### Mail folder navigation
+
+The folder strip disappears during a list request and on failure because
+the successful response owns the navigation. Keep the strip available
+within the verified mailbox, detach previous rows immediately, and test
+a delayed Sent request, a failed folder and a return to Inbox. Check
+that tapping the selected root folder avoids another workspace read.
+Proof pending. Rollback by revert.
+
+A 100-message Chromium fixture also counted 12 paint discovery scans
+over 1,808 descendant occurrences on Inbox to Sent. Check leaf nodes,
+painted rows and inactive-window scrolling when consolidating the two
+subtree searches. Text replacements should not sweep the control map.
+
+The prior packaged Chromium build detached Sent during the held read.
+The new package kept the same button through the hold and 503 in
+Chromium and WebKit. Repeating the 100-message fixture with the combined
+selector gave four searches over 904 descendant occurrences. These are
+query counts, not elapsed time. Full workspace and release checks pending.

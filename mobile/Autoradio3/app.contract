@@ -4293,7 +4293,11 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
     expandedQuotes = expandedQuotes.indexOf(id) >= 0 ? expandedQuotes.filter(q => q != id) : expandedQuotes.filter(q => q.startsWith(ticket + "|")).concat([id])
   derive mailbox = area == "Mail" && !keyNow.startsWith("message:") && !keyNow.startsWith("draft:") && !keyNow.startsWith("thread:")
   action selectFolder(name: string):
-    if bound && listing.ticket == ticket:
+    // Only the folder name is needed to navigate. A pending read may
+    // be superseded, but a page or a failed read still needs a fresh root.
+    if bound && mailbox && name == folder && (keyNow == "" || keyNow == name) && (listing.ticket != ticket || !listing.error):
+      endFind()
+    elif bound && (mailbox || listing.ticket == ticket):
       save(LibraryVisit(slot=visit.slot, label=visit.label, address=visit.address, generation=visit.generation + 1, area=area, owner=owner, computer=visit.computer, trail=(name == "inbox" ? history.slice(0,0) : [name])), false)
       endFind()
   action filterRows(value: string):
@@ -4464,6 +4468,11 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
               button (desktop ? "Refresh" : "↻") aria-label="Refresh" focus=claim press=loadAgain color=accent appearance="none" min-width=40 min-height=44 font-size=(desktop ? 16 : 22)
             if !desktop && area != "Takes":
               button "×" aria-label="Close" id=`kept-${visit.address}` focus=claim press=dismiss(visit.address) min-width=40 min-height=44 appearance="none" font-size=24 color=accent
+        if bound && mailbox:
+          scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
+            row width="max-content" gap=16:
+              for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
+                button (name == "inbox" ? (listing.ticket == ticket && !listing.error && listing.unreadCount > 0 ? `Inbox ${listing.unreadCount}` : "Inbox") : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) min-width=44 aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
         if checking || (owner != "" && owner != visit.owner):
           text "Checking account…" color=muted
         elif owner == "":
@@ -4497,11 +4506,6 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                 button "Email me for approval" testId="approval-mail" appearance="none" press=approve(keyNow.slice(6), listing.approval) disabled=mailing color=accent min-height=44
                 if approvalState != "" && !mailing:
                   text "Could not request approval. Refresh the draft." color=muted
-          if mailbox:
-            scroll width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
-              row width="max-content" gap=16:
-                for name in ["inbox", "drafts", "sent", "quarantine"] key=name:
-                  button (name == "inbox" ? (listing.unreadCount > 0 ? `Inbox ${listing.unreadCount}` : "Inbox") : name == "drafts" ? "Drafts" : name == "sent" ? "Sent" : "Quarantine") testId=`mail-${name}` press=selectFolder(name) min-width=44 aria-pressed=(name == folder) font-weight=(name == folder ? 700 : 400) min-height=44 color=(name == folder ? accent : ink) appearance="none" focus=claim
           if !directory && area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" focus=claim input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
           if web && (directory || fileView):

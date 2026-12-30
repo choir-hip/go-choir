@@ -705,10 +705,7 @@ export async function workspaceCheck(page,base){
   await page.getByText('No matches on this page.').waitFor()
   await id('mail-filter').fill('SECOND NOTE')
   await id('item-Mail-0').filter({hasText:'2 messages'}).waitFor()
-  await id('mail-sent').click()
-  assert.equal(await id('mail-filter').count(),0)
-  await page.waitForFunction(()=>document.querySelector('[data-testid=mail-sent]')?.getAttribute('aria-pressed')==='true')
-  await id('mail-inbox').click()
+  await mailFolderCheck(page)
   assert.equal(await id('item-Mail-0').evaluate(el=>getComputedStyle(el).textAlign),'left')
   await id('item-Mail-0').filter({hasText:'2 messages'}).click()
   await id('item-Mail-0').filter({hasText:'First note'}).click()
@@ -887,4 +884,36 @@ export async function workspaceCheck(page,base){
   assert.equal(await id('body-Textures').count(),0)
   console.log('ok private windows, folder back, import text, notebook, Texture, plain mail and session boundary')
  }finally{for(const pattern of routes)await page.unroute(pattern,handle)}
+}
+
+export async function mailFolderCheck(page){
+ const id=name=>page.getByTestId(name)
+ const sent=await id('mail-sent').elementHandle()
+ await page.waitForFunction(()=>document.querySelector('[data-testid=item-Mail-0]')?.hasAttribute('data-rothko'))
+ const pattern='**/api/email/messages?folder=sent&**'
+ let resume
+ const gate=new Promise(resolve=>{resume=resolve})
+ const hold=async route=>{await gate;await route.fulfill({status:503,json:{}})}
+ await page.route(pattern,hold)
+ try{
+   const request=page.waitForRequest(pattern)
+   await id('mail-sent').click()
+   await request
+   assert.ok(await sent.evaluate(el=>el.isConnected && el.getAttribute('aria-pressed')==='true'),'Sent stays mounted and selected during load')
+   assert.equal(await id('mail-filter').count(),0)
+   assert.equal(await id('item-Mail-0').count(),0)
+   resume()
+   await page.getByText('Could not open this item.',{exact:false}).waitFor()
+   assert.ok(await sent.evaluate(el=>el.isConnected),'folder navigation survives a failed read')
+   await id('mail-inbox').click()
+   await id('item-Mail-0').waitFor()
+   const first=await id('item-Mail-0').elementHandle()
+   await id('mail-inbox').click()
+   assert.ok(await first.evaluate(el=>el.isConnected),'selected Inbox keeps its rows')
+   await first.dispose()
+ }finally{
+   resume()
+   await page.unroute(pattern,hold)
+   await sent.dispose()
+ }
 }

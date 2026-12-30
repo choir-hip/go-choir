@@ -270,18 +270,22 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       sizes.observe(el,{box:'border-box'})
     }
   }
-  const discover=(node:Element)=>{
-    const shields='button[data-testid^="raise-"],button[data-testid^="lift-"],[data-testid="window-title"]'
-    if(node instanceof HTMLElement&&node.matches(shields))scrollBehind(node)
-    node.querySelectorAll<HTMLElement>(shields).forEach(scrollBehind)
-    if(node instanceof HTMLElement&&node.matches(selector))watch(node)
-    node.querySelectorAll<HTMLElement>(selector).forEach(watch)
+  const shields='button[data-testid^="raise-"],button[data-testid^="lift-"],[data-testid="window-title"]'
+  const targets=shields+','+selector
+  const register=(el:HTMLElement)=>{
+    if(el.matches(shields))scrollBehind(el)
+    else watch(el)
+  }
+  const discover=(node:HTMLElement)=>{
+    if(node.matches(targets))register(node)
+    if(node.childElementCount)node.querySelectorAll<HTMLElement>(targets).forEach(register)
   }
   const observer=new MutationObserver(records=>{
     let removed=false
     for(const record of records){
       for(const node of record.addedNodes)if(node instanceof HTMLElement)discover(node)
-      if(record.removedNodes.length)removed=true
+      // A clock or label text replacement cannot detach a control.
+      if(!removed)for(const node of record.removedNodes)if(node.nodeType===Node.ELEMENT_NODE){removed=true;break}
     }
     if(removed)for(const el of known.keys())if(!el.isConnected){sizes.unobserve(el);known.delete(el)
       const rule=rules.get(el)
