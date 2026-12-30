@@ -3481,3 +3481,41 @@ func TestPaperObservationCoveragePartitionAndUTCDayPlacement(t *testing.T) {
 		}
 	})
 }
+
+func TestPaperObservationPolicyBoundary(t *testing.T) {
+	ctx := context.Background()
+	svc, store, _ := newPaperObsFixture(t)
+	slot := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	svc.paperObsClock = func() time.Time { return slot }
+	doc := "doc-policy-contract"
+	v := publishAs(t, svc, "paper-owner", PublishModeAuto, doc, 1, "Policy", "", structuredBody(t, doc, "Policy", "Body."))
+	at := slot.Add(-15 * time.Minute)
+	setVersionPublishedAt(t, store, "paper-owner", v.PublicationVersionID, at)
+	setPublicationTimes(t, store, "paper-owner", doc, at, at)
+	ver, err := publicationVersionCanonicalID("paper-owner", v.PublicationVersionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe := func(policy, ref string) (PaperObservationRecord, error) {
+		t.Helper()
+		if _, err := store.corpus().Exec(`UPDATE og_objects SET body = ?, body_ref = ? WHERE canonical_id IN (SELECT to_id FROM og_edges WHERE from_id = ? AND kind = 'has_manifest')`, []byte(`{"access_policy":`+policy+`}`), ref, ver); err != nil {
+			t.Fatal(err)
+		}
+		return svc.ObservePaperEditionCutoff(ctx, slot, slot.Add(-time.Hour), "", false)
+	}
+	for _, raw := range []string{`{}`, `{"route":"public"}`, `{"visibility":""}`, `{"route":"private"}`} {
+		rec, err := observe(raw, "")
+		if err != nil || rec.Edition == nil || rec.Edition.Status != PaperEditionObserved || !rec.Edition.QuietInterval || len(rec.Edition.Stories) != 0 {
+			t.Errorf("valid exclusion %s failed, err=%v", raw, err)
+		}
+	}
+	for _, raw := range []string{`null`, `{"visibility":null}`, `{"visibility":"public","route":null}`, `{"visibility":42}`} {
+		rec, err := observe(raw, "")
+		if err != nil || rec.Edition == nil || rec.Edition.Status != PaperEditionUnavailable || rec.Edition.UnavailableReason != "edition_corrupt_manifest_policy" {
+			t.Errorf("invalid policy %s escaped refusal, err=%v", raw, err)
+		}
+	}
+	if _, err := observe("{}", "../invalid-ref"); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Errorf("invalid reference should remain a storage error, got %v", err)
+	}
+}
