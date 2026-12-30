@@ -347,7 +347,6 @@ func (s *Store) unindexCapture(ctx context.Context, id string) {
 		return
 	}
 	s.removeCaptureText(ctx, id) // before the projection row, which holds the scope
-	s.deleteCaptureReadiness(ctx, id)
 	_, err1 := s.corpus().ExecContext(ctx, `DELETE FROM proj_capture_terms WHERE capture_id = ?`, id)
 	_, err2 := s.corpus().ExecContext(ctx, `DELETE FROM proj_capture_index WHERE capture_id = ?`, id)
 	if err1 != nil || err2 != nil {

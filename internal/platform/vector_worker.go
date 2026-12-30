@@ -1708,6 +1708,7 @@ func (s *Store) writeCaptureVectorsWithSource(ctx context.Context, rows []captur
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.confirmCaptureVisibility(ctx, readyEvents)
 	return nil
 }
 

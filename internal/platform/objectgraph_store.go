@@ -341,7 +341,9 @@ func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {
 	if o == nil || o.store == nil || o.store.db == nil {
 		return fmt.Errorf("platform objectgraph: nil store")
 	}
-	if o.store.retrievalState.lookupKeysReady.Load() {
+	keys := o.store.retrievalState.lookupKeysReady.Load()
+	readiness := o.store.retrievalState.captureReadinessReady.Load()
+	if keys || readiness {
 		// The object row and both key tables commit together: a key lock held
 		// by another transaction holds the object delete open too, so a reader
 		// can never observe a live object whose lookup key is gone (or the
@@ -351,11 +353,22 @@ func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {
 			return fmt.Errorf("platform objectgraph: delete object: %w", err)
 		}
 		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id = ?`, id); err != nil {
+		var kind string
+		err = tx.QueryRowContext(ctx, `DELETE FROM og_objects WHERE canonical_id = ? RETURNING object_kind`, id).Scan(&kind)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("platform objectgraph: delete object: %w", err)
 		}
-		if err := o.store.deleteLookupKeys(ctx, tx, id); err != nil {
-			return fmt.Errorf("platform objectgraph: %w", err)
+		if keys {
+			if err := o.store.deleteLookupKeys(ctx, tx, id); err != nil {
+				return fmt.Errorf("platform objectgraph: %w", err)
+			}
+		}
+		// Keep the object lock through cleanup so a new capture with this
+		// identity cannot lose its observation to an older deletion.
+		if readiness && kind == string(objectgraph.WebCaptureObjectKind) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM capture_readiness WHERE capture_id = ?`, id); err != nil {
+				return fmt.Errorf("platform objectgraph: delete capture readiness: %w", err)
+			}
 		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("platform objectgraph: delete object: %w", err)
@@ -365,6 +378,7 @@ func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {
 			return fmt.Errorf("platform objectgraph: delete object: %w", err)
 		}
 	}
+
 	o.store.unindexCapture(ctx, id)
 	return nil
 }
