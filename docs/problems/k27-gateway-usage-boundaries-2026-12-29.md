@@ -26,3 +26,21 @@ At 75f4a7df62 a request can finish before the diagnostic file exists.
 The earlier round trip failed on that race. Require the independent close
 acknowledgement and matching opening and closing records, including clean
 drain, before deriving a nonempty writer interval.
+
+## Interleaved host writers
+
+The writer sequences all computers together. Export requires both a strict
+single-computer slice and contiguous global sequences. A host cannot drop
+another computer's interleaved rows first without destroying that proof.
+Keep Export strict for existing callers. For closed host segments validate
+the complete writer inventory and every call lifecycle before returning
+only authorized results. Require independent drain acknowledgements,
+continuous writer time coverage and receipts within each writer lifetime.
+Reject a call split across computer identities or across the target window,
+loss in excluded rows, absent writers and misleading idle intervals.
+
+The producer reports admission and dispatch times. A dispatch with a later
+completion is counted at dispatch. This offline check cannot establish host
+inventory provenance, billing, overlapping host process discovery or live
+authorization. It reads no live system. Red evidence boundary, no new
+provider or guest behavior. Revert the offline change to undo.
