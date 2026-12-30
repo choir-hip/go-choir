@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
 const holdoutWindowDuration = 7 * 24 * time.Hour
@@ -78,6 +80,31 @@ func canonicalTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
+const readinessOwnerDomain = "choir.readiness.owner.v1"
+
+// ReadinessOwnerScope constructs the versioned single-owner boundary for
+// host readiness. The digest is a comparison key, not anonymization.
+func ReadinessOwnerScope(owner string) string {
+	return readinessOwnerDomain + ":" + ReadinessOwnerDigest(owner)
+}
+
+func ReadinessOwnerDigest(owner string) string {
+	return objectgraph.SHA256([]byte(readinessOwnerDomain + "\x00" + owner))
+}
+
+func ReadinessComputerDigest(computer string) string {
+	return objectgraph.SHA256([]byte("choir.readiness.computer.v1\x00" + computer))
+}
+
+func validReadinessCapture(id, scope string) bool {
+	kind, owner, suffix, err := objectgraph.ParseCanonicalID(id)
+	if err != nil || kind != objectgraph.WebCaptureObjectKind || strings.TrimSpace(owner) != owner || scope != ReadinessOwnerScope(owner) {
+		return false
+	}
+	canonical, err := objectgraph.BuildCanonicalID(kind, owner, suffix)
+	return err == nil && canonical == id
+}
+
 func validateScope(s FreezeScope) (FreezeScope, error) {
 	out := FreezeScope{
 		Environment: strings.TrimSpace(s.Environment),
@@ -86,6 +113,12 @@ func validateScope(s FreezeScope) (FreezeScope, error) {
 	}
 	if out.Environment == "" || out.ComputerID == "" || out.OwnerScope == "" {
 		return FreezeScope{}, fmt.Errorf("scope requires non-empty environment, computer_id, and owner_scope")
+	}
+	if strings.HasPrefix(out.OwnerScope, "choir.readiness.") {
+		digest, ok := strings.CutPrefix(out.OwnerScope, readinessOwnerDomain+":sha256:")
+		if !ok || !isValidHexSHA(digest, 64) {
+			return FreezeScope{}, fmt.Errorf("invalid readiness owner scope")
+		}
 	}
 	return out, nil
 }
@@ -870,6 +903,9 @@ func validateAndNormalizeIntake(in IntakeStream) (IntakeStream, []time.Time, []t
 	var prevArrived time.Time
 
 	for i, a := range in.Arrivals {
+		if strings.HasPrefix(scope.OwnerScope, readinessOwnerDomain+":") && !validReadinessCapture(a.CaptureID, scope.OwnerScope) {
+			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %d: capture outside readiness scope", i)
+		}
 		if strings.TrimSpace(a.DeliveryID) == "" {
 			return IntakeStream{}, nil, nil, nil, nil, time.Time{}, time.Time{}, fmt.Errorf("arrival %d: missing delivery_id", i)
 		}

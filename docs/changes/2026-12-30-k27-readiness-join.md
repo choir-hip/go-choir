@@ -23,10 +23,16 @@ its page. Receipt order, scope and set equality are checked across batches.
 Use the canonical og_objects.canonical_id from the host as capture_id.
 Each ID must round-trip through the object graph constructor for
 choir.web_capture and encode the selected owner. Before freezing, set
-owner_scope to objectgraph.SHA256 of the UTF-8 bytes of
-`choir.readiness.owner.v1`, one NUL byte and the exact owner ID. This
-includes the sha256: prefix. The report uses that digest and the same
-construction with `choir.readiness.computer.v1` for the computer.
+owner_scope with newsroomfreeze.ReadinessOwnerScope(owner). Its wire
+value is `choir.readiness.owner.v1:` followed by the owner digest.
+The digest is `sha256:` plus the lowercase SHA-256 hex of the domain
+`choir.readiness.owner.v1`, one NUL byte and the exact UTF-8 owner ID.
+The report carries that digest and the equivalent digest with domain
+`choir.readiness.computer.v1` for the computer. Freeze and verification
+validate every capture in this scope. Unknown choir.readiness versions
+refuse. General descriptive scopes can still replay but cannot satisfy
+verify-readiness. Recreate pre-release readiness fixtures from their
+source. Do not relabel an already frozen holdout.
 These are comparison keys. Protect the inputs and establish provenance
 independently. The encoded owner in a capture ID is reversible.
 
@@ -75,3 +81,9 @@ change all three permission checks found 0644. Afterward both local
 uncached race suites and command vet passed. Existing files and stdout
 redirection remain the caller's responsibility. Reverting the file mode
 change restores 0644 for subsequent writes.
+
+Four invalid capture fixtures and a malformed scope passed through the
+old freeze producer. All now fail at freeze time. The comparison also
+rejects a vector refusal attributed to the import path. Both uncached
+race suites, vet and the PostgreSQL round trip passed again locally.
+Reverting the shared scope change restores the CLI-only convention.

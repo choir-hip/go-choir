@@ -14,7 +14,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/newsroomfreeze"
-	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+
 	"github.com/yusefmosiah/go-choir/internal/platform"
 )
 
@@ -60,8 +60,8 @@ func runVerifyReadiness(args []string, stdout, stderr io.Writer) int {
 func compareReadiness(intake, manifest, pages, owner, computer string) (readinessComparison, bool) {
 	var invalid readinessComparison
 	m, err := readManifest(manifest)
-	ownerDigest := objectgraph.SHA256([]byte("choir.readiness.owner.v1\x00" + owner))
-	if err != nil || m.Scope.ComputerID != computer || m.Scope.OwnerScope != ownerDigest {
+
+	if err != nil || m.Scope.ComputerID != computer || m.Scope.OwnerScope != newsroomfreeze.ReadinessOwnerScope(owner) {
 		return invalid, false
 	}
 	raw, err := os.ReadFile(intake)
@@ -74,14 +74,6 @@ func compareReadiness(intake, manifest, pages, owner, computer string) (readines
 	}
 	want := make(map[string]time.Time)
 	for _, a := range in.Arrivals {
-		kind, who, suffix, err := objectgraph.ParseCanonicalID(a.CaptureID)
-		if err != nil || kind != objectgraph.WebCaptureObjectKind || who != owner {
-			return invalid, false
-		}
-		canonical, err := objectgraph.BuildCanonicalID(kind, who, suffix)
-		if err != nil || canonical != a.CaptureID {
-			return invalid, false
-		}
 		t, err := time.Parse(time.RFC3339Nano, a.AvailableAt)
 		if err != nil || t.IsZero() {
 			return invalid, false
@@ -91,7 +83,7 @@ func compareReadiness(intake, manifest, pages, owner, computer string) (readines
 		}
 		want[a.CaptureID] = t
 	}
-	result := readinessComparison{Owner: ownerDigest, Computer: objectgraph.SHA256([]byte("choir.readiness.computer.v1\x00" + computer)), Manifest: m.ManifestSHA256, Captures: len(want), Deliveries: len(in.Arrivals)}
+	result := readinessComparison{Owner: newsroomfreeze.ReadinessOwnerDigest(owner), Computer: newsroomfreeze.ReadinessComputerDigest(computer), Manifest: m.ManifestSHA256, Captures: len(want), Deliveries: len(in.Arrivals)}
 	f, err := os.Open(pages)
 	if err != nil {
 		return invalid, false
@@ -166,7 +158,7 @@ func matchesReadyClock(r platform.CaptureReadinessRecord, want time.Time) bool {
 		if r.ReadyReason == platform.CaptureReadyReasonVectorStored {
 			return r.ReadyErrorClass == ""
 		}
-		return r.ReadyReason == platform.CaptureReadyReasonVectorRefused && (r.ReadyErrorClass == platform.CaptureRefusalClassInputTooLarge || r.ReadyErrorClass == platform.CaptureRefusalClassEmptyInput || r.ReadyErrorClass == platform.CaptureRefusalClassOther)
+		return r.ReadySource != platform.CaptureReadySourceVectorImport && r.ReadyReason == platform.CaptureReadyReasonVectorRefused && (r.ReadyErrorClass == platform.CaptureRefusalClassInputTooLarge || r.ReadyErrorClass == platform.CaptureRefusalClassEmptyInput || r.ReadyErrorClass == platform.CaptureRefusalClassOther)
 	default:
 		return false
 	}

@@ -61,6 +61,9 @@ const (
 
 // FreezeScope binds every offline hash and artifact to its environment,
 // computer identity, and owner boundary without exposing raw capture content.
+// OwnerScope reserves choir.readiness.* for a single host capture owner.
+// Use ReadinessOwnerScope before freezing those streams. Descriptive scopes
+// remain valid for general replay but cannot prove host readiness.
 type FreezeScope struct {
 	Environment string `json:"environment"`
 	ComputerID  string `json:"computer_id"`

@@ -522,3 +522,15 @@ temporary file to mode 0644 before writing, even under a restrictive
 umask. Require mode 0600 on all three file outputs. This cannot change
 permissions on older copies, redirected stdout or independently supplied
 inputs. Keep those in a private working directory.
+
+## Shared scope contract
+
+Three checks depend on one identity invariant. The intake producer must
+declare a single owner, all capture IDs must bind that same owner and
+the operator's expected owner must match. A CLI-only digest leaves
+ordinary freeze unaware of its meaning. Put the versioned scope and
+canonical capture validation in newsroomfreeze. Keep general descriptive
+scopes available for other workflows. Verify that an opaque ID, another
+owner, an invalid kind or suffix and a malformed scope fail before a
+readiness manifest exists. Separately refuse a claimed vector import
+refusal, since the import writer only emits stored vectors.

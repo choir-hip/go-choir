@@ -1,6 +1,6 @@
 # Capture readiness round trip
 
-Standing: undecided | kind: happened | settled-by: local disposable PostgreSQL and Go race run at f7a0a847aa
+Standing: undecided | kind: happened | settled-by: local disposable PostgreSQL and Go race run first at f7a0a847aa and repeated with the shared scope constructor
 
 The failure to catch is a verifier that agrees with its own synthetic page
 encoder but refuses real handler output, or accepts a missing middle page.

@@ -25,7 +25,7 @@ func checkReadinessFixture(t *testing.T, fault string) {
 	in, _, _ := cliHoldoutFixture()
 	const owner = "private-owner"
 	if fault != "scope" {
-		in.Scope.OwnerScope = objectgraph.SHA256([]byte("choir.readiness.owner.v1\x00" + owner))
+		in.Scope.OwnerScope = newsroomfreeze.ReadinessOwnerScope(owner)
 	}
 	for i := range in.Arrivals {
 		a := &in.Arrivals[i]
@@ -66,6 +66,12 @@ func checkReadinessFixture(t *testing.T, fault string) {
 	repeat.ArrivedAt = "2026-12-26T20:00:00Z"
 	in.Arrivals = append(in.Arrivals, repeat)
 	m, raw, err := newsroomfreeze.FreezeIntake(in)
+	if fault != "valid" && fault != "scope" {
+		if err == nil {
+			t.Fatal("froze an invalid single-owner capture")
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +110,7 @@ func checkReadinessFixture(t *testing.T, fault string) {
 				Computer             string `json:"computer_sha256"`
 				Manifest             string `json:"manifest_sha256"`
 			}
-			if code != 0 || json.Unmarshal(out.Bytes(), &got) != nil || got.Captures != 7 || got.Deliveries != 8 || got.Manifest != m.ManifestSHA256 || got.Owner != in.Scope.OwnerScope || got.Computer != objectgraph.SHA256([]byte("choir.readiness.computer.v1\x00"+in.Scope.ComputerID)) {
+			if code != 0 || json.Unmarshal(out.Bytes(), &got) != nil || got.Captures != 7 || got.Deliveries != 8 || got.Manifest != m.ManifestSHA256 || got.Owner != objectgraph.SHA256([]byte("choir.readiness.owner.v1\x00"+owner)) || got.Computer != objectgraph.SHA256([]byte("choir.readiness.computer.v1\x00"+in.Scope.ComputerID)) {
 				t.Fatalf("join failed %d %s %s", code, out.String(), diag.String())
 			}
 		} else if code == 0 || out.Len() != 0 {
@@ -133,6 +139,11 @@ func checkReadinessFixture(t *testing.T, fault string) {
 		"class": func(r *platform.CaptureReadinessRecord) {
 			r.ReadyReason = "vector_refused"
 			r.ReadyErrorClass = "unknown"
+		},
+		"import-refusal": func(r *platform.CaptureReadinessRecord) {
+			r.ReadySource = "vector_import"
+			r.ReadyReason = "vector_refused"
+			r.ReadyErrorClass = "empty_input"
 		},
 		"clock":     func(r *platform.CaptureReadinessRecord) { v := r.ReadyAt.Add(time.Microsecond); r.ReadyAt = &v },
 		"waiting":   func(r *platform.CaptureReadinessRecord) { r.ReadyStatus = "waiting" },

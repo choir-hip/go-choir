@@ -71,7 +71,7 @@ func makeValid7DayIntake(t *testing.T) IntakeStream {
 			{Slug: "sports", Label: "Sports"},
 			{Slug: "world", Label: "World"},
 		},
-		CostSchedule:  DefaultAuthorizedCostSchedule(),
+		CostSchedule: DefaultAuthorizedCostSchedule(),
 		Rubric: LabelRubric{
 			RubricVersion:        "k27-holdout-rubric-v1",
 			MinInformativeSample: 1,
@@ -599,5 +599,15 @@ func TestDevelopmentFixtureWiringOnlyRefusedAsHoldout(t *testing.T) {
 	}
 	if cut3.Redeliveries != 2 {
 		t.Fatalf("edition 3 redeliveries = %d, want 2", cut3.Redeliveries)
+	}
+}
+
+func TestReadinessScopeFreeze(t *testing.T) {
+	in := makeValid7DayIntake(t)
+	for _, scope := range []string{"choir.readiness.owner.v1:sha256:bad", "choir.readiness.owner.v2:unknown"} {
+		in.Scope.OwnerScope = scope
+		if _, _, err := FreezeIntake(in); err == nil {
+			t.Fatal("invalid readiness scope accepted")
+		}
 	}
 }
