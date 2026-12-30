@@ -56,3 +56,13 @@ IDs, product-keyed charging, mixed-host selection, loss inside an excluded
 call and both interval boundaries. Treat host scoring as a separate label.
 A VM slice cannot establish continuity across replacements. A custodian
 would need independent placement history and every writer's inventory.
+
+## Catalog equality and producer shape
+
+At 94526f231 the exporter hashes opaque names twice because their wire
+form already contains a digest. Compare all model and provider fields
+to an independently computed raw-name digest. Reject malformed digest
+tags, Jev queue times on other routes, and dispatches marked as local
+holds. Retain an unknown whole-input count when a relay reports cache
+usage alone. A provider can also send a megabyte-scale decimal cost.
+Bound its retained representation while preserving valid token fields.
