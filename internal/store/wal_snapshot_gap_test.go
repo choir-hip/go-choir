@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/dbx"
@@ -74,7 +75,16 @@ func TestWALMaintenanceSnapshotGap(t *testing.T) {
 		arm()
 		release()
 		read()
-		if st := s.walMaintenanceStatsSnapshot(); st.Resets != 1 || !st.LastMaintenance.SnapshotGap || !st.LastMaintenance.ResetSucceeded {
+		// A slow flush can outlive the reader's 250 ms budget. No additional
+		// timer fires here and no writer can reset the file on our behalf.
+		for s.walMaintenanceStatsSnapshot().GapRuns < s.walMaintenanceStatsSnapshot().GapOffers {
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(time.Millisecond):
+			}
+		}
+		if st := s.walMaintenanceStatsSnapshot(); st.Resets != 1 || st.GapResets != 1 || st.GapRuns < 1 || st.GapOffers < 1 || !st.LastMaintenance.SnapshotGap || !st.LastMaintenance.ResetSucceeded {
 			t.Fatalf("reopen=%t missing gap reset %+v", reopen, st)
 		}
 	}
@@ -115,4 +125,58 @@ func TestWALMaintenanceSnapshotGapCancellation(t *testing.T) {
 			t.Fatal("reused consumed opportunity")
 		}
 	}
+}
+
+func TestWALMaintenanceGapWaitBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Store{}
+		m := &s.walMaint
+		m.gaps = make(chan snapshotGap, 1)
+		m.done = make(chan struct{})
+		s.recordWALMaintenanceCycle(WALMaintenanceCycle{BackfillIncomplete: true})
+		short, cancelShort := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancelShort()
+		start := time.Now()
+		s.offerSnapshotGap(short)
+		if time.Since(start) != 0 || len(m.gaps) != 0 {
+			t.Fatal("short deadline spent on maintenance")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		s.offerSnapshotGap(ctx)
+		if elapsed := time.Since(start); elapsed != 250*time.Millisecond || ctx.Err() != nil || len(m.gaps) != 1 {
+			t.Fatalf("stalled maintenance consumed %s", elapsed)
+		}
+		st := s.walMaintenanceStatsSnapshot()
+		if st.GapOffers != 1 || st.GapWaitMillis != 250 || st.GapWaitTimeouts != 1 {
+			t.Fatalf("stalled wait stats %+v", st)
+		}
+
+	})
+}
+
+func TestWALMaintenanceGapSharedDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Store{}
+		m := &s.walMaint
+		m.gaps = make(chan snapshotGap, 1)
+		m.done = make(chan struct{})
+		s.recordWALMaintenanceCycle(WALMaintenanceCycle{ResetAttempted: true, ResetBusy: true})
+		first, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		start := time.Now()
+		time.AfterFunc(100*time.Millisecond, cancel)
+		s.offerSnapshotGap(first)
+		if len(m.gaps) != 1 || time.Since(start) != 100*time.Millisecond {
+			t.Fatal("busy reset did not offer a gap")
+		}
+		s.offerSnapshotGap(context.Background())
+		if time.Since(start) != 250*time.Millisecond || len(m.gaps) != 1 {
+			t.Fatal("next read did not share original deadline")
+		}
+		s.offerSnapshotGap(context.Background())
+		if time.Since(start) != 250*time.Millisecond {
+			t.Fatal("extended an expired gap")
+		}
+	})
 }
