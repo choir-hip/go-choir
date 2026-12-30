@@ -87,6 +87,15 @@ case("a new file on the voice list is not counted", 0, "native boundary holds",
      lambda r: put(r, KIT + "Voice/More.swift", "v\n" * 500))
 case("a new Swift file in the app's own native module counts", 1, "lines is 6, above the ceiling 5",
      lambda r: put(r, "mobile/AutoradioLab/modules/apple/Entry.swift", "n\n"))
+case("a new Swift file under mobile/Autoradio3 counts", 1, "files is 3, above the ceiling 2",
+     lambda r: put(r, "mobile/Autoradio3/deck/apple/Extra.swift", "n\n"))
+case("a host patch under mobile/Autoradio3 is refused", 1, "Exact host patch forbidden",
+     lambda r: put(r, "mobile/Autoradio3/host.patch", "diff\n"))
+case("a secondary app contract under mobile/Autoradio3 is refused", 1, "Secondary app contract forbidden",
+     lambda r: put(r, "mobile/Autoradio3/mobile.contract", "component App:\n"))
+case("allowed contracts under mobile/Autoradio3 pass", 0, "native boundary holds",
+     lambda r: (put(r, "mobile/Autoradio3/app.contract", "component App:\n"),
+                put(r, "mobile/Autoradio3/deck/module.contract", "module deck:\n")))
 case("a new Kotlin file outside the list fails", 1, "files is 3",
      lambda r: put(r, "mobile/android/Page.kt", "k\n"))
 case("a new native interface name fails", 1, "names is 2, above the ceiling 1",

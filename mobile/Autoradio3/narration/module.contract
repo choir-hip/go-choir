@@ -1,5 +1,0 @@
-type SpeechFile = { url: string }
-
-module:
-  async renderSpeech(text: string, lang: string, keep: string) -> SpeechFile
-  async cancelSpeech() -> unit

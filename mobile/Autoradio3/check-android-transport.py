@@ -13,14 +13,14 @@ def shell(*args):
 
 def snapshot():
     dump = shell('dumpsys', 'media_session')
-    if 'Media button session is ' + APP + '/Story ' not in dump:
+    if 'Media button session is ' + APP + '/AutoradioDeck ' not in dump:
         raise RuntimeError('Autoradio must own the media buttons')
     lines = dump.split('package=' + APP + '\n')
     if len(lines) != 2:
         raise RuntimeError('Expected a single Autoradio session')
     block = '\n'.join(lines[1].splitlines()[:16])
     state = re.search(r'state=PlaybackState \{state=(\w+)\(\d+\), position=(\d+)', block)
-    title = re.search(r'metadata: .*description=(.+), Autoradio, Choir', block)
+    title = re.search(r'metadata: .*description=(.+), (?:Autopaper|Shows|Autoradio), Choir', block)
     if not state or not title:
         raise RuntimeError('No programme state or metadata')
     return state[1], int(state[2]), title[1]

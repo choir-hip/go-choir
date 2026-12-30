@@ -1,6 +1,7 @@
 #!/bin/bash
-# Lead Mac only. Use the same pinned Exact tree for the module generator,
-# standalone simulator host and Android hybrid renderer. No store signing.
+# Lead Mac only. Build the single shared Exact 3 client (stage-app.sh +
+# local/autoradio-deck) against the pinned Exact 3 tree with zero host patches.
+# No store signing; use `exact release` for store packages.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 host=${1:?usage: build-mobile.sh simulator|android new-output-directory}
@@ -19,7 +20,15 @@ export PATH="$EXACT3/target/release:$HOME/.cargo/bin:$JAVA_HOME/bin:/opt/homebre
 unset SDKROOT NIX_CFLAGS_COMPILE NIX_LDFLAGS CC CXX CFLAGS CXXFLAGS LDFLAGS
 test -x "$EXACT3/target/release/exact"
 mkdir "$out"
-/usr/bin/lockf -k -t 7200 "$HOME/.cache/autoradio-mac-build.lock" /bin/bash -s -- "$here" "$host" "$out" <<'BUILD'
+/usr/bin/lockf -k -t 7200 "$HOME/.cache/autoradio-mac-build.lock" env -i \
+  HOME="$HOME" USER="$USER" TMPDIR="${TMPDIR:-/tmp}" \
+  JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$ANDROID_HOME" DEVELOPER_DIR="$DEVELOPER_DIR" \
+  EXACT3="$EXACT3" PATH="$PATH" \
+  ${EXACT_TS_TOOLS_DIR:+EXACT_TS_TOOLS_DIR="$EXACT_TS_TOOLS_DIR"} \
+  ${XDG_CACHE_HOME:+XDG_CACHE_HOME="$XDG_CACHE_HOME"} \
+  ${CARGO_HOME:+CARGO_HOME="$CARGO_HOME"} \
+  ${RUSTUP_HOME:+RUSTUP_HOME="$RUSTUP_HOME"} \
+  /bin/bash --noprofile --norc -s -- "$here" "$host" "$out" <<'BUILD'
 set -euo pipefail
 here=$1 host=$2 out=$3
 # The standalone Contract compiler needs the same native TS driver that
@@ -33,45 +42,20 @@ ln -s "$EXACT3/target/host-dev/exact-ts-build" "$EXACT_TS_TOOLS_DIR/bin/exact-ts
 pair=esbuild-0.28.2-tsc-7.0.2
 if [ -d "$tools/$pair" ]; then tools="$tools/$pair"; fi
 ln -s "$tools" "$EXACT_TS_TOOLS_DIR/$pair"
-bash "$here/stage-mobile.sh" "$out/app"
-cd "$out/app"
 if [ "$host" = simulator ]; then
+  bash "$here/stage-app.sh" "$out/app" ios
+  cd "$out/app"
   exact check ios --json >"$out/check.json"
   cd "$EXACT3"
-  # Only the Apple audio host knows whether a mounted programme was
-  # playing when the scene entered background. Leave the pin untouched.
-  export EXACT_TOOLCHAIN_ROOT="$out/host"
-  # Swift modules embed absolute cache paths. Keep skelios private.
-  mkdir -p "$EXACT_TOOLCHAIN_ROOT/apple/video" "$EXACT_TOOLCHAIN_ROOT/target"
-  for part in * apple/* apple/video/* target/*; do
-    case "$part" in target|target/skelios|apple|apple/video|apple/video/AudioPlayer.swift) continue;; esac
-    ln -s "$EXACT3/$part" "$EXACT_TOOLCHAIN_ROOT/$part"
-  done
-  cp apple/video/AudioPlayer.swift "$EXACT_TOOLCHAIN_ROOT/apple/video/"
-  patch -F 0 -s "$EXACT_TOOLCHAIN_ROOT/apple/video/AudioPlayer.swift" < "$here/apple-continuation.patch"
   target/host-dev/exact-apple-tool build simulator core --manifest-id --app "$out/app/app.contract" >"$out/build.json"
   bundle=$(node -p 'require(process.argv[1]).result.bundle' "$out/build.json")
   ditto "$bundle" "$out/Autoradio.app"
 else
+  bash "$here/stage-app.sh" "$out/app" android
+  cd "$out/app"
   exact check android --json >"$out/check.json"
   id=$(node -p 'require("./app.json").app.id')
   cd "$EXACT3"
-  # Stage only the host that owns Android audio focus outside the pin.
-  # Exact fingerprints the actual Kotlin inputs and verifies the APK.
-  export CHOIR_AUDIO_HOST="$out/ExactAudioHost.kt"
-  cp android/hybrid/app/src/main/java/exact/android/audio/ExactAudioHost.kt "$CHOIR_AUDIO_HOST"
-  patch -F 0 -s "$CHOIR_AUDIO_HOST" < "$here/android-continuation.patch"
-  python3 - "$out/build.sh" <<'PY'
-from pathlib import Path
-import sys
-s = Path('android/hybrid/build.sh').read_text()
-for old, new in [('root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)', 'root="$EXACT3"'),
-                 ('"$host_dir/audio/ExactAudioHost.kt"', '"$CHOIR_AUDIO_HOST"')]:
-    if s.count(old) != 1:
-        raise SystemExit("Exact Android builder changed")
-    s = s.replace(old, new)
-Path(sys.argv[1]).write_text(s)
-PY
-  sh "$out/build.sh" "$out/app" --out "$out/Autoradio.apk" --pkg "$id" --name Autoradio --profile release --core --steps
+  sh android/hybrid/build.sh "$out/app" --out "$out/Autoradio.apk" --pkg "$id" --name Autoradio --profile release --core --steps
 fi
 BUILD

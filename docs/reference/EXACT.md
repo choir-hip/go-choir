@@ -1381,36 +1381,21 @@ bash mobile/Autoradio3/build-mobile.sh simulator "$work/apple"
 bash mobile/Autoradio3/build-mobile.sh android "$work/android"
 ```
 
-Both builds acquire the lock internally. Install Autoradio.app on a slim
-iPhone or iPad simulator and Autoradio.apk on the test phone. To select
-the tablet use a separate AR_SIM_NAME and set AR_SIM_TYPE to the chosen
-iPad device type identifier when calling mobile/scripts/sim-device.sh.
-These preview builds use news.choir.autoradio.clean. No store signing.
+Both builds acquire the lock internally and stage the single shared
+`app.contract` + `app.ts` tree via `stage-app.sh` with zero Exact host
+patches. Install `Autoradio.app` on a slim iPhone or iPad simulator and
+`Autoradio.apk` on the test phone. To select the tablet use a separate
+`AR_SIM_NAME` and set `AR_SIM_TYPE` to the chosen iPad device type
+identifier when calling `mobile/scripts/sim-device.sh`. These preview
+builds use `news.choir.autoradio.clean` (production store builds use
+`news.choir.autoradio` via `exact release`).
 
-stage-mobile.sh shares the manifest and publicFront declarations with
-Web, binding the serving origin to choir.news. mobile.contract owns the
-queue for both native hosts. mobile-field.ts emits literal SVG paths from
-the shared paint model at build time because native admission rejects
-dynamic paths. The staged local speech module renders the selection first.
-On confirmed Play the Contract pins its URL in held and requests the
-next summary in the same mutation slot. Keep the completed current file
-only when its URL matches the Contract argument. The argument is never
-opened as a file path. A failed write discards its own output, leaving
-the playing item intact. iOS writes a CAF under the app's temporary directory.
-Android writes a WAV under cacheDir/tmp. Both map to app:/tmp/autoradio/
-on this pin. A unique filename per selection gives Exact a fresh audio
-node. Stop and module destruction retire both files. Starting a new
-write releases any retained predecessor.
-
-The Contract owns Play, Pause, Resume, Stop and advance. The player
-reports completion separately from speech synthesis. Android requires
-both audio_session playback and an audio node to include PlaybackService
-(see engine/core-link/src/predicates.rs). Inspect the built manifest.
-On Apple use the standalone build with the generated speech provider.
-Test offscreen resume and advancing to a different file separately.
-Apple video/AudioPlayer.swift defers a changed source in the background.
-Android ExactAudioHost.sync requires a visible host or existing player
-ownership to start. See [Android continuation](#android-continuation-for-native-public-summaries) for the local host change. Apple still defers a changed source.
+The retired `mobile.contract` / `stage-mobile.sh` / `narration/` fork and
+`apple-continuation.patch` / `android-continuation.patch` host overrides
+were deleted once `app.contract` + `local/autoradio-deck` passed native
+admission and hardware verification. `scripts/check-autoradio-native-boundary`
+now enforces that Web, iOS and Android share `mobile/Autoradio3/app.contract`
+with no host patches.
 
 Simplex on the pinned static Web compiler uses dynamic polygon points.
 A continuous fill-opacity or a fill taken from a projected row was refused
@@ -1539,53 +1524,6 @@ respect withdrawal. Compare version.id to publicationVersionID from
 internal/platform/publication_versions.go (publication ID plus -v and
 the revision number). Also require any explicit front revision_id to
 agree. The live front omits this field and the K27 replay supplies it.
-
-### Android continuation for native public summaries
-
-At f120c7b3c7, android/hybrid's ExactAudioHost releases StoryHost at
-natural completion. Its next player cannot start offscreen. Only this
-host can transfer Android media focus and the session. build-mobile.sh
-applies android-continuation.patch to an output copy of that Kotlin
-source, substitutes it in the builder's Kotlin input list, and keeps
-the shared pinned checkout untouched. Exact's host-products.sh hashes
-the provided source paths and bytes. A pin update must recheck the
-patch and the host input list. Remove the patch once the pinned host
-supports continuing a queued programme directly.
-
-The writer names an initial WAV with its own UUID. For a retained
-predecessor, append an underscore and the predecessor's UUID before the
-extension. Never copy arbitrary keep text into a filename. The programme
-still advances in mobile.contract on ended. Only an owned player at
-natural completion can reset for that linked successor. The host drops
-the session on removal, failure or teardown. If the engine never answers
-completion, retire stale controls after two seconds. This grace period
-does not schedule playback. System callbacks locate the current sound by
-player identity. Check with check-android-transport.py --background-advance
-on a long lead, and run its default same-story pause test separately.
-
-### Apple continuation for native public summaries
-
-At f120c7b3c7 a source-keyed loop recreates SceneAudioView, losing
-the background state of a running programme. Use one audio node while
-ready on both platforms. Apple AudioPlayer drops callbacks from
-unloaded files by load generation. Android ExactAudioHost also checks
-the source when deciding whether an existing node changed.
-
-The Apple builder accepts EXACT_TOOLCHAIN_ROOT for the checkout it reads.
-build-mobile.sh links the pin into an output directory except for
-apple/video/AudioPlayer.swift, where only the native player can
-distinguish natural completion while audible in background. Apply
-apple-continuation.patch there. The next private CAF carries the
-previous file's UUID only when the writer retained it. An unload
-consumes the one permitted transition. Recheck the host paths, flags
-and playback events on every pin change. Retire this override when
-the pin can continue a programme itself.
-
-Run check-apple-continuation.py on a slim simulator with an idle
-programme after cold launch. Pass its UDID, idb companion
-socket, and Play x and y coordinates. Observe Home before foreground
-return and confirm the third title after the fourth render. System
-sound and interruptions require separate hardware checks.
 
 ### Shared single-source native deck (`local/autoradio-deck`)
 
