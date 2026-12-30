@@ -1,0 +1,202 @@
+--- a/module.contract
++++ b/module.contract
+@@ -1,5 +1,5 @@
+ type SpeechUtteranceInfo = { id: string }
+-type SpeechSynthesisState = { utterance: string, charIndex: number, charLength: number }
++type SpeechSynthesisState = { utterance: string, phase: string }
+
+ module:
+   async speak(text: string, lang: string) -> SpeechUtteranceInfo
+--- a/apple/Provider.swift
++++ b/apple/Provider.swift
+@@ -31,9 +31,8 @@
+   private let voice = AVSpeechSynthesizer()
+   private var pending: CheckedContinuation<SpeechUtteranceInfo, Error>?
+   private var active: AVSpeechUtterance?
+-  private var text: NSString = ""
+   private var readers = [UUID: AsyncStream<SpeechSynthesisState>.Continuation]()
+-  private var state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0) {
++  private var state = SpeechSynthesisState(utterance: "", phase: "idle") {
+     didSet {
+       guard state != oldValue else { return }
+       for reader in readers.values { reader.yield(state) }
+@@ -58,7 +57,7 @@
+     try Task.checkCancellation()
+     stop()
+     let id = UUID().uuidString
+-    state = SpeechSynthesisState(utterance: id, charIndex: 0, charLength: 0)
++    state = SpeechSynthesisState(utterance: id, phase: "speaking")
+     // A stalled voice lookup must leave Stop and the next lookup free to run.
+     return try await withTaskCancellationHandler {
+       try await withCheckedThrowingContinuation { reply in
+@@ -86,10 +85,21 @@
+         throwing: ModuleCallError.declaredRefusal(reason: "Install a voice for this language."))
+       return
+     }
++    #if os(iOS)
++    // Speech bypasses Exact SoundPlayer. Own playback only for this utterance.
++    do {
++      let audio = AVAudioSession.sharedInstance()
++      try audio.setCategory(.playback, mode: .spokenAudio)
++      try audio.setActive(true)
++    } catch {
++      finish()
++      pending.resume(throwing: error)
++      return
++    }
++    #endif
+     let next = AVSpeechUtterance(string: text)
+     next.voice = selected
+     active = next
+-    self.text = text as NSString
+     voice.delegate = self
+     voice.speak(next)
+     pending.resume(returning: SpeechUtteranceInfo(id: id))
+@@ -102,8 +112,8 @@
+       pending.resume(throwing: CancellationError())
+     }
+     guard active != nil else { return }
+-    finish()
+     voice.stopSpeaking(at: .immediate)
++    finish()
+   }
+
+   func close() {
+@@ -113,10 +123,17 @@
+     readers.removeAll()
+   }
+
+-  private func finish() {
++  private func releaseAudio() {
++    guard active != nil else { return }
+     active = nil
+-    text = ""
+-    state = SpeechSynthesisState(utterance: "", charIndex: 0, charLength: 0)
++    #if os(iOS)
++    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
++    #endif
++  }
++
++  private func finish() {
++    releaseAudio()
++    state = SpeechSynthesisState(utterance: "", phase: "idle")
+   }
+
+   // Compare identity only. Retain the object until delivery so its address cannot be reused.
+@@ -124,37 +141,33 @@
+     let utterance: AVSpeechUtterance
+   }
+
+-  private nonisolated func deliver(_ word: AVSpeechUtterance, _ range: NSRange? = nil) {
++  // Only AVSpeechSynthesizer can distinguish completion from cancellation.
++  private nonisolated func deliver(_ word: AVSpeechUtterance, completed: Bool) {
+     let key = Identity(utterance: word)
+     DispatchQueue.main.async { [weak self] in
+       guard let self, key.utterance === active else { return }
+-      guard let range else { return finish() }
+-      guard range.location >= 0, range.length > 0, range.location <= text.length,
+-        range.length <= text.length - range.location,
+-        !UTF16.isTrailSurrogate(text.character(at: range.location)),
+-        NSMaxRange(range) == text.length
+-          || !UTF16.isTrailSurrogate(text.character(at: NSMaxRange(range)))
+-      else { return }
++      if !completed { voice.stopSpeaking(at: .immediate) }
++      releaseAudio()
+       state = SpeechSynthesisState(
+-        utterance: state.utterance, charIndex: Double(range.location),
+-        charLength: Double(range.length))
++        utterance: state.utterance, phase: completed ? "finished" : "interrupted")
+     }
+   }
+
+   nonisolated func speechSynthesizer(
+-    _ sender: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange,
+-    utterance: AVSpeechUtterance
+-  ) { deliver(utterance, range) }
++    _ sender: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance
++  ) {
++    deliver(utterance, completed: true)
++  }
+
+   nonisolated func speechSynthesizer(
+-    _ sender: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance
++    _ sender: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance
+   ) {
+-    deliver(utterance)
++    deliver(utterance, completed: false)
+   }
+
+   nonisolated func speechSynthesizer(
+     _ sender: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance
+   ) {
+-    deliver(utterance)
++    deliver(utterance, completed: false)
+   }
+ }
+--- a/android/Speech.kt
++++ b/android/Speech.kt
+@@ -52,11 +52,10 @@
+ // Serialize engine callbacks, subscription changes and foreground requests on the main looper.
+ private class Reader : UtteranceProgressListener(), AutoCloseable {
+     val main = Handler(Looper.getMainLooper())
+-    val idle = SpeechSynthesisState(utterance = "", charIndex = 0.0, charLength = 0.0)
++    val idle = SpeechSynthesisState(utterance = "", phase = "idle")
+     private var engine: TextToSpeech? = null
+     private var initializing: Continuation<Int>? = null
+     private var closed = false
+-    private var text = ""
+     private val readers = mutableSetOf<Subscription>()
+     private var state = idle
+         set(value) {
+@@ -116,32 +115,24 @@
+         val id = UUID.randomUUID().toString()
+         checkNotNull(context.androidContext) { "Speech request retired" }
+         check(voice.speak(input, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
+-        text = input
+-        state = idle.copy(utterance = id)
++        state = idle.copy(utterance = id, phase = "speaking")
+         return SpeechUtteranceInfo(id)
+     }
+
+-    override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) {
++    // Only the platform knows if the engine completed or was interrupted.
++    override fun onStart(id: String) {}
++    override fun onError(id: String) = end(id, false)
++    override fun onStop(id: String, interrupted: Boolean) = end(id, false)
++    override fun onDone(id: String) = end(id, true)
++
++    private fun end(id: String, completed: Boolean) {
+         main.post {
+-            if (id == state.utterance && start >= 0 && end > start && end <= text.length &&
+-                !text[start].isLowSurrogate() && (end == text.length || !text[end].isLowSurrogate())) {
+-                state = SpeechSynthesisState(utterance = id, charIndex = start.toDouble(), charLength = (end - start).toDouble())
++            if (state.utterance == id && state.phase == "speaking") {
++                state = idle.copy(utterance = id, phase = if (completed) "finished" else "interrupted")
+             }
+         }
+     }
+
+-    override fun onStart(id: String) {}
+-    override fun onError(id: String) = onDone(id)
+-    override fun onStop(id: String, interrupted: Boolean) = onDone(id)
+-    override fun onDone(id: String) {
+-        main.post { if (state.utterance == id) clear() }
+-    }
+-
+-    private fun clear() {
+-        text = ""
+-        state = idle
+-    }
+-
+     fun stop() {
+         val pending = initializing
+         if (pending != null) {
+@@ -150,7 +141,7 @@
+             engine = null
+             pending.resume(TextToSpeech.ERROR)
+         } else if (state !== idle) {
+-            clear()
++            state = idle
+             engine?.stop()
+         }
+     }

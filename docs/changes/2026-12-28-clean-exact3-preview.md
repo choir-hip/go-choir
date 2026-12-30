@@ -2646,3 +2646,33 @@ between. The player correctly advanced. Give the section story the same
 longer narration as the multi-step queue test. Keep real playback and
 the same element and position assertions. The full offline regressions
 passed on 85fc493b06. Yellow fixture, revert to undo.
+
+### Run the public Autoradio queue on mobile
+
+The full client is refused by the pinned compiler with 112 iOS and 113
+Android errors, chiefly dynamic SVG. The Web renderer also requires
+browser APIs unavailable in ibex. Use one native Exact Contract for both
+phones and iPad, consuming the same publication source and platform
+speech through the pinned module. No store replacement. Failure list:
+missing device family, unavailable or empty front, silent Play, late
+completion advancing after Stop, a duplicate or skipped story on Next,
+offscreen controls on a tablet, or eagerly laying out the entire queue.
+Proof pending. Orange client, yellow simulator helper. Revert to undo.
+
+Inspection of the installed speech providers found that a cancelled or
+failed utterance emits the same idle state as completion. An idle-driven
+queue could skip the interrupted story. Reject stale IDs, advance only
+on normal completion and omit per-word callbacks that have no UI reader.
+
+The native stage now generates literal Rothko contours before compilation
+and mounts twelve upcoming stories initially. Each More stories action
+expands that window by twelve. The pinned mobile module handles speech,
+including iOS playback session activation, while Exact owns selection,
+Stop, manual changes and natural advance. Play restarts a story.
+The preview does not implement the Web player, Shows or private pages.
+
+The first plain build loaded the live front on an iPhone simulator and
+an Android phone. On the phone, selecting story 13 reset the scroll
+position and natural completion advanced to 14. The Mac proof helpers
+passed with iPad selection and mismatched type refusal. Painted device
+checks and background playback remain unproved at this point.

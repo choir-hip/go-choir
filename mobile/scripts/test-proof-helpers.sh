@@ -197,7 +197,8 @@ cat > "$T/bin/simctl-fake" <<'C'
 #!/bin/sh
 case "$*" in
   "list -j runtimes") cat "$FAKE_RUNTIMES";;
-  "list devices") ;;
+  "list devices") [ -z "${FAKE_PHONE:-}" ] || echo "    autoradio-lab (AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA) (Shutdown)" ;;
+  "list -j devices") echo '{"devices":{"ios":[{"udid":"AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA","deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"}]}}' ;;
   create*) echo "$*" > "$FAKE_CREATED"; echo AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA;;
   boot*) ;;
 esac
@@ -209,11 +210,14 @@ t = sys.argv[1]
 dev = "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro"
 duo = "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"
 def rt(v, types): return {"isAvailable": True, "version": v, "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-" + v.replace(".", "-"), "platform": "iOS", "supportedDeviceTypes": [{"identifier": i} for i in types]}
+json.dump({"runtimes": [rt("27.0", ["com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB"])]}, open(t + "/rt-pad.json", "w"))
 json.dump({"runtimes": [rt("27.0", [dev, duo]), rt("27.1", [duo])]}, open(t + "/rt-both.json", "w"))
 json.dump({"runtimes": [rt("27.1", [duo])]}, open(t + "/rt-none.json", "w"))
 json.dump({"runtimes": [rt("9.9", [dev]), rt("27.0", [dev]), rt("27.10", [dev]), {**rt("30.0", [dev]), "isAvailable": False}]}, open(t + "/rt-numeric.json", "w"))
 PY
 simdev() { AR_SIMCTL="$T/bin/simctl-fake" AR_SIM_NAME=autoradio-lab FAKE_RUNTIMES="$1" FAKE_CREATED="$T/created.txt" sh "$HERE/sim-device.sh" 2>&1; }
+if out=$(FAKE_PHONE=1 AR_SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB simdev "$T/rt-pad.json"); then no "sim-device: reused a phone as a tablet"; else echo "$out" | grep -q "different device type" && ok "sim-device: rejects a mismatched device" || no "sim-device: $out"; fi
+rm -f "$T/created.txt"; out=$(AR_SIM_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB simdev "$T/rt-pad.json"); grep -q 'iPad-Pro-11-inch-M5-12GB' "$T/created.txt" && ok "sim-device: iPad selection" || no "sim-device iPad: $out"
 rm -f "$T/created.txt"; out=$(simdev "$T/rt-both.json"); grep -q 'SimRuntime.iOS-27-0' "$T/created.txt" 2>/dev/null && ok "sim-device: picks iOS 27.0 when 27.1 cannot host the iPhone 18 Pro" || no "sim-device pick: $out $(cat "$T/created.txt" 2>&1)"
 rm -f "$T/created.txt"; out=$(simdev "$T/rt-numeric.json"); grep -q 'SimRuntime.iOS-27-10' "$T/created.txt" 2>/dev/null && ok "sim-device: versions compare as numbers, an unavailable runtime is skipped" || no "sim-device numeric: $out $(cat "$T/created.txt" 2>&1)"
 rm -f "$T/created.txt"; if out=$(simdev "$T/rt-none.json"); then no "sim-device: no runtime fits, yet it succeeded"; else echo "$out" | grep -q 'iPhone-18-Pro' && [ ! -e "$T/created.txt" ] && ok "sim-device: no runtime supports the type: fails naming it, creates nothing" || no "sim-device none: $out"; fi
