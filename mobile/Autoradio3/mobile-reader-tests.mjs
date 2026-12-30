@@ -117,6 +117,7 @@ test "Browse the second headline without changing the first programme":
   tap "paper-read-1"
   expect state page == ${JSON.stringify(a.route.permalink)}
   expect text "mobile-body" == ${JSON.stringify(a.body)}
+  expect tree has "mobile-front"
   expect state index == 0
   expect state sourceURL == "app:/tmp/first.wav"
   expect tree has "mobile-audio"

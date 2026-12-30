@@ -2813,3 +2813,9 @@ Review found that a restored /read could lose its selected row, and
 depth-one Back had no destination. Carry the versioned permalink in
 the route. Resolve only a matching validated front entry. Otherwise
 show unavailable. At depth one the header returns to Radio.
+
+On the Moto, Stop kept the second headline in place, but opening Reader
+and pressing system Back returned to the lead. A hidden display removes
+Paper's layout. Keep its viewport sized behind Reader and exclude the
+covered layer from input and accessibility. Keep audio outside the
+navigation container. Compare the scrolled front before and after Back.
