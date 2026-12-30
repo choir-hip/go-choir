@@ -1,10 +1,19 @@
 package objectgraph
 
-// Disposable balanced-order (ABBA) NON-RACE scale benchmark comparing Baseline
-// (snapshotHeadersSQL(6) + attachBodiesWithStats) against Single-Pass Rowid
-// Batch LEFT JOIN (ReadObjectSnapshotFiltered with len(kinds)>0 && keep==nil).
+// Disposable balanced-order (ABBA) NON-RACE scale benchmark on final code
+// 03d426dda03c001aeb8d12c3db4af2ab7266e956 comparing:
+//   - Baseline: snapshotHeadersSQL(6) (Phase 1 headers) + attachBodiesWithStats
+//     (Phase 2 bodies-only rowid batches)
+//   - Candidate: readSnapshotObjectsUnfiltered (Step 1 covering-index obj_id
+//     scan+sort, Step 2 joined og_objects LEFT JOIN og_bodies rowid batches,
+//     Step 3 in-place canonical_id sort)
 //
-// Run WITHOUT -race from repo root:
+// Measures in-flight PEAK heap (HeapAlloc & HeapInuse sampled every 1ms plus
+// phase boundary) separately from cumulative TotalAlloc, Mallocs, and post-GC
+// retained heap.
+//
+// Run WITHOUT -race from repo root on checkout containing this overlay (code
+// equal to 03d426dda03c001aeb8d12c3db4af2ab7266e956):
 //   export GOTOOLCHAIN=go1.26.10 GOFLAGS="-trimpath -gcflags=github.com/yusefmosiah/go-choir/...=-dwarf=false"
 //   OVERLAY=$(mktemp)
 //   trap 'rm -f "$OVERLAY"' EXIT
@@ -12,43 +21,171 @@ package objectgraph
 //   go test -count=1 -v -overlay="$OVERLAY" -run '^TestK23UnfilteredRowidJoinBenchDisposable$' ./internal/objectgraph
 
 import (
-	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"runtime"
-	"slices"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
 )
 
-type benchRunStats struct {
-	label          string
-	total          time.Duration
-	phase1         time.Duration
-	phase2         time.Duration
-	sortDur        time.Duration
-	queries        int
-	totalAllocB    uint64
-	mallocs        uint64
-	liveRetainedB  int64
-	numGC          uint32
-	rows           int
-	bodyBytesTotal int64
+type benchPeakSampler struct {
+	stop         chan struct{}
+	done         chan struct{}
+	mu           sync.Mutex
+	peakAlloc    uint64
+	peakInuse    uint64
+	samples      int
 }
 
-func runBaselineTimed(t *testing.T, ctx context.Context, db *sql.DB, owner, comp string, kinds []ObjectKind) ([]Object, benchRunStats) {
-	t.Helper()
+func startPeakSampler(baseAlloc, baseInuse uint64) *benchPeakSampler {
+	s := &benchPeakSampler{
+		stop:      make(chan struct{}),
+		done:      make(chan struct{}),
+		peakAlloc: baseAlloc,
+		peakInuse: baseInuse,
+	}
+	go func() {
+		defer close(s.done)
+		var ms runtime.MemStats
+		t := time.NewTicker(time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-s.stop:
+				return
+			case <-t.C:
+				runtime.ReadMemStats(&ms)
+				s.mu.Lock()
+				if ms.HeapAlloc > s.peakAlloc {
+					s.peakAlloc = ms.HeapAlloc
+				}
+				if ms.HeapInuse > s.peakInuse {
+					s.peakInuse = ms.HeapInuse
+				}
+				s.samples++
+				s.mu.Unlock()
+			}
+		}
+	}()
+	return s
+}
+
+func (s *benchPeakSampler) sampleNow() {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	s.mu.Lock()
+	if ms.HeapAlloc > s.peakAlloc {
+		s.peakAlloc = ms.HeapAlloc
+	}
+	if ms.HeapInuse > s.peakInuse {
+		s.peakInuse = ms.HeapInuse
+	}
+	s.samples++
+	s.mu.Unlock()
+}
+
+func (s *benchPeakSampler) finish() (peakAlloc, peakInuse uint64, samples int) {
+	s.sampleNow()
+	close(s.stop)
+	<-s.done
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.peakAlloc, s.peakInuse, s.samples
+}
+
+type benchRunStats struct {
+	label           string
+	total           time.Duration
+	step1Dur        time.Duration // Baseline: Phase 1 headers; Candidate: Step 1 covering obj_id scan+sort
+	step2Dur        time.Duration // Baseline: Phase 2 bodies-only; Candidate: Step 2 joined header+body batches
+	step3Dur        time.Duration // Baseline: 0; Candidate: Step 3 in-place canonical_id sort
+	queries         int
+	baseHeapAllocB  uint64
+	baseHeapInuseB  uint64
+	peakHeapAllocB  uint64 // absolute in-flight max runtime.MemStats.HeapAlloc during timed call
+	peakHeapInuseB  uint64 // absolute in-flight max runtime.MemStats.HeapInuse during timed call
+	totalAllocB     uint64
+	mallocs         uint64
+	postGCRetainedB int64
+	numGC           uint32
+	peakSamples     int
+	rows            int
+	bodyBytesTotal  int64
+	outputDigest    [32]byte
+}
+
+func digestObjects(objs []Object) [32]byte {
+	h := sha256.New()
+	var buf [8]byte
+	writeStr := func(s string) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(s)))
+		h.Write(buf[:])
+		h.Write([]byte(s))
+	}
+	writeBytes := func(b []byte) {
+		if b == nil {
+			h.Write([]byte{0})
+			return
+		}
+		h.Write([]byte{1})
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(b)))
+		h.Write(buf[:])
+		h.Write(b)
+	}
+	binary.LittleEndian.PutUint64(buf[:], uint64(len(objs)))
+	h.Write(buf[:])
+	for i := range objs {
+		o := &objs[i]
+		writeStr(o.CanonicalID)
+		writeStr(string(o.ObjectKind))
+		writeStr(o.OwnerID)
+		writeStr(o.ComputerID)
+		writeStr(o.VersionID)
+		writeStr(o.ContentHash)
+		writeBytes(o.Body)
+		writeBytes(o.Metadata)
+		binary.LittleEndian.PutUint64(buf[:], uint64(o.CreatedAt.UnixNano()))
+		h.Write(buf[:])
+		binary.LittleEndian.PutUint64(buf[:], uint64(o.UpdatedAt.UnixNano()))
+		h.Write(buf[:])
+		if o.Tombstone {
+			h.Write([]byte{1})
+		} else {
+			h.Write([]byte{0})
+		}
+	}
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+func resetHeapForBench() runtime.MemStats {
 	runtime.GC()
-	var m0, m1 runtime.MemStats
-	runtime.ReadMemStats(&m0)
+	debug.FreeOSMemory()
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m
+}
+
+func runBaselineTimed(t *testing.T, ctx context.Context, db *sql.DB, owner, comp string, kinds []ObjectKind) benchRunStats {
+	t.Helper()
+	m0 := resetHeapForBench()
+	var m1, m2 runtime.MemStats
+	sampler := startPeakSampler(m0.HeapAlloc, m0.HeapInuse)
 
 	t0 := time.Now()
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
+		sampler.finish()
 		t.Fatalf("baseline begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback() }()
@@ -60,6 +197,7 @@ func runBaselineTimed(t *testing.T, ctx context.Context, db *sql.DB, owner, comp
 	p1Start := time.Now()
 	rows, err := tx.QueryContext(ctx, snapshotHeadersSQL(len(kinds)), args...)
 	if err != nil {
+		sampler.finish()
 		t.Fatalf("baseline query: %v", err)
 	}
 	var kept []HeaderRow
@@ -67,98 +205,124 @@ func runBaselineTimed(t *testing.T, ctx context.Context, db *sql.DB, owner, comp
 		h, err := scanHeader(rows)
 		if err != nil {
 			rows.Close()
+			sampler.finish()
 			t.Fatalf("baseline scan: %v", err)
 		}
 		kept = append(kept, h)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
+		sampler.finish()
 		t.Fatalf("baseline rows err: %v", err)
 	}
 	rows.Close()
 	p1Dur := time.Since(p1Start)
+	sampler.sampleNow()
 
 	p2Start := time.Now()
 	var bStats snapshotBodyStats
 	objs, err := attachBodiesWithStats(ctx, tx, kept, &bStats)
 	if err != nil {
+		sampler.finish()
 		t.Fatalf("baseline attachBodies: %v", err)
 	}
 	p2Dur := time.Since(p2Start)
+	sampler.sampleNow()
 	if err := tx.Commit(); err != nil {
+		sampler.finish()
 		t.Fatalf("baseline commit: %v", err)
 	}
 	total := time.Since(t0)
 
-	kept = nil
+	peakAlloc, peakInuse, samples := sampler.finish()
 	runtime.ReadMemStats(&m1)
+	kept = nil
 	runtime.GC()
-	var m2 runtime.MemStats
 	runtime.ReadMemStats(&m2)
+	rowsCount := len(objs)
+	digest := digestObjects(objs)
 	runtime.KeepAlive(objs)
+	objs = nil
 
-	return objs, benchRunStats{
-		label:          "baseline",
-		total:          total,
-		phase1:         p1Dur,
-		phase2:         p2Dur,
-		queries:        1 + bStats.batches,
-		totalAllocB:    m1.TotalAlloc - m0.TotalAlloc,
-		mallocs:        m1.Mallocs - m0.Mallocs,
-		liveRetainedB:  int64(m2.HeapAlloc) - int64(m0.HeapAlloc),
-		numGC:          m1.NumGC - m0.NumGC,
-		rows:           len(objs),
-		bodyBytesTotal: bStats.bytes,
+	return benchRunStats{
+		label:           "baseline_two_phase",
+		total:           total,
+		step1Dur:        p1Dur,
+		step2Dur:        p2Dur,
+		step3Dur:        0,
+		queries:         1 + bStats.batches,
+		baseHeapAllocB:  m0.HeapAlloc,
+		baseHeapInuseB:  m0.HeapInuse,
+		peakHeapAllocB:  peakAlloc,
+		peakHeapInuseB:  peakInuse,
+		totalAllocB:     m1.TotalAlloc - m0.TotalAlloc,
+		mallocs:         m1.Mallocs - m0.Mallocs,
+		postGCRetainedB: int64(m2.HeapAlloc) - int64(m0.HeapAlloc),
+		numGC:           m1.NumGC - m0.NumGC,
+		peakSamples:     samples,
+		rows:            rowsCount,
+		bodyBytesTotal:  bStats.bytes,
+		outputDigest:    digest,
 	}
 }
 
-func runCandidateTimed(t *testing.T, ctx context.Context, s *SQLStore, owner, comp string, kinds []ObjectKind) ([]Object, benchRunStats) {
+func runCandidateTimed(t *testing.T, ctx context.Context, s *SQLStore, owner, comp string, kinds []ObjectKind) benchRunStats {
 	t.Helper()
-	runtime.GC()
-	var m0, m1 runtime.MemStats
-	runtime.ReadMemStats(&m0)
+	m0 := resetHeapForBench()
+	var m1, m2 runtime.MemStats
+	sampler := startPeakSampler(m0.HeapAlloc, m0.HeapInuse)
 
 	t0 := time.Now()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
+		sampler.finish()
 		t.Fatalf("candidate begin: %v", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Measure exact production ReadObjectSnapshotFiltered single-pass helper.
+	// Use exact production ReadObjectSnapshotFiltered single-pass helper on 03d426dda0.
 	var tm SnapshotFilteredFailureTiming
 	objs, phase, err := s.readSnapshotObjectsUnfiltered(ctx, tx, owner, comp, kinds, &tm)
 	if err != nil {
+		sampler.finish()
 		t.Fatalf("candidate (%s): %v", phase, err)
 	}
+	sampler.sampleNow()
 	if err := tx.Commit(); err != nil {
+		sampler.finish()
 		t.Fatalf("candidate commit: %v", err)
 	}
 	total := time.Since(t0)
 
+	peakAlloc, peakInuse, samples := sampler.finish()
 	runtime.ReadMemStats(&m1)
 	runtime.GC()
-	var m2 runtime.MemStats
 	runtime.ReadMemStats(&m2)
+	rowsCount := len(objs)
+	digest := digestObjects(objs)
 	runtime.KeepAlive(objs)
+	objs = nil
 
 	dedup := dedupSnapshotKinds(kinds)
-	// Also time isolated canonical sort cost on a fresh clone only? No —
-	// tm.HeaderQuery + tm.HeaderIter includes Step 1 + objID sort + final canon sort,
-	// and tm.BodyFetch is the single-pass rowid LEFT JOIN batch phase.
-	return objs, benchRunStats{
-		label:          "candidate_single_pass",
-		total:          total,
-		phase1:         tm.HeaderQuery + tm.HeaderIter,
-		phase2:         tm.BodyFetch,
-		sortDur:        tm.CanonSort,
-		queries:        len(dedup) + tm.BodyBatches,
-		totalAllocB:    m1.TotalAlloc - m0.TotalAlloc,
-		mallocs:        m1.Mallocs - m0.Mallocs,
-		liveRetainedB:  int64(m2.HeapAlloc) - int64(m0.HeapAlloc),
-		numGC:          m1.NumGC - m0.NumGC,
-		rows:           len(objs),
-		bodyBytesTotal: tm.BodyBytes,
+	return benchRunStats{
+		label:           "candidate_joined_pass",
+		total:           total,
+		step1Dur:        tm.HeaderQuery + tm.HeaderIter,
+		step2Dur:        tm.BodyFetch,
+		step3Dur:        tm.CanonSort,
+		queries:         len(dedup) + tm.BodyBatches,
+		baseHeapAllocB:  m0.HeapAlloc,
+		baseHeapInuseB:  m0.HeapInuse,
+		peakHeapAllocB:  peakAlloc,
+		peakHeapInuseB:  peakInuse,
+		totalAllocB:     m1.TotalAlloc - m0.TotalAlloc,
+		mallocs:         m1.Mallocs - m0.Mallocs,
+		postGCRetainedB: int64(m2.HeapAlloc) - int64(m0.HeapAlloc),
+		numGC:           m1.NumGC - m0.NumGC,
+		peakSamples:     samples,
+		rows:            rowsCount,
+		bodyBytesTotal:  tm.BodyBytes,
+		outputDigest:    digest,
 	}
 }
 
@@ -171,16 +335,16 @@ func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
 	}
 
 	const (
-		owner     = "owner-bench"
-		comp      = "comp-bench"
-		wmRows    = 24000 // 94 batches of 256 across 6 WM kinds
-		noiseRows = 16000 // interleaved noise rows -> 40,000 total rows (~60 MiB DB)
+		owner     = "owner-bench100k"
+		comp      = "comp-bench100k"
+		wmRows    = 60000 // 235 batches of 256 across 6 WM kinds
+		noiseRows = 40000 // interleaved noise rows -> 100,000 total rows (~217 MiB DB)
 	)
-	baseTime := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+	baseTime := time.Date(2026, 12, 30, 4, 45, 0, 0, time.UTC)
 	metaPad := strings.Repeat("m", 320)
 	bodyPad := strings.Repeat("b", 700) // ~760 B total body matching live 759 B mean
 
-	const putBatchSize = 1000
+	const putBatchSize = 2000
 	pending := make([]Object, 0, putBatchSize)
 	flush := func() {
 		if len(pending) == 0 {
@@ -197,7 +361,7 @@ func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
 	for i := 0; i < wmRows+noiseRows; i++ {
 		if i%5 < 3 && wmMade < wmRows {
 			kind := testUnfilteredWMKinds[wmMade%len(testUnfilteredWMKinds)]
-			id, err := BuildCanonicalID(kind, owner, StableSuffixFromKey(fmt.Sprintf("bench-wm:%s:%06d", kind, wmMade)))
+			id, err := BuildCanonicalID(kind, owner, StableSuffixFromKey(fmt.Sprintf("bench100k-wm:%s:%06d", kind, wmMade)))
 			if err != nil {
 				t.Fatalf("BuildCanonicalID: %v", err)
 			}
@@ -218,7 +382,7 @@ func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
 			})
 			wmMade++
 		} else {
-			id, err := BuildCanonicalID("choir.event", owner, StableSuffixFromKey(fmt.Sprintf("bench-noise:%06d", i)))
+			id, err := BuildCanonicalID("choir.event", owner, StableSuffixFromKey(fmt.Sprintf("bench100k-noise:%06d", i)))
 			if err != nil {
 				t.Fatalf("BuildCanonicalID noise: %v", err)
 			}
@@ -241,6 +405,9 @@ func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
 		}
 	}
 	flush()
+	if _, err := writeDB.ExecContext(ctx, `ANALYZE`); err != nil {
+		t.Fatalf("ANALYZE: %v", err)
+	}
 	if _, err := writeDB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
 		t.Fatalf("checkpoint bench db: %v", err)
 	}
@@ -248,60 +415,90 @@ func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
 	_ = readDB.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pageCount)
 	_ = readDB.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize)
 	dbBytes := pageCount * pageSize
-	// Constrain SQLite cache to 1 MiB (<< ~60 MiB DB) so SQLite page eviction is real.
-	if _, err := readDB.ExecContext(ctx, `PRAGMA cache_size = -1024`); err != nil {
+	// Constrain SQLite cache to 2.00 MiB (<< ~217 MiB DB) so SQLite page eviction is real.
+	if _, err := readDB.ExecContext(ctx, `PRAGMA cache_size = -2048`); err != nil {
 		t.Fatalf("set cache_size: %v", err)
 	}
-	t.Logf("FIXTURE: total_rows=%d wm_rows=%d noise_rows=%d db_bytes=%d (%.2f MiB) sqlite_cache=1.00 MiB seed_dur=%s sizeof(Object)=%dB sizeof(HeaderRow)=%dB",
+	t.Logf("FIXTURE: total_rows=%d wm_rows=%d noise_rows=%d db_bytes=%d (%.2f MiB) sqlite_cache=2.00 MiB analyzed=true seed_dur=%s sizeof(Object)=%dB sizeof(HeaderRow)=%dB",
 		wmRows+noiseRows, wmRows, noiseRows, dbBytes, float64(dbBytes)/(1024*1024),
 		time.Since(seedStart).Round(time.Millisecond), unsafe.Sizeof(Object{}), unsafe.Sizeof(HeaderRow{}))
 
 	reader := NewSQLStore(readDB)
 	reader.ShareDerivedKeys(writer)
 
-	// Balanced ABBA order: Baseline(1) -> Candidate(2) -> Candidate(3) -> Baseline(4)
-	// Also verify exact full-output parity across public ReadObjectSnapshotFiltered.
-	b1Objs, b1 := runBaselineTimed(t, ctx, readDB, owner, comp, testUnfilteredWMKinds)
-	c1Objs, c1 := runCandidateTimed(t, ctx, reader, owner, comp, testUnfilteredWMKinds)
-	assertUnfilteredObjectParity(t, "ABBA parity B1 vs C1", c1Objs, b1Objs)
-	b1Objs, c1Objs = nil, nil
+	// Balanced ABBA order with clean freed heap before every run (no prior run's
+	// 91 MiB []Object retained during the next run, avoiding GOGC distortion).
+	a1 := runBaselineTimed(t, ctx, readDB, owner, comp, testUnfilteredWMKinds)
+	b1 := runCandidateTimed(t, ctx, reader, owner, comp, testUnfilteredWMKinds)
+	b2 := runCandidateTimed(t, ctx, reader, owner, comp, testUnfilteredWMKinds)
+	a2 := runBaselineTimed(t, ctx, readDB, owner, comp, testUnfilteredWMKinds)
 
-	c2Objs, c2 := runCandidateTimed(t, ctx, reader, owner, comp, testUnfilteredWMKinds)
-	b2Objs, b2 := runBaselineTimed(t, ctx, readDB, owner, comp, testUnfilteredWMKinds)
-	assertUnfilteredObjectParity(t, "ABBA parity C2 vs B2", c2Objs, b2Objs)
-	// Also verify public ReadObjectSnapshotFiltered returns exact same slice.
+	if a1.outputDigest != b1.outputDigest || b1.outputDigest != b2.outputDigest || b2.outputDigest != a2.outputDigest {
+		t.Fatalf("ABBA full-output SHA-256 mismatch: A1=%x B1=%x B2=%x A2=%x", a1.outputDigest, b1.outputDigest, b2.outputDigest, a2.outputDigest)
+	}
+	// Verify public ReadObjectSnapshotFiltered returns exact same slice digest.
 	pubObjs, err := reader.ReadObjectSnapshotFiltered(ctx, owner, comp, testUnfilteredWMKinds, nil)
 	if err != nil {
 		t.Fatalf("public ReadObjectSnapshotFiltered: %v", err)
 	}
-	assertUnfilteredObjectParity(t, "public ReadObjectSnapshotFiltered vs B2", pubObjs, b2Objs)
-	// Check sort-only cost separately on a cloned slice? No need; measure in-place sort once on pubObjs copy.
-	sortCopy := slices.Clone(pubObjs)
-	tSort := time.Now()
-	slices.SortFunc(sortCopy, func(a, b Object) int { return cmp.Compare(a.CanonicalID, b.CanonicalID) })
-	sortDur := time.Since(tSort)
-	c2Objs, b2Objs, pubObjs, sortCopy = nil, nil, nil, nil
+	pubDigest := digestObjects(pubObjs)
+	if pubDigest != a1.outputDigest {
+		t.Fatalf("public ReadObjectSnapshotFiltered SHA-256 mismatch: pub=%x A1=%x", pubDigest, a1.outputDigest)
+	}
+	pubObjs = nil
 
 	logRun := func(tag string, st benchRunStats) {
-		t.Logf("RUN %s (%s): total=%s phase1=%s phase2=%s queries=%d total_alloc=%.2f MiB (%d B) mallocs=%d live_retained=%.2f MiB num_gc=%d rows=%d body_bytes=%d (%.2f MiB)",
-			tag, st.label,
-			st.total.Round(time.Millisecond), st.phase1.Round(time.Millisecond), st.phase2.Round(time.Millisecond),
-			st.queries, float64(st.totalAllocB)/(1024*1024), st.totalAllocB, st.mallocs,
-			float64(st.liveRetainedB)/(1024*1024), st.numGC, st.rows, st.bodyBytesTotal, float64(st.bodyBytesTotal)/(1024*1024))
+		if st.label == "baseline_two_phase" {
+			t.Logf("RUN %s (%s): total=%s p1_headers=%s p2_bodies_only=%s queries=%d base_heap=(alloc=%.2f MiB inuse=%.2f MiB) peak_heap_alloc=%.2f MiB peak_heap_inuse=%.2f MiB total_alloc=%.2f MiB (%d B) mallocs=%d post_gc_retained=%.2f MiB num_gc=%d samples=%d rows=%d body_bytes=%d (%.2f MiB)",
+				tag, st.label,
+				st.total.Round(time.Millisecond), st.step1Dur.Round(time.Millisecond), st.step2Dur.Round(time.Millisecond),
+				st.queries,
+				float64(st.baseHeapAllocB)/(1024*1024), float64(st.baseHeapInuseB)/(1024*1024),
+				float64(st.peakHeapAllocB)/(1024*1024), float64(st.peakHeapInuseB)/(1024*1024),
+				float64(st.totalAllocB)/(1024*1024), st.totalAllocB, st.mallocs,
+				float64(st.postGCRetainedB)/(1024*1024), st.numGC, st.peakSamples,
+				st.rows, st.bodyBytesTotal, float64(st.bodyBytesTotal)/(1024*1024))
+		} else {
+			t.Logf("RUN %s (%s): total=%s step1_obj_ids=%s step2_joined_batches=%s step3_canon_sort=%s queries=%d base_heap=(alloc=%.2f MiB inuse=%.2f MiB) peak_heap_alloc=%.2f MiB peak_heap_inuse=%.2f MiB total_alloc=%.2f MiB (%d B) mallocs=%d post_gc_retained=%.2f MiB num_gc=%d samples=%d rows=%d body_bytes=%d (%.2f MiB)",
+				tag, st.label,
+				st.total.Round(time.Millisecond), st.step1Dur.Round(time.Millisecond), st.step2Dur.Round(time.Millisecond), st.step3Dur.Round(time.Millisecond),
+				st.queries,
+				float64(st.baseHeapAllocB)/(1024*1024), float64(st.baseHeapInuseB)/(1024*1024),
+				float64(st.peakHeapAllocB)/(1024*1024), float64(st.peakHeapInuseB)/(1024*1024),
+				float64(st.totalAllocB)/(1024*1024), st.totalAllocB, st.mallocs,
+				float64(st.postGCRetainedB)/(1024*1024), st.numGC, st.peakSamples,
+				st.rows, st.bodyBytesTotal, float64(st.bodyBytesTotal)/(1024*1024))
+		}
 	}
-	logRun("A1", b1)
-	logRun("B1", c1)
-	logRun("B2", c2)
-	logRun("A2", b2)
+	logRun("A1", a1)
+	logRun("B1", b1)
+	logRun("B2", b2)
+	logRun("A2", a2)
 
-	avgBaseTotal := (b1.total + b2.total) / 2
-	avgCandTotal := (c1.total + c2.total) / 2
-	avgBaseAlloc := (b1.totalAllocB + b2.totalAllocB) / 2
-	avgCandAlloc := (c1.totalAllocB + c2.totalAllocB) / 2
-	t.Logf("SUMMARY ABBA (NON-RACE, warm local OS cache, 1 MiB SQLite cache; NOT live Paper): baseline_avg=%s candidate_avg=%s delta=%.1f%% | baseline_alloc=%.2f MiB candidate_alloc=%.2f MiB alloc_delta=%.1f%% | queries baseline=%d candidate=%d | canon_sort_24k=%s",
+	avgBaseTotal := (a1.total + a2.total) / 2
+	avgCandTotal := (b1.total + b2.total) / 2
+	avgBaseAlloc := (a1.totalAllocB + a2.totalAllocB) / 2
+	avgCandAlloc := (b1.totalAllocB + b2.totalAllocB) / 2
+	avgBasePeakAlloc := (a1.peakHeapAllocB + a2.peakHeapAllocB) / 2
+	avgCandPeakAlloc := (b1.peakHeapAllocB + b2.peakHeapAllocB) / 2
+	avgBasePeakInuse := (a1.peakHeapInuseB + a2.peakHeapInuseB) / 2
+	avgCandPeakInuse := (b1.peakHeapInuseB + b2.peakHeapInuseB) / 2
+	avgBaseMallocs := (a1.mallocs + a2.mallocs) / 2
+	avgCandMallocs := (b1.mallocs + b2.mallocs) / 2
+	avgBaseRetained := (a1.postGCRetainedB + a2.postGCRetainedB) / 2
+	avgCandRetained := (b1.postGCRetainedB + b2.postGCRetainedB) / 2
+
+	t.Logf("SUMMARY ABBA (NON-RACE, 03d426dda0, warm local OS cache, 2.00 MiB SQLite cache; NOT live Paper): elapsed baseline=%s candidate=%s (%.1f%%) | peak_heap_alloc baseline=%.2f MiB candidate=%.2f MiB (%.1f%%) | peak_heap_inuse baseline=%.2f MiB candidate=%.2f MiB (%.1f%%) | total_alloc baseline=%.2f MiB candidate=%.2f MiB (%.1f%%) | mallocs baseline=%d candidate=%d (%+.1f%%) | post_gc_retained baseline=%.2f MiB candidate=%.2f MiB | queries baseline=%d candidate=%d | sha256=%x",
 		avgBaseTotal.Round(time.Millisecond), avgCandTotal.Round(time.Millisecond),
 		(float64(avgCandTotal-avgBaseTotal)/float64(avgBaseTotal))*100,
+		float64(avgBasePeakAlloc)/(1024*1024), float64(avgCandPeakAlloc)/(1024*1024),
+		(float64(int64(avgCandPeakAlloc)-int64(avgBasePeakAlloc))/float64(avgBasePeakAlloc))*100,
+		float64(avgBasePeakInuse)/(1024*1024), float64(avgCandPeakInuse)/(1024*1024),
+		(float64(int64(avgCandPeakInuse)-int64(avgBasePeakInuse))/float64(avgBasePeakInuse))*100,
 		float64(avgBaseAlloc)/(1024*1024), float64(avgCandAlloc)/(1024*1024),
 		(float64(int64(avgCandAlloc)-int64(avgBaseAlloc))/float64(avgBaseAlloc))*100,
-		b1.queries, c1.queries, sortDur.Round(time.Microsecond))
+		avgBaseMallocs, avgCandMallocs,
+		(float64(int64(avgCandMallocs)-int64(avgBaseMallocs))/float64(avgBaseMallocs))*100,
+		float64(avgBaseRetained)/(1024*1024), float64(avgCandRetained)/(1024*1024),
+		a1.queries, b1.queries, a1.outputDigest[:8])
 }

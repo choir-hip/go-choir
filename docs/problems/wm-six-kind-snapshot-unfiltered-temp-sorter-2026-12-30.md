@@ -38,13 +38,79 @@ Scope strictly to `len(kinds) > 0 && keep == nil` (leaving `len(kinds) == 0` and
    (`SEARCH h USING INTEGER PRIMARY KEY (rowid=?)` + `SEARCH b USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN`, zero temp B-tree, `K + ceil(N/256)` queries — matching the old path's `1 + ceil(N/256)` within `K-1` queries, avoiding both `[]HeaderRow` and `[]lookup` retention, distinguishing missing `og_bodies` rows via `!bObjID.Valid` vs SQL `NULL` bodies).
 4. Release `objIDs` and sort `objects` in-place by `CanonicalID ASC`.
 
+## Scope of Affected Production Callers (`len(kinds) > 0 && keep == nil`)
+
+The kind-scoped unfiltered branch in `SQLStore.ReadObjectSnapshotFiltered`
+serves **all** callers passing `len(kinds) > 0 && keep == nil` (not only World
+Machine):
+
+1. `internal/objectgraph/wm_backend.go` (`ScopedBackend.LoadScope`, called by
+   `internal/worldmachine/store.go` `Store.loadSnapshot`): passes 6
+   `choir.wm_*` kinds (`entity`, `source`, `event`, `backing`, `citation`,
+   `settlement`) with `keep == nil`.
+2. `internal/store/lifecycle.go` (`ListLifecycleTrajectories`): passes 1 kind
+   (`choir.trajectory`) with `keep == nil`, then re-sorts in Go by
+   `UpdatedAt DESC, TrajectoryID ASC` and truncates to `limit`.
+
+Filtered reads (`keep != nil`) and all-kinds reads (`len(kinds) == 0`) remain
+on the existing paths.
+
 ## Remaining Error / Non-Claims
 
-Live Paper at `1,298,039` rows requires fetching `~1.30M` full objects
-(`~940 MiB` of bodies at `759 B/body` mean). At the `04:02Z` observed rate of
-`~19,850 bodies/sec`, fetching all `1,298,039` bodies alone projects to `~65.4s`,
-leaving a tight margin under `90s` even if Phase 1 overhead drops sharply.
-Local non-race benchmark results are evaluated on a balanced-order synthetic
-fixture only — **no live Paper gain is claimed until deployed**, and this
-candidate is recommended to hold if local non-race measurements are
-inconclusive.
+1. **Do not transfer baseline's body-only rate to the candidate's joined pass:**
+   Live Paper's `04:02Z` measurement (`791,116` bodies / `600,445,900 B` in
+   `39.855s`, `~19,850 bodies/sec`) measured baseline Phase 2 reading
+   `og_bodies` alone after Phase 1 had already scanned `og_objects`. Candidate
+   Step 2 reads **both** `og_objects` and `og_bodies` in each `256`-rowid batch,
+   so baseline's body-only rate cannot be transferred to predict candidate Step
+   2 wall time on live Paper.
+2. **No live Paper timeout or live RSS claim:** Local non-race benchmark
+   results run on a synthetic warm-OS-cache APFS fixture (`100,000` rows /
+   `60,000` WM rows). Post-GC retained heap for the returned `[]Object` slice is
+   **identical** between baseline and candidate (`1.30M` full objects remain a
+   large in-memory payload regardless of query plan). Neither 90s timeout
+   elimination nor live guest RSS reduction is claimed until measured on
+   deployed staging/Paper.
+
+## Durable Working-Set Reduction Options (Caller-Needs Assessment)
+
+Grounded in the actual callers above (assessment only; zero runtime changes in
+this branch):
+
+1. **Streaming batch decode inside `ScopedBackend`/`worldmachine.loadSnapshot`
+   (near-term peak-heap reduction, zero API change):** `Store.loadSnapshot`
+   currently receives a materialized `[]objectgraph.Object` slice for all
+   `1.30M` objects and holds it live while JSON-decoding every body into
+   `*worldmachine.Snapshot` maps (`Entities`, `Sources`, `Events`, `Backings`,
+   `Citations`, `Settlements`), never uses `obj.Metadata`, and immediately
+   discards tombstones (`obj.Tombstone == true`). Streaming `256`-row batches
+   directly into `*worldmachine.Snapshot` inside the single `ReadOnly`
+   transaction avoids holding both the raw `[]Object` slice and the decoded
+   maps simultaneously, and skips `og_objects` canonical re-sorting when the
+   caller populates unordered maps.
+2. **Skip tombstones before `og_bodies` lookup (measure live fraction first):**
+   Both `ScopedBackend.LoadScope` (`wm_backend.go:84`) and
+   `worldmachine.loadSnapshot` (`store.go:270`) drop `obj.Tombstone == true`
+   after fetching the body. Filtering `h.tombstone = 0` before reading
+   `og_bodies` eliminates wasted body I/O and allocation proportional to the
+   live tombstone ratio (which must be measured first rather than assumed).
+3. **Split hot vs cold `choir.wm_*` kinds (primary durable working-set bound):**
+   If live `1,298,039` WM rows are predominantly live non-tombstone rows, query
+   plan improvements alone still read and retain every object on cold cache
+   fill. Measuring per-kind row/byte counts across the 6 `choir.wm_*` kinds
+   first will show whether monotonically growing audit/history kinds
+   (`KindBacking`, `KindCitation`, settled `KindEvent`/`KindSettlement`)
+   dominate over active `Entities`/`Sources`. Moving cold kinds to on-demand
+   indexed queries (or bounded active-horizon projections with archival) bounds
+   both load time and steady-state RSS.
+4. **Avoid full-cache invalidation storms (`worldmachine/snapshot_cache.go`):**
+   `SnapshotCache.NotifyWrite` (`snapshot_cache.go:135`) calls
+   `c.Invalidate(scope)` on any single tombstoned WM write (forcing a full
+   cold reload of all `1.30M` rows), and drops an in-flight reload if pending
+   writes exceed `maxPendingWrites` (`4096`). Applying tombstone removals
+   in-place to the cached snapshot avoids unnecessary full reloads.
+5. **Bound `ListLifecycleTrajectories` (`internal/store/lifecycle.go:1851`):**
+   Because this caller immediately re-sorts by `UpdatedAt DESC, TrajectoryID
+   ASC` and slices to `limit`, an indexed `ORDER BY updated_at DESC LIMIT ?`
+   read would avoid scanning all historical `choir.trajectory` rows as
+   trajectory count grows.

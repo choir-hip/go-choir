@@ -6,11 +6,7 @@ kind: experiment
 p: 0.75
 settle_by: 2026-12-31T04:03Z
 evidence_source: local RED/GREEN plan proof, permanent >512-row -race tests, disposable balanced-order non-race scale benchmark (wall time, TotalAlloc, HeapAlloc/HeapInuse, query count), and repo gates on branch from a485b0fd71
-status: settled
-settled: 2026-12-30T04:12Z
-outcome: true
-evidence: In-tree base SQL control snapshotHeadersSQL(6) plans USE TEMP B-TREE FOR ORDER BY on empty and populated 2130-row+ANALYZE schemas while candidate snapshotKindObjIDsSQL plans COVERING INDEX idx_og_objects_kind_owner_computer and snapshotObjectsByIDSQL(256) plans SEARCH h USING INTEGER PRIMARY KEY (rowid=?) + SEARCH b USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN (zero temp B-tree); permanent >512-row -race suites passed (objectgraph 24.731s incl concurrent INSERT/UPDATE/DELETE after ID selection, SQL NULL/X''/tombstone, batch-2 ErrMissingBody exact partial counters + full IDsSelected=600, pre-query header_query / post-ID body_fetch / pre-and-post-sort canon_sort cancel phases; worldmachine TestSnapshotCache 5.214s; store TestWALMaintenanceSnapshotGap 11.039s; go vet + lockscope clean); disposable non-race ABBA 40,000-row (86.79 MiB DB, 1.00 MiB SQLite cache) benchmark on 302fd7ede0 passed with exact 24,000-object parity: baseline_avg=404ms vs candidate_avg=291ms (-27.8%), TotalAlloc 124.54 MiB vs 96.96 MiB (-22.1%), queries 95 vs 100 (+5), sizeof(Object)=216B vs sizeof(HeaderRow)=224B; no live Paper gain claimed
-brier: 0.0625
+status: open
 ---
 
 Restricting the ReadObjectSnapshotFiltered Phase 1/2 change strictly to
@@ -31,3 +27,10 @@ schema/filtered-window/boot-gate/timeout changes) will:
    (single []Object array vs kept []HeaderRow + out []Object + order []lookup)
    and measurable or clearly bounded wall-time comparison (or honestly recommend
    holding if wall time is inconclusive).
+
+Retraction note (2026-12-30T04:52Z): The premature `outcome: true` settlement
+recorded in `302fd7ede0` was retracted while preserving the original prediction
+and probability (`p: 0.75`) verbatim. Local tests and local non-race benchmarks
+are author-run checks; this claim remains `status: open` until independent lane
+CI runs on the final commit and any live/staging acceptance evidence is weighed
+without transferring baseline body-only rates to the joined query.
