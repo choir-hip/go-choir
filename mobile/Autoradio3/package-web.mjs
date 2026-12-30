@@ -23,7 +23,20 @@ export function keyboardLayout(win) {
   })
   // Preserve desktop Enter to send, with Shift+Enter and phone Return for
   // paragraphs. Let the same Exact action handle every delivery guard.
+  // Also support ArrowLeft/ArrowRight in the Story Viewer when not editing.
   doc.addEventListener('keydown',event=>{
+    if((event.key==='ArrowLeft'||event.key==='ArrowRight')&&!event.isComposing&&!event.metaKey&&!event.ctrlKey&&!event.altKey&&!event.shiftKey){
+      const t=event.target
+      const editing=t?.matches?.('input,textarea,select,[contenteditable="true"],[contenteditable=""]')||t?.isContentEditable
+      if(!editing){
+        const btn=doc.querySelector(event.key==='ArrowLeft'?'[data-testid="reader-axis-prev"]':'[data-testid="reader-axis-next"]')
+        if(btn && !btn.disabled && !btn.closest('[inert],[aria-hidden="true"]')){
+          event.preventDefault()
+          if(!event.repeat)btn.click()
+          return
+        }
+      }
+    }
     if(event.key!=='Enter'||event.isComposing||event.keyCode===229||event.shiftKey||event.altKey||
        !event.target?.matches?.('[data-testid="ask-draft"]'))return
     if(win.matchMedia('(pointer:coarse)').matches && !event.ctrlKey && !event.metaKey)return
@@ -145,12 +158,13 @@ export function scopedHTML(input) {
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')};(${keyboardLayout.toString()})(window)</script>`)
   // Match FieldGround while the observer is still measuring the new box.
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
-[data-testid="launcher-scroll"],[data-testid="launcher-pages"],[data-testid="launcher-dock"],[data-testid="radio-page"],[data-testid="radio-axis-view"]{overscroll-behavior-x:none}
+[data-testid="launcher-scroll"],[data-testid="launcher-pages"],[data-testid="launcher-dock"],[data-testid="radio-page"],[data-testid="radio-axis-view"],[data-testid="reader-page"]{overscroll-behavior-x:none}
 [data-testid="app-main"][aria-hidden="true"],[data-testid="bottom-overlay"][aria-hidden="true"],[data-testid="radio-loading"][aria-hidden="false"]~[data-testid="radio-page"]{display:none!important}
 [data-testid="radio-page"]{scroll-padding-bottom:var(--radio-clear)}
 #radio-panes{scroll-behavior:var(--panes-scroll)}
 [data-testid="reader-page"]{user-select:text}
-[data-testid^="reader-cite-"],[data-testid="typed-citation"],[data-testid="typed-citation-plain"]{vertical-align:super!important;font-size:.68em!important;line-height:0!important;white-space:nowrap!important;font-variant-numeric:lining-nums;padding:.2em .18em}
+[data-testid^="reader-block-"],[data-testid="reader-content"],[data-testid="reader-dek"],[data-testid="typed-prose"],[data-testid^="story-layout-"],[data-testid^="reader-related-"],[data-testid^="reader-reference-"]{hyphens:auto;-webkit-hyphens:auto}
+[data-testid^="reader-cite-"],[data-testid="typed-citation"],[data-testid="typed-citation-plain"]{vertical-align:super!important;font-size:.68em!important;line-height:0!important;white-space:nowrap!important;hyphens:none!important;-webkit-hyphens:none!important;font-variant-numeric:lining-nums;padding:.2em .18em}
 [data-testid^="reader-cite-"],[data-testid="typed-citation"]{cursor:pointer}
 @media(min-width:840px){[data-testid="desk-scroll"],[data-testid="workspace-scroll"]{overflow-y:auto!important}}
  /* Keep phone input text at its authored size, without restricting page zoom. */
