@@ -37,5 +37,6 @@ go test -count=1 -v -overlay="$OVERLAY" -run '^TestK23UnfilteredRowidJoinBenchDi
 
 ## Caveats & Non-Claims
 
-1. Local APFS benchmark ran with warm OS page cache (`1.00 MiB` SQLite cache); **no live Paper latency gain or 90s timeout elimination is claimed until deployed**.
-2. Live Paper `04:02Z` (`1,298,039` headers, `791,116` bodies = `600,445,900 B` / `572.63 MiB` in `39.855s`, `~19,850 bodies/sec`) still projects to `~65.4s` for fetching all `1,298,039` bodies alone; shrinking the WM working set remains necessary for comfortable headroom under `90s`.
+1. Local APFS benchmark ran on `302fd7ede0` with warm OS page cache (`1.00 MiB` SQLite cache); **no live Paper latency gain or 90s timeout elimination is claimed until deployed**.
+2. Plan selectivity note: on tiny tables where `256` placeholders exceed ~40% of all rows (e.g., `630` rows after `ANALYZE`), SQLite intentionally chooses `SCAN h` over `256` B-tree seeks; on populated tables of `>= 2,000` rows (`2,130` rows + `ANALYZE` pinned in `TestReadObjectSnapshotUnfilteredPlanNoTempSorter/PopulatedAnalyzed`), SQLite plans `SEARCH h USING INTEGER PRIMARY KEY (rowid=?)` + `SEARCH b USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN` with zero temp B-tree.
+3. Live Paper `04:02Z` (`1,298,039` headers, `791,116` bodies = `600,445,900 B` / `572.63 MiB` in `39.855s`, `~19,850 bodies/sec`) still projects to `~65.4s` for fetching all `1,298,039` bodies alone; shrinking the WM working set remains necessary for comfortable headroom under `90s`.

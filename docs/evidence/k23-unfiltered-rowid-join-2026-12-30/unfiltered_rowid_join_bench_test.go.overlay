@@ -151,6 +151,7 @@ func runCandidateTimed(t *testing.T, ctx context.Context, s *SQLStore, owner, co
 		total:          total,
 		phase1:         tm.HeaderQuery + tm.HeaderIter,
 		phase2:         tm.BodyFetch,
+		sortDur:        tm.CanonSort,
 		queries:        len(dedup) + tm.BodyBatches,
 		totalAllocB:    m1.TotalAlloc - m0.TotalAlloc,
 		mallocs:        m1.Mallocs - m0.Mallocs,

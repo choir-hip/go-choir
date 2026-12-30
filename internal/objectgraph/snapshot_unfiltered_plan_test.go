@@ -4,26 +4,35 @@ package objectgraph
 // rowid-batch snapshot candidate (written before the code; problem record
 // docs/problems/wm-six-kind-snapshot-unfiltered-temp-sorter-2026-12-30.md, claim
 // 20261230T0403Z-k23-unfiltered-rowid-join-snapshot):
-//   - SU1 (Plan elimination — RED before code, GREEN after): 6-kind unfiltered
-//     ReadObjectSnapshotFiltered Phase 1 uses USE TEMP B-TREE FOR ORDER BY, or
-//     covering-index / rowid-join queries fail to plan COVERING INDEX
-//     idx_og_objects_kind_owner_computer and INTEGER PRIMARY KEY (rowid=?).
+//   - SU1 (Plan elimination — base SQL control vs 256-placeholder populated plans):
+//     Base snapshotHeadersSQL(6) is verified as control to plan USE TEMP B-TREE
+//     FOR ORDER BY; candidate Step 1 (snapshotKindObjIDsSQL) and Step 2
+//     (snapshotObjectsByIDSQL(snapshotFetchBatch), actual 256 placeholders) must
+//     plan COVERING INDEX idx_og_objects_kind_owner_computer and INTEGER PRIMARY
+//     KEY (rowid=?) LEFT-JOIN with zero USE TEMP B-TREE on BOTH empty and
+//     populated+ANALYZE databases.
 //   - SU2 (Multi-batch >512 scrambled rows parity & order): Across >512
 //     scrambled-hash rows spanning 3+ snapshotFetchBatch (256) batches and all
 //     6 WM kinds (plus noise kinds, other owners, other computers), output
 //     diverges in order or any Object field (including SQL NULL body, empty
-//     []byte{} body, non-empty body, tombstones, metadata, timestamps).
+//     X'' blob body, non-empty body, tombstones, metadata, timestamps).
 //   - SU3 (Kind duplicates, unsorted kinds, empty results): Duplicate/unsorted
 //     kinds return duplicate rows or error; empty scopes fail or allocate.
 //   - SU4 (Concurrent writes after ID selection — single ReadOnly tx isolation):
 //     INSERT, UPDATE, and DELETE committed on writeDB AFTER covering-index ID
 //     selection and BEFORE the rowid-batch fetch leak into the in-flight snapshot
 //     or cause ErrMissingBody/count mismatch.
-//   - SU5 (ErrMissingBody & timing phase preservation on unfiltered path):
-//     Missing og_bodies row (vs SQL NULL body) after batch 1 completes fails to
-//     return ErrMissingBody with phase=body_fetch, err_kind=missing_body, and
-//     accurate partial batch/body counts without leaking canonical_id; ST1-ST7
-//     and filtered (keep != nil) / all-kinds (len(kinds) == 0) paths regress.
+//   - SU5 (Joined-path failure timing semantics & redaction):
+//     (a) Missing og_bodies row in batch 2 returns ErrMissingBody with
+//     phase=body_fetch, err_kind=missing_body, full IDsSelected=600, exact
+//     partial joined HeadersScanned/HeadersKept/HeadersTombstone/BodiesFetched/
+//     BodyBytes/BodyBatches, CanonSort=0, and zero sensitive/SQL leaks;
+//     (b) Pre-query cancellation attributes phase=header_query (not header_iter);
+//     (c) Cancellation after ID selection attributes phase=body_fetch with full
+//     IDsSelected=600 and BodiesFetched=0;
+//     (d) Cancellation before and after canonical sort attributes
+//     phase=canon_sort with full IDsSelected/BodiesFetched and separate
+//     CanonSort duration; ST1-ST7 and keep!=nil / len(kinds)==0 stay intact.
 
 import (
 	"bytes"
@@ -188,24 +197,100 @@ func seedMultiBatchScrambledFixture(t *testing.T, ctx context.Context, writeDB *
 }
 
 func TestReadObjectSnapshotUnfilteredPlanNoTempSorter(t *testing.T) {
-	db, _ := openSplitStore(t)
-	// SU1: Unfiltered kind-scoped path must plan COVERING INDEX on Step 1
-	// (no og_bodies, no temp B-tree) and INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN
-	// on Step 2 (no temp B-tree).
-	planIDs := dbxplan.HeaderOnly(t, db, "idx_og_objects_kind_owner_computer", snapshotKindObjIDsSQL, "choir.wm_entity", "owner-1", "comp-1")
-	if strings.Contains(planIDs, "USE TEMP B-TREE") || !strings.Contains(planIDs, "USING COVERING INDEX idx_og_objects_kind_owner_computer") {
-		t.Fatalf("SU1: covering obj_id plan mismatch:\n%s", planIDs)
-	}
-	t.Log("step1:", planIDs)
+	checkPlans := func(t *testing.T, db *sql.DB, owner, comp string, ids256 []any) {
+		t.Helper()
+		// Honest in-tree base SQL control: verify original 6-kind snapshotHeadersSQL(6)
+		// plans USE TEMP B-TREE FOR ORDER BY on this exact schema.
+		baseArgs := []any{owner, comp, "choir.wm_entity", "choir.wm_source", "choir.wm_event", "choir.wm_backing", "choir.wm_citation", "choir.wm_settlement"}
+		basePlan := dbxplan.HeaderOnly(t, db, "", snapshotHeadersSQL(6), baseArgs...)
+		if !strings.Contains(basePlan, "USE TEMP B-TREE") {
+			t.Fatalf("SU1 control: expected base snapshotHeadersSQL(6) to show USE TEMP B-TREE, got:\n%s", basePlan)
+		}
+		t.Log("base_control:", basePlan)
 
-	planJoin := dbxplan.Plan(t, db, snapshotObjectsByIDSQL(4), int64(1), int64(2), int64(3), int64(4))
-	if strings.Contains(planJoin, "USE TEMP B-TREE") {
-		t.Fatalf("SU1: rowid-join batch uses temp B-tree:\n%s", planJoin)
+		// Candidate Step 1: covering-index obj_id scan (no og_bodies, no temp B-tree).
+		planIDs := dbxplan.HeaderOnly(t, db, "idx_og_objects_kind_owner_computer", snapshotKindObjIDsSQL, "choir.wm_entity", owner, comp)
+		if strings.Contains(planIDs, "USE TEMP B-TREE") || !strings.Contains(planIDs, "USING COVERING INDEX idx_og_objects_kind_owner_computer") {
+			t.Fatalf("SU1: covering obj_id plan mismatch:\n%s", planIDs)
+		}
+		t.Log("step1:", planIDs)
+
+		// Candidate Step 2: actual snapshotFetchBatch (256) placeholder LEFT JOIN.
+		planJoin := dbxplan.Plan(t, db, snapshotObjectsByIDSQL(snapshotFetchBatch), ids256...)
+		if strings.Contains(planJoin, "USE TEMP B-TREE") {
+			t.Fatalf("SU1: 256-ID rowid-join batch uses temp B-tree:\n%s", planJoin)
+		}
+		if !strings.Contains(planJoin, "SEARCH h USING INTEGER PRIMARY KEY (rowid=?)") || !strings.Contains(planJoin, "SEARCH b USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN") {
+			t.Fatalf("SU1: 256-ID rowid-join plan mismatch:\n%s", planJoin)
+		}
+		t.Log("step2_256:", planJoin)
 	}
-	if !strings.Contains(planJoin, "SEARCH h USING INTEGER PRIMARY KEY (rowid=?)") || !strings.Contains(planJoin, "SEARCH b USING INTEGER PRIMARY KEY (rowid=?) LEFT-JOIN") {
-		t.Fatalf("SU1: rowid-join plan mismatch:\n%s", planJoin)
-	}
-	t.Log("step2:", planJoin)
+
+	t.Run("EmptySchema", func(t *testing.T) {
+		db, _ := openSplitStore(t)
+		ids256 := make([]any, snapshotFetchBatch)
+		for i := range ids256 {
+			ids256[i] = int64(i + 1)
+		}
+		checkPlans(t, db, "owner-1", "comp-1", ids256)
+	})
+
+	t.Run("PopulatedAnalyzed", func(t *testing.T) {
+		writeDB, readDB := openTestDBs(t)
+		ctx := context.Background()
+		writer := NewSQLStore(writeDB)
+		if err := writer.EnsureSchema(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// Seed 600 WM rows + 1,500 non-WM noise rows (2,100+ total) so a
+		// 256-ID batch is ~12% of the table after ANALYZE rather than ~40%
+		// (on a 600-row table SQLite intentionally prefers full SCAN h for 256
+		// rowids; on >=2,000 rows it selects INTEGER PRIMARY KEY seeks).
+		seedMultiBatchScrambledFixture(t, ctx, writeDB, writer, "owner-pop", "comp-pop", 600)
+		baseTime := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+		extraNoise := make([]Object, 0, 1500)
+		for i := 0; i < 1500; i++ {
+			id, err := BuildCanonicalID("choir.event", "owner-pop", StableSuffixFromKey(fmt.Sprintf("pop-noise:%05d", i)))
+			if err != nil {
+				t.Fatalf("BuildCanonicalID noise: %v", err)
+			}
+			extraNoise = append(extraNoise, Object{
+				CanonicalID: id,
+				ObjectKind:  "choir.event",
+				OwnerID:     "owner-pop",
+				ComputerID:  "comp-pop",
+				ContentHash: SHA256([]byte("n")),
+				Body:        []byte("n"),
+				Metadata:    json.RawMessage(`{}`),
+				CreatedAt:   baseTime,
+				UpdatedAt:   baseTime,
+			})
+		}
+		if err := writer.PutBatch(WithWriter(ctx, WriterKernel), Batch{Objects: extraNoise}); err != nil {
+			t.Fatalf("PutBatch extra noise: %v", err)
+		}
+		if _, err := writeDB.ExecContext(ctx, `ANALYZE`); err != nil {
+			t.Fatalf("ANALYZE: %v", err)
+		}
+		ids256 := make([]any, 0, snapshotFetchBatch)
+		rows, err := readDB.QueryContext(ctx, `SELECT obj_id FROM og_objects WHERE owner_id = 'owner-pop' AND computer_id = 'comp-pop' ORDER BY obj_id LIMIT ?`, snapshotFetchBatch)
+		if err != nil {
+			t.Fatalf("select 256 obj_ids: %v", err)
+		}
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				t.Fatalf("scan obj_id: %v", err)
+			}
+			ids256 = append(ids256, id)
+		}
+		rows.Close()
+		if len(ids256) != snapshotFetchBatch {
+			t.Fatalf("got %d obj_ids, want %d", len(ids256), snapshotFetchBatch)
+		}
+		checkPlans(t, readDB, "owner-pop", "comp-pop", ids256)
+	})
 }
 
 func TestReadObjectSnapshotUnfilteredMultiBatchParityAndErrors(t *testing.T) {
@@ -331,22 +416,57 @@ func TestReadObjectSnapshotUnfilteredMultiBatchParityAndErrors(t *testing.T) {
 		assertUnfilteredObjectParity(t, "SU4 single-tx isolation after ID selection", got, baseline)
 	})
 
-	t.Run("SU5_ErrMissingBodyInBatch2PreservesTimingAndRedaction", func(t *testing.T) {
+	t.Run("SU5a_ErrMissingBodyInBatch2ExactCountersAndTiming", func(t *testing.T) {
 		mu, events := captureSnapshotFailures(reader)
-		// Delete one og_bodies row in batch 2 (by obj_id order) so batch 1 (256
-		// rows) completes before ErrMissingBody fires.
-		var targetObjID int64
-		var targetCanon string
-		if err := writeDB.QueryRowContext(ctx, `
-			SELECT obj_id, canonical_id FROM og_objects
-			WHERE owner_id = ? AND computer_id = ? AND object_kind IN ('choir.wm_entity','choir.wm_source','choir.wm_event','choir.wm_backing','choir.wm_citation','choir.wm_settlement')
-			ORDER BY obj_id LIMIT 1 OFFSET 300`, owner, comp).Scan(&targetObjID, &targetCanon); err != nil {
-			t.Fatalf("pick batch-2 target: %v", err)
+		// Compute exact expected counters for the first 300 rows (ordered by
+		// obj_id) plus row 301 (index 300) whose og_bodies row we delete.
+		rows, err := readDB.QueryContext(ctx, `
+			SELECT h.obj_id, h.canonical_id, h.tombstone, COALESCE(LENGTH(b.body), 0)
+			FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id
+			WHERE h.owner_id = ? AND h.computer_id = ?
+			  AND h.object_kind IN ('choir.wm_entity','choir.wm_source','choir.wm_event','choir.wm_backing','choir.wm_citation','choir.wm_settlement')
+			ORDER BY h.obj_id`, owner, comp)
+		if err != nil {
+			t.Fatalf("query ordered rows: %v", err)
+		}
+		var (
+			totalScope   int
+			targetObjID  int64
+			targetCanon  string
+			wantTombs301 int
+			wantBytes300 int64
+		)
+		for rows.Next() {
+			var (
+				id   int64
+				cid  string
+				tomb bool
+				blen int64
+			)
+			if err := rows.Scan(&id, &cid, &tomb, &blen); err != nil {
+				rows.Close()
+				t.Fatalf("scan ordered row: %v", err)
+			}
+			if totalScope <= 300 && tomb {
+				wantTombs301++
+			}
+			if totalScope < 300 {
+				wantBytes300 += blen
+			}
+			if totalScope == 300 {
+				targetObjID = id
+				targetCanon = cid
+			}
+			totalScope++
+		}
+		rows.Close()
+		if totalScope != wmRows {
+			t.Fatalf("ordered scope count = %d, want %d", totalScope, wmRows)
 		}
 		if _, err := writeDB.ExecContext(ctx, `DELETE FROM og_bodies WHERE obj_id = ?`, targetObjID); err != nil {
 			t.Fatalf("delete batch-2 body: %v", err)
 		}
-		_, err := reader.ReadObjectSnapshotFiltered(ctx, owner, comp, testUnfilteredWMKinds, nil)
+		_, err = reader.ReadObjectSnapshotFiltered(ctx, owner, comp, testUnfilteredWMKinds, nil)
 		if !errors.Is(err, ErrMissingBody) {
 			t.Fatalf("expected ErrMissingBody, got %v", err)
 		}
@@ -357,9 +477,132 @@ func TestReadObjectSnapshotUnfilteredMultiBatchParityAndErrors(t *testing.T) {
 			t.Fatalf("expected 1 failure event, got %d", len(evCopy))
 		}
 		ev := evCopy[0]
-		if ev.Phase != "body_fetch" || ev.ErrKind != "missing_body" || ev.BodyBatches < 2 || ev.BodiesFetched < snapshotFetchBatch {
-			t.Fatalf("wrong ErrMissingBody attribution: %+v", ev)
+		if ev.Phase != "body_fetch" || ev.ErrKind != "missing_body" {
+			t.Fatalf("wrong phase/err_kind: %+v", ev)
 		}
-		assertNoSensitiveOrSQL(t, ev.LogLine(), owner, comp, targetCanon)
+		if ev.IDsSelected != totalScope || ev.BodyBatches != 2 || ev.HeadersScanned != 301 || ev.HeadersKept != 301 || ev.HeadersTombstone != wantTombs301 || ev.BodiesFetched != 300 || ev.BodyBytes != wantBytes300 || ev.CanonSort != 0 {
+			t.Fatalf("exact partial joined counters mismatch:\n got=%+v\nwant IDsSelected=%d BodyBatches=2 HeadersScanned=301 HeadersKept=301 HeadersTombstone=%d BodiesFetched=300 BodyBytes=%d CanonSort=0",
+				ev, totalScope, wantTombs301, wantBytes300)
+		}
+		line := ev.LogLine()
+		if !strings.Contains(line, fmt.Sprintf("ids_selected=%d", totalScope)) || !strings.Contains(line, "canon_sort=0s") {
+			t.Fatalf("LogLine missing ids_selected or canon_sort: %s", line)
+		}
+		assertNoSensitiveOrSQL(t, line, owner, comp, targetCanon)
+	})
+}
+
+func TestReadObjectSnapshotUnfilteredCancellationPhases(t *testing.T) {
+	writeDB, readDB := openTestDBs(t)
+	writer := NewSQLStore(writeDB)
+	ctx := context.Background()
+	if err := writer.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		owner  = "owner-cancel"
+		comp   = "comp-cancel"
+		wmRows = 600
+	)
+	seedMultiBatchScrambledFixture(t, ctx, writeDB, writer, owner, comp, wmRows)
+	reader := NewSQLStore(readDB)
+	reader.ShareDerivedKeys(writer)
+
+	// SU5b: Cancellation right before Step 1 query (via SetBeforeSnapshot? No,
+	// snapshot_gap catches cancel before BeginTx; here cancel right after
+	// BeginTx is not exposed, so test canceling via a pre-canceled ctx after
+	// slot? Wait: acquireSnapshotSlot checks ctx.Err() first! To test pre-query
+	// cancel inside readSnapshotObjectsUnfiltered, call readSnapshotObjectsUnfiltered
+	// directly with a canceled ctx inside a live ReadOnly tx — exact unit check!)
+	t.Run("SU5b_PreQueryCancellationAttributesHeaderQuery", func(t *testing.T) {
+		tx, err := readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		var tm SnapshotFilteredFailureTiming
+		_, phase, err := reader.readSnapshotObjectsUnfiltered(cctx, tx, owner, comp, testUnfilteredWMKinds, &tm)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if phase != "header_query" || tm.IDsSelected != 0 || tm.HeadersScanned != 0 {
+			t.Fatalf("pre-query cancel phase=%q tm=%+v, want phase=header_query IDsSelected=0 HeadersScanned=0", phase, tm)
+		}
+	})
+
+	// SU5c: Cancellation after ID selection attributes phase=body_fetch with
+	// full IDsSelected=600 and BodiesFetched=0.
+	t.Run("SU5c_CancelAfterIDSelectionAttributesBodyFetchWithFullIDs", func(t *testing.T) {
+		mu, events := captureSnapshotFailures(reader)
+		cctx, cancel := context.WithCancel(ctx)
+		reader.snapshotAfterIDsHook = func() { cancel() }
+		defer func() { reader.snapshotAfterIDsHook = nil }()
+		_, err := reader.ReadObjectSnapshotFiltered(cctx, owner, comp, testUnfilteredWMKinds, nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		mu.Lock()
+		evCopy := append([]SnapshotFilteredFailureTiming(nil), (*events)...)
+		mu.Unlock()
+		if len(evCopy) != 1 {
+			t.Fatalf("expected 1 failure event, got %d", len(evCopy))
+		}
+		ev := evCopy[0]
+		if ev.Phase != "body_fetch" || ev.ErrKind != "canceled" || ev.IDsSelected != wmRows || ev.BodiesFetched != 0 || ev.HeadersScanned != 0 || ev.CanonSort != 0 {
+			t.Fatalf("cancel after IDs mismatch: %+v", ev)
+		}
+	})
+
+	// SU5d: Cancellation BEFORE canonical sort attributes phase=canon_sort with
+	// full IDsSelected/BodiesFetched and CanonSort=0.
+	t.Run("SU5d_CancelBeforeCanonSort", func(t *testing.T) {
+		mu, events := captureSnapshotFailures(reader)
+		cctx, cancel := context.WithCancel(ctx)
+		reader.snapshotBeforeSortHook = func() { cancel() }
+		defer func() { reader.snapshotBeforeSortHook = nil }()
+		_, err := reader.ReadObjectSnapshotFiltered(cctx, owner, comp, testUnfilteredWMKinds, nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		mu.Lock()
+		evCopy := append([]SnapshotFilteredFailureTiming(nil), (*events)...)
+		mu.Unlock()
+		if len(evCopy) != 1 {
+			t.Fatalf("expected 1 failure event, got %d", len(evCopy))
+		}
+		ev := evCopy[0]
+		if ev.Phase != "canon_sort" || ev.ErrKind != "canceled" || ev.IDsSelected != wmRows || ev.HeadersScanned != wmRows || ev.BodiesFetched != wmRows || ev.BodyBatches != 3 || ev.CanonSort != 0 {
+			t.Fatalf("cancel before sort mismatch: %+v", ev)
+		}
+	})
+
+	// SU5e: Cancellation AFTER canonical sort attributes phase=canon_sort with
+	// full IDsSelected/BodiesFetched and measured CanonSort duration.
+	t.Run("SU5e_CancelAfterCanonSort", func(t *testing.T) {
+		mu, events := captureSnapshotFailures(reader)
+		cctx, cancel := context.WithCancel(ctx)
+		reader.snapshotAfterSortHook = func() { cancel() }
+		defer func() { reader.snapshotAfterSortHook = nil }()
+		_, err := reader.ReadObjectSnapshotFiltered(cctx, owner, comp, testUnfilteredWMKinds, nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		mu.Lock()
+		evCopy := append([]SnapshotFilteredFailureTiming(nil), (*events)...)
+		mu.Unlock()
+		if len(evCopy) != 1 {
+			t.Fatalf("expected 1 failure event, got %d", len(evCopy))
+		}
+		ev := evCopy[0]
+		if ev.Phase != "canon_sort" || ev.ErrKind != "canceled" || ev.IDsSelected != wmRows || ev.HeadersScanned != wmRows || ev.BodiesFetched != wmRows || ev.BodyBatches != 3 || ev.CanonSort <= 0 {
+			t.Fatalf("cancel after sort mismatch: %+v", ev)
+		}
+		line := ev.LogLine()
+		if !strings.Contains(line, "phase=canon_sort") || !strings.Contains(line, fmt.Sprintf("ids_selected=%d", wmRows)) || !strings.Contains(line, "canon_sort=") {
+			t.Fatalf("LogLine missing canon_sort phase/fields: %s", line)
+		}
+		assertNoSensitiveOrSQL(t, line, owner, comp)
 	})
 }

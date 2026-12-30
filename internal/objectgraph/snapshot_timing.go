@@ -26,6 +26,7 @@ type SnapshotFilteredFailureTiming struct {
 	BeginTx          time.Duration
 	HeaderQuery      time.Duration
 	HeaderIter       time.Duration
+	IDsSelected      int
 	HeadersScanned   int
 	HeadersKept      int
 	HeadersTombstone int
@@ -33,6 +34,7 @@ type SnapshotFilteredFailureTiming struct {
 	BodyBatches      int
 	BodiesFetched    int
 	BodyBytes        int64
+	CanonSort        time.Duration
 	Commit           time.Duration
 }
 
@@ -46,7 +48,7 @@ type snapshotBodyStats struct {
 // with all sensitive inputs and SQL text excluded.
 func (t SnapshotFilteredFailureTiming) LogLine() string {
 	return fmt.Sprintf(
-		"objectgraph sql: ReadObjectSnapshotFiltered failed phase=%s err_kind=%s total=%s slot_wait=%s snapshot_gap=%s begin_tx=%s header_query=%s header_iter=%s headers_scanned=%d headers_kept=%d headers_tombstone=%d body_fetch=%s body_batches=%d bodies_fetched=%d body_bytes=%d commit=%s kinds_count=%d kinds=%s filtered=%t",
+		"objectgraph sql: ReadObjectSnapshotFiltered failed phase=%s err_kind=%s total=%s slot_wait=%s snapshot_gap=%s begin_tx=%s header_query=%s header_iter=%s ids_selected=%d headers_scanned=%d headers_kept=%d headers_tombstone=%d body_fetch=%s body_batches=%d bodies_fetched=%d body_bytes=%d canon_sort=%s commit=%s kinds_count=%d kinds=%s filtered=%t",
 		t.Phase,
 		t.ErrKind,
 		t.Total.Round(time.Millisecond),
@@ -55,6 +57,7 @@ func (t SnapshotFilteredFailureTiming) LogLine() string {
 		t.BeginTx.Round(time.Millisecond),
 		t.HeaderQuery.Round(time.Millisecond),
 		t.HeaderIter.Round(time.Millisecond),
+		t.IDsSelected,
 		t.HeadersScanned,
 		t.HeadersKept,
 		t.HeadersTombstone,
@@ -62,6 +65,7 @@ func (t SnapshotFilteredFailureTiming) LogLine() string {
 		t.BodyBatches,
 		t.BodiesFetched,
 		t.BodyBytes,
+		t.CanonSort.Round(time.Millisecond),
 		t.Commit.Round(time.Millisecond),
 		t.KindsCount,
 		t.Kinds,

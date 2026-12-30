@@ -349,10 +349,12 @@ type SQLStore struct {
 	// ReadObjectSnapshotFiltered aggregate timings without global hooks or
 	// normal-path logging. Nil in production (logs via log.Print on failure).
 	snapshotFailureSink atomic.Pointer[func(SnapshotFilteredFailureTiming)]
-	// snapshotAfterIDsHook is a per-store test seam called in
-	// readSnapshotObjectsUnfiltered after covering-index ID selection and
-	// before rowid-batch reads to test single-tx isolation under concurrent writes.
-	snapshotAfterIDsHook func()
+	// snapshotAfterIDsHook, snapshotBeforeSortHook, and snapshotAfterSortHook
+	// are per-store test seams for deterministic isolation and cancellation-phase
+	// tests on readSnapshotObjectsUnfiltered without package globals.
+	snapshotAfterIDsHook   func()
+	snapshotBeforeSortHook func()
+	snapshotAfterSortHook  func()
 	// storySourceGen and storyIndexGen count committed mutations of the
 	// story-index inputs (document, revision, library head) and its rows
 	// (choir.story_index). The store's story-index cache compares them to
@@ -895,14 +897,12 @@ func snapshotHeadersSQL(nKinds int) string {
 // temp B-tree sorter and no og_objects/og_bodies table lookups.
 const snapshotKindObjIDsSQL = `SELECT obj_id FROM og_objects WHERE object_kind = ? AND owner_id = ? AND computer_id = ?`
 
-const snapshotObjectJoinColumnsSQL = `h.obj_id, h.canonical_id, h.object_kind, h.owner_id, h.computer_id, h.version_id, h.content_hash, h.metadata, h.created_at, h.updated_at, h.tombstone, h.superseded_by, b.obj_id, b.body`
-
 // snapshotObjectsByIDSQL reads n full objects (headers + bodies) in ascending
-// INTEGER PRIMARY KEY (obj_id) order in one pass, avoiding a separate
-// []HeaderRow array and keeping query count at K + ceil(N/snapshotFetchBatch).
-// Selecting b.obj_id distinguishes SQL NULL body from a missing og_bodies row.
+// INTEGER PRIMARY KEY (obj_id) order in one pass, reusing objectColumnsSQL and
+// objectFromSQL so the scan contract stays in one place. Selecting b.obj_id
+// distinguishes SQL NULL body from a missing og_bodies row.
 func snapshotObjectsByIDSQL(n int) string {
-	return `SELECT ` + snapshotObjectJoinColumnsSQL + ` FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id WHERE h.obj_id IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `) ORDER BY h.obj_id`
+	return `SELECT h.obj_id, ` + objectColumnsSQL + objectFromSQL + ` WHERE h.obj_id IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `) ORDER BY h.obj_id`
 }
 
 func dedupSnapshotKinds(kinds []ObjectKind) []ObjectKind {
@@ -924,12 +924,23 @@ func dedupSnapshotKinds(kinds []ObjectKind) []ObjectKind {
 // readSnapshotObjectsUnfiltered executes kind-scoped unfiltered (keep == nil)
 // snapshots inside one ReadOnly tx without SQLite's multi-kind temp B-tree
 // sorter and without retaining separate []HeaderRow and []Object slices.
+//
+// Failure timing semantics on this joined path:
+//   - header_query: pre-query ctx cancellation or covering-index QueryContext failure.
+//   - header_iter: covering-index obj_id scan / sort failures; IDsSelected holds
+//     the full scope obj_id count once Step 1 completes.
+//   - body_fetch: joined (og_objects LEFT JOIN og_bodies) rowid-batch queries
+//     and scans; HeadersScanned/HeadersKept/HeadersTombstone reflect partial
+//     joined rows scanned so far (distinguished from full scope IDsSelected),
+//     while BodiesFetched/BodyBytes count rows whose body row was present.
+//   - canon_sort: final in-place canonical_id sort (CanonSort duration), checked
+//     for context cancellation both before and after sorting.
 func (s *SQLStore) readSnapshotObjectsUnfiltered(ctx context.Context, tx *sql.Tx, ownerID, computerID string, kinds []ObjectKind, timing *SnapshotFilteredFailureTiming) ([]Object, string, error) {
 	dedupKinds := dedupSnapshotKinds(kinds)
 	var objIDs []int64
 	for _, k := range dedupKinds {
 		if err := ctx.Err(); err != nil {
-			return nil, "header_iter", fmt.Errorf("objectgraph sql: snapshot headers: %w", err)
+			return nil, "header_query", fmt.Errorf("objectgraph sql: snapshot headers: %w", err)
 		}
 		qStart := time.Now()
 		rows, err := tx.QueryContext(ctx, snapshotKindObjIDsSQL, string(k), ownerID, computerID)
@@ -955,6 +966,7 @@ func (s *SQLStore) readSnapshotObjectsUnfiltered(ctx context.Context, tx *sql.Tx
 		rows.Close()
 		timing.HeaderIter += time.Since(iStart)
 	}
+	timing.IDsSelected = len(objIDs)
 	if len(objIDs) == 0 {
 		return nil, "", nil
 	}
@@ -990,30 +1002,18 @@ func (s *SQLStore) readSnapshotObjectsUnfiltered(ctx context.Context, tx *sql.Tx
 		}
 		n := 0
 		for rows.Next() {
-			var (
-				objID     int64
-				obj       Object
-				metadata  string
-				bodyObjID sql.NullInt64
-				body      []byte
-			)
-			if err := rows.Scan(
-				&objID, &obj.CanonicalID, &obj.ObjectKind, &obj.OwnerID, &obj.ComputerID,
-				&obj.VersionID, &obj.ContentHash, &metadata, &obj.CreatedAt, &obj.UpdatedAt,
-				&obj.Tombstone, &obj.SupersededBy, &bodyObjID, &body,
-			); err != nil {
+			var objID int64
+			obj, bodyObjID, err := scanObjectRow(rows, &objID)
+			if err != nil {
 				rows.Close()
 				timing.BodyFetch += time.Since(batchStart)
-				return nil, "body_fetch", fmt.Errorf("objectgraph sql: scan snapshot object: %w", err)
+				return nil, "body_fetch", err
 			}
 			if n >= len(batch) || objID != batch[n] {
 				rows.Close()
 				timing.BodyFetch += time.Since(batchStart)
 				return nil, "body_fetch", fmt.Errorf("%w: unexpected obj_id in snapshot", ErrMissingBody)
 			}
-			obj.Metadata = json.RawMessage(metadata)
-			obj.CreatedAt = obj.CreatedAt.UTC()
-			obj.UpdatedAt = obj.UpdatedAt.UTC()
 			timing.HeadersScanned++
 			if obj.Tombstone {
 				timing.HeadersTombstone++
@@ -1024,10 +1024,9 @@ func (s *SQLStore) readSnapshotObjectsUnfiltered(ctx context.Context, tx *sql.Tx
 				timing.BodyFetch += time.Since(batchStart)
 				return nil, "body_fetch", fmt.Errorf("%w: %s", ErrMissingBody, obj.CanonicalID)
 			}
-			obj.Body = body
 			objects = append(objects, obj)
 			timing.BodiesFetched++
-			timing.BodyBytes += int64(len(body))
+			timing.BodyBytes += int64(len(obj.Body))
 			n++
 		}
 		if err := rows.Err(); err != nil {
@@ -1045,10 +1044,24 @@ func (s *SQLStore) readSnapshotObjectsUnfiltered(ctx context.Context, tx *sql.Tx
 	objIDs = nil
 	clear(argsBuf)
 
+	if s.snapshotBeforeSortHook != nil {
+		s.snapshotBeforeSortHook()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "canon_sort", fmt.Errorf("objectgraph sql: sort snapshot objects: %w", err)
+	}
+
 	// Restore exact canonical_id ASC order matching SQLite BINARY collation.
 	canonStart := time.Now()
 	slices.SortFunc(objects, func(a, b Object) int { return cmp.Compare(a.CanonicalID, b.CanonicalID) })
-	timing.HeaderIter += time.Since(canonStart)
+	timing.CanonSort = time.Since(canonStart)
+
+	if s.snapshotAfterSortHook != nil {
+		s.snapshotAfterSortHook()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, "canon_sort", fmt.Errorf("objectgraph sql: sort snapshot objects: %w", err)
+	}
 	return objects, "", nil
 }
 
@@ -2489,27 +2502,48 @@ type rowScanner interface {
 // reading as a NULL body.
 var ErrMissingBody = errors.New("objectgraph sql: object header has no body row")
 
-// scanObject scans one objectColumnsSQL row.
-func scanObject(row rowScanner) (Object, error) {
+// scanObjectRow scans one objectColumnsSQL row, with an optional leading
+// h.obj_id destination (when objID != nil). Callers decide how to handle a
+// missing og_bodies row (!bodyID.Valid).
+func scanObjectRow(row rowScanner, objID *int64) (Object, sql.NullInt64, error) {
 	var obj Object
 	var metadata string
 	var bodyID sql.NullInt64
-	if err := row.Scan(
-		&obj.CanonicalID, &obj.ObjectKind, &obj.OwnerID, &obj.ComputerID,
-		&obj.VersionID, &obj.ContentHash, &bodyID, &obj.Body, &metadata,
-		&obj.CreatedAt, &obj.UpdatedAt, &obj.Tombstone, &obj.SupersededBy,
-	); err != nil {
-		if err == sql.ErrNoRows {
-			return Object{}, ErrNotFound
-		}
-		return Object{}, fmt.Errorf("objectgraph sql: scan object: %w", err)
+	var err error
+	if objID != nil {
+		err = row.Scan(
+			objID, &obj.CanonicalID, &obj.ObjectKind, &obj.OwnerID, &obj.ComputerID,
+			&obj.VersionID, &obj.ContentHash, &bodyID, &obj.Body, &metadata,
+			&obj.CreatedAt, &obj.UpdatedAt, &obj.Tombstone, &obj.SupersededBy,
+		)
+	} else {
+		err = row.Scan(
+			&obj.CanonicalID, &obj.ObjectKind, &obj.OwnerID, &obj.ComputerID,
+			&obj.VersionID, &obj.ContentHash, &bodyID, &obj.Body, &metadata,
+			&obj.CreatedAt, &obj.UpdatedAt, &obj.Tombstone, &obj.SupersededBy,
+		)
 	}
-	if !bodyID.Valid {
-		return Object{}, fmt.Errorf("%w: %s", ErrMissingBody, obj.CanonicalID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return Object{}, sql.NullInt64{}, ErrNotFound
+		}
+		return Object{}, sql.NullInt64{}, fmt.Errorf("objectgraph sql: scan object: %w", err)
 	}
 	obj.Metadata = json.RawMessage(metadata)
 	obj.CreatedAt = obj.CreatedAt.UTC()
 	obj.UpdatedAt = obj.UpdatedAt.UTC()
+	return obj, bodyID, nil
+}
+
+// scanObject scans one objectColumnsSQL row.
+func scanObject(row rowScanner) (Object, error) {
+	obj, bodyID, err := scanObjectRow(row, nil)
+	if err != nil {
+		return Object{}, err
+	}
+	if !bodyID.Valid {
+		return Object{}, fmt.Errorf("%w: %s", ErrMissingBody, obj.CanonicalID)
+	}
 	return obj, nil
 }
 
