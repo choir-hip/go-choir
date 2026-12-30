@@ -1,5 +1,10 @@
 {
-  "grants": ["clipboard.write"],
+  "grants": ["clipboard.write", "passkeys"],
+  "config": {
+    "@exact/passkeys": {
+      "passkeys.rpId": "choir.news"
+    }
+  },
   "web_mounted_references": true,
   "web_live_markdown": true,
   "web_styled_markdown": true,
@@ -7,7 +12,7 @@
   "web_shortcuts": {"in_editors": ["Escape"]},
   "web_image_templates": {"block": "assets/brush/block.png", "pigment": "assets/brush/pigment.png", "light": "assets/brush/light.png", "dark": "assets/brush/dark.png"},
   "modules": ["app-sources"],
-  "packages": ["local/autoradio-deck"],
+  "packages": ["local/autoradio-deck", "@exact/passkeys"],
   "short_name": "Autoradio",
   "lang": "en",
   "id": "news.choir.autoradio.clean",

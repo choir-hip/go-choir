@@ -45,6 +45,16 @@ export async function webAccount(op:string,email:string,owner:string){
   return result
 }
 export function browserOrigin(){return window.location.origin}
+export const authFetch: typeof fetch = fetch
+export async function nativePasskeyBegin(_mode:string,_code:string,_nonce:number){
+  return {ok:false,options:'',message:''}
+}
+export async function nativePasskeyFinish(_mode:string,_credential:string){
+  return {state:'unavailable',owner:'',message:'Use browser sign-in.'}
+}
+export async function nativeReviewerLogin(_username:string,_password:string){
+  return {state:'unavailable',owner:'',message:'Use browser sign-in.'}
+}
 
 // Inputs collapse the document selection on focus. Keep only a reader
 // selection from this press, and only until the focus action consumes it.

@@ -1,4 +1,4 @@
-import {browserOrigin} from './account-host.ts'
+import {authFetch,browserOrigin} from './account-host.ts'
 import {withDeadline} from './timeout-host.ts'
 type Turn={slug?:string,text?:string,continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
 type Outcome={state:string,answer:string,computer:string,thread:string,id:string,owner:string}
@@ -91,7 +91,7 @@ export function askClient(request:typeof fetch){
 }
 export async function ask(t:Turn,send:boolean):Promise<Outcome>{
   if(browserOrigin()!==origin)throw Error('Browser session required')
-  return askClient(fetch)(send?{...t,continuing:!!t.thread,thread:t.thread||crypto.randomUUID(),id:crypto.randomUUID()}:t,send)
+  return askClient(authFetch)(send?{...t,continuing:!!t.thread,thread:t.thread||crypto.randomUUID(),id:crypto.randomUUID()}:t,send)
 }
 
 export function articleContext(address:string,content:string,selection:string){

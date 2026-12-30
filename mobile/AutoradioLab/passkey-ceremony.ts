@@ -52,7 +52,19 @@ export async function postPublic(env: CeremonyEnv, path: string, body: unknown):
   return { status: response.status, body: parsed };
 }
 
-const field = (o: unknown, name: string): unknown => (o && typeof o === 'object' ? (o as Record<string, unknown>)[name] : undefined);
+type KnownField = 'code' | 'error' | 'name' | 'publicKey' | 'attempt_id';
+type CeremonyBody = { code?: unknown; error?: unknown; name?: unknown; publicKey?: unknown; attempt_id?: unknown };
+const field = (o: unknown, name: KnownField): unknown => {
+  if (!o || typeof o !== 'object') return undefined;
+  const obj = o as CeremonyBody;
+  switch (name) {
+    case 'code': return obj.code;
+    case 'error': return obj.error;
+    case 'name': return obj.name;
+    case 'publicKey': return obj.publicKey;
+    case 'attempt_id': return obj.attempt_id;
+  }
+};
 
 /** A refusal from the server's begin or finish route, as a CeremonyError. The server's own `error` string is kept only for the cases where it is the person's to read. */
 export function refusal(reply: Reply): CeremonyError {
