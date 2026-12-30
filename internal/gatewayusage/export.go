@@ -34,7 +34,8 @@ type Guest struct {
 	Ref gateway.GuestAttribution
 }
 
-// Window is one authorized computer and a half-open time interval. Guests
+// Window selects one authorized VM ID or host scoring label for a half-open
+// interval. Computer is never resolved across VM replacements here. Guests
 // may be omitted. With no matching key the outcome remains unattributed.
 type Window struct {
 	Computer   string
@@ -278,7 +279,7 @@ func follows(p, r gateway.AttemptReceipt) bool {
 }
 
 func validRow(r gateway.AttemptReceipt) bool {
-	if r.Schema != "choir.gateway_attempt.v1" || !validID(r.CallID) ||
+	if r.Schema != "choir.gateway_attempt.v2" || !validID(r.CallID) ||
 		r.OccurredAt.Location() != time.UTC || strings.TrimSpace(r.Provider) == "" ||
 		r.LatencyMS < 0 || r.QueuedMS != nil && *r.QueuedMS < 0 || r.UpstreamMS != nil && *r.UpstreamMS < 0 {
 		return false

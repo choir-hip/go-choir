@@ -21,7 +21,7 @@ func fixture() (Window, []gateway.AttemptReceipt) {
 	at := time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC)
 	w := Window{Computer: "fixture-computer", Start: at, End: at.Add(time.Hour), Writers: []Bounds{{writer, 7, 9, true}}}
 	a := gateway.AttemptReceipt{
-		Schema:         "choir.gateway_attempt.v1",
+		Schema:         "choir.gateway_attempt.v2",
 		WriterID:       writer,
 		Sequence:       7,
 		CallID:         other,
@@ -351,6 +351,14 @@ func TestClosedHostWindow(t *testing.T) {
 	strict := w
 	strict.Writers = []Bounds{{writer, 1, 6, true}}
 	reject(t, strict, lines(rows))
+	if partial, err := ExportClosedHost(strings.NewReader(lines(rows)), strict, []ClosedWriter{seal}); err == nil || partial != nil {
+		t.Fatal("accepted preselected bounds")
+	}
+	data, err := json.Marshal(got)
+	if err != nil || strings.Contains(string(data), "excluded") || strings.Contains(string(data), foreign[0].CallID) || strings.Contains(string(data), digest("unrelated-model")) {
+		t.Fatal("foreign attribution in export")
+	}
+
 	refuse := func(rs []gateway.AttemptReceipt, ss ...ClosedWriter) {
 		t.Helper()
 		if out, err := read(rs, ss...); err == nil || out != nil {
@@ -371,6 +379,21 @@ func TestClosedHostWindow(t *testing.T) {
 		"after_close":    func(r []gateway.AttemptReceipt) { r[5].OccurredAt = w.End.Add(time.Second) },
 	} {
 		t.Run(name, func(t *testing.T) { rs := append([]gateway.AttemptReceipt(nil), rows...); edit(rs); refuse(rs, seal) })
+	}
+	old := append([]gateway.AttemptReceipt(nil), rows...)
+	for i := range old {
+		old[i].Schema = "choir.gateway_attempt.v1"
+	}
+	refuse(old, seal)
+	refuse(append(append([]gateway.AttemptReceipt{}, rows[:3]...), rows[4:]...), seal)
+	refuse(rows, closedFixture(writer, w.Start, w.End, 0))
+	cross := append([]gateway.AttemptReceipt(nil), rows...)
+	cross[4].OccurredAt = w.End
+	refuse(cross, closedFixture(writer, w.Start, w.End.Add(time.Minute), 6))
+	cross[4].OccurredAt = rows[4].OccurredAt
+	cross[5].OccurredAt = w.End
+	if got, err := read(cross, seal); err != nil || len(got) != 2 {
+		t.Fatal("excluded call on seal boundary", err)
 	}
 	mid := w.Start.Add(time.Minute)
 	left := closedFixture(writer, w.Start, mid, 6)

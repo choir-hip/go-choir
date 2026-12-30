@@ -361,7 +361,7 @@ J is one day: rerun after the next full day before reading a trend; the 13+ bin 
 
 The gateway appends private mode 0600 JSONL to `inference-attempts.jsonl` in
 the directory of `GATEWAY_JEV_RECEIPT_PATH`. Parse as
-`gateway.AttemptReceipt`, schema `choir.gateway_attempt.v1`. This file covers
+`gateway.AttemptReceipt`, schema `choir.gateway_attempt.v2`. This file covers
 authenticated inference after provider resolution (including OpenAI chat),
 Anthropic relay Messages dispatches after authorization and budget checks,
 and enabled Jev Decide calls from guests and host scoring. Authentication,
@@ -370,6 +370,10 @@ credential refresh are outside this population. Relay pre-dispatch refusals,
 model listing and token counting are excluded. The separate required Jev
 distribution file retains its original semantics. Never export it as usage.
 
+- In v2, `computer_id` identifies the authenticated VM for all guest routes,
+  including the relay. Host scoring uses a separate host label. A guest
+  join requires the same VM key. Refuse v1 because it mixed relay product
+  IDs with VM IDs. Cross-VM attribution requires placement evidence.
 - Each process writer has a UUID and a one-based append sequence. Each
   admission has a fresh UUID `call_id`, `status=admitted`, `attempt=0`,
   `final=false`. Exclude this witness from totals.
