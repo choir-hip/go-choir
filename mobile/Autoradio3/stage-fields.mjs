@@ -41,13 +41,18 @@ if(fields!==2||lights!==1)throw Error('Recheck native SVG coat stages')
 const axis=lines.findIndex(line=>line.trim().startsWith('svg viewBox="0 0 72 20" '))
 if(axis<0)throw Error('Missing queue ornament')
 const margin=lines[axis].slice(0,lines[axis].indexOf('svg'))
-const frame=lines[axis].trim().replace('svg viewBox="0 0 72 20"','box position="relative"').replace(' fill="none"','')
+const frame=lines[axis].trim().replace('svg viewBox="0 0 72 20"','box position="relative" overflow="clip"').replace(' fill="none"','')
+// SVG translations are in viewBox units. The queue is narrower than
+// 72pt at both breakpoints, so meet scales both axes by width / 72.
+const size=frame.match(/width=(\(viewport.width < 370 \? 38 : 64\)) height=20/)?.[1]
+if(!size)throw Error('Recheck queue ornament coordinate space')
 const result=[frame]
 let moving=0, stationary=false, end=axis+1
 for(;lines[end].startsWith(margin+'  ');end++){
   const shape=lines[end].trim()
   if(!/^(path |circle )/.test(shape))throw Error(shape)
-  const move=shape.match(/ (scale|translate)=.* transition=.*$/)?.[0]??''
+  const transform=shape.match(/ (scale|translate)=.* transition=.*$/)?.[0]??''
+  const move=transform.replace(/wingLeft|wingRight/,wing=>wing+' * '+size+' / 72')
   const alpha=shape.match(/ fill-opacity=(\([^)]*\))/)?.[1]
   if(move||!stationary){
     result.push('  box position="absolute" inset=0'+(alpha?' opacity='+alpha:'')+move+':',
@@ -55,7 +60,7 @@ for(;lines[end].startsWith(margin+'  ');end++){
   }
   if(move)moving++
   stationary=!move
-  result.push('      '+shape.replace(move,'').replace(/ fill-opacity=\([^)]*\)/,'')
+  result.push('      '+shape.replace(transform,'').replace(/ fill-opacity=\([^)]*\)/,'')
     .replace(' transform-box="fill-box" transform-origin="center"',''))
 }
 if(moving!==5)throw Error('Recheck queue ornament transforms')

@@ -19,7 +19,10 @@ test('native App draws the same measured coats with a literal SVG viewport',asyn
     expect(shapes(host.source)).toEqual(shapes(web.source))
     const moves=(s:string)=>ornament(s).match(/(?:scale|translate)=.* transition=.*Return\)/g)
     expect(moves(web.source)).toHaveLength(5)
-    expect(moves(host.source)).toEqual(moves(web.source))
+    const size=ornament(web.source).match(/viewBox="0 0 72 20" width=(\(.+?\)) height=20/)![1]
+    expect(ornament(host.source)).toContain('overflow="clip" width='+size)
+    expect(moves(host.source)).toEqual(moves(web.source)!.map(move=>
+      move.replace(/wingLeft|wingRight/,wing=>wing+' * '+size+' / 72')))
     expect(ornament(host.source)).not.toMatch(/(?:path|circle) .*transition=/)
     expect(web.source.match(/viewBox=bounds.view/g)).toHaveLength(2)
     expect(readFileSync(join(tmp,'host/app.ts'),'utf8')).not.toContain('export function previousRevision(')
