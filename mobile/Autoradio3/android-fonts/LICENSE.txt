@@ -1,0 +1,7 @@
+Noto Serif (Regular, Bold, Italic, BoldItalic)
+Copyright 2012 Google Inc. All Rights Reserved.
+Licensed under the SIL Open Font License, Version 1.1 (http://scripts.sil.org/OFL).
+
+Bundled exclusively on Android builds (via stage-app.sh) so Autoradio's
+editorial serif reading faces render cleanly even when an Android OEM
+system font theme (e.g. Motorola Exo2) overrides Typeface.SERIF.

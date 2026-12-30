@@ -2962,3 +2962,38 @@ all report `verdict=pass` (0 errors); `bun test mobile/Autoradio3` passes;
 packaged `regressions.mjs` plus both Chromium and WebKit `theme-check.mjs`
 pass 100% with zero Web visual or functional regressions. Native device
 builds and live `/exact3/` verification follow next. Rollback: revert.
+
+### Shared native boot, bundled Android Noto Serif, safe-area insets and desktop brush compositing
+
+Built and verified the unmodified single-source `mobile/Autoradio3/app.contract`
++ `app.ts` directly on the physical Moto G Stylus 5G (2023) and slim iPhone
+and iPad simulators (zero `mobile.contract`, zero host patches), fixing four
+defects found in device and live `/exact3/` verification:
+
+- Deferred `fetch` lookup inside `channelSession(get?: typeof fetch)` in
+  `video.ts` (`(get ?? fetch)(...)`), clearing ibex3's module-load
+  `ReferenceError: fetch is not defined` during `verify-hybrid`.
+- Bundled SIL OFL `Noto Serif` (`Regular`, `Bold`, `Italic`, `BoldItalic`)
+  under `mobile/Autoradio3/android-fonts/` and staged it exclusively for
+  `stage-app.sh ... android` via `theme-data.mjs --android-serif`, so Android
+  loads real editorial serif via `Typeface.createFromAsset` even when an OEM
+  system font theme (Motorola `Exo2`) overrides `Typeface.SERIF`. Web and iOS
+  keep their exact existing stacks (Apple New York on iOS/Web).
+- Added `env(safe-area-inset-top)` clearance on mobile pages under
+  `viewport-fit="cover"` (`radio-page`, `shows-page`, `paper-page`,
+  `reader-page`, `desk-scroll`, `workspace-scroll`) and Android-specific
+  `env(safe-area-inset-bottom) + 10px` clearance on `bottom-overlay`,
+  `radio-page`, and `settings-page` so content clears Dynamic Island, status
+  bars, and Android's 3-button navigation bar without changing Web or iOS
+  bottom insets.
+- Added `transform: translateZ(0)` on `[data-testid^="paper-field-"] [data-testid="field-strokes"] > svg`
+  in `package-web.mjs` to stop Chromium from promoting the three masked brush
+  SVGs mid-Simplex-overlay with a 1–3/255 alpha-rounding shift on live desktop
+  Paper (`Paper dismissal` pixel equality).
+
+Verified: `exact check web/ios/android` 0 errors; `bun test mobile/Autoradio3`
+170 pass; physical Moto portrait Home/Simplex/Paper screenshots confirm crisp
+Noto Serif and top/bottom safe-area clearance; slim iPhone screenshot confirms
+Apple New York serif and Dynamic Island top clearance; Web suite and live
+`/exact3/` verification in progress. Native Deck audio module (`Wave 3B`)
+follows next. Rollback: revert.

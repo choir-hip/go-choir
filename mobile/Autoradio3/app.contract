@@ -2764,7 +2764,7 @@ component App:
                 column position="absolute" inset=0 align-items="center" justify-content="center" opacity=(radioLoading ? 1 : 0) translate=(radioLoading || desktop ? "0px 0px" : `${48 - viewport.width / 2}px ${viewport.height / 2 - 52}px`) scale=(radioLoading ? 1 : 0.13) transition=(reduced ? "none" : "translate 640ms ease-in-out, scale 640ms ease-out, opacity 480ms ease-in"):
                   SimplexMark(active=false, tray=false, closedAt=-1000, calm=reduced, ink=theme.accent, hero=true, size=max(1, min(launchW * 0.84, desktop ? launchH * 0.84 : launchH * 0.92 - min(launchH * 0.3, max(76, barFieldH) + 40)) * 0.82))
             scroll navigationKey=`${homeId}` id="radio-scroll" inert=radioLoading overflow-x="hidden" position="absolute" left=0 right=0 top=0 bottom=0 --radio-clear=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(radioLoading || (!desktop && frontWindow != "home") ? 0 : 1):
-              column width="100%" overflow-x="clip" align-items="center" padding-top=(desktop ? 48 : 6) padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
+              column width="100%" overflow-x="clip" align-items="center" padding-top=(desktop ? "48px" : "calc(env(safe-area-inset-top) + 6px)") padding-bottom=(page.platform == "android" ? (noticeOpen ? "calc(env(safe-area-inset-bottom) + 218px)" : "calc(env(safe-area-inset-bottom) + 154px)") : (noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)")) padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   column gap=8 width="100%":
                     column gap=8 width="100%":
@@ -2984,7 +2984,7 @@ component App:
             DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address=e.name, title=(e.name == "shows" ? "Shows" : e.name == "home" ? "Autoradio" : (e.name == "paper" ? "Autopaper" : articleTitle == "" ? "Story" : articleTitle)), desktop=desktop, active=(frontWindow == e.name), shown=((desktop || frontWindow == e.name) && (e.name != "home" || !radioHidden && e.id == homeId)), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
               if e.name == "shows":
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" testId="shows-page":
-                  column width="100%" align-items="center" padding=(desktop ? "48px 18px 164px" : "6px 18px 164px") box-sizing="border-box":
+                  column width="100%" align-items="center" padding=(desktop ? "48px 18px 164px" : "calc(env(safe-area-inset-top) + 6px) 18px 164px") box-sizing="border-box":
                     column width="100%" max-width=720 gap=0:
                       if !desktop || feed != "":
                         row align-items="center" width="100%" gap=12:
@@ -3175,7 +3175,7 @@ component App:
 
               if e.name == "paper" && e.id == paperEntryId:
                 scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
-                  column width="100%" align-items="center" padding=(desktop ? "48px 18px 144px" : "6px 18px 144px") overflow-x="clip" box-sizing="border-box":
+                  column width="100%" align-items="center" padding=(desktop ? "48px 18px 144px" : "calc(env(safe-area-inset-top) + 6px) 18px 144px") overflow-x="clip" box-sizing="border-box":
                     column width="100%" max-width=1140 gap=8 testId="paper-edition":
                       row testId="paper-mast" width="100%" align-items="center" justify-content="space-between":
                         if !desktop:
@@ -3249,7 +3249,7 @@ component App:
 
               if e.name == "reader":
                 scroll navigationKey=`${e.id}` id="reader-scroll" tabindex=-1 position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
-                  column width="100%" align-items="center" padding-top=(desktop ? 54 : wide ? 12 : 4) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
+                  column width="100%" align-items="center" padding-top=(desktop ? "54px" : wide ? "calc(env(safe-area-inset-top) + 12px)" : "calc(env(safe-area-inset-top) + 4px)") padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                     column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
                       if !desktop:
                         button focus=claimWindowControl press=closeReader testId="reader-close" id="reader-close" aria-label="Close reader" appearance="none" width=44 height=44 align-self="flex-end":
@@ -3353,7 +3353,7 @@ component App:
 
         if deskOpen:
           DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
-            column navigationKey=deskSection testId="desk-scroll" overflow-y="visible" width="100%" max-width=720 margin="0px auto" height="100%" padding=(desktop ? "47px 12px 5px" : "5px 12px") box-sizing="border-box" gap=4:
+            column navigationKey=deskSection testId="desk-scroll" overflow-y="visible" width="100%" max-width=720 margin="0px auto" height="100%" padding=(desktop ? "47px 12px 5px" : "calc(env(safe-area-inset-top) + 5px) 12px 5px") box-sizing="border-box" gap=4:
               if !desktop:
                 row width="100%" align-items="center":
                   text "Choir Desk" font-family="system-ui" font-size=24 color=theme.fg flex=1
@@ -3451,7 +3451,7 @@ component App:
 
         if settingsOpen:
           DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Settings", title=settingsPane, desktop=desktop, active=(frontWindow == "Settings"), shown=(desktop || frontWindow == "Settings"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
-            scroll navigationKey=settingsPane testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(desktop ? 0 : viewport.keyboardHeight > 0 ? viewport.keyboardHeight : max(76, barFieldH)) margin-bottom=(desktop || viewport.keyboardHeight > 0 ? "0px" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") background-color=theme.paper:
+            scroll navigationKey=settingsPane testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(desktop ? 0 : viewport.keyboardHeight > 0 ? viewport.keyboardHeight : max(76, barFieldH)) margin-bottom=(desktop || viewport.keyboardHeight > 0 ? "0px" : page.platform == "android" ? "calc(env(safe-area-inset-bottom) + 10px)" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") background-color=theme.paper:
               column width="100%" max-width=680 margin="0 auto" padding=(desktop ? "48px 8px 20px" : "max(6px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom))") box-sizing="border-box":
                 if !desktop:
                   row width="100%" align-items="center" gap=12 padding="0 12px" box-sizing="border-box":
@@ -3569,7 +3569,7 @@ component App:
                         text voiceLabel color=theme.muted font-size=14
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
-      column testId="bottom-overlay" aria-hidden=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) opacity=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0) ? 0 : 1) inert=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
+      column testId="bottom-overlay" aria-hidden=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) opacity=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0) ? 0 : 1) inert=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom=(page.platform == "android" ? "calc(env(safe-area-inset-bottom) + 10px)" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
         box position="absolute" left=0 right=0 bottom=0 height="max(16px, env(safe-area-inset-bottom))" background-color=theme.paper z-index=-1
         if !radioLoading && noticeOpen && frontWindow == "home" && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
           row testId="signedout-banner" position="relative" width="100%" flex-shrink=0 pointer-events="auto" z-index=2 align-items="center" gap=10 padding="10px 18px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius):
@@ -4212,7 +4212,7 @@ component DeskWindow(backSettings: action(), quietInk: string, lights: TitleDab[
             button "‹ Settings" testId="settings-back" press=backSettings appearance="none" height=42 color=accent
           row id=`move-${address}` tabindex=-1 testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 min-width=0 padding="0 12px" align-items="center":
             text title line-clamp=1 font-family="system-ui" font-weight=600 color=ink pointer-events="none"
-      box position="relative" width="100%" flex=1 min-height=0 inert=(!active) z-index=0 padding-top=(desktop && address != "home" && address != "reader" && address != "shows" && address != "paper" && address != "Settings" && address != "Choir Desk" ? 42 : 0) box-sizing="border-box":
+      box position="relative" width="100%" flex=1 min-height=0 inert=(!active) z-index=0 padding-top=(address != "home" && address != "reader" && address != "shows" && address != "paper" && address != "Settings" && address != "Choir Desk" ? (desktop ? "42px" : "env(safe-area-inset-top)") : "0px") box-sizing="border-box":
         children
       if desktop && !active:
         button press=activate(address) testId=`raise-${address}` aria-label=`Bring ${title} forward` appearance="none" position="absolute" inset=0 background-color="transparent" z-index=3

@@ -36,9 +36,16 @@ function choice(key,selector) {
 const bindings=keys.map(k=>'derive palette_'+k+' = '+choice(k,'chosenPalette'))
 for(const key of ['fg','paper','paper2','previewInks'])bindings.push('derive default_'+key+' = '+literal(cards[0][0][key]))
 // Let the static host see literal families, including every fallback.
+const androidSerif=process.argv.includes('--android-serif')
+const fontDecl=androidSerif
+  ? 'font "Noto Serif":\n  400 = "assets/fonts/NotoSerif-Regular.ttf"\n  400 italic = "assets/fonts/NotoSerif-Italic.ttf"\n  700 = "assets/fonts/NotoSerif-Bold.ttf"\n  700 italic = "assets/fonts/NotoSerif-BoldItalic.ttf"\n\n'
+  : ''
 const stacks=[...new Set(cards.flat().map(c=>c.read))]
 if(stacks.some(stack=>!stack)) throw Error('Empty reading family')
-const styles=stacks.map((stack,i)=>'style Reading'+i+':\n  font-family='+literal(stack)).join('\n\n')
+const styles=fontDecl+stacks.map((stack,i)=>{
+  const family=androidSerif && /\b(ui-)?serif\b/i.test(stack)?'"Noto Serif", '+stack:stack
+  return 'style Reading'+i+':\n  font-family='+literal(family)
+}).join('\n\n')
 function reading(selector) {
  return stacks.slice(1).reduceRight((rest,stack,i)=>
    '('+selector+' == '+literal(stack)+' ? Reading'+(i+1)+' : '+rest+')','Reading0')

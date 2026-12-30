@@ -8,8 +8,16 @@ mkdir "$stage"
 cp -R "$here"/{app.json,app.contract,themes} "$stage/"
 mkdir "$stage/assets"
 cp -R "$here/../AutoradioLab/assets/brush" "$stage/assets/"
-bun "$here/theme-data.mjs" "$stage/app.contract"
 platform=${2:-host}
+port_platform=host
+if [[ $platform == web ]]; then port_platform=web; fi
+if [[ $platform == android ]]; then
+  mkdir -p "$stage/assets/fonts"
+  cp "$here"/android-fonts/*.ttf "$stage/assets/fonts/"
+  bun "$here/theme-data.mjs" "$stage/app.contract" --android-serif
+else
+  bun "$here/theme-data.mjs" "$stage/app.contract"
+fi
 stage_ts() {
   # Native TypeScript rejects explicit .ts suffixes (TS5097). Limit the
   # rewrite to relative module specifiers, including type re-exports.
@@ -21,7 +29,7 @@ for source in "$here"/{app,desktop,video,launcher,document,library,package-chang
   stage_ts "$source" "${source##*/}"
 done
 for port in surface tray account upload record cut slow-host timeout; do
-  stage_ts "$here/$port-$platform.ts" "$port-host.ts"
+  stage_ts "$here/$port-$port_platform.ts" "$port-host.ts"
 done
 if [[ $platform == web ]]; then
   for source in "$here"/{cut,briefing,commands-web}.ts "$here"/../AutoradioLab/{slow-host,clip-fingerprint,clip-locator,mesm-tts}.ts; do

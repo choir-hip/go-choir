@@ -42,7 +42,7 @@ export async function videoShelf(origin:string,owner:string,tab:string,query:str
 
 // Only this tab holds the binding and the inspected completion. Consume
 // before awaiting the next step, including on ambiguous delivery.
-export function channelSession(get:typeof fetch=fetch){
+export function channelSession(get?:typeof fetch){
  let held:{owner:string,tick:number,binding:string,handle:string,id:string}|undefined
  return async(origin:string,owner:string,op:string,text:string,tick:number)=>{
   const result=(step:string,url='',title='')=>({step,url,title,owner,tick})
@@ -64,7 +64,7 @@ export function channelSession(get:typeof fetch=fetch){
    }
   }
   try{
-   const response=await get(site+YT_BASE+'scoped/'+(op==='disconnect'?op:'connect/'+op),{
+   const response=await (get??fetch)(site+YT_BASE+'scoped/'+(op==='disconnect'?op:'connect/'+op),{
     method:'POST',credentials:'include',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',
     headers:{'Content-Type':'application/json','X-Choir-Expected-Owner':owner},
     body:JSON.stringify(body),...withDeadline(20000)})
