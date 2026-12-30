@@ -200,6 +200,15 @@ func (s *Store) Snapshot(ctx context.Context) (*Snapshot, error) {
 	return s.loadSnapshot(ctx)
 }
 
+// TryAcquireSharedSnapshot borrows an already loaded snapshot without waiting
+// or initiating a load. On success the AcquireSharedSnapshot lifetime rules apply.
+func (s *Store) TryAcquireSharedSnapshot() (*Snapshot, func(), bool) {
+	if s.checkReady() != nil {
+		return nil, nil, false
+	}
+	return s.cache.TryAcquireSharedSnapshot(s.scope)
+}
+
 // AcquireSharedSnapshot is SharedSnapshot for a caller that says when it has
 // finished: the snapshot and its maps stay unchanged until release, and a
 // write made after every holder released copies nothing. The caller must not

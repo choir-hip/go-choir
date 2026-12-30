@@ -4275,6 +4275,10 @@ func (rt *Runtime) executeWithToolLoop(ctx context.Context, rec *types.RunRecord
 	// the brief carries: the story's text, what earlier rounds found, a passage of each
 	// capture it holds, then the corpus brief.
 	openingText := rec.Prompt + opening.openingText() + brief.openingText()
+	speakers := rt.textureSpeakerOpening(ctx, rec)
+	if speakers != "" {
+		openingText += "\n\n" + frameOpeningSection(worldReadLabels, speakers)
+	}
 	userMsg, _ := json.Marshal(map[string]any{
 		"role": "user",
 		"content": []any{
@@ -4372,6 +4376,9 @@ func (rt *Runtime) executeWithToolLoop(ctx context.Context, rec *types.RunRecord
 	activationDeliveredSet := newActivationDelivered()
 	injectUserTurns := composeInjectors(frameTurns, rt.coagentUpdateTurnInjectorWithDelivered(rec, initialMailboxPhase, activationDeliveredSet))
 	initialMessages, err = memory.initialize(ctx, initialMessages)
+	if speakers != "" && memory.startedFresh {
+		rt.taintRun(rec.RunID, worldReadLabels)
+	}
 	if err != nil {
 		// initialize can write the first message and then fail to list it
 		// back: the text is stored and a later activation replays it, so its

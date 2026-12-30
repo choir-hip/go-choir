@@ -101,12 +101,17 @@ func TestSubbeatResearch_CaptureWaitsForResearchBeforeOpenOrFeed(t *testing.T) {
 	}
 }
 
-func commitSubbeatFinalReportForTest(t *testing.T, rt *Runtime, owner, computer, slug, assignmentID string, rec types.ResearchSubbeatRecommendation) {
+func commitSubbeatFinalReportForTest(t *testing.T, rt *Runtime, owner, computer, slug, assignmentID string, rec types.ResearchSubbeatRecommendation, proposals ...types.SubbeatResearchReport) {
 	t.Helper()
 	ctx := context.Background()
 	desk := deskmanifest.ResearchSubbeatInbox(slug)
 	host := deskmanifest.ResearchSubbeatHostInbox(slug)
+	var extra types.SubbeatResearchReport
+	if len(proposals) > 0 {
+		extra = proposals[0]
+	}
 	packet, err := json.Marshal(map[string]any{
+		"attributed_claims": extra.AttributedClaims, "claim_settlements": extra.ClaimSettlements,
 		"kind":             "evidence_update",
 		"work_disposition": types.WorkItemCompleted,
 		"summary":          rec.Summary,
@@ -239,7 +244,9 @@ func TestSubbeatResearch_HostInboxAppliesVerifiedRecommendations(t *testing.T) {
 			Action:       types.ResearchSubbeatActionExisting,
 			StoryID:      existingDoc,
 			Summary:      "Second outlet confirms containment setback.",
-		})
+		}, types.SubbeatResearchReport{AttributedClaims: []types.SubbeatAttributedClaim{{
+			SpeakerEntityID: "absent", SubjectEntityIDs: []string{"subject"}, SourceCaptureIDs: []string{"d1"}, Statement: "No matching speaker", DomainTag: "ports", StatedAt: time.Now().UTC(),
+		}}})
 		host := deskmanifest.ResearchSubbeatHostInbox("transport/ports")
 		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
 			t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)

@@ -586,9 +586,10 @@ type CommitmentReport struct {
 	StopReason string                 `json:"stop_reason,omitempty"`
 	// Recommendation is the typed final recommendation of a pre-story subbeat
 	// Research reply (K27). Present only on a report packet carrying one.
-	BeatDecision   *BeatDecision                  `json:"beat_decision,omitempty"`
-	FrontDecision  *FrontDecision                 `json:"front_decision,omitempty"`
-	Recommendation *ResearchSubbeatRecommendation `json:"recommendation,omitempty"`
+	BeatDecision          *BeatDecision  `json:"beat_decision,omitempty"`
+	FrontDecision         *FrontDecision `json:"front_decision,omitempty"`
+	SubbeatResearchReport `json:",omitempty"`
+	Recommendation        *ResearchSubbeatRecommendation `json:"recommendation,omitempty"`
 	// Sources preserves the packet's sources on a typed subbeat recommendation
 	// report so the host receives the sourced recommendation, not just claim
 	// source ids. Other research reports keep their existing shape.

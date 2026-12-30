@@ -545,6 +545,10 @@ func reportBodyFromPacket(rawPacket, claim string) (*types.CommitmentReport, boo
 	if packet.Recommendation != nil {
 		recommendation := types.NormalizeResearchSubbeatRecommendation(*packet.Recommendation)
 		report.Recommendation = &recommendation
+		report.SubbeatResearchReport = packet.ValidProposals()
+		if len(report.AttributedClaims) != len(packet.AttributedClaims) || len(report.ClaimSettlements) != len(packet.ClaimSettlements) {
+			log.Print("subbeat attribution: discarded malformed or oversized proposals")
+		}
 		report.Sources = append([]types.CoagentPacketSource(nil), packet.Sources...)
 	}
 	final := packet.Final

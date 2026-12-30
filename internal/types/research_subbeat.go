@@ -235,3 +235,10 @@ func ValidateResearchSubbeatRecommendation(in ResearchSubbeatRecommendation) err
 	}
 	return nil
 }
+
+// SubbeatResearchReport carries optional proposals on the final sourced packet.
+// A bad proposal must never veto an otherwise valid recommendation.
+type SubbeatResearchReport struct {
+	AttributedClaims []SubbeatAttributedClaim `json:"attributed_claims,omitempty"`
+	ClaimSettlements []SubbeatClaimSettlement `json:"claim_settlements,omitempty"`
+}

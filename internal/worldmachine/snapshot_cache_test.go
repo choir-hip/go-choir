@@ -714,3 +714,60 @@ func TestSharedSnapshotIsImmutableAndReplacedByWrites(t *testing.T) {
 		t.Fatalf("loads = %d, want 1: writes must apply without a reload", n)
 	}
 }
+
+// Failures: a peek starts or joins a load, waits on a writer, leaks holds,
+// or exposes an invalidated scope.
+func TestTryAcquireSharedSnapshot(t *testing.T) {
+	s, db, cache := newCacheTestStore(t)
+	miss := func() {
+		t.Helper()
+		if snap, release, ok := s.TryAcquireSharedSnapshot(); ok || snap != nil || release != nil {
+			t.Fatal("expected an empty miss")
+		}
+	}
+	miss()
+	if db.loads.Load() != 0 || len(cache.entries) != 0 {
+		t.Fatal("cold peek started a load")
+	}
+	db.entered = make(chan struct{}, 1)
+	db.release = make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Snapshot(t.Context())
+		done <- err
+	}()
+	<-db.entered
+	miss()
+	close(db.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		miss()
+	}()
+	snap, release, ok := s.TryAcquireSharedSnapshot()
+	e := cache.entries[s.scope]
+	if !ok || release == nil || snap == nil || snap != e.snap || e.structRef.holders != 1 {
+		t.Fatal("missing warm snapshot hold")
+	}
+	release()
+	release()
+	if e.structRef.holders != 0 || db.loads.Load() != 1 {
+		t.Fatal("leaked hold or reloaded")
+	}
+	for _, ref := range e.mapRefs {
+		if ref.holders != 0 {
+			t.Fatal("leaked map hold")
+		}
+	}
+	cache.Invalidate(s.scope)
+	miss()
+}
+
+func TestSpeakerDependabilityNilSnapshot(t *testing.T) {
+	if _, ok := PublicAttribution(nil, "missing", time.Now()); ok || len(PublicSpeakerClaims(nil, "", time.Now())) != 0 {
+		t.Fatal("nil snapshot yielded public claims")
+	}
+}

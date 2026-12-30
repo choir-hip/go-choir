@@ -21,7 +21,7 @@ func TestVerbDispatchMatchesKernel(t *testing.T) {
 	}
 	found := map[string]BrokerAction{}
 	fset := token.NewFileSet()
-	for _, file := range []string{"choir.go", "search_store.go", "system1.go", "relate_stories.go", "relate.go", "jobs.go"} {
+	for _, file := range []string{"choir.go", "claim_verbs.go", "search_store.go", "system1.go", "relate_stories.go", "relate.go", "jobs.go"} {
 		f, err := parser.ParseFile(fset, file, nil, 0)
 		if err != nil {
 			t.Fatal(err)

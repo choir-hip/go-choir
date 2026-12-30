@@ -38,6 +38,17 @@ func (rt *Runtime) readDeskCastEgress(ctx context.Context, deskRole string, cell
 	if err := dec.Decode(&req); err != nil {
 		return nil, fmt.Errorf("choir.ReadDeskCast: decode call: %w", err)
 	}
+	if req.EntityID != "" {
+		var speaker struct {
+			EntityID string `json:"entity_id"`
+		}
+		strict := json.NewDecoder(bytes.NewReader(payload))
+		strict.DisallowUnknownFields()
+		if !json.Valid(payload) || strict.Decode(&speaker) != nil {
+			return nil, errors.New("invalid speaker request")
+		}
+		return rt.speakerDependabilityRead(ctx, cellExec.OwnerID, cellExec.ComputerID, speaker.EntityID)
+	}
 	targetDesk := strings.TrimSpace(req.DeskID)
 	if targetDesk == "" {
 		return nil, errors.New("choir.ReadDeskCast: desk_id is required")

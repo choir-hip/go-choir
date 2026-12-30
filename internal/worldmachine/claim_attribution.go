@@ -148,12 +148,25 @@ func resolveCaptureIDs(snap *Snapshot, ids []string) []string {
 	return normalizeIDs(ids)
 }
 
-func captureLinks(snap *Snapshot, ids []string) ([]attributionLink, error) {
+// Reuse the same lazy Law L9 index across a complete public read.
+type attributionReader struct {
+	snap *Snapshot
+	idx  *lawL9Index
+}
+
+func (r *attributionReader) outlets(id string) OutletCorroboration {
+	if r.idx == nil {
+		r.idx = newLawL9Index(r.snap)
+	}
+	return r.idx.underlyingOutlets(r.snap, id)
+}
+
+func (r *attributionReader) captureLinks(ids []string) ([]attributionLink, error) {
 	if len(ids) == 0 {
 		return nil, ErrInvalidInput
 	}
 	var links []attributionLink
-	var idx *lawL9Index
+	snap := r.snap
 	for _, id := range ids {
 		src, ok := snap.Sources[id]
 		if !ok {
@@ -163,10 +176,7 @@ func captureLinks(snap *Snapshot, ids []string) ([]attributionLink, error) {
 			return nil, ErrInvalidInput
 		}
 		if b, ok := snap.Backings[id]; ok {
-			if idx == nil {
-				idx = newLawL9Index(snap)
-			}
-			if _, ok := snap.Events[b.EventID]; !ok || idx.underlyingOutlets(snap, b.EventID).OwnerPrivateTouched {
+			if _, ok := snap.Events[b.EventID]; !ok || r.outlets(b.EventID).OwnerPrivateTouched {
 				return nil, ErrInvalidInput
 			}
 		}
@@ -175,8 +185,9 @@ func captureLinks(snap *Snapshot, ids []string) ([]attributionLink, error) {
 	return links, nil
 }
 
-func claimLinks(snap *Snapshot, in AttributedClaimInput) ([]attributionLink, []string, error) {
-	links, err := captureLinks(snap, in.SourceCaptureIDs)
+func (r *attributionReader) claimLinks(in AttributedClaimInput) ([]attributionLink, []string, error) {
+	snap := r.snap
+	links, err := r.captureLinks(in.SourceCaptureIDs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -196,7 +207,7 @@ func claimLinks(snap *Snapshot, in AttributedClaimInput) ([]attributionLink, []s
 			joined = append(joined, id)
 			links = append(links, attributionLink{role, KindEntity, id})
 		} else if _, ok := snap.Events[id]; ok && i > 0 {
-			if UnderlyingOutlets(snap, id).OwnerPrivateTouched {
+			if r.outlets(id).OwnerPrivateTouched {
 				return nil, nil, ErrInvalidInput
 			}
 			links = append(links, attributionLink{role, KindEvent, id})
@@ -240,7 +251,8 @@ func RecordAttributedClaim(ctx context.Context, s *Store, in AttributedClaimInpu
 		return Event{}, err
 	}
 	in.SourceCaptureIDs = resolveCaptureIDs(snap, in.SourceCaptureIDs)
-	links, joined, err := claimLinks(snap, in)
+	reader := attributionReader{snap: snap}
+	links, joined, err := reader.claimLinks(in)
 	release()
 	if err != nil {
 		return Event{}, err
@@ -297,11 +309,12 @@ func SettleAttributedClaim(ctx context.Context, s *Store, in ClaimSettlementInpu
 	if in.ObservedAt.Before(claim.StatedAt) || !capturesAvailable(snap, claim.SourceCaptureIDs, in.ObservedAt) {
 		return Event{}, ErrInvalidInput
 	}
-	if _, _, err := claimLinks(snap, claim); err != nil {
+	reader := attributionReader{snap: snap}
+	if _, _, err := reader.claimLinks(claim); err != nil {
 		return Event{}, err
 	}
 	in.EvidenceCaptureIDs = resolveCaptureIDs(snap, in.EvidenceCaptureIDs)
-	links, err := captureLinks(snap, in.EvidenceCaptureIDs)
+	links, err := reader.captureLinks(in.EvidenceCaptureIDs)
 	if err != nil {
 		return Event{}, err
 	}

@@ -471,8 +471,9 @@ type WorldViewPayload struct {
 // ReadDeskCastPayload defines ActionReadDeskCast: retrieves a single factor
 // (pastcast, nowcast, or forecast) from another desk's unified 3-cast.
 type ReadDeskCastPayload struct {
-	DeskID      string `json:"desk_id"`
-	Factor      string `json:"factor"`
+	EntityID    string `json:"entity_id,omitempty"`
+	DeskID      string `json:"desk_id,omitempty"`
+	Factor      string `json:"factor,omitempty"`
 	RevisionRef string `json:"revision_ref,omitempty"`
 }
 

@@ -908,6 +908,9 @@ func (rt *Runtime) researchBriefOpeningCore(ctx context.Context, rec *types.RunR
 			prefixParts = append(prefixParts, history)
 			subbeatLabels = subbeatLabels.Union(hLabels)
 		}
+		if speakers := rt.speakerDependabilityBriefSection(ctx, rec.OwnerID, rec.ComputerID); speakers != "" {
+			prefixParts = append(prefixParts, speakers)
+		}
 		if assignmentContext, aLabels := researchSubbeatAssignmentBrief(recs); assignmentContext != "" {
 			prefixParts = append(prefixParts, assignmentContext)
 			subbeatLabels = subbeatLabels.Union(aLabels)

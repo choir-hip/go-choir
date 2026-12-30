@@ -345,6 +345,27 @@ func (c *SnapshotCache) writeLock(scope Scope) *sync.Mutex {
 	return m
 }
 
+// TryAcquireSharedSnapshot returns a scoped read hold only on an immediately
+// available snapshot. A busy cache, including a pending load, is a miss.
+func (c *SnapshotCache) TryAcquireSharedSnapshot(scope Scope) (*Snapshot, func(), bool) {
+	if c == nil || !c.mu.TryLock() {
+		return nil, nil, false
+	}
+	defer c.mu.Unlock()
+	e := c.entries[scope]
+	if e == nil || e.reset || e.gen != c.gens[scope] {
+		return nil, nil, false
+	}
+	select {
+	case <-e.done:
+		if e.err == nil && e.snap != nil {
+			return e.snap, c.releaser(e.hold(false)), true
+		}
+	default:
+	}
+	return nil, nil, false
+}
+
 // view runs fn on the completed cached snapshot without cloning it, reporting
 // false when there is none. fn must not retain or mutate the snapshot.
 func (c *SnapshotCache) view(scope Scope, fn func(*Snapshot)) bool {

@@ -103,7 +103,7 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 	ActionRequestLease:      {"purpose": strMax(4096), "duration_seconds": numRange(0, maxLeaseDuration)},
 	ActionReadMail:          {"ref": strMax(256)},
 	ActionWorldView:         {"desk_id": strMax(256), "max_lessons": numRange(0, 100), "max_diffs": numRange(0, 100), "max_entities": numRange(0, 100)},
-	ActionReadDeskCast:      {"desk_id": strMax(256), "factor": strMax(32), "revision_ref": strMax(256)},
+	ActionReadDeskCast:      {"entity_id": strMax(256), "desk_id": strMax(256), "factor": strMax(32), "revision_ref": strMax(256)},
 	ActionObjectGet:         {"kind": strMax(128), "id": strMax(128)},
 	ActionObjectList:        {"kind": strMax(128), "limit": numRange(0, 200)},
 	ActionReadFile:          {"path": strMax(4096)},
