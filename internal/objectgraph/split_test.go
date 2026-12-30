@@ -80,6 +80,7 @@ func TestHeaderReadsReadNoBody(t *testing.T) {
 		{"trajectory refs", "", trajQ, trajArgs},
 		{"snapshot phase 1, all kinds", "idx_og_objects_owner_computer_kind", snapshotHeadersSQL(0), []any{"o", "c"}},
 		{"snapshot phase 1, kinds", "", snapshotHeadersSQL(2), []any{"o", "c", "a", "b"}},
+		{"snapshot phase 1, kind obj_ids", "idx_og_objects_kind_owner_computer", snapshotKindObjIDsSQL, []any{"a", "o", "c"}},
 		{"kind owner where phase 1", "idx_og_objects_kind_owner_updated", headQ, headArgs},
 		{"kind owner where phase 1, all", "idx_og_objects_kind_owner_updated", allQ, allArgs},
 		{"conditions", "", `SELECT version_id, content_hash FROM og_objects WHERE canonical_id = ?`, []any{"x"}},
@@ -136,6 +137,7 @@ func TestBodyReadsSeekBodiesByRowid(t *testing.T) {
 		{"claims", "b", claim, claimArgs},
 		{"json body fields", "b", `SELECT h.canonical_id, h.computer_id, ` + jsonTextSQL(bodyTextSQL, `?`) + jsonBodyFieldsFromSQL, []any{"$.a", "$.a", "k", "o", 10}},
 		{"phase 2 bodies", "og_bodies", bodiesByIDSQL(3), []any{1, 2, 3}},
+		{"unfiltered rowid join", "b", snapshotObjectsByIDSQL(3), []any{1, 2, 3}},
 		{"derive addressee", "og_bodies", deriveSQL(fam, `canonical_id = ?`, true), []any{fam.Name, string(fam.Kind), "x"}},
 	}
 	for _, c := range cases {

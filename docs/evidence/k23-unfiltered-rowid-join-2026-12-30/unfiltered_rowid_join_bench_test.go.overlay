@@ -1,0 +1,306 @@
+package objectgraph
+
+// Disposable balanced-order (ABBA) NON-RACE scale benchmark comparing Baseline
+// (snapshotHeadersSQL(6) + attachBodiesWithStats) against Single-Pass Rowid
+// Batch LEFT JOIN (ReadObjectSnapshotFiltered with len(kinds)>0 && keep==nil).
+//
+// Run WITHOUT -race from repo root:
+//   export GOTOOLCHAIN=go1.26.10 GOFLAGS="-trimpath -gcflags=github.com/yusefmosiah/go-choir/...=-dwarf=false"
+//   OVERLAY=$(mktemp)
+//   trap 'rm -f "$OVERLAY"' EXIT
+//   printf '{"Replace":{"%s/internal/objectgraph/unfiltered_rowid_join_bench_test.go":"%s/docs/evidence/k23-unfiltered-rowid-join-2026-12-30/unfiltered_rowid_join_bench_test.go.overlay"}}' "$PWD" "$PWD" > "$OVERLAY"
+//   go test -count=1 -v -overlay="$OVERLAY" -run '^TestK23UnfilteredRowidJoinBenchDisposable$' ./internal/objectgraph
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unsafe"
+)
+
+type benchRunStats struct {
+	label          string
+	total          time.Duration
+	phase1         time.Duration
+	phase2         time.Duration
+	sortDur        time.Duration
+	queries        int
+	totalAllocB    uint64
+	mallocs        uint64
+	liveRetainedB  int64
+	numGC          uint32
+	rows           int
+	bodyBytesTotal int64
+}
+
+func runBaselineTimed(t *testing.T, ctx context.Context, db *sql.DB, owner, comp string, kinds []ObjectKind) ([]Object, benchRunStats) {
+	t.Helper()
+	runtime.GC()
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+
+	t0 := time.Now()
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("baseline begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	args := []any{owner, comp}
+	for _, k := range kinds {
+		args = append(args, string(k))
+	}
+	p1Start := time.Now()
+	rows, err := tx.QueryContext(ctx, snapshotHeadersSQL(len(kinds)), args...)
+	if err != nil {
+		t.Fatalf("baseline query: %v", err)
+	}
+	var kept []HeaderRow
+	for rows.Next() {
+		h, err := scanHeader(rows)
+		if err != nil {
+			rows.Close()
+			t.Fatalf("baseline scan: %v", err)
+		}
+		kept = append(kept, h)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		t.Fatalf("baseline rows err: %v", err)
+	}
+	rows.Close()
+	p1Dur := time.Since(p1Start)
+
+	p2Start := time.Now()
+	var bStats snapshotBodyStats
+	objs, err := attachBodiesWithStats(ctx, tx, kept, &bStats)
+	if err != nil {
+		t.Fatalf("baseline attachBodies: %v", err)
+	}
+	p2Dur := time.Since(p2Start)
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("baseline commit: %v", err)
+	}
+	total := time.Since(t0)
+
+	kept = nil
+	runtime.ReadMemStats(&m1)
+	runtime.GC()
+	var m2 runtime.MemStats
+	runtime.ReadMemStats(&m2)
+	runtime.KeepAlive(objs)
+
+	return objs, benchRunStats{
+		label:          "baseline",
+		total:          total,
+		phase1:         p1Dur,
+		phase2:         p2Dur,
+		queries:        1 + bStats.batches,
+		totalAllocB:    m1.TotalAlloc - m0.TotalAlloc,
+		mallocs:        m1.Mallocs - m0.Mallocs,
+		liveRetainedB:  int64(m2.HeapAlloc) - int64(m0.HeapAlloc),
+		numGC:          m1.NumGC - m0.NumGC,
+		rows:           len(objs),
+		bodyBytesTotal: bStats.bytes,
+	}
+}
+
+func runCandidateTimed(t *testing.T, ctx context.Context, s *SQLStore, owner, comp string, kinds []ObjectKind) ([]Object, benchRunStats) {
+	t.Helper()
+	runtime.GC()
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+
+	t0 := time.Now()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("candidate begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Measure exact production ReadObjectSnapshotFiltered single-pass helper.
+	var tm SnapshotFilteredFailureTiming
+	objs, phase, err := s.readSnapshotObjectsUnfiltered(ctx, tx, owner, comp, kinds, &tm)
+	if err != nil {
+		t.Fatalf("candidate (%s): %v", phase, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("candidate commit: %v", err)
+	}
+	total := time.Since(t0)
+
+	runtime.ReadMemStats(&m1)
+	runtime.GC()
+	var m2 runtime.MemStats
+	runtime.ReadMemStats(&m2)
+	runtime.KeepAlive(objs)
+
+	dedup := dedupSnapshotKinds(kinds)
+	// Also time isolated canonical sort cost on a fresh clone only? No —
+	// tm.HeaderQuery + tm.HeaderIter includes Step 1 + objID sort + final canon sort,
+	// and tm.BodyFetch is the single-pass rowid LEFT JOIN batch phase.
+	return objs, benchRunStats{
+		label:          "candidate_single_pass",
+		total:          total,
+		phase1:         tm.HeaderQuery + tm.HeaderIter,
+		phase2:         tm.BodyFetch,
+		queries:        len(dedup) + tm.BodyBatches,
+		totalAllocB:    m1.TotalAlloc - m0.TotalAlloc,
+		mallocs:        m1.Mallocs - m0.Mallocs,
+		liveRetainedB:  int64(m2.HeapAlloc) - int64(m0.HeapAlloc),
+		numGC:          m1.NumGC - m0.NumGC,
+		rows:           len(objs),
+		bodyBytesTotal: tm.BodyBytes,
+	}
+}
+
+func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
+	writeDB, readDB := openTestDBs(t)
+	ctx := context.Background()
+	writer := NewSQLStore(writeDB)
+	if err := writer.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		owner     = "owner-bench"
+		comp      = "comp-bench"
+		wmRows    = 24000 // 94 batches of 256 across 6 WM kinds
+		noiseRows = 16000 // interleaved noise rows -> 40,000 total rows (~60 MiB DB)
+	)
+	baseTime := time.Date(2026, 12, 30, 4, 0, 0, 0, time.UTC)
+	metaPad := strings.Repeat("m", 320)
+	bodyPad := strings.Repeat("b", 700) // ~760 B total body matching live 759 B mean
+
+	const putBatchSize = 1000
+	pending := make([]Object, 0, putBatchSize)
+	flush := func() {
+		if len(pending) == 0 {
+			return
+		}
+		if err := writer.PutBatch(WithWriter(ctx, WriterKernel), Batch{Objects: pending}); err != nil {
+			t.Fatalf("PutBatch bench fixture: %v", err)
+		}
+		pending = pending[:0]
+	}
+
+	seedStart := time.Now()
+	wmMade := 0
+	for i := 0; i < wmRows+noiseRows; i++ {
+		if i%5 < 3 && wmMade < wmRows {
+			kind := testUnfilteredWMKinds[wmMade%len(testUnfilteredWMKinds)]
+			id, err := BuildCanonicalID(kind, owner, StableSuffixFromKey(fmt.Sprintf("bench-wm:%s:%06d", kind, wmMade)))
+			if err != nil {
+				t.Fatalf("BuildCanonicalID: %v", err)
+			}
+			body := []byte(fmt.Sprintf(`{"kind":%q,"i":%d,"pad":%q}`, kind, wmMade, bodyPad))
+			meta := json.RawMessage(fmt.Sprintf(`{"i":%d,"pad":%q}`, wmMade, metaPad))
+			pending = append(pending, Object{
+				CanonicalID: id,
+				ObjectKind:  kind,
+				OwnerID:     owner,
+				ComputerID:  comp,
+				VersionID:   "v1",
+				ContentHash: SHA256(body),
+				Body:        body,
+				Metadata:    meta,
+				CreatedAt:   baseTime.Add(time.Duration(wmMade) * time.Millisecond),
+				UpdatedAt:   baseTime.Add(time.Duration(wmMade) * time.Millisecond),
+				Tombstone:   wmMade%20 == 0,
+			})
+			wmMade++
+		} else {
+			id, err := BuildCanonicalID("choir.event", owner, StableSuffixFromKey(fmt.Sprintf("bench-noise:%06d", i)))
+			if err != nil {
+				t.Fatalf("BuildCanonicalID noise: %v", err)
+			}
+			body := []byte(fmt.Sprintf(`{"noise":%d,"pad":%q}`, i, bodyPad))
+			pending = append(pending, Object{
+				CanonicalID: id,
+				ObjectKind:  "choir.event",
+				OwnerID:     owner,
+				ComputerID:  comp,
+				VersionID:   "v1",
+				ContentHash: SHA256(body),
+				Body:        body,
+				Metadata:    json.RawMessage(fmt.Sprintf(`{"noise":%d,"pad":%q}`, i, metaPad)),
+				CreatedAt:   baseTime,
+				UpdatedAt:   baseTime,
+			})
+		}
+		if len(pending) >= putBatchSize {
+			flush()
+		}
+	}
+	flush()
+	if _, err := writeDB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatalf("checkpoint bench db: %v", err)
+	}
+	var pageCount, pageSize int64
+	_ = readDB.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pageCount)
+	_ = readDB.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize)
+	dbBytes := pageCount * pageSize
+	// Constrain SQLite cache to 1 MiB (<< ~60 MiB DB) so SQLite page eviction is real.
+	if _, err := readDB.ExecContext(ctx, `PRAGMA cache_size = -1024`); err != nil {
+		t.Fatalf("set cache_size: %v", err)
+	}
+	t.Logf("FIXTURE: total_rows=%d wm_rows=%d noise_rows=%d db_bytes=%d (%.2f MiB) sqlite_cache=1.00 MiB seed_dur=%s sizeof(Object)=%dB sizeof(HeaderRow)=%dB",
+		wmRows+noiseRows, wmRows, noiseRows, dbBytes, float64(dbBytes)/(1024*1024),
+		time.Since(seedStart).Round(time.Millisecond), unsafe.Sizeof(Object{}), unsafe.Sizeof(HeaderRow{}))
+
+	reader := NewSQLStore(readDB)
+	reader.ShareDerivedKeys(writer)
+
+	// Balanced ABBA order: Baseline(1) -> Candidate(2) -> Candidate(3) -> Baseline(4)
+	// Also verify exact full-output parity across public ReadObjectSnapshotFiltered.
+	b1Objs, b1 := runBaselineTimed(t, ctx, readDB, owner, comp, testUnfilteredWMKinds)
+	c1Objs, c1 := runCandidateTimed(t, ctx, reader, owner, comp, testUnfilteredWMKinds)
+	assertUnfilteredObjectParity(t, "ABBA parity B1 vs C1", c1Objs, b1Objs)
+	b1Objs, c1Objs = nil, nil
+
+	c2Objs, c2 := runCandidateTimed(t, ctx, reader, owner, comp, testUnfilteredWMKinds)
+	b2Objs, b2 := runBaselineTimed(t, ctx, readDB, owner, comp, testUnfilteredWMKinds)
+	assertUnfilteredObjectParity(t, "ABBA parity C2 vs B2", c2Objs, b2Objs)
+	// Also verify public ReadObjectSnapshotFiltered returns exact same slice.
+	pubObjs, err := reader.ReadObjectSnapshotFiltered(ctx, owner, comp, testUnfilteredWMKinds, nil)
+	if err != nil {
+		t.Fatalf("public ReadObjectSnapshotFiltered: %v", err)
+	}
+	assertUnfilteredObjectParity(t, "public ReadObjectSnapshotFiltered vs B2", pubObjs, b2Objs)
+	// Check sort-only cost separately on a cloned slice? No need; measure in-place sort once on pubObjs copy.
+	sortCopy := slices.Clone(pubObjs)
+	tSort := time.Now()
+	slices.SortFunc(sortCopy, func(a, b Object) int { return cmp.Compare(a.CanonicalID, b.CanonicalID) })
+	sortDur := time.Since(tSort)
+	c2Objs, b2Objs, pubObjs, sortCopy = nil, nil, nil, nil
+
+	logRun := func(tag string, st benchRunStats) {
+		t.Logf("RUN %s (%s): total=%s phase1=%s phase2=%s queries=%d total_alloc=%.2f MiB (%d B) mallocs=%d live_retained=%.2f MiB num_gc=%d rows=%d body_bytes=%d (%.2f MiB)",
+			tag, st.label,
+			st.total.Round(time.Millisecond), st.phase1.Round(time.Millisecond), st.phase2.Round(time.Millisecond),
+			st.queries, float64(st.totalAllocB)/(1024*1024), st.totalAllocB, st.mallocs,
+			float64(st.liveRetainedB)/(1024*1024), st.numGC, st.rows, st.bodyBytesTotal, float64(st.bodyBytesTotal)/(1024*1024))
+	}
+	logRun("A1", b1)
+	logRun("B1", c1)
+	logRun("B2", c2)
+	logRun("A2", b2)
+
+	avgBaseTotal := (b1.total + b2.total) / 2
+	avgCandTotal := (c1.total + c2.total) / 2
+	avgBaseAlloc := (b1.totalAllocB + b2.totalAllocB) / 2
+	avgCandAlloc := (c1.totalAllocB + c2.totalAllocB) / 2
+	t.Logf("SUMMARY ABBA (NON-RACE, warm local OS cache, 1 MiB SQLite cache; NOT live Paper): baseline_avg=%s candidate_avg=%s delta=%.1f%% | baseline_alloc=%.2f MiB candidate_alloc=%.2f MiB alloc_delta=%.1f%% | queries baseline=%d candidate=%d | canon_sort_24k=%s",
+		avgBaseTotal.Round(time.Millisecond), avgCandTotal.Round(time.Millisecond),
+		(float64(avgCandTotal-avgBaseTotal)/float64(avgBaseTotal))*100,
+		float64(avgBaseAlloc)/(1024*1024), float64(avgCandAlloc)/(1024*1024),
+		(float64(int64(avgCandAlloc)-int64(avgBaseAlloc))/float64(avgBaseAlloc))*100,
+		b1.queries, c1.queries, sortDur.Round(time.Microsecond))
+}
