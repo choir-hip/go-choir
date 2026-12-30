@@ -60,10 +60,17 @@ scheduler build failures; early return on backlog write failure before edition
 attempt; double-counting of `unavailable` edition slots in
 `missing_edition_slots`; and unvalidated UTC day placement on ledger reads.
 
-Undo: Revert the commit (`rollback: revert`) before prospective baseline
-collection; do not mix pre-change and post-change prospective baselines. No
-schema/DDL, capture readiness, embedding usage, live front ranking, or gateway
-paths were modified.
+## Scope and rollback
+
+The edition changes affect host observations and their ledger. The
+shared query validation also changes the capture readiness and embedding
+usage HTTP handlers. Direct capture readiness reads reject inverted
+or empty intervals. These fixes leave the database schema, public front
+ranking and gateway unchanged.
+
+Undo: Revert the manifest and query validation
+follow-ups in reverse order before reverting the edition damage changes.
+Keep prospective baseline files from different versions separate.
 
 The observer checks supplied visibility and route fields for string values
 before applying the existing public route predicate. Merged stories stay
