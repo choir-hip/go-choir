@@ -78,6 +78,8 @@ test "Failed preparation leaves current audio live and retries on advance":
   tap "report-play"
   expect state sourceURL == "app:/tmp/first.wav"
   expect enabled "mobile-pause"
+  expect enabled "mobile-stop"
+  expect tree missing "mobile-play"
   expect state onAir == true
   answer call "renderSpeech" with {"url":"app:/tmp/retry.wav"}
   tap "report-ended"
@@ -86,20 +88,17 @@ test "Failed preparation leaves current audio live and retries on advance":
   expect text "mobile-headline" == "Second"
 
 test "Jump supersedes preparation and ignores its delayed reply":
-  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
-  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
-  tap "mobile-next"
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}},{"title":"Third","dek":"C","latest_revision":1,"route":{"bare":"/c","permalink":"/c/v1"}}]}
   answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
-  tap "mobile-previous"
+  tap "mobile-play"
   defer send rendered
   answer call "renderSpeech" with {"url":"app:/tmp/old-second.wav"}
   tap "report-play"
-  answer call "renderSpeech" with {"url":"app:/tmp/fresh-second.wav"}
   tap "mobile-next"
-  answer call "renderSpeech" with {"url":"app:/tmp/replacement.wav"}
-  tap "mobile-previous"
+  answer call "renderSpeech" with {"url":"app:/tmp/third.wav"}
+  tap "mobile-next"
   release send rendered
-  expect state sourceURL == "app:/tmp/replacement.wav"
-  expect text "mobile-headline" == "First"
-  expect sent renderSpeech times == 4
+  expect state sourceURL == "app:/tmp/third.wav"
+  expect text "mobile-headline" == "Third"
+  expect sent renderSpeech times == 3
   expect no failures

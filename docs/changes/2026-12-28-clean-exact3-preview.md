@@ -2751,3 +2751,11 @@ or ready work on Next, discard a superseded result on a jump and
 release both files on Stop. Test terminal playback separately. The
 pinned hosts still defer new playback in background. Proof pending.
 Revert this change to render only on selection.
+
+Review found a failed successor exposed Play in place of Stop during
+live playback. The new failure assertion reproduced it. Keep Stop while
+a current source exists. Both host checks, five selection tests and six
+transport tests pass. The first Android comparison measured a 315 ms
+median title transition against 1,019 ms before preparation. See the
+[device replay](../evidence/k26-ui-perf-2026-12-29.md#natural-title-transition-on-android).
+Final post-main device replay pending.

@@ -109,7 +109,7 @@ component Autoradio:
                 button "Resume" testId="mobile-resume" press=resume appearance="none" min-height=52 min-width=72 color="#27B2AA" font-size=17
               else:
                 button "Pause" testId="mobile-pause" press=pause appearance="none" min-height=52 min-width=72 color="#27B2AA" font-size=17
-            if requested && !failed(rendered):
+            if requested && (ready || !failed(rendered)):
               button "Stop" testId="mobile-stop" press=stop appearance="none" min-height=52 min-width=64 color="#27B2AA" font-size=19
             else:
               button "Play" testId="mobile-play" press=start(index) appearance="none" min-height=52 min-width=64 color="#27B2AA" font-size=19
