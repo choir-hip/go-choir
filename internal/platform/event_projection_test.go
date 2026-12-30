@@ -3,6 +3,9 @@ package platform
 // Failure list: identity checked too late, invalid evidence accepted or served,
 // retries rewind a head, CAS loses an update, pagination leaks revoked events,
 // or an account purge removes global history.
+// Evidence failures: unlinked public captures refused, overlapping IDs, missing,
+// wrong-kind, superseded, malformed or private captures served, and revoked
+// capture or mandatory story policies ignored on admission or subsequent GET.
 import (
 	"bytes"
 	"encoding/json"
@@ -23,7 +26,7 @@ func TestEventProjection(t *testing.T) {
 	svc.relationTier = func(id string) (bool, error) { return id == "paper", nil }
 	h := NewHandler(svc)
 	now := time.Now().UTC()
-	e := types.EventProjection{SchemaVersion: types.EventProjectionSchemaV1, ComputerID: "paper", Title: "Harbor", BeatSlug: "world", SourceCaptureIDs: []string{"cap"}, StoryDocumentIDs: []string{"story"}, FirstSeenAt: now, UpdatedAt: now, Status: "published"}
+	e := types.EventProjection{SchemaVersion: types.EventProjectionSchemaV1, ComputerID: "paper", Title: "Harbor", BeatSlug: "world", SourceCaptureIDs: []string{"cap", "peer"}, StoryDocumentIDs: []string{"story"}, FirstSeenAt: now, UpdatedAt: now, Status: "published"}
 	e.EventID = eventid.ID("paper", "cap")
 	post := func(owner string, v any, want int) string {
 		t.Helper()
@@ -59,9 +62,70 @@ func TestEventProjection(t *testing.T) {
 	post(owner, e, 400)
 	public := string(mustJSONRaw(map[string]string{"access_policy_json": `{"visibility":"public"}`}))
 	og := svc.ogStore()
-	for id, kind := range map[string]string{"cap": "choir.web_capture", "story": "choir.publication_version"} {
+	meta, err := objectgraph.BuildWebCaptureMetadata(objectgraph.CreateWebCaptureRequest{
+		URL: "https://example.org/harbor", FetchedAt: now, SourceID: "rss:harbor",
+		SourceType: "rss", ItemID: "harbor", ContentBlobID: "raw", ExtractedTextBlobID: "text",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := mustJSONRaw(meta)
+	if err := og.PutBatch(ctx, objectgraph.Batch{Objects: []objectgraph.Object{
+		{CanonicalID: "cap", ObjectKind: objectgraph.WebCaptureObjectKind, OwnerID: owner, Metadata: raw},
+		{CanonicalID: "peer", ObjectKind: objectgraph.WebCaptureObjectKind, OwnerID: owner, Metadata: types.StampMetadataLabels(raw, types.NewLabelSet("world_untrusted"))},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	only := e
+	only.StoryDocumentIDs = nil
+	e.PredecessorID = post(owner, only, 200)
+	if got := get("event_id="+e.EventID, 1)[0]; len(got.SourceCaptureIDs) != 2 {
+		t.Fatal(got)
+	}
+	overlap := e
+	overlap.StoryDocumentIDs = []string{"peer"}
+	post(owner, overlap, 400)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := svc.store.corpus().ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused := func() {
+		t.Helper()
+		post(owner, only, 400)
+		get("", 0)
+		get("event_id="+e.EventID, 0)
+	}
+	for _, bad := range []string{
+		"{", "null", "[]", `{"labels":["owner_private:capture"]}`,
+		`{"Labels":[]}`, `{"laBeLs":[],"labels":[]}`, `{"labels":null,"labels":[]}`,
+		`{"labels":null}`, `{"labels":"public"}`, `{"labels":["bad atom"]}`,
+		`{"title":"owner_private:x","title":"safe"}`, `{"nested":["owner_private\u003acapture"]}`,
+	} {
+		exec("UPDATE og_objects SET metadata=? WHERE canonical_id='peer'", bad)
+		refused()
+	}
+	exec("UPDATE og_objects SET metadata=? WHERE canonical_id='peer'", string(raw))
+	for _, pair := range [][2]string{
+		{"canonical_id='missing'", "canonical_id='peer'"},
+		{"object_kind='choir.publication_version'", "object_kind='choir.web_capture'"},
+		{"superseded_by='replacement'", "superseded_by=''"},
+		{"tombstone=true", "tombstone=false"},
+	} {
+		exec("UPDATE og_objects SET " + pair[0] + " WHERE canonical_id='peer'")
+		refused()
+		exec("UPDATE og_objects SET " + pair[1] + " WHERE canonical_id IN ('peer','missing')")
+	}
+	get("", 1)
+	if err := og.PutBatch(ctx, objectgraph.Batch{Objects: []objectgraph.Object{
+		{CanonicalID: "story", ObjectKind: "choir.publication_version", OwnerID: owner, Metadata: json.RawMessage("{}")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	post(owner, e, 400) // A story with no policy is never public.
+	for _, id := range []string{"cap", "story"} {
 		if err := og.PutBatch(ctx, objectgraph.Batch{Objects: []objectgraph.Object{
-			{CanonicalID: id, ObjectKind: objectgraph.ObjectKind(kind), OwnerID: owner, Metadata: json.RawMessage("{}")},
 			{CanonicalID: id + "-policy", ObjectKind: "choir.publication_policy", OwnerID: owner, Metadata: json.RawMessage(public)}},
 			Edges: []objectgraph.Edge{{EdgeID: id + "-policy-edge", FromID: id, ToID: id + "-policy", Kind: "has_policy", Metadata: json.RawMessage("{}")}}}); err != nil {
 			t.Fatal(err)
@@ -82,6 +146,7 @@ func TestEventProjection(t *testing.T) {
 		t.Fatal("rewound")
 	}
 	c := e
+	c.PredecessorID = ""
 	c.EventID = eventid.ID("paper", "other")
 	c.BeatSlug = "local"
 	post(owner, c, 200)
@@ -99,12 +164,6 @@ func TestEventProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	get("", 2)
-	exec := func(q string, args ...any) {
-		t.Helper()
-		if _, err := svc.store.corpus().ExecContext(ctx, q, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
 	exec("UPDATE og_objects SET tombstone=true WHERE canonical_id=?", eventHeadPrefix+c.EventID)
 	get("", 1)
 	exec("UPDATE og_objects SET tombstone=false WHERE canonical_id=?", eventHeadPrefix+c.EventID)
@@ -128,6 +187,20 @@ func TestEventProjection(t *testing.T) {
 		exec("UPDATE og_edges SET to_id=? WHERE from_id=?", id+"-policy", id)
 		get("", 2)
 	}
+	// A second public edge cannot mask a revoked target on the same capture.
+	if err := og.PutBatch(ctx, objectgraph.Batch{Edges: []objectgraph.Edge{
+		{EdgeID: "cap-extra", FromID: "cap", ToID: "story-policy", Kind: "has_policy", Metadata: json.RawMessage("{}")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	get("", 2)
+	exec("UPDATE og_objects SET tombstone=true WHERE canonical_id='cap-policy'")
+	post(owner, e, 400)
+	get("", 0)
+	exec("UPDATE og_objects SET tombstone=false, superseded_by='replacement' WHERE canonical_id='cap-policy'")
+	post(owner, e, 400)
+	get("", 0)
+	exec("UPDATE og_objects SET superseded_by='' WHERE canonical_id='cap-policy'")
 	for i := 0; i < 99; i++ {
 		c.EventID = fmt.Sprintf("wm:capture:outcome:%d", i)
 		post(owner, c, 200)

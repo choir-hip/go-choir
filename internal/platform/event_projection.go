@@ -20,19 +20,133 @@ const eventHeadPrefix = eventProjectionPrefix + "head:"
 var ErrEventProjectionConflict = errors.New("event projection conflict")
 var errInvalidProjection = errors.New("invalid event or non-public evidence")
 
-// Check the entire set in two queries. An inner join directly to policies
-// would silently discard a dangling second edge beside a valid public one.
+// Public captures normally have no publication policy. A policy once
+// attached is an additional constraint, including when its edge is revoked.
 func publicEventEvidence(ctx context.Context, tx *sql.Tx, e types.EventProjection, lock bool) (bool, error) {
-	refs := map[string]bool{}
-	for _, id := range e.SourceCaptureIDs {
-		refs[id] = true
+	if len(e.SourceCaptureIDs) == 0 {
+		return false, nil
 	}
+	captures := map[string]bool{}
+	for _, id := range e.SourceCaptureIDs {
+		captures[id] = true
+	}
+	stories := map[string]bool{}
 	for _, id := range e.StoryDocumentIDs {
-		if refs[id] {
+		if captures[id] {
 			return false, nil
 		}
-		refs[id] = false
+		stories[id] = true
 	}
+	ok, err := publicEventCaptures(ctx, tx, captures, lock)
+	if err != nil || !ok || len(stories) == 0 {
+		return ok, err
+	}
+	return publicEventStories(ctx, tx, stories, lock)
+}
+
+func publicEventCaptureMetadata(raw []byte) bool {
+	labels, ok := captureMetadataLabels(raw)
+	if !ok || labels.OwnerPrivate() || bytes.Contains(bytes.ToLower(raw), []byte(types.LabelOwnerPrivatePrefix)) {
+		return false
+	}
+	// The shared parser validates the object and label atoms, but its map
+	// collapses identical keys. Inspect every decoded string, even in values
+	// shadowed by duplicate keys, and require one canonical spelling of labels.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	depth := 0
+	key, seenLabels := false, false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		switch v := tok.(type) {
+		case json.Delim:
+			switch v {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+				if depth == 0 {
+					return true
+				}
+			}
+		case string:
+			if strings.Contains(strings.ToLower(v), types.LabelOwnerPrivatePrefix) {
+				return false
+			}
+			if depth == 1 && key && strings.EqualFold(v, types.LabelsMetadataKey) {
+				if seenLabels || v != types.LabelsMetadataKey {
+					return false
+				}
+				seenLabels = true
+			}
+		}
+		if depth == 1 {
+			key = !key
+		}
+	}
+}
+
+func publicEventCaptures(ctx context.Context, tx *sql.Tx, refs map[string]bool, lock bool) (bool, error) {
+	ids := string(mustJSONRaw(refs))
+	query := `SELECT canonical_id,metadata FROM og_objects
+ WHERE canonical_id IN (SELECT jsonb_object_keys(?::jsonb)) AND object_kind='choir.web_capture'
+ AND NOT tombstone AND COALESCE(superseded_by,'')=''`
+	if lock {
+		query += " FOR SHARE"
+	}
+	rows, err := tx.QueryContext(ctx, query, ids)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var raw []byte
+		if err := rows.Scan(&id, &raw); err != nil {
+			return false, err
+		}
+		if !publicEventCaptureMetadata(raw) {
+			return false, nil
+		}
+		delete(refs, id)
+	}
+	if err := rows.Err(); err != nil || len(refs) != 0 {
+		return false, err
+	}
+	query = `SELECT to_id,tombstone FROM og_edges
+ WHERE from_id IN (SELECT jsonb_object_keys(?::jsonb)) AND kind='has_policy'`
+	if lock {
+		query += " FOR SHARE"
+	}
+	rows, err = tx.QueryContext(ctx, query, ids)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	policies := map[string]bool{}
+	for rows.Next() {
+		var id string
+		var revoked bool
+		if err := rows.Scan(&id, &revoked); err != nil {
+			return false, err
+		}
+		if revoked {
+			return false, nil
+		}
+		policies[id] = true
+	}
+	if err := rows.Err(); err != nil || len(policies) == 0 {
+		return err == nil, err
+	}
+	return publicEventPolicies(ctx, tx, policies, lock, true)
+}
+
+// An inner join directly to policies would silently discard a dangling
+// second edge beside a valid public one.
+func publicEventStories(ctx context.Context, tx *sql.Tx, refs map[string]bool, lock bool) (bool, error) {
 	query := `SELECT o.canonical_id,o.object_kind,o.metadata,p.to_id
  FROM og_objects o JOIN og_edges p ON p.from_id=o.canonical_id AND p.kind='has_policy' AND NOT p.tombstone
  WHERE o.canonical_id IN (SELECT jsonb_object_keys(?::jsonb)) AND NOT o.tombstone AND COALESCE(o.superseded_by,'')=''`
@@ -51,11 +165,7 @@ func publicEventEvidence(ctx context.Context, tx *sql.Tx, e types.EventProjectio
 		if err := rows.Scan(&id, &kind, &meta, &policy); err != nil {
 			return false, err
 		}
-		if refs[id] {
-			if kind != "choir.web_capture" {
-				return false, nil
-			}
-		} else if kind != "choir.publication_version" && kind != "choir.publication" && kind != "choir.texture_document" {
+		if kind != "choir.publication_version" && kind != "choir.publication" && kind != "choir.texture_document" {
 			return false, nil
 		}
 		var decoded map[string]any
@@ -71,12 +181,19 @@ func publicEventEvidence(ctx context.Context, tx *sql.Tx, e types.EventProjectio
 	if len(found) != len(refs) || len(policies) == 0 {
 		return false, nil
 	}
-	query = `SELECT canonical_id,metadata FROM og_objects WHERE canonical_id IN (SELECT jsonb_object_keys(?::jsonb))
+	return publicEventPolicies(ctx, tx, policies, lock, false)
+}
+
+func publicEventPolicies(ctx context.Context, tx *sql.Tx, policies map[string]bool, lock, capture bool) (bool, error) {
+	query := `SELECT canonical_id,metadata FROM og_objects WHERE canonical_id IN (SELECT jsonb_object_keys(?::jsonb))
  AND object_kind='choir.publication_policy' AND NOT tombstone`
+	if capture {
+		query += " AND COALESCE(superseded_by,'')=''"
+	}
 	if lock {
 		query += " FOR SHARE"
 	}
-	rows, err = tx.QueryContext(ctx, query, string(mustJSONRaw(policies)))
+	rows, err := tx.QueryContext(ctx, query, string(mustJSONRaw(policies)))
 	if err != nil {
 		return false, err
 	}
