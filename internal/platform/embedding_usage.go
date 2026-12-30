@@ -1051,6 +1051,15 @@ type EmbeddingUsageQuery struct {
 	snapshotPinned bool
 }
 
+func (q EmbeddingUsageQuery) invertedWindow() bool {
+	// A pinned end is an internal snapshot bound, not a client-supplied
+	// interval. For a future start report incomplete at that watermark.
+	return !q.snapshotPinned && !q.Since.IsZero() && !q.Until.IsZero() && !q.Since.Before(q.Until)
+}
+
+// No cross-process barrier covers calls started by an overlapping writer.
+const embeddingCoverageScope = "writer_instance"
+
 // EmbeddingUsagePage holds one keyset-ordered page of EmbeddingUsageRecords
 // bounded by a finite SnapshotUntil watermark. CoverageComplete is true ONLY
 // when WriteErrors == 0, DroppedRecords == 0, InFlightRecords == 0 before the
@@ -1063,19 +1072,20 @@ type EmbeddingUsagePage struct {
 	DroppedRecords      int64                  `json:"dropped_records"`
 	InFlightRecords     int64                  `json:"in_flight_records"`
 	SnapshotUntil       *time.Time             `json:"snapshot_until,omitempty"`
+	CoverageScope       string                 `json:"coverage_scope"`
 	CoverageSince       time.Time              `json:"coverage_since"`
 	CoverageComplete    bool                   `json:"coverage_complete"`
 	CoverageReason      string                 `json:"coverage_reason,omitempty"`
 	NextCursor          string                 `json:"next_cursor,omitempty"`
 }
 
-func (s *Store) usageCoverageState(since time.Time, writeErrors, dropped, inFlight int64, windowNotClosed bool) (complete bool, reason string) {
+func (s *Store) usageCoverageState(since, until time.Time, writeErrors, dropped, inFlight int64, windowNotClosed bool) (complete bool, reason string) {
 	switch {
 	case writeErrors > 0 || dropped > 0:
 		return false, "ledger_loss"
 	case inFlight > 0:
 		return false, "inflight_before_watermark"
-	case windowNotClosed:
+	case windowNotClosed || !ceilMicrosecond(since).Before(until):
 		return false, "window_not_closed"
 	case s.usageStartedAt.IsZero() || since.IsZero() || since.Before(s.usageStartedAt):
 		return false, "before_writer_start"
@@ -1125,6 +1135,9 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if s == nil {
 		return page, fmt.Errorf("embedding usage: nil store")
 	}
+	if req.invertedWindow() {
+		return page, fmt.Errorf("embedding usage: since must precede until")
+	}
 	if !req.snapshotPinned {
 		if err := s.FlushEmbeddingUsage(ctx); err != nil {
 			return page, fmt.Errorf("embedding usage: flush: %w", err)
@@ -1143,6 +1156,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	}
 	snapCopy := effectiveUntil
 	page.SnapshotUntil = &snapCopy
+	page.CoverageScope = embeddingCoverageScope
 	page.CoverageSince = s.usageStartedAt
 	page.WriteErrors = s.EmbeddingUsageWriteErrors()
 	page.DroppedRecords = s.EmbeddingUsageDropped()
@@ -1350,7 +1364,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if err := rows.Err(); err != nil {
 		return page, fmt.Errorf("embedding usage: rows: %w", err)
 	}
-	page.CoverageComplete, page.CoverageReason = s.usageCoverageState(req.Since,
+	page.CoverageComplete, page.CoverageReason = s.usageCoverageState(req.Since, effectiveUntil,
 		page.WriteErrors, page.DroppedRecords, page.InFlightRecords, windowNotClosed,
 	)
 	return page, nil
@@ -1413,6 +1427,10 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Until = t
 	}
+	if req.invertedWindow() {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "since must precede until"})
+		return
+	}
 	format := strings.ToLower(strings.TrimSpace(q.Get("format")))
 	if format != "" && format != "json" && format != "ndjson" {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "format must be json or ndjson"})
@@ -1450,10 +1468,11 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 		}
 		inFlight := max(startInFlight, first.InFlightRecords)
 		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("X-Coverage-Scope", first.CoverageScope)
 		w.Header().Set("X-Coverage-Since", first.CoverageSince.Format(time.RFC3339Nano))
 		w.Header().Set("X-Snapshot-Until", snapshotUntil.Format(time.RFC3339Nano))
 		if bounded {
-			complete, reason := h.service.store.usageCoverageState(req.Since, first.WriteErrors, first.DroppedRecords, inFlight, windowNotClosed)
+			complete, reason := h.service.store.usageCoverageState(req.Since, snapshotUntil, first.WriteErrors, first.DroppedRecords, inFlight, windowNotClosed)
 			w.Header().Set("X-Usage-Write-Errors", strconv.FormatInt(first.WriteErrors, 10))
 			w.Header().Set("X-Usage-Dropped-Records", strconv.FormatInt(first.DroppedRecords, 10))
 			w.Header().Set("X-Usage-In-Flight", strconv.FormatInt(inFlight, 10))
@@ -1514,7 +1533,7 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 			}
 			if page.NextCursor == "" {
 				we, dr, inf := setLossTrailers()
-				complete, reason := h.service.store.usageCoverageState(req.Since, we, dr, inf, windowNotClosed)
+				complete, reason := h.service.store.usageCoverageState(req.Since, snapshotUntil, we, dr, inf, windowNotClosed)
 				if !complete {
 					w.Header().Set("X-Stream-Status", "incomplete")
 					w.Header().Set("X-Stream-Error", reason)
