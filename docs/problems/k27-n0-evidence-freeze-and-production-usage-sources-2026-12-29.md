@@ -512,3 +512,13 @@ capture kind or owner. Refreeze each bad case with matching pages. Require a
 single owner binding, canonical web capture IDs, producer clock precision
 and the recorded model and refusal vocabulary. These checks cannot prove
 that the supplied key came from the original source.
+
+## Local scope custody, December 30
+
+Canonical web capture IDs carry a reversible owner component. Freeze
+canonical intake and desk cut files contain those IDs. The manifest also
+identifies the computer. stageAtomicFile explicitly changed the private
+temporary file to mode 0644 before writing, even under a restrictive
+umask. Require mode 0600 on all three file outputs. This cannot change
+permissions on older copies, redirected stdout or independently supplied
+inputs. Keep those in a private working directory.

@@ -232,12 +232,12 @@ func runFreeze(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *canonOut != "" {
-		if err := writeFileAtomic(*canonOut, canon, 0o644); err != nil {
+		if err := writeFileAtomic(*canonOut, canon, 0o600); err != nil {
 			fmt.Fprintf(stderr, "freeze: write canonical intake: %v\n", err)
 			return 1
 		}
 	}
-	return writeJSONOutput(*outPath, manifest, 0o644, stdout, stderr)
+	return writeJSONOutput(*outPath, manifest, 0o600, stdout, stderr)
 }
 
 func runCertify(args []string, stdout, stderr io.Writer) int {
@@ -327,7 +327,7 @@ func runCut(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	return writeJSONOutput(*outPath, cut, 0o644, stdout, stderr)
+	return writeJSONOutput(*outPath, cut, 0o600, stdout, stderr)
 }
 
 func runAuditDecisions(args []string, stdout, stderr io.Writer) int {

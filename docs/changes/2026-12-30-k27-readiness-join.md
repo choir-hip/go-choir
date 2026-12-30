@@ -67,3 +67,11 @@ The [disposable PostgreSQL round trip](../evidence/k27-readiness-roundtrip-2026-
 also passed locally. It verifies real capture writer IDs and three
 unmodified handler responses, then removes the middle response and
 requires refusal. The vector provider and clocks are fixtures.
+
+Canonical web capture IDs encode the owner reversibly. The freeze command
+now writes its canonical intake and scoped manifest with mode 0600. The
+cut command uses the same mode for the desk evidence file. Before the
+change all three permission checks found 0644. Afterward both local
+uncached race suites and command vet passed. Existing files and stdout
+redirection remain the caller's responsibility. Reverting the file mode
+change restores 0644 for subsequent writes.

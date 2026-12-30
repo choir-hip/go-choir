@@ -66,6 +66,15 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("cut exit %d stderr=%s", code, stderr.String())
 	}
+	for _, path := range []string{canonPath, manifestPath, cutPath} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0600 {
+			t.Errorf("%s mode %o, want 0600", filepath.Base(path), got)
+		}
+	}
 	rawCut, err := os.ReadFile(cutPath)
 	if err != nil {
 		t.Fatalf("read cut: %v", err)
