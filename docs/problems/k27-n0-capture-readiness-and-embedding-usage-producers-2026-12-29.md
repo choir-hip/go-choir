@@ -155,3 +155,20 @@ boundary then reported an unclosed window. Tests must retain new attempts
 registered at the previous boundary, including co-batched work and retries.
 The in-memory watermark and loss counters still do not attest continuity
 through process restart.
+
+## Boundary assessment after integrated review
+
+Visibility before commit, disappearing captures after scope changes and
+missing usage scopes share a failure mode. A current object ID cannot
+stand in for an observation made in one scope at one time. A moved
+capture should appear as missing evidence in its current scope. Never
+copy its former owner's clocks or readiness into that scope. A failed
+savepoint can leave a stale row, so enforce this on reads as well.
+Check old, new, global and time-window views, including stale rows.
+
+Separately, limiting returned IDs does not limit the work to find them.
+The first page test used a single explicit ID with sequential scans
+disabled. Check populated, analyzed PostgreSQL plans with a cursor and
+no IDs for both historical and observed arms. Selective time windows,
+private rows and sparse historic gaps can still require scanning many
+keys. Completeness across producer restarts needs independent evidence.
