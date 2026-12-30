@@ -2888,10 +2888,12 @@ and change its prepared successor. Test the A/B correction, no eager
 requests, late completion after opening A, failed or empty replies,
 withdrawal and the original Radio order after a refresh. Keep access
 checks at open. This is an orange client change. Revert to restore
-the single initial list. Proof pending.
+the single initial list.
 
 The native Paper header requests the existing public front only
 on Refresh. Wait until Reader closes before applying a replacement.
 Start at the new lead on success and retain the current front on
 failure. Both host checks and 30 Exact tests passed, including
-repeated refresh and recovery. Physical proof pending.
+repeated refresh and recovery. The [Moto and Apple simulator checks](../evidence/k26-ui-perf-2026-12-29.md#independent-native-paper-refresh)
+returned to the lead and retained paused narration. Android reported
+1,896 ms before and after the first post-main refresh.
