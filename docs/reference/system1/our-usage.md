@@ -421,8 +421,8 @@ distribution file retains its original semantics. Never export it as usage.
 
 ### Attempt writer boundaries
 
-One process writer owns one segment. The receipt schema and file name stay
-unchanged. The request goroutine assigns a sequence and offers an immutable
+One process writer owns one segment. The file name stays the same across schema
+versions. Keep v1 and v2 segments separate. The request goroutine assigns a sequence and offers an immutable
 row to a 2,048-row queue without waiting for space. One worker appends and
 syncs batches of up to 128 rows or on a 100 ms tick. These storage budgets
 never govern model admission. At overflow only diagnostic rows are lost.
