@@ -399,6 +399,30 @@ func admitterSendsToInboxClass(name string) bool {
 	return ok && !c.Fixed && c.Addressable && c.AdmitterSends
 }
 
+// ownerSubbeatHostPair reports whether a built-in research subbeat desk
+// (research:subbeat:<slug>) is reporting back to its own matching scoped host
+// applier inbox (research-host:<slug>). Like research <-> texture under
+// ownerDeskPair, this extends OwnerFlow (lifting Ask on ownerFlowAtoms such as
+// owner_private:capture while never lifting Deny and keeping all provenance
+// labels intact). Mismatched slugs, non-research roles, and package desks never
+// match. HandleSubbeatResearchHostInbox still re-verifies every capture ID as
+// public and non-revoked before opening or feeding any Texture story.
+func ownerSubbeatHostPair(fromRole, senderAgentID, target string) bool {
+	roles := currentOwnerFlowRoles()
+	if roles.research == "" {
+		return false
+	}
+	if canonicalDeskName(strings.TrimSpace(fromRole)) != roles.research {
+		return false
+	}
+	senderSlug, ok := deskmanifest.ResearchSubbeatOfInbox(strings.TrimSpace(senderAgentID))
+	if !ok {
+		return false
+	}
+	targetSlug, ok := deskmanifest.ResearchSubbeatOfHostInbox(strings.TrimSpace(target))
+	return ok && senderSlug == targetSlug
+}
+
 // disclosureFacts computes the admission facts of a sink attempt.
 func (rt *Runtime) disclosureFacts(ctx context.Context, call disclosureCall) disclosure.Facts {
 	switch call.sink {
@@ -406,7 +430,8 @@ func (rt *Runtime) disclosureFacts(ctx context.Context, call disclosureCall) dis
 		owner, runID := strings.TrimSpace(call.exec.OwnerID), strings.TrimSpace(call.exec.RunID)
 		return disclosure.Facts{
 			AdmittedFor: func(label string) bool { return rt.messageAdmitted(owner, runID, call.target, label) },
-			OwnerDesks:  ownerDeskPair(canonicalDeskName(strings.TrimSpace(call.deskRole)), messageTargetDesk(call)),
+			OwnerDesks: ownerDeskPair(canonicalDeskName(strings.TrimSpace(call.deskRole)), messageTargetDesk(call)) ||
+				ownerSubbeatHostPair(call.deskRole, call.exec.AgentID, call.target),
 		}
 	case disclosure.SinkPublication:
 		// The document custodian's publish of a publish-auto story whose spec

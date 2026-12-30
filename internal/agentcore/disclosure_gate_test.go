@@ -741,3 +741,65 @@ func TestOwnerCapturesFlowBetweenTextureAndResearchWithoutAnAsk(t *testing.T) {
 		t.Error("a mail label to texture did not ask")
 	}
 }
+
+// Failures (2026-12-30 P0):
+//  1. research:subbeat:<slug> carrying owner_private:capture (the capture-store
+//     floor on public web captures) gets disclosure_refused on ReportPacket to
+//     its own matching research-host:<slug>.
+//  2. Mismatched slug (research:subbeat:alpha -> research-host:beta) bypasses Ask.
+//  3. Non-ownerFlowAtom label (owner_private:mail or secret) bypasses Ask/Deny.
+//  4. Non-research role (e.g. engineering) to research-host:<slug> bypasses Ask.
+func TestSubbeatResearchHostInboxOwnerFlow(t *testing.T) {
+	f := newDisclosureFixture(t, "subbeathost", 62841)
+	f.escalating()
+	capture, evidence := types.OwnerPrivateLabel("capture"), types.OwnerPrivateLabel("evidence")
+	subbeatAgent := "research:subbeat:america"
+	hostInbox := "research-host:america"
+
+	res := f.run(t, "run-subbeat-ok", agentprofile.Research, "x", capture, evidence)
+	res.AgentID = subbeatAgent
+
+	gateWithAgent := func(exec toolregistry.ExecutionContext, role, target string) error {
+		return f.rt.gateDisclosure(context.Background(), disclosureCall{
+			exec:     exec,
+			deskRole: role,
+			sink:     disclosure.SinkDeskMessage,
+			target:   target,
+			kind:     "report",
+			summary:  "report subbeat recommendation",
+		})
+	}
+
+	for _, enforce := range []bool{false, true} {
+		if enforce {
+			defer disclosure.SetModeForTest(disclosure.ModeEnforce)()
+		}
+		if err := gateWithAgent(res, agentprofile.Research, hostInbox); err != nil {
+			t.Fatalf("enforce=%v matching subbeat->host refused: %v", enforce, err)
+		}
+	}
+	if f.judge.callCount() != 0 || len(f.events(t)) != 0 {
+		t.Fatalf("matching subbeat->host spent System 1 (%d) or wrote tap (%d)", f.judge.callCount(), len(f.events(t)))
+	}
+	// Provenance labels stay intact on the run.
+	got, err := f.rt.store.RunLabels(context.Background(), f.owner, f.computer, res.RunID)
+	if err != nil || strings.Join(got, ",") != strings.Join(types.NewLabelSet(capture, evidence), ",") {
+		t.Fatalf("run labels = %v %v", got, err)
+	}
+	// Mismatched host slug must still Ask and be refused.
+	if err := gateWithAgent(res, agentprofile.Research, "research-host:europe"); err == nil {
+		t.Error("mismatched subbeat->other-host did not ask")
+	}
+	// Non-ownerFlowAtom (owner_private:mail) must still Ask and be refused.
+	mailRun := f.run(t, "run-subbeat-mail", agentprofile.Research, "x", types.OwnerPrivateLabel("mail"))
+	mailRun.AgentID = subbeatAgent
+	if err := gateWithAgent(mailRun, agentprofile.Research, hostInbox); err == nil {
+		t.Error("owner_private:mail on subbeat->host did not ask")
+	}
+	// Non-research role must still Ask and be refused even with spoofed AgentID.
+	engRun := f.run(t, "run-subbeat-eng", agentprofile.Engineering, "x", capture)
+	engRun.AgentID = subbeatAgent
+	if err := gateWithAgent(engRun, agentprofile.Engineering, hostInbox); err == nil {
+		t.Error("non-research role to research-host did not ask")
+	}
+}
