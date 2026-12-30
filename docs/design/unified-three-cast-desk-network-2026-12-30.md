@@ -1,6 +1,6 @@
 # Unified 3-Cast Desk Network Architecture (2026-12-30)
 
-Standing: governing | kind: decided | settled-by: owner direction 2026-12-30 (unified 3-cast structure across every desk, individual REPL cast retrieval, Capture Desk owning & learning routing/clustering/tagging/embedding in Wave 2, Choir Desk app replacement)
+Standing: governing | kind: decided | settled-by: owner direction 2026-12-30 (unified 3-cast structure across every desk, individual REPL cast retrieval, Capture Desk owning & learning System 1/Jev + routing/clustering/tagging/embedding in Wave 2, two-layer object graph & 4-stroke learned ontology across 3 waves, Choir Desk app replacement)
 
 This document records the ratified desk-network architecture for Autopaper and
 Autoputer, superseding bespoke per-desk state shapes and pre-K27 direct
@@ -94,7 +94,75 @@ learning engine using settled downstream Research, Story, and Beat outcomes
 (false splits, false merges, quiet-attach misses, subbeat misroutes, and Jev
 calibration Brier scores) — never by reading raw capture text in its RLM loop.
 
-## 3. Choir Desk App Replacement Plan
+## 3. Two-Layer Object Graph & Learned Ontology (3-Wave Plan)
+
+Owner ruling (2026-12-30): improve the Autopaper object graph by separating
+its fixed storage/custody kernel from a **learned semantic ontology** stored
+as versioned graph data, governed by the four-stroke learning engine rather
+than ad-hoc Go struct changes or SQL DDL.
+
+### Layer Split
+- **Layer 0 — Runtime Plumbing (quarantined out of the world graph):**
+  Operational tape records (`inbox_command`, `lifecycle_command`, `source_ref`,
+  `lease`, `run`) stay outside the semantic world graph and are compressed /
+  retired under K23.
+- **Layer 1 — Fixed Hypergraph Kernel (6 immutable primitives in Go, strict IFC):**
+  1. `Entity` — people, organizations, places, desks, sources, ideas, carrying
+     relational Trust and Do-Say dependability scores.
+  2. `Event` — non-local hyperedge over entities and time spans with global
+     content-addressed identity (G1).
+  3. `Claim` — who stated what at cutoff citing captures, settled
+     independently by world outcomes (G6).
+  4. `Relation` — versioned, confidence-weighted edge pointing to an
+     `OntologyConcept`.
+  5. `ThreeCast` — `Pastcast / Nowcast / Forecast` pinned to an exact graph
+     snapshot (`choir.three_cast.v1`).
+  6. `OntologyConcept` — first-class versioned definition with
+     `candidate -> active -> retired` lifecycle (generalizing the existing
+     `choir.entity_review` / `choir.entity_stopword` prototype).
+- **Layer 2 — Learned Semantic Ontology (data in `og_objects`):**
+  Entity classes & coreference/alias rules, typed relation predicates
+  (`regulates`, `supplies`, `contradicts`, `reprints`, `falsifies`), event
+  frames & dynamic subbeat/beat taxonomy (splitting dense `offbeats` clusters
+  and merging dead beats), and virtual hyperedges (`pgvector` + BM25).
+
+### 4-Stroke Selection Law (Predictive Compression, Not Aesthetics)
+An ontology distinction is real in Choir iff conditioning on it makes Nowcasts
+sharper, Forecasts better calibrated, or Pastcasts more compressed than the
+baseline without it:
+1. **Propose + Forecast:** Capture Desk (seeing dense `offbeats` or Jev
+   split/merge errors) or System 2 desks emit a candidate `OntologyConcept`
+   paired with a falsifiable forecast of expected Brier, split/merge, or
+   retrieval lift.
+2. **Shadow Rollout via System 1 (Jev):** Capture Desk compiles candidate
+   types and predicates into batched Jev closed-choice prompts and vector
+   projections in shadow — cheap labeling with zero System 2 wakes on raw
+   captures.
+3. **Independent Settlement:** Scored against settled world outcomes across
+   24h/168h forecast Brier delta, Capture false-split/merge drop, Research
+   `choir.Search` precision@k / Pastcast compression, and `Claim -> Entity`
+   Do-Say calibration (with self-vs-external delta).
+4. **Trust, Promote, or Prune:** Winners promote `candidate -> active` across
+   Jev and all desks; zero-lift or redundant concepts are merged or tombstoned
+   (preserving replay) to prevent ontology bloat.
+
+### Ratified 3-Wave Rollout (with Wave 4 open for data-driven follow-on)
+- **Wave 1 (Active now):** Live 3-cast newsroom (`research:subbeat:*`,
+  `texture:*`, `beat:*`, reader-isolated `front:front`), individual cross-desk
+  `choir.ReadDeskCast`, pinned Store B `choir.front_edition` and beat
+  category ordering, and K23 Paper disk shrink (`B2` + `Z1` + `Z2` + orphan
+  `source_entity` retirement).
+- **Wave 2 (Capture Learning Desk + World-Graph Seed):** Capture becomes a
+  learning desk managing System 1 (Jev) + embeddings/clustering/tagging over
+  aggregate outcomes (zero raw captures in Capture's RLM context); wire global
+  `Event` export (G1) + first-class `Claim` & Do-Say attribution (G6); launch
+  `OntologyConcept` shadow learning starting with dynamic subbeat splits from
+  `offbeats` and entity/relation predicates.
+- **Wave 3 (Unified Hypergraph Traversal):** Single REPL traversal combining
+  explicit typed hyperedges, virtual `pgvector`/BM25 hyperedges, and
+  relational Trust weights across all desks.
+
+## 4. Choir Desk App Replacement Plan
 
 The existing Choir Desk app (`mobile/AutoradioLab/choir-desk.*`,
 `choir-desk-snapshot.json` frozen 2026-12-25 at `cac9ac0ed`, and the hardcoded

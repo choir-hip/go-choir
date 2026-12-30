@@ -21,7 +21,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Active in parallel with K26. K9 supplies world-model primitives. K23 owns storage measurement and recovery gates. Replay the Linux 7.5 triplicate and measure duplicate openings and false merges alongside the reader inventory. No production migration by implication.'
+    note: 'Active in parallel with K26 under the ratified 3-Wave Unified 3-Cast + System 1 (Jev) + Learned Ontology plan (docs/design/unified-three-cast-desk-network-2026-12-30.md). UPDATE 2026-12-30: Wave 1 milestones landed on origin/main: real 4-horizon Texture prominence with zero synthetic 0.5 defaults (e936341bd7, live on Paper), Slice 1 pre-story persistent Subbeat Research + choir.three_cast.v1 + cross-desk REPL choir.ReadDeskCast (93dbafc63f, protocol 29.0.0, epoch 130), and Slice 2b-1 Store B choir.front_edition + predecessor CAS + pinned public Front serving + live Choir Desk v4 graph (af4cd4cf2c). Next: Slice 2b-2 live Beat (beat:<slug>) and reader-isolated Front (front:front) 3-cast RLM desks exporting Front and beat ordering; Wave 2 Capture Learning Desk owning System 1 (Jev) + G1 global events + G6 Claim/Do-Say + OntologyConcept shadow learning; Wave 3 unified hypergraph traversal.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
@@ -93,7 +93,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'K23 and K27 share a lead. Recover e39b6f81a8 and measure S0 in parallel. K23 owns bounded reads and S1 recovery. The December 23 disk claim settled true. December 29 health OK at 82.5% disk. Restore parity remains open.'
+    note: 'K23 and K27 share a lead. UPDATE 2026-12-30: K23-B2 large-doc source_ref retirement (25191d014ce9) and K23-Z1 transparent inline zstd og_bodies reader + logical witness decode + 9-kind SQL audit (a9ad7afb6c) are LANDED and LIVE on Paper (LIVE PAPER HEALTH: OK, disk down 83.6% -> 81.2%). K23-Z2 (transparent zstd writes + bounded 10%-duty online compactor + incremental_vacuum + compressed snapshot secret redaction, 86.4% local SQLite reduction) is 2x Tier-2 approved and running CI on lane/k23-z2-zstd-write-compact for ~20+ GB live Paper shrink; orphan source_entity retirement follows. Restore parity remains tracked.'
   - id: K24
     path: docs/definitions/choir-exact-textures-cutover-and-markdown-deprecation-2026-12-22.md
     readiness: drafted
