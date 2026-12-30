@@ -35,3 +35,24 @@ writer has First 1 and Last 0. Duplicate IDs, unexpected rows and unmatched
 confirmations invalidate the interval. Production provenance and separation
 of interleaved computers remain unproved. Revert with the corresponding
 gateway shutdown change.
+
+## Closed host journals
+
+The red follow-up adds ExportClosedHost for offline verification within
+host custody. It validates complete writer sequences across computers,
+including excluded calls, before returning only the requested computer's
+outcomes. Each writer needs a separate opening, provisional seal and
+post-drain acknowledgement. Their lifetimes must cover the window without
+gaps. The existing Export contract still rejects mixed input. The new
+API rejects preselected bounds and a selected call with records on
+opposite sides of a cutoff. The timestamps describe admissions and
+dispatches, not when responses finished.
+
+TestClosedHostWindow and TestClosedHostOverlap exercise missing rows,
+two active writers, a handoff to an idle writer, a one-nanosecond gap,
+scope changes, off-window activity and caller storage isolation. The
+overlap test caught reuse of caller-owned slice capacity before the fix.
+The private host journal stays local. Neither the identity of the caller
+nor the provenance and completeness of the process inventory can be
+established from this file. Live collection, pricing and model linkage
+remain unproved. Revert this follow-up to remove the host verifier.

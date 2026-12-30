@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -118,6 +119,57 @@ var invalid = errors.New("invalid or incomplete gateway usage segment")
 // Export requires the producer's exact newline-terminated json.Marshal bytes.
 // All failures discard the whole segment and never echo input or reader errors.
 func Export(src io.Reader, w Window) ([]Outcome, error) {
+	return exportRows(src, w, nil)
+}
+
+// ClosedWriter holds separately collected opening, provisional seal and
+// post-drain acknowledgement records. Callers must independently establish
+// their provenance and account for every writer, including idle processes.
+type ClosedWriter struct {
+	Open, Proposal, Ack gateway.JournalBounds
+}
+
+// ExportClosedHost verifies the full interleaved journal and returns only
+// outcomes for w.Computer in [Start,End). Call only inside host custody.
+// The caller supplies whole closed writers instead of prefiltered bounds.
+// A selected call straddling a boundary invalidates the result.
+func ExportClosedHost(src io.Reader, w Window, writers []ClosedWriter) ([]Outcome, error) {
+	if len(w.Writers) != 0 || len(writers) == 0 {
+		return nil, invalid
+	}
+	w.Writers = make([]Bounds, 0, len(writers))
+	spans := make(map[string]gateway.JournalBounds, len(writers))
+	for _, writer := range writers {
+		b, err := ClosedBounds(writer.Open, writer.Proposal, writer.Ack)
+		if err != nil {
+			return nil, invalid
+		}
+		if _, dup := spans[b.WriterID]; dup {
+			return nil, invalid
+		}
+		spans[b.WriterID] = writer.Ack
+		w.Writers = append(w.Writers, b)
+	}
+	sort.Slice(w.Writers, func(i, j int) bool {
+		return spans[w.Writers[i].WriterID].Opened.Before(spans[w.Writers[j].WriterID].Opened)
+	})
+	covered := w.Start
+	for _, b := range w.Writers {
+		span := spans[b.WriterID]
+		if span.Opened.After(covered) {
+			break
+		}
+		if span.Sealed.After(covered) {
+			covered = *span.Sealed
+		}
+	}
+	if covered.Before(w.End) {
+		return nil, invalid
+	}
+	return exportRows(src, w, spans)
+}
+
+func exportRows(src io.Reader, w Window, spans map[string]gateway.JournalBounds) ([]Outcome, error) {
 	if src == nil || strings.TrimSpace(w.Computer) == "" || w.Start.IsZero() || !w.Start.Before(w.End) || len(w.Writers) == 0 {
 		return nil, invalid
 	}
@@ -172,7 +224,15 @@ func Export(src io.Reader, w Window) ([]Outcome, error) {
 			return nil, invalid
 		}
 		b, ok := pending[r.WriterID]
-		if !ok || b.First != r.Sequence || r.ComputerID != w.Computer || !w.contains(r.OccurredAt) || !validRow(r) {
+		if !ok || b.First != r.Sequence || strings.TrimSpace(r.ComputerID) == "" || !validRow(r) {
+			return nil, invalid
+		}
+		selected := r.ComputerID == w.Computer && w.contains(r.OccurredAt)
+		if spans == nil {
+			if !selected {
+				return nil, invalid
+			}
+		} else if span := spans[r.WriterID]; r.OccurredAt.Before(span.Opened) || r.OccurredAt.After(*span.Sealed) {
 			return nil, invalid
 		}
 		if b.First == b.Last {
@@ -187,14 +247,16 @@ func Export(src io.Reader, w Window) ([]Outcome, error) {
 				return nil, invalid
 			}
 		} else {
-			if !seen || !follows(prev, r) {
+			if !seen || !follows(prev, r) || (r.ComputerID == w.Computer && w.contains(prev.OccurredAt) != selected) {
 				return nil, invalid
 			}
-			_, matched := idx.MatchRun(r)
-			if _, known := keys[r.RunHash]; known && !matched {
-				return nil, invalid
+			if selected {
+				_, matched := idx.MatchRun(r)
+				if _, known := keys[r.RunHash]; known && !matched {
+					return nil, invalid
+				}
+				out = append(out, project(r, matched))
 			}
-			out = append(out, project(r, matched))
 		}
 		calls[r.CallID] = r
 	}
@@ -210,7 +272,7 @@ func Export(src io.Reader, w Window) ([]Outcome, error) {
 }
 
 func follows(p, r gateway.AttemptReceipt) bool {
-	return !p.Final && p.WriterID == r.WriterID && p.Stage == r.Stage && p.Provider == r.Provider &&
+	return !p.Final && p.ComputerID == r.ComputerID && p.WriterID == r.WriterID && p.Stage == r.Stage && p.Provider == r.Provider &&
 		p.RequestedModel == r.RequestedModel && p.RunHash == r.RunHash && p.Desk == r.Desk && p.Site == r.Site &&
 		!r.OccurredAt.Before(p.OccurredAt) && (r.Dispatched && r.Attempt == p.Attempt+1 || !r.Dispatched && p.Status == "admitted")
 }
