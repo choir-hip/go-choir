@@ -70,8 +70,6 @@ At 22:35 UTC the public front response (HTTP 200, limit 100) included zero
 numeric prominence values in 100 rows. This settles the response coverage
 claim only. Missing scores do not mean zero importance. The observation
 does not by itself explain a ranking or establish the cause of omissions.
-- Whether any reader still inspects `actor_updates.content` after `7` days must be audited in code before blanking old processed content.
-- Whether `scores.json` prominence reaches `>= 50%` coverage within one news cycle after the label fix must be proved live on staging.
 
 ## Live SQLite header and log, 2026-12-29 UTC
 
