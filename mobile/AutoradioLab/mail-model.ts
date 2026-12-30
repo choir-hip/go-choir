@@ -89,9 +89,9 @@ export function replySubject(subject: string): string {
   return t.toLowerCase().startsWith('re:') ? t : 'Re: ' + t;
 }
 
-const ENTITIES: Record<string, string> = {
+const ENTITIES = new Map(Object.entries({
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', hellip: '…', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', copy: '©',
-};
+} satisfies Record<string, string>));
 
 function scalar(v: number): string | null {
   if (!Number.isFinite(v) || v < 0 || v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff)) return null;
@@ -103,18 +103,18 @@ export function decodeEntities(s: string): string {
   let out = '';
   let i = 0;
   while (i < s.length) {
-    if (s[i] === '&') {
+    if (s[+i] === '&') {
       const semi = s.slice(i, i + 12).indexOf(';');
       if (semi >= 0) {
         const name = s.slice(i + 1, i + semi);
         let rep: string | null | undefined;
         if (/^#[xX]/.test(name)) rep = /^[0-9a-fA-F]+$/.test(name.slice(2)) ? scalar(parseInt(name.slice(2), 16)) : null;
         else if (name.startsWith('#')) rep = /^[0-9]+$/.test(name.slice(1)) ? scalar(parseInt(name.slice(1), 10)) : null;
-        else rep = ENTITIES[name.toLowerCase()];
+        else rep = ENTITIES.get(name.toLowerCase());
         if (rep !== null && rep !== undefined) { out += rep; i += semi + 1; continue; }
       }
     }
-    out += s[i]; i += 1;
+    out += s[+i]; i += 1;
   }
   return out;
 }
@@ -159,8 +159,8 @@ export function htmlToText(html: string): string {
           const c = low.indexOf('</' + name, from);
           if (c < 0) break;
           let k = c + 2 + name.length;
-          while (k < n && /\s/.test(low[k])) k += 1;
-          if (low[k] === '>') { found = c; end = k + 1; break; }
+          while (k < n && /\s/.test(low[+k])) k += 1;
+          if (low[+k] === '>') { found = c; end = k + 1; break; }
           from = c + 2;
         }
         if (found >= 0) { i = end; continue; }
@@ -339,15 +339,15 @@ export function shortDate(s: string, now: number, offset?: number): string {
   const o = offset ?? zoneOf(t);
   const d = wall(t, o), n = wall(now, offset ?? zoneOf(now));
   if (dayNumber(d) === dayNumber(n)) return `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
-  if (now - t < 6 * 86400000 && t < now) return DAYS[d.getUTCDay()];
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  if (now - t < 6 * 86400000 && t < now) return DAYS[+d.getUTCDay()];
+  return `${d.getUTCDate()} ${MONTHS[+d.getUTCMonth()]}`;
 }
 
 export function longDate(s: string, offset?: number): string {
   const t = parseDate(s);
   if (t === null) return s.slice(0, 32);
   const d = wall(t, offset ?? zoneOf(t));
-  return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+  return `${DAYS[+d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[+d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
 }
 
 // ---- parsing the maild JSON (every field optional)
@@ -355,14 +355,14 @@ export function longDate(s: string, offset?: number): string {
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const str = (o: Obj, k: string): string => (typeof o[k] === 'string' ? (o[k] as string) : '');
+const str = (value: unknown): string => typeof value === 'string' ? value : '';
 
 export function parseSummary(v: unknown): Summary {
   const o = obj(v);
-  const at = [str(o, 'received_at'), str(o, 'sent_at'), str(o, 'created_at')].find((x) => x !== '') ?? '';
+  const at = [str(o.received_at), str(o.sent_at), str(o.created_at)].find((x) => x !== '') ?? '';
   return {
-    id: str(o, 'id'), direction: str(o, 'direction'), fromAddress: str(o, 'from_address'), fromDisplay: str(o, 'from_display'), subject: str(o, 'subject'),
-    snippet: str(o, 'snippet'), trust: str(o, 'trust_status'), readAt: str(o, 'read_at'), at, hasAttachments: o.has_attachments === true,
+    id: str(o.id), direction: str(o.direction), fromAddress: str(o.from_address), fromDisplay: str(o.from_display), subject: str(o.subject),
+    snippet: str(o.snippet), trust: str(o.trust_status), readAt: str(o.read_at), at, hasAttachments: o.has_attachments === true,
   };
 }
 
@@ -370,7 +370,7 @@ export function parseList(v: unknown): { rows: Summary[]; total: number; unread:
   const o = obj(v);
   const rows = arr(o.messages).map(parseSummary);
   return {
-    rows, total: Number.isInteger(o.total) ? (o.total as number) : rows.length, unread: Number.isInteger(o.unread) ? (o.unread as number) : 0, next: str(o, 'next_cursor'),
+    rows, total: Number.isInteger(o.total) ? (o.total as number) : rows.length, unread: Number.isInteger(o.unread) ? (o.unread as number) : 0, next: str(o.next_cursor),
   };
 }
 
@@ -379,15 +379,15 @@ export function parseDetail(v: unknown): Detail {
   let replyTo = '';
   for (const [k, val] of Object.entries(obj(o.raw_headers))) if (k.toLowerCase() === 'reply-to') replyTo = addressOnly(typeof val === 'string' ? val : '');
   const rec = obj(o.recipients);
-  const names = (k: string): string[] => arr(rec[k]).map((r) => {
-    const x = obj(r); const disp = str(x, 'display'), addr = str(x, 'address');
+  const names = (list: unknown): string[] => arr(list).map((r) => {
+    const x = obj(r); const disp = str(x.display), addr = str(x.address);
     return disp === '' ? addr : `${disp} <${addr}>`;
   });
   return {
-    summary: parseSummary(o.message), text: str(o, 'text_body'), html: str(o, 'html_body'), replyTo, to: names('to'), cc: names('cc'),
+    summary: parseSummary(o.message), text: str(o.text_body), html: str(o.html_body), replyTo, to: names(rec.to), cc: names(rec.cc),
     attachments: arr(o.attachments).map((a) => {
       const x = obj(a);
-      return { id: str(x, 'id'), filename: str(x, 'filename'), contentType: str(x, 'content_type'), status: str(x, 'status'), size: typeof x.size_bytes === 'number' ? x.size_bytes : 0 };
+      return { id: str(x.id), filename: str(x.filename), contentType: str(x.content_type), status: str(x.status), size: typeof x.size_bytes === 'number' ? x.size_bytes : 0 };
     }),
   };
 }
@@ -395,8 +395,8 @@ export function parseDetail(v: unknown): Detail {
 export function parseDraft(v: unknown): DraftInfo {
   const o = obj(v);
   return {
-    id: str(o, 'id'), status: str(o, 'status'), from: str(o, 'from_address'), subject: str(o, 'subject'), text: str(o, 'text_body'),
-    replyToMessageID: str(o, 'reply_to_message_id'), to: arr(o.to_addresses).filter((x): x is string => typeof x === 'string'),
+    id: str(o.id), status: str(o.status), from: str(o.from_address), subject: str(o.subject), text: str(o.text_body),
+    replyToMessageID: str(o.reply_to_message_id), to: arr(o.to_addresses).filter((x): x is string => typeof x === 'string'),
   };
 }
 

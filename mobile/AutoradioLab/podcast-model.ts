@@ -69,12 +69,13 @@ export function clock(seconds: number): string {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const ZONES: Record<string, number> = { z: 0, gmt: 0, ut: 0, utc: 0, est: -300, edt: -240, cst: -360, cdt: -300, mst: -420, mdt: -360, pst: -480, pdt: -420 };
+const ZONES = new Map(Object.entries({ z: 0, gmt: 0, ut: 0, utc: 0, est: -300, edt: -240, cst: -360, cdt: -300, mst: -420, mdt: -360, pst: -480, pdt: -420 } satisfies Record<string, number>));
 
 function offsetMinutes(z: string | undefined): number | null {
   if (z === undefined || z === '') return 0;
   const lower = z.toLowerCase();
-  if (lower in ZONES) return ZONES[lower];
+  const zone = ZONES.get(lower);
+  if (zone !== undefined) return zone;
   const m = /^([+-])(\d{2}):?(\d{2})$/.exec(z);
   if (!m) return null;
   return (m[1] === '-' ? -1 : 1) * (parseInt(m[2], 10) * 60 + parseInt(m[3], 10));

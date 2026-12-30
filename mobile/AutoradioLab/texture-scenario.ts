@@ -21,7 +21,7 @@ export const MAX_PARAMS = 6;
 export const MAX_OUTPUTS = 4;
 
 const OPS = ['num', 'param', 'add', 'sub', 'mul', 'div', 'min', 'max', 'clamp', 'abs', 'pow', 'if'];
-const ARITY: Record<string, number> = { add: 2, sub: 2, mul: 2, div: 2, min: 2, max: 2, clamp: 3, abs: 1, pow: 1, if: 4 };
+const ARITY = new Map(Object.entries({ add: 2, sub: 2, mul: 2, div: 2, min: 2, max: 2, clamp: 3, abs: 1, pow: 1, if: 4 }));
 const CMPS = ['<', '<=', '>', '>=', '=='];
 const NAME = /^[a-z][a-z0-9_]{0,31}$/;
 const SCENARIO_KEYS = ['type', 'id', 'caption', 'as_of', 'params', 'outputs', 'derived_from'];
@@ -126,8 +126,10 @@ function checkNode(n: unknown, depth: number, at: string, params: Set<string>, c
   if (!OPS.includes(op)) return `${at}: op "${op}" is not part of the expression grammar`;
   const typeErr = checkNodeFieldTypes(n, at);
   if (typeErr) return typeErr;
-  const carries = (field: string, ok: boolean): string | null => (present(n[field]) && !ok ? `${at}: a ${op} node does not carry ${field}` : null);
-  const extra = carries('value', op === 'num') ?? carries('ref', op === 'num') ?? carries('assumption', op === 'num') ?? carries('name', op === 'param') ?? carries('exp', op === 'pow') ?? carries('cmp', op === 'if') ??
+  const carries = (field: string, value: unknown, ok: boolean): string | null => (present(value) && !ok ? `${at}: a ${op} node does not carry ${field}` : null);
+  const extra = carries('value', n.value, op === 'num') ?? carries('ref', n.ref, op === 'num') ??
+    carries('assumption', n.assumption, op === 'num') ?? carries('name', n.name, op === 'param') ??
+    carries('exp', n.exp, op === 'pow') ?? carries('cmp', n.cmp, op === 'if') ??
     ((op === 'num' || op === 'param') && !emptyArgs(n.args) ? `${at}: a ${op} node does not carry args` : null);
   if (extra) return extra;
   if (op === 'num') {
@@ -137,7 +139,7 @@ function checkNode(n: unknown, depth: number, at: string, params: Set<string>, c
   }
   if (op === 'param') return typeof n.name === 'string' && params.has(n.name) ? null : `${at}: "${String(n.name)}" is not a param of this scenario`;
   const args = n.args;
-  if (!Array.isArray(args) || args.length !== ARITY[op]) return `${at} takes ${ARITY[op]} args, this has ${Array.isArray(args) ? args.length : 0}`;
+  if (!Array.isArray(args) || args.length !== ARITY.get(op)) return `${at} takes ${ARITY.get(op)} args, this has ${Array.isArray(args) ? args.length : 0}`;
   for (const [i, a] of args.entries()) {
     const why = checkNode(a, depth + 1, `${at}.args[${i}]`, params, counter);
     if (why) return why;
@@ -169,7 +171,7 @@ function settle(v: number): number {
 }
 
 function apply(node: { op: string; value?: number; exp?: number | null; cmp?: string | null }, a: number[]): number {
-  const want = ARITY[node.op];
+  const want = ARITY.get(node.op);
   if (want === undefined) throw new Error(`op "${node.op}" is not part of the expression grammar`);
   if (a.length !== want) throw new Error(`op "${node.op}" takes ${want} args, this has ${a.length}`);
   switch (node.op) {
@@ -289,9 +291,10 @@ export function flattenExpr(root: ExprNode): FlatNode[] {
 }
 
 /** Evaluates a flat arena to the same double as the tree it came from. An arg is an integer index of an EARLIER node (never itself, never later, never fractional), and a leaf carries none. */
-export function evalFlat(nodes: FlatNode[], env: Record<string, number>): number {
+export function evalFlat(nodes: FlatNode[], env: Record<string, number> | Map<string, number>): number {
   if (!Array.isArray(nodes)) throw new Error('an arena is a list of nodes');
   if (nodes.length > MAX_NODES) throw new Error(`an expression has at most ${MAX_NODES} nodes (nodes)`);
+  const params = env instanceof Map ? env : new Map(Object.entries(env));
   const v: number[] = [];
   const depth: number[] = [];
   for (const n of nodes) {
@@ -303,17 +306,17 @@ export function evalFlat(nodes: FlatNode[], env: Record<string, number>): number
         if (!finite(n.value)) throw new Error('a num node has no value');
         v.push(settle(n.value));
       } else {
-        if (!Object.prototype.hasOwnProperty.call(env, n.name as string)) throw new Error(`"${n.name}" is not a param`);
-        v.push(settle(env[n.name as string]));
+        if (!params.has(n.name as string)) throw new Error(`"${n.name}" is not a param`);
+        v.push(settle(params.get(n.name as string)!));
       }
       depth.push(1);
       continue;
     }
     for (const i of args) if (!(Number.isInteger(i) && i >= 0 && i < v.length)) throw new Error('an arg must be the integer index of an earlier node');
-    const d = 1 + Math.max(0, ...args.map((i) => depth[i]));
+    const d = 1 + Math.max(0, ...args.map((i) => depth[+i]));
     if (d > MAX_DEPTH) throw new Error(`an expression is nested deeper than ${MAX_DEPTH} (depth)`);
     depth.push(d);
-    v.push(settle(apply(n, args.map((i) => v[i]))));
+    v.push(settle(apply(n, args.map((i) => v[+i]))));
   }
   if (v.length === 0) throw new Error('an empty expression');
   return v[v.length - 1];

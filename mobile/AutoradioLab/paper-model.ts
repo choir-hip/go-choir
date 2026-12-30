@@ -153,6 +153,7 @@ export function rankStories(stories: Story[], now: number, priority: Record<stri
   const seen = new Set<string>();
   const unique = stories.filter((s) => (seen.has(s.route) ? false : (seen.add(s.route), true)));
   const byProminence = usesProminenceRank(unique);
+  const priorities = new Map(Object.entries(priority));
   const score = (s: Story): number => {
     if (s.updated === null) return Number.NEGATIVE_INFINITY;
     if (!byProminence) return weight(s, now);
@@ -161,7 +162,7 @@ export function rankStories(stories: Story[], now: number, priority: Record<stri
   };
   return unique.map((s, i) => ({ s, i, score: score(s), demoted: byProminence && isDemotedStory(s) ? 1 : 0 }))
     .sort((a, b) => {
-      const pa = priority[a.s.route] ?? 0, pb = priority[b.s.route] ?? 0;
+      const pa = priorities.get(a.s.route) ?? 0, pb = priorities.get(b.s.route) ?? 0;
       if (pa !== pb) return pb - pa;
       if (a.demoted !== b.demoted) return a.demoted - b.demoted;
       if (a.score !== b.score) return a.score > b.score ? -1 : 1;
@@ -216,12 +217,12 @@ export const HOUSE: { id: string; label: string }[] = [
 const FINER = ['Conflict', 'Elections', 'Trade', 'Security', 'Courts', 'Public health', 'Markets', 'Banks', 'Jobs', 'Prices', 'AI', 'Energy', 'Software',
   'Space', 'Physics', 'Biology', 'Medicine', 'Extreme weather', 'Nature', 'Film', 'Music', 'Books', 'Food', 'Religion', 'Media', 'Ideas'];
 
-const ALIASES: Record<string, string> = {
+const ALIASES = new Map(Object.entries({
   tech: 'Technology', technology: 'Technology', artificialintelligence: 'AI', machinelearning: 'AI', economy: 'Business', economics: 'Business',
   usnews: 'U.S.', america: 'U.S.', unitedstates: 'U.S.', war: 'Conflict', wars: 'Conflict', election: 'Elections', movies: 'Film', movie: 'Film',
   films: 'Film', cybersecurity: 'Security', weather: 'Extreme weather', environment: 'Climate', sport: 'Sports', 'world news': 'World', worldnews: 'World',
   arts: 'Culture', art: 'Culture',
-};
+} satisfies Record<string, string>));
 
 /** Letters and digits only, lower case: "U.S." and "us" are one topic. */
 const NOT_LETTER_OR_DIGIT = /[^\p{L}\p{N}]/gu;
@@ -271,7 +272,7 @@ function resolveTopic(raw: string, among: string[]): string | null {
   if (k.endsWith('s')) { hit = among.find((x) => key(x) === k.slice(0, -1)); if (hit) return hit; }
   hit = among.find((x) => key(x) + 's' === k);
   if (hit) return hit;
-  const a = ALIASES[k] ?? ALIASES[t.toLowerCase()];
+  const a = ALIASES.get(k) ?? ALIASES.get(t.toLowerCase());
   if (a) { hit = among.find((x) => key(x) === key(a)); if (hit) return hit; }
   return t;
 }
@@ -369,7 +370,7 @@ export const isCategory = (view: string): boolean => view !== '' && view !== FRO
 
 // ---- My edition
 
-const TERMS: Record<string, string[]> = {
+const TERMS = new Map(Object.entries({
   ai: ['artificial intelligence', 'machine learning', 'large language model', 'chatbot'], software: ['developers', 'open source'],
   security: ['cybersecurity', 'cyber security', 'cyberattack', 'data breach', 'hackers'], conflict: ['war', 'ceasefire', 'airstrike', 'fighting'],
   elections: ['election', 'voters', 'ballot', 'polls'], courts: ['court', 'judge', 'supreme court', 'lawsuit'],
@@ -381,7 +382,7 @@ const TERMS: Record<string, string[]> = {
   nature: ['wildlife', 'biodiversity', 'conservation'], film: ['movie', 'cinema', 'box office'], music: ['album', 'concert', 'singer'],
   books: ['novel', 'author', 'publisher', 'literature'], food: ['restaurant', 'recipe', 'chef'], religion: ['church', 'pope', 'mosque', 'synagogue'],
   media: ['newspaper', 'broadcaster', 'journalism', 'streaming'],
-};
+} satisfies Record<string, string[]>));
 const STOP = new Set(['the', 'and', 'for', 'with', 'from', 'about', 'into', 'over', 'news', 'new']);
 
 function fold(s: string): string {
@@ -418,7 +419,7 @@ function pick(raw: string, secs: Section[]): Pick | null {
   const house = HOUSE.find((h) => key(h.label) === k || key(h.id) === k);
   if (house) catLabel = house.label;
   else {
-    const a = ALIASES[k] ?? ALIASES[label.toLowerCase()];
+    const a = ALIASES.get(k) ?? ALIASES.get(label.toLowerCase());
     if (a && HOUSE.some((h) => h.label === a)) catLabel = a;
   }
   if (catLabel !== null) {
@@ -428,7 +429,7 @@ function pick(raw: string, secs: Section[]): Pick | null {
     return { label: cl, section: sec, phrases: sec === null ? [cl] : [], words: [] };
   }
   const main = padded(label).split(' ').filter((w) => w !== '' && Array.from(w).length >= 3 && !STOP.has(w));
-  const extra = TERMS[k] ?? TERMS[key(resolveTopic(label, FINER) ?? label)] ?? [];
+  const extra = TERMS.get(k) ?? TERMS.get(key(resolveTopic(label, FINER) ?? label)) ?? [];
   const phrases = [label, ...extra].filter((p) => !STOP.has(padded(p).trim()));
   return { label, section: null, phrases, words: main.length >= 2 ? main : [] };
 }
@@ -461,13 +462,13 @@ export function buildMine(stories: Story[], picks: string[], secs: Section[]): M
   if (resolved.length === 0) return { state: 'nopicks', stories: [], priority: {}, from: '' };
   const seen = new Set<string>();
   const out: Story[] = [];
-  const priority: Record<string, number> = {};
+  const priority = new Map<string, number>();
   for (const s of stories) {
     if (seen.has(s.route)) continue;
     seen.add(s.route);
     const hay = padded([s.title, s.dek, ...s.entities.map((e) => e.label)].join(' . '));
     const n = resolved.filter((p) => matches(p, s, hay)).length;
-    if (n > 0) { out.push(s); priority[s.route] = n; }
+    if (n > 0) { out.push(s); priority.set(s.route, n); }
   }
-  return { state: out.length === 0 ? 'nomatch' : 'ready', stories: out, priority, from: fromLine(labels) };
+  return { state: out.length === 0 ? 'nomatch' : 'ready', stories: out, priority: Object.fromEntries(priority), from: fromLine(labels) };
 }

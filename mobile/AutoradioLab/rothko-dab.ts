@@ -38,12 +38,14 @@ const over = (a: Rgb01, b: Rgb01, o: number): Rgb01 => ({ r: a.r * o + b.r * (1 
 export function windowDabs(paper: string, quiet: string, tier = 2): Dab[] {
   const p = hexToRgb01(paper), dark = oklabToOklch(linearRgbToOklab(srgbToLinearRgb(p))).l < 0.5, clear = (h: string): boolean => contrastRatio(rgb01ToHex(over(hexToRgb01(h), p, COATS[2][2])), paper) >= 3.05;
   return DAB_KINDS.map((kind, n) => {
-    const [h, c, l0] = PIGMENT[kind][dark ? 0 : 1], tone = (l: number): string => gamutMapOklch({ l: Math.max(0.04, Math.min(0.97, l)), c, h }).hex;
+    const colors = kind === 'close' ? PIGMENT.close : kind === 'minimize' ? PIGMENT.minimize : PIGMENT.maximize;
+    const [h, c, l0] = dark ? colors[0] : colors[1];
+    const tone = (l: number): string => gamutMapOklch({ l: Math.max(0.04, Math.min(0.97, l)), c, h }).hex;
     let l: number = l0;
     while (!clear(tone(l)) && l > 0.05 && l < 0.96) l += dark ? 0.005 : -0.005;
     const heart = tone(l + (dark ? 0.09 : -0.07));
     const drawn = COATS.map(([r, uneven, opacity, x, y], id) => ({ id, d: outline(n * 97 + id * 31 + 5, r, uneven, x, y), fill: id === 3 ? heart : tone(l), opacity }));
     const coats = tier < 2 ? [{ ...drawn[1], opacity: 0.42 }, drawn[2]] : drawn;
-    return { kind, coats, rest: coats.filter((k) => k.id < 3).map((k) => ({ ...k, fill: quiet, opacity: REST[k.id] })) };
+    return { kind, coats, rest: coats.filter((k) => k.id < 3).map((k) => ({ ...k, fill: quiet, opacity: REST[+k.id] })) };
   });
 }

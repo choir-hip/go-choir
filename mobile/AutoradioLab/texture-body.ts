@@ -201,7 +201,7 @@ const paragraphLines = (lines: string[]): Node => ({ type: 'paragraph', attrs: {
 export function inline(src: string): Node[] {
   const out: Node[] = [];
   let lastMarks: string[] | null = null;
-  const same = (a: string[] | null, b: string[]): boolean => a !== null && a.length === b.length && a.every((x, i) => x === b[i]);
+  const same = (a: string[] | null, b: string[]): boolean => a !== null && a.length === b.length && a.every((x, i) => x === b[+i]);
   const add = (text: string, marks: string[]): void => {
     if (text === '') return;
     const last = out[out.length - 1];
@@ -213,38 +213,38 @@ export function inline(src: string): Node[] {
   };
   const closer = (s: string[], from: number, pat: string[]): number | null => {
     for (let j = from; j + pat.length <= s.length; j += 1) {
-      if (j > from && pat.every((c, k) => s[j + k] === c)) return j;
+      if (j > from && pat.every((c, k) => s[+(j + k)] === c)) return j;
     }
     return null;
   };
-  const indexFrom = (s: string[], c: string, from: number): number => { for (let j = from; j < s.length; j += 1) if (s[j] === c) return j; return -1; };
+  const indexFrom = (s: string[], c: string, from: number): number => { for (let j = from; j < s.length; j += 1) if (s[+j] === c) return j; return -1; };
   const scan = (s: string[], marks: string[]): void => {
     let i = 0;
     let buf = '';
     const flush = (): void => { add(buf, marks); buf = ''; };
     while (i < s.length) {
-      const c = s[i];
+      const c = s[+i];
       if (c === '\\' && i + 1 < s.length) {
-        if (s[i + 1] === '\n') { flush(); out.push({ type: 'hard_break' }); i += 2; continue; }
-        buf += s[i + 1]; i += 2; continue;
+        if (s[+(i + 1)] === '\n') { flush(); out.push({ type: 'hard_break' }); i += 2; continue; }
+        buf += s[+(i + 1)]; i += 2; continue;
       }
-      if (c === ' ' && i + 2 < s.length && s[i + 1] === ' ' && s[i + 2] === '\n') { flush(); out.push({ type: 'hard_break' }); i += 3; continue; }
+      if (c === ' ' && i + 2 < s.length && s[+(i + 1)] === ' ' && s[+(i + 2)] === '\n') { flush(); out.push({ type: 'hard_break' }); i += 3; continue; }
       if (c === '\n') { flush(); out.push({ type: 'hard_break' }); i += 1; continue; }      // ONE newline is a line break, as the server reads plain text (plainTextInlineNodes) and the web's Shift+Enter writes `<br>`; a blank line is a new paragraph (blocks())
       if (c === '`') {
         const j = indexFrom(s, '`', i + 1);
         if (j >= 0) { flush(); add(s.slice(i + 1, j).join(''), marks.includes('code') ? marks : [...marks, 'code']); i = j + 1; continue; }
       }
-      if ((c === '*' || c === '_') && i + 1 < s.length && s[i + 1] === c) {
+      if ((c === '*' || c === '_') && i + 1 < s.length && s[+(i + 1)] === c) {
         const j = closer(s, i + 2, [c, c]);
         if (j !== null) { flush(); scan(s.slice(i + 2, j), marks.includes('strong') ? marks : [...marks, 'strong']); i = j + 2; continue; }
       }
-      if ((c === '*' || c === '_') && i + 1 < s.length && s[i + 1] !== ' ') {
+      if ((c === '*' || c === '_') && i + 1 < s.length && s[+(i + 1)] !== ' ') {
         const j = closer(s, i + 1, [c]);
         if (j !== null) { flush(); scan(s.slice(i + 1, j), marks.includes('emphasis') ? marks : [...marks, 'emphasis']); i = j + 1; continue; }
       }
       if (c === '[') {
         const close = indexFrom(s, ']', i + 1);
-        if (close >= 0 && close + 1 < s.length && s[close + 1] === '(') {
+        if (close >= 0 && close + 1 < s.length && s[+(close + 1)] === '(') {
           const end = indexFrom(s, ')', close + 2);
           if (end >= 0) { flush(); scan(s.slice(i + 1, close), marks); i = end + 1; continue; }
         }
@@ -289,7 +289,7 @@ export function merge(original: Body | null, originalMarkdown: string, newMarkdo
     const k = kindOf(b[i]);
     const kk = key(b[i]);
     for (let j = cursor; j < s.length; j += 1) {
-      if (compatible(k, str(s[j].type)) && nodeKey(s[j]) === kk) { map[i] = j; cursor = j + 1; break; }
+      if (compatible(k, str(s[+j].type)) && nodeKey(s[+j]) === kk) { map[+i] = j; cursor = j + 1; break; }
     }
   }
   // Nodes no block claims (an embed, a source flow, an unknown node) stay after the block that came before them.
@@ -324,17 +324,17 @@ export function merge(original: Body | null, originalMarkdown: string, newMarkdo
     const inserted: number[] = [];
     for (let x = pk; x < mk; x += 1) inserted.push(x);
     inserted.forEach((kk, t) => {
-      const di = t < deleted.length ? map[deleted[t]] : null;
-      const old: Node | null = di !== null && di !== undefined ? s[di] : null;
+      const di = t < deleted.length ? map[+(deleted[+t])] : null;
+      const old: Node | null = di !== null && di !== undefined ? s[+di] : null;
       if (old !== null && !WRITABLE.has(str(old.type))) { out.push(old); opaque += 1; return; }      // a table, an embed, an unknown node: kept; the edit lives in `content`
-      const fresh = nodeFor(n[kk]);
+      const fresh = nodeFor(n[+kk]);
       if (old !== null) carry(old, fresh);
       out.push(fresh);
     });
     for (const d of deleted) { const a = attach.get(d); if (a) out = out.concat(a); }           // what sat after a removed block stays
     if (mi < m) {
-      const j = map[mi];
-      if (j !== null) out.push(s[j]); else out.push(nodeFor(n[mk]));
+      const j = map[+mi];
+      if (j !== null) out.push(s[+j]); else out.push(nodeFor(n[+mk]));
       const a = attach.get(mi);
       if (a) out = out.concat(a);
     }
@@ -358,14 +358,14 @@ function carry(old: Node, fresh: Node): void {
  * is its `[n]` (numbers by first appearance; the same marker twice in a row is one); an expanded one would need its source entity's title, which the phone does not hold: it is written as numbered. */
 export function projectBody(body: Body | null): string {
   const numbers = new Map<string, number>();
-  const attr = (n: Node, k: string): unknown => (isObj(n.attrs) ? (n.attrs as Record<string, unknown>)[k] : undefined);
+  const attrs = (n: Node): Node => isObj(n.attrs) ? n.attrs : {};
   const kids = (n: Node): Node[] => (Array.isArray(n.content) ? (n.content as Node[]) : []);
   const inlineOf = (nodes: Node[], out: { s: string }): void => {
     for (const n of nodes) {
       if (n.type === 'text') out.s += str(n.text);
       else if (n.type === 'hard_break') out.s += '\n';
       else if (n.type === 'source_ref') {
-        const id = str(attr(n, 'source_entity_id'));
+        const id = str(attrs(n).source_entity_id);
         let num = numbers.get(id);
         if (num === undefined) { num = numbers.size + 1; numbers.set(id, num); }
         const marker = `[${num}]`;
@@ -382,10 +382,11 @@ export function projectBody(body: Body | null): string {
   const block = (n: Node, depth: number, out: { s: string }): void => {
     switch (n.type) {
       case 'paragraph': inlineOf(kids(n), out); break;
-      case 'heading': { const lv = Number(attr(n, 'level')); out.s += '#'.repeat(Number.isFinite(lv) && lv > 0 ? Math.trunc(lv) : 0) + ' '; inlineOf(kids(n), out); break; }
+      case 'heading': { const lv = Number(attrs(n).level); out.s += '#'.repeat(Number.isFinite(lv) && lv > 0 ? Math.trunc(lv) : 0) + ' '; inlineOf(kids(n), out); break; }
       case 'bullet_list': kids(n).forEach((it, i, all) => { out.s += '  '.repeat(depth) + '- '; item(it, depth, out); if (i < all.length - 1) out.s += '\n'; }); break;
       case 'ordered_list': {
-        const start = typeof attr(n, 'start') === 'number' ? (attr(n, 'start') as number) : 1;
+        const first = attrs(n).start;
+        const start = typeof first === 'number' ? first : 1;
         kids(n).forEach((it, i, all) => { out.s += '  '.repeat(depth) + `${start + i}. `; item(it, depth, out); if (i < all.length - 1) out.s += '\n'; });
         break;
       }
@@ -396,19 +397,20 @@ export function projectBody(body: Body | null): string {
         out.s += inner.s.replace(/\n+$/, '').split('\n').map((l) => '> ' + l).join('\n');
         break;
       }
-      case 'code_block': out.s += '```' + str(attr(n, 'language')) + '\n' + kids(n).map((c) => str(c.text)).join('\n') + '\n```'; break;
+      case 'code_block': out.s += '```' + str(attrs(n).language) + '\n' + kids(n).map((c) => str(c.text)).join('\n') + '\n```'; break;
       case 'horizontal_rule': out.s += '---'; break;
       case 'embed': out.s += embedText(n); break;
     }
   };
   const embedText = (n: Node): string => {
-    const a = (k: string): string => str(attr(n, k)).trim();
-    switch (a('kind')) {
-      case 'capsule_evidence': return `[evidence: ${a('caption')}]`;
-      case 'file': return `[file: ${a('title')}]`;
-      case 'video': return a('caption') !== '' ? `[video: ${a('caption')}]` : `[video: ${a('alt')}]`;
-      case 'audio': return `[audio: ${a('title')}]`;
-      case 'image': return a('caption') !== '' ? `[image: ${a('caption')}]` : `[image: ${a('alt')}]`;
+    const fields = attrs(n);
+    const a = (value: unknown): string => str(value).trim();
+    switch (a(fields.kind)) {
+      case 'capsule_evidence': return `[evidence: ${a(fields.caption)}]`;
+      case 'file': return `[file: ${a(fields.title)}]`;
+      case 'video': return a(fields.caption) !== '' ? `[video: ${a(fields.caption)}]` : `[video: ${a(fields.alt)}]`;
+      case 'audio': return `[audio: ${a(fields.title)}]`;
+      case 'image': return a(fields.caption) !== '' ? `[image: ${a(fields.caption)}]` : `[image: ${a(fields.alt)}]`;
     }
     return '[embed]';
   };

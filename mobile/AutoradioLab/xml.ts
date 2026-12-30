@@ -22,10 +22,10 @@ export type XMLHandler = {
   end?(name: string): boolean | void;
 };
 
-const NAMED: Record<string, string> = {
+const NAMED = new Map(Object.entries({
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', hellip: '…', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”',
   copy: '©', reg: '®', trade: '™', eacute: 'é', egrave: 'è', agrave: 'à', uuml: 'ü', ouml: 'ö', auml: 'ä', ntilde: 'ñ', bull: '•', middot: '·',
-};
+} satisfies Record<string, string>));
 
 /** `&amp;`, `&#38;`, `&#x26;` and the names above are read; anything else stays as written. */
 export function decodeEntities(s: string): string {
@@ -33,7 +33,7 @@ export function decodeEntities(s: string): string {
   let out = '';
   let i = 0;
   while (i < s.length) {
-    const ch = s[i];
+    const ch = s[+i];
     if (ch === '&') {
       const semi = s.indexOf(';', i + 1);
       if (semi > i && semi - i <= 12) {
@@ -43,7 +43,7 @@ export function decodeEntities(s: string): string {
           const hex = body[1] === 'x' || body[1] === 'X';
           const n = parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
           if (Number.isFinite(n) && n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff)) rep = String.fromCodePoint(n);
-        } else rep = NAMED[body];
+        } else rep = NAMED.get(body);
         if (rep !== undefined) { out += rep; i = semi + 1; continue; }
       }
     }
@@ -57,33 +57,33 @@ function isSpace(c: string): boolean { return c === ' ' || c === '\n' || c === '
 
 /** The attributes of a start tag's inside (`name a="1" b='2'`), after the name. A value with no quotes is read up to a space. */
 function readAttrs(s: string, from: number): Attrs {
-  const out: Attrs = {};
+  const out = new Map<string, string>();
   let i = from;
   const n = s.length;
   while (i < n) {
-    while (i < n && isSpace(s[i])) i++;
+    while (i < n && isSpace(s[+i])) i++;
     if (i >= n) break;
     let j = i;
-    while (j < n && s[j] !== '=' && !isSpace(s[j])) j++;
+    while (j < n && s[+j] !== '=' && !isSpace(s[+j])) j++;
     const key = s.slice(i, j);
     i = j;
-    while (i < n && isSpace(s[i])) i++;
-    if (s[i] !== '=') { if (key) out[key] = ''; continue; }
+    while (i < n && isSpace(s[+i])) i++;
+    if (s[+i] !== '=') { if (key) out.set(key, ''); continue; }
     i++;
-    while (i < n && isSpace(s[i])) i++;
+    while (i < n && isSpace(s[+i])) i++;
     let value: string;
-    if (s[i] === '"' || s[i] === "'") {
-      const q = s[i];
+    if (s[+i] === '"' || s[+i] === "'") {
+      const q = s[+i];
       const e = s.indexOf(q, i + 1);
       if (e < 0) { value = s.slice(i + 1); i = n; } else { value = s.slice(i + 1, e); i = e + 1; }
     } else {
       let e = i;
-      while (e < n && !isSpace(s[e])) e++;
+      while (e < n && !isSpace(s[+e])) e++;
       value = s.slice(i, e); i = e;
     }
-    if (key) out[key] = decodeEntities(value);
+    if (key) out.set(key, decodeEntities(value));
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 /** Reads `xml` and reports events. Returns how many elements opened (0: not XML at all). */
@@ -110,10 +110,10 @@ export function readXML(xml: string, h: XMLHandler): number {
     if (xml.startsWith('<!', i)) {
       // A DOCTYPE may hold a bracketed subset with `>` inside it.
       let depth = 0, j = i + 2;
-      for (; j < n; j++) { const c = xml[j]; if (c === '[') depth++; else if (c === ']') depth--; else if (c === '>' && depth <= 0) break; }
+      for (; j < n; j++) { const c = xml[+j]; if (c === '[') depth++; else if (c === ']') depth--; else if (c === '>' && depth <= 0) break; }
       i = j + 1; continue;
     }
-    if (xml[i + 1] === '/') {
+    if (xml[+(i + 1)] === '/') {
       const e = xml.indexOf('>', i + 2);
       if (e < 0) break;
       const name = xml.slice(i + 2, e).trim();
@@ -130,7 +130,7 @@ export function readXML(xml: string, h: XMLHandler): number {
     let j = i + 1;
     let quote = '';
     for (; j < n; j++) {
-      const c = xml[j];
+      const c = xml[+j];
       if (quote) { if (c === quote) quote = ''; } else if (c === '"' || c === "'") quote = c; else if (c === '>') break;
     }
     if (j >= n) break;

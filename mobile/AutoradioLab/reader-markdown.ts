@@ -68,26 +68,26 @@ export function inlineParts(s: string, idPrefix: string): Inline[] {
     const tables = new Map<string, Int32Array>();
     const nextOf = (key: string, hit: (k: number) => boolean, from: number): number => {
       let t = tables.get(key);
-      if (!t) { t = new Int32Array(chars.length + 1); t[chars.length] = -1; for (let k = chars.length - 1; k >= 0; k--) t[k] = hit(k) ? k : t[k + 1]; tables.set(key, t); }
-      return from >= chars.length ? -1 : t[Math.max(0, from)];
+      if (!t) { t = new Int32Array(chars.length + 1); t[+chars.length] = -1; for (let k = chars.length - 1; k >= 0; k--) t[+k] = hit(k) ? k : t[+(k + 1)]; tables.set(key, t); }
+      return from >= chars.length ? -1 : t[+Math.max(0, from)];
     };
-    const find = (_a: string[], c: string, from: number): number => nextOf(c, (k) => chars[k] === c, from);
-    const findPair = (_a: string[], p: string, from: number): number => nextOf(p + p, (k) => chars[k] === p[0] && chars[k + 1] === p[1], from);
-    const spaceIn = (a: number, b: number): boolean => { const k = nextOf(' ', (x) => chars[x] === ' ', a); return k >= 0 && k < b; };
+    const find = (_a: string[], c: string, from: number): number => nextOf(c, (k) => chars[+k] === c, from);
+    const findPair = (_a: string[], p: string, from: number): number => nextOf(p + p, (k) => chars[+k] === p[0] && chars[+(k + 1)] === p[1], from);
+    const spaceIn = (a: number, b: number): boolean => { const k = nextOf(' ', (x) => chars[+x] === ' ', a); return k >= 0 && k < b; };
     const flush = (): void => { add(buf, weight, slant); buf = ''; };
     const before = (idx: number, c: string): boolean => idx === 0 ? true : c === '*' ? true : !wordCh(chars[idx - 1]);
-    const after = (j: number, c: string): boolean => j + 1 >= chars.length ? true : c === '*' ? true : !wordCh(chars[j + 1]);
+    const after = (j: number, c: string): boolean => j + 1 >= chars.length ? true : c === '*' ? true : !wordCh(chars[+(j + 1)]);
     while (i < chars.length) {
-      const c = chars[i];
+      const c = chars[+i];
       if (c === '`') { const j = find(chars, '`', i + 1); if (j > i + 1) { flush(); add(chars.slice(i + 1, j).join(''), weight, slant, 'code'); i = j + 1; continue; } }
-      if (c === '*' && chars[i + 1] === '*') { const j = findPair(chars, '**', i + 2); if (j > i + 2) { flush(); parse(chars.slice(i + 2, j).join(''), 700, slant); i = j + 2; continue; } }
-      if ((c === '*' || c === '_') && i + 1 < chars.length && !/\s/.test(chars[i + 1]) && before(i, c)) {
+      if (c === '*' && chars[+(i + 1)] === '*') { const j = findPair(chars, '**', i + 2); if (j > i + 2) { flush(); parse(chars.slice(i + 2, j).join(''), 700, slant); i = j + 2; continue; } }
+      if ((c === '*' || c === '_') && i + 1 < chars.length && !/\s/.test(chars[+(i + 1)]) && before(i, c)) {
         const j = find(chars, c, i + 1);
         if (j > i + 1 && !/\s/.test(chars[j - 1]) && after(j, c)) { flush(); parse(chars.slice(i + 1, j).join(''), weight, 'italic'); i = j + 1; continue; }
       }
       if (c === '[') {
         const close = find(chars, ']', i + 1);
-        if (close >= 0 && close + 1 < chars.length && chars[close + 1] === '(') {
+        if (close >= 0 && close + 1 < chars.length && chars[+(close + 1)] === '(') {
           const end = find(chars, ')', close + 2);
           if (end >= 0) {
             // label and href are tested by position first: the slices are made only for a link that is taken

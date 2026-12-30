@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { paperChoices, publicationSteps, previousRevision, revisionLink, prepareQueue, presentBlocks, presentSources } from './app.ts';
+import { paperChoices, publicationSteps, revisionLink, prepareQueue, presentBlocks, presentSources } from './app.ts';
+import { previousRevision } from './publication-route.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
@@ -176,7 +177,7 @@ test('the Contract entry exposes only the full queue operation for matching', as
   expect(queue[0]).toMatchObject({route, record:'', clipVersion:0});
 });
 
-test('release stage resolves the real clip and narration imports within its root', async () => {
+test('only Web stages browser audio while both stages validate clips', async () => {
   const {mkdtempSync, readdirSync, readFileSync, rmSync} = await import('node:fs');
   const {tmpdir} = await import('node:os');
   const {join} = await import('node:path');
@@ -194,11 +195,33 @@ test('release stage resolves the real clip and narration imports within its root
     for (const name of readdirSync(root).filter(file => file.endsWith('.ts'))) {
       expect(readFileSync(join(root, name), 'utf8')).not.toMatch(/['"]\.{1,2}\/[^'"\n]+\.ts['"]/);
     }
+    // Native validation must not initialize the browser deck or its FFT tables.
+    for (const file of ['cut.ts','briefing.ts','mesm-tts.ts','clip-locator.ts','clip-fingerprint.ts']) {
+      expect(readdirSync(root)).not.toContain(file);
+      expect(readdirSync(web)).toContain(file);
+    }
+    const browserDeck = await import(join(web, 'cut-host.ts'));
+    const browserImplementation = await import(join(web, 'cut.ts'));
+    expect(browserDeck.readCut).toBe(browserImplementation.readCut);
+    expect(browserDeck.samples).toBe(browserImplementation.samples);
+    const browserTier = await import(join(web, 'slow-host-host.ts'));
+    expect(browserTier.isSlowHost).toBe((await import(join(web, 'slow-host.ts'))).isSlowHost);
     const staged = await import(join(root, 'app.ts'));
+    expect(staged.grants).toBe('clock\ncrypto.random');
+    const slow = await import(join(root, 'slow-host.ts'));
+    expect(slow.isSlowHost()).toBe(false);
+    expect(slow.fieldTier()).toBe(2);
+    const withheld = await staged.verifiedCut('', 'story', 'Read this.', 'heart');
+    expect(withheld).toMatchObject({key:'story',url:'',seconds:0});
+    expect(withheld.reason).not.toBe('');
+    expect((await staged.voicePreview('heart','sample')).url).toBe('');
+    expect((await staged.verifiedCut('episode:javascript:bad','bad','','')).url).toBe('');
+    expect((await staged.verifiedCut('episode:https://media.example/one.mp3','one','','')).url).toBe('https://media.example/one.mp3');
     for(const key of ['privacy','terms','support']){
       expect(staged.publicPolicy(key)[0].kind).toBe('h1')
     }
     expect(staged.publicPolicy('home')).toEqual([])
+    expect(staged.publicPolicy('constructor')).toEqual([])
     const route = '/pub/texture/staging';
     expect(staged.prepareQueue(front(2, route), clips(1, route)))
       .toEqual(prepareQueue(front(2, route), clips(1, route)));

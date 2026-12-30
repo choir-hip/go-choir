@@ -15,6 +15,9 @@ appendFileSync(process.argv[2],`
 type PolicyLine={kind:string,runs:{text:string,href:string}[]}
 const policies:Record<string,PolicyLine[]>=${JSON.stringify(documents)}
 export function publicPolicy(name:string):PolicyLine[]{
-  return name==='privacy'||name==='terms'||name==='support'?policies[name]:[]
+  if(name==='privacy')return policies.privacy
+  if(name==='terms')return policies.terms
+  if(name==='support')return policies.support
+  return []
 }
 `)

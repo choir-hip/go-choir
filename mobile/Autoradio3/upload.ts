@@ -1,5 +1,6 @@
 // The final move is no-replace, even when another client races the list.
 import {workspace,originalBytes} from './workspace.ts'
+import {withDeadline} from './timeout-host.ts'
 import {MEMORY_MAX,mimeOf,validName,encodePath,kindOf,maxBytes,join} from '../AutoradioLab/files-model.ts'
 import {FOLDER,kindOfName,uniqueName} from '../AutoradioLab/imported-model.ts'
 export function upload(request:typeof fetch,origin:string){
@@ -12,7 +13,7 @@ export function upload(request:typeof fetch,origin:string){
     if(file.size>maxBytes(kindOf(file.name,false)))return result('large')
     const verify=()=>workspace(request,origin)(owner,computer,'scope','')
     const call=(method:string,path:string,body?:File|string)=>request(origin+'/api/files'+encodePath(path),{
-      credentials:'include',redirect:'error',cache:'no-store',method,body,signal:AbortSignal.timeout(120000),
+      credentials:'include',redirect:'error',cache:'no-store',method,body,...withDeadline(120000),
       headers:{'X-Choir-Computer':computer,'Content-Type':method==='PUT'?'application/octet-stream':'application/json'}
     })
     let staged=false
@@ -53,7 +54,7 @@ export async function downloadOriginal(request:typeof fetch,origin:string,owner:
   const verify=()=>workspace(request,origin)(owner,computer,'scope','')
   await verify()
   const reply=await request(origin+'/api/files'+encodePath(path),{credentials:'include',redirect:'error',cache:'no-store',
-    signal:AbortSignal.timeout(120000),headers:{'X-Choir-Computer':computer}})
+    ...withDeadline(120000),headers:{'X-Choir-Computer':computer}})
   const name=path.slice(path.lastIndexOf('/')+1)
   if(!/^attachment;/i.test(reply.headers.get('content-disposition')||'')){
     await reply.body?.cancel()

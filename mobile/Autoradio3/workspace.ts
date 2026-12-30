@@ -3,6 +3,7 @@ import {parseLearning,outcomeWords,heardOf} from '../AutoradioLab/learning-model
 import {groupSkills,SLUG_RE,parseMacro} from '../AutoradioLab/skill-model.ts'
 import {validDesk} from './ask.ts'
 import {documentPanels,tablePanel,type Panel} from './desk.ts'
+import {withDeadline} from './timeout-host.ts'
 import {canon} from '../AutoradioLab/texture-body.ts'
 
 // The server projects text and citations, omitting inline Markdown marks
@@ -103,7 +104,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
         if(!computer)return refusal()
         headers['X-Choir-Computer']=computer
       }
-      const response=await request(origin+path,{credentials:'include',cache:'no-store',redirect:'error',headers,signal:AbortSignal.timeout(15000)})
+      const response=await request(origin+path,{credentials:'include',cache:'no-store',redirect:'error',headers,...withDeadline(15000)})
       if(response.status===404&&area==='Imported documents'&&!key&&path==='/api/files/Imported%20documents')return Response.json([])
       if(!response.ok)return refusal()
       return response
@@ -292,7 +293,7 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
           }
           const mins=Math.floor((now-item.at)/60000)
           const age=item.at>0&&mins>=0&&mins<60?(mins===0?'Just now':mins+' min ago'):item.stamp&&item.stamp+' UTC'
-          return {key,title:item.detail||item.label,snippet:labels[groups.indexOf(item.group)],unread:item.unseen,
+          return {key,title:item.detail||item.label,snippet:labels[+groups.indexOf(item.group)],unread:item.unseen,
             detail:[item.detail?item.label:'',item.title,age].filter(Boolean).join(' · ')}
         })
         const next=feed.next_before
@@ -459,11 +460,12 @@ export function workspace(request:typeof fetch,browserOrigin:string,illustrate?:
               result.title=chapter.title||result.title
               const index=book.chapters.indexOf(chapter)
               for(const i of [index-1,index+1]){
-                const other=book.chapters[i]
+                const other=book.chapters[+i]
                 if(other)result.rows.push({key:'chapter:'+JSON.stringify([path,other.href]),title:other.title||'Chapter '+(i+1),detail:i<index?'previous':'next'})
               }
+              const images=new Map(Object.entries(book.images))
               for(const block of chapter.blocks){
-                if(block.kind==='image')illustrations.push({alt:block.text,image:book.images[block.image]})
+                if(block.kind==='image')illustrations.push({alt:block.text,image:images.get(block.image)!})
               }
               result.preview=chapter.blocks.map(b=>({kind:b.kind==='heading'?'h':b.kind,level:b.level,
                 text:(b.marker?b.marker.trimEnd()+' ':'')+b.text,href:''}))
@@ -546,7 +548,7 @@ export function openCopy(request:typeof fetch,browserOrigin:string){
     try{
       await check()
       const reply=await request(origin+'/api/texture/files/open-scoped',{method:'POST',credentials:'include',redirect:'error',cache:'no-store',
-        headers:{'Content-Type':'application/json','X-Choir-Computer':computer},signal:AbortSignal.timeout(60000),
+        headers:{'Content-Type':'application/json','X-Choir-Computer':computer},...withDeadline(60000),
         body:JSON.stringify({expected_owner:owner,expected_computer:computer,source_path:path.slice(1),title:nameOf(path),initial_content:''})})
       if(reply.status!==200&&reply.status!==201)return error
       const data=await reply.json()

@@ -1,4 +1,5 @@
 import {authorizeOk,readHandle,YT_BASE,parseYouTubeUrl,decodeStatus,decodeSubscriptions,decodePlaylists,decodePlaylistItems,decodeSearch,decodeLatest,failureOf} from '../AutoradioLab/shows-youtube-model.ts'
+import {withDeadline} from './timeout-host.ts'
 const site='https://choir.news'
 export function videoInput(text:string){
  const clean=text.trim(),link=parseYouTubeUrl(clean)
@@ -9,7 +10,7 @@ type Row={key:string,id:string,title:string,detail:string,video:string}
 export async function videoShelf(origin:string,owner:string,tab:string,query:string,list:string,cursor:string,get:typeof fetch=fetch){
  const blank={owner,configured:false,rows:[] as Row[],note:'',next:'',channel:'',stale:false,connected:false}
  if(origin!==site||!owner)return {...blank,note:'Sign in to see your YouTube library.'}
- const opts={credentials:'include',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)} as const
+ const opts={credentials:'include',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',...withDeadline(15000)} as const
  async function check(){
    const res=await get(site+'/auth/session',opts)
    const body=res.ok&&await res.json()
@@ -66,7 +67,7 @@ export function channelSession(get:typeof fetch=fetch){
    const response=await get(site+YT_BASE+'scoped/'+(op==='disconnect'?op:'connect/'+op),{
     method:'POST',credentials:'include',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',
     headers:{'Content-Type':'application/json','X-Choir-Expected-Owner':owner},
-    body:JSON.stringify(body),signal:AbortSignal.timeout(20000)})
+    body:JSON.stringify(body),...withDeadline(20000)})
    if(response.status>=400&&response.status<500)return result('error')
    if(response.status!==200)throw Error()
    const data=await response.json()

@@ -1,5 +1,6 @@
 import {decodePopular,decodeSearch,searchURL,episodeKey,parseEpisodeKey,decodeTranscript} from '../AutoradioLab/podcast-model.ts'
 import {parseFeed} from '../AutoradioLab/podcast-feed.ts'
+import {startTimeout,withDeadline} from './timeout-host.ts'
 
 function publicURL(value:string){
   try{
@@ -8,7 +9,8 @@ function publicURL(value:string){
   }catch{return ''}
 }
 export function directoryRows(body:unknown,query:string){
-  if(!body || typeof body!=='object'||!Array.isArray((body as Record<string,unknown>)[query?'results':'feeds']))throw Error('Directory unavailable')
+  const rows=body as {results?:unknown,feeds?:unknown}|null
+  if(!Array.isArray(query?rows?.results:rows?.feeds))throw Error('Directory unavailable')
   return (query?decodeSearch(body):decodePopular(body)).map(s=>({title:s.title,feed:publicURL(s.feedURL),author:s.author})).filter(s=>s.feed)
 }
 export function episodeMedia(record:string){
@@ -56,11 +58,11 @@ function loader(){
     current?.abort()
     if(!url)return ''
     const controller=current=new AbortController()
-    const timer=setTimeout(()=>controller.abort(),15000)
+    const clear=startTimeout(controller,15_000)
     try{
       return await readPublisher(await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal}))
     }finally{
-      clearTimeout(timer)
+      clear()
       if(current===controller)current=undefined
     }
   }
@@ -84,7 +86,7 @@ export async function readTranscript(feed:string,key:string,get:typeof fetch=fet
   const empty={seconds:0,rows:[] as {ordinal:number,start:number,text:string}[]}
   if(!episode||episode.feed!==feed||!publicURL(feed))return empty
   const url='https://choir.news/api/platform/podcast-transcript?'+new URLSearchParams({feed,guid:episode.id})
-  const response=await get(url,{credentials:'include',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)})
+  const response=await get(url,{credentials:'include',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',...withDeadline(15000)})
   if(!response.ok)return empty
   const transcript=decodeTranscript(JSON.parse(await readPublisher(response)))
   return transcript?{seconds:transcript.durationSeconds??0,rows:transcript.blocks.map(({start,text},ordinal)=>({ordinal,start,text}))}:empty
@@ -102,11 +104,18 @@ export async function latestEpisodes(followed:{feed:string}[],get:typeof fetch=f
    if(controller.signal.aborted)break
    const feed=publicURL(row.feed)
    if(!feed)continue
+   const req=new AbortController()
+   const onOuter=()=>req.abort()
+   controller.signal.addEventListener('abort',onOuter,{once:true})
+   const clear=startTimeout(req,15_000)
    try{
-     const response=await get(feed,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(15000)])})
+     const response=await get(feed,{credentials:'omit',referrerPolicy:'no-referrer',signal:req.signal})
      const parsed=parseFeed(await readPublisher(response),feed,0)
      for(const e of parsed.episodes)items.push({id:episodeKey(feed,e.id),feed,title:e.title,show:parsed.show.title,at:e.published??0})
-   }catch{failed++}
+   }catch{failed++}finally{
+     clear()
+     controller.signal.removeEventListener('abort',onOuter)
+   }
  }
  return {items:items.sort((a,b)=>b.at-a.at),failed}
 }

@@ -110,3 +110,13 @@ deletes its directory and its filenames remove punctuation from clip IDs.
 Never give it a shared parent or a path controlled by a remote story.
 A stale completion must only retire its own directory. A new selection
 must invalidate the old selection even if the new record fails validation.
+
+### December 30 full-client TypeScript admission
+
+At 5c8c463eac the f8b8fc9bf6 iOS check of the staged client with absolute
+public source URLs reported three void returns, three undeclared exports
+and 239 dynamic member accesses alongside browser globals, timers and missing
+grants. Web checked cleanly. Two refused exports are used by Web actions
+for mail attachments and recording. Keep those commands on Web and separate
+record validation from playback and FFT initialization. Admission alone
+cannot establish native playback, request timing or support for those actions.

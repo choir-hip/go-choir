@@ -46,7 +46,7 @@ const lower = (c: string): string => (c >= 'A' && c <= 'Z' ? String.fromCharCode
 
 function has(s: Scalars, i: number, lit: string): boolean {
   if (i + lit.length > s.length) return false;
-  for (let k = 0; k < lit.length; k++) if (lower(s[i + k]) !== lit[k]) return false;
+  for (let k = 0; k < lit.length; k++) if (lower(s[+(i + k)]) !== lit[+k]) return false;
   return true;
 }
 function find(s: Scalars, lit: string, from: number): number | null {
@@ -61,7 +61,7 @@ function findEndTag(s: Scalars, name: string, from: number): number | null {
     const k = find(s, '</' + name, i);
     if (k === null) return null;
     const after = k + 2 + name.length;
-    if (after >= s.length || isSpace(s[after]) || s[after] === '/' || s[after] === '>') return k;
+    if (after >= s.length || isSpace(s[+after]) || s[+after] === '/' || s[+after] === '>') return k;
     i = k + 1;
   }
 }
@@ -71,30 +71,30 @@ function parseTag(s: Scalars, start: number): [Tag, number] | null {
   const n = s.length;
   let i = start + 1;
   let closing = false;
-  if (s[i] === '/') { closing = true; i += 1; }
+  if (s[+i] === '/') { closing = true; i += 1; }
   let name = '';
-  while (i < n && !isSpace(s[i]) && s[i] !== '/' && s[i] !== '>') { name += lower(s[i]); i += 1; }
+  while (i < n && !isSpace(s[+i]) && s[+i] !== '/' && s[+i] !== '>') { name += lower(s[+i]); i += 1; }
   const attrs: [string, string][] = [];
   for (;;) {
-    while (i < n && (isSpace(s[i]) || s[i] === '/')) i += 1;
+    while (i < n && (isSpace(s[+i]) || s[+i] === '/')) i += 1;
     if (i >= n) return null;
-    if (s[i] === '>') { i += 1; break; }
+    if (s[+i] === '>') { i += 1; break; }
     let an = '';
-    while (i < n && !isSpace(s[i]) && s[i] !== '=' && s[i] !== '>' && s[i] !== '/') { an += lower(s[i]); i += 1; }
+    while (i < n && !isSpace(s[+i]) && s[+i] !== '=' && s[+i] !== '>' && s[+i] !== '/') { an += lower(s[+i]); i += 1; }
     if (an === '') { i += 1; continue; }                          // a stray '=': step over it
-    while (i < n && isSpace(s[i])) i += 1;
+    while (i < n && isSpace(s[+i])) i += 1;
     let value = '';
-    if (i < n && s[i] === '=') {
+    if (i < n && s[+i] === '=') {
       i += 1;
-      while (i < n && isSpace(s[i])) i += 1;
+      while (i < n && isSpace(s[+i])) i += 1;
       if (i >= n) return null;
-      if (s[i] === '"' || s[i] === "'") {
-        const q = s[i]; i += 1;
-        while (i < n && s[i] !== q) { value += s[i]; i += 1; }
+      if (s[+i] === '"' || s[+i] === "'") {
+        const q = s[+i]; i += 1;
+        while (i < n && s[+i] !== q) { value += s[+i]; i += 1; }
         if (i >= n) return null;
         i += 1;                                                   // the closing quote
       } else {
-        while (i < n && !isSpace(s[i]) && s[i] !== '>') { value += s[i]; i += 1; }
+        while (i < n && !isSpace(s[+i]) && s[+i] !== '>') { value += s[+i]; i += 1; }
       }
     }
     attrs.push([an, value]);
@@ -104,11 +104,11 @@ function parseTag(s: Scalars, start: number): [Tag, number] | null {
 
 // ---- entities (decoded once, as a browser does in an attribute value)
 
-const NAMED: Record<string, number> = {
+const NAMED = new Map(Object.entries({
   amp: 0x26, lt: 0x3c, gt: 0x3e, quot: 0x22, apos: 0x27, nbsp: 0xa0, tab: 0x09, newline: 0x0a, colon: 0x3a, lpar: 0x28, rpar: 0x29, sol: 0x2f, bsol: 0x5c,
   period: 0x2e, comma: 0x2c, semi: 0x3b, excl: 0x21, num: 0x23, percnt: 0x25, equals: 0x3d, quest: 0x3f, commat: 0x40, lsqb: 0x5b, rsqb: 0x5d, lbrack: 0x5b,
   rbrack: 0x5d, lbrace: 0x7b, rbrace: 0x7d, lcub: 0x7b, rcub: 0x7d, lowbar: 0x5f, plus: 0x2b, ast: 0x2a, dollar: 0x24,
-};
+} satisfies Record<string, number>));
 
 function digit(c: string, hex: boolean): number | null {
   const v = c.charCodeAt(0);
@@ -124,32 +124,33 @@ export function decodeAttr(str: string): string {
   let out = '';
   let i = 0;
   while (i < u.length) {
-    if (u[i] !== '&') { out += u[i]; i += 1; continue; }
+    if (u[+i] !== '&') { out += u[+i]; i += 1; continue; }
     let j = i + 1;
-    if (j < u.length && u[j] === '#') {
+    if (j < u.length && u[+j] === '#') {
       j += 1;
       let hex = false;
-      if (j < u.length && (u[j] === 'x' || u[j] === 'X')) { hex = true; j += 1; }
+      if (j < u.length && (u[+j] === 'x' || u[+j] === 'X')) { hex = true; j += 1; }
       const start = j;
       let value = 0;
       while (j < u.length && j - start < 8) {
-        const d = digit(u[j], hex);
+        const d = digit(u[+j], hex);
         if (d === null) break;
         value = (value * (hex ? 16 : 10) + d) % 0x100000000;
         j += 1;
       }
-      if (j === start) { out += u[i]; i += 1; continue; }
-      if (j < u.length && u[j] === ';') j += 1;
+      if (j === start) { out += u[+i]; i += 1; continue; }
+      if (j < u.length && u[+j] === ';') j += 1;
       out += value === 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff) ? '�' : String.fromCodePoint(value);
       i = j;
       continue;
     }
     const nameStart = j;
-    while (j < u.length && j - nameStart < 12 && isAlnum(u[j])) j += 1;
+    while (j < u.length && j - nameStart < 12 && isAlnum(u[+j])) j += 1;
     const name = u.slice(nameStart, j).join('').toLowerCase();
-    if (j < u.length && u[j] === ';' && NAMED[name] !== undefined) { out += String.fromCodePoint(NAMED[name]); i = j + 1; continue; }
-    if (['amp', 'lt', 'gt', 'quot', 'nbsp'].includes(name)) { out += String.fromCodePoint(NAMED[name]); i = j; continue; }
-    out += u[i]; i += 1;
+    const code = NAMED.get(name);
+    if (code !== undefined && u[+j] === ';') { out += String.fromCodePoint(code); i = j + 1; continue; }
+    if (code !== undefined && ['amp', 'lt', 'gt', 'quot', 'nbsp'].includes(name)) { out += String.fromCodePoint(code); i = j; continue; }
+    out += u[+i]; i += 1;
   }
   return out;
 }
@@ -229,7 +230,7 @@ export function clean(input: string): string {
   let skipName: string | null = null;                              // inside a dropWithContent element
   let skipDepth = 0;
   while (i < n) {
-    const c = s[i];
+    const c = s[+i];
     if (c !== '<') {
       if (skipName === null) out += c === '>' ? '&gt;' : c;
       i += 1;
@@ -240,13 +241,13 @@ export function clean(input: string): string {
       i = e === null ? n : e + 3;
       continue;
     }
-    if (i + 1 < n && (s[i + 1] === '!' || s[i + 1] === '?')) {     // doctype, CDATA, processing instruction
+    if (i + 1 < n && (s[+(i + 1)] === '!' || s[+(i + 1)] === '?')) {     // doctype, CDATA, processing instruction
       let e = -1;
-      for (let k = i; k < n; k++) if (s[k] === '>') { e = k; break; }
+      for (let k = i; k < n; k++) if (s[+k] === '>') { e = k; break; }
       i = e < 0 ? n : e + 1;
       continue;
     }
-    const startsTag = i + 1 < n && (isLetter(s[i + 1]) || (s[i + 1] === '/' && i + 2 < n && isLetter(s[i + 2])));
+    const startsTag = i + 1 < n && (isLetter(s[+(i + 1)]) || (s[+(i + 1)] === '/' && i + 2 < n && isLetter(s[+(i + 2)])));
     if (!startsTag) {
       if (skipName === null) out += '&lt;';
       i += 1;

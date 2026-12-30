@@ -14,14 +14,14 @@ export type DocText = { sections: Section[]; blocks: Block[] };
 
 // ---------------------------------------------------------------- names and addresses
 
-const KIND_OF_EXT: Record<string, DocKind> = {
+const KIND_OF_EXT = new Map(Object.entries({
   pdf: 'pdf', epub: 'epub', docx: 'docx', pptx: 'pptx',
   html: 'html', htm: 'html', xhtml: 'html',
   md: 'md', markdown: 'md',
   txt: 'txt', text: 'txt', rtf: 'txt', odt: 'txt', rst: 'txt', org: 'txt', tex: 'txt', csv: 'txt', tsv: 'txt', json: 'txt',
-};
+} satisfies Record<string, DocKind>));
 export function kindOfName(name: string): DocKind | null {
-  return KIND_OF_EXT[F.extOf(name)] ?? null;
+  return KIND_OF_EXT.get(F.extOf(name)) ?? null;
 }
 /** True for a small text file the phone reads straight from its bytes (Markdown, plain text and tables); false for rich formats the computer extracts. */
 export function isDirectTextName(name: string): boolean {

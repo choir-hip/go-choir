@@ -1,4 +1,5 @@
 import {workspace,segment} from './workspace.ts'
+import {withDeadline} from './timeout-host.ts'
 import {problem,recipients,parseDraft} from '../AutoradioLab/mail-model.ts'
 
 // Never call /send. A separate explicit request asks the account owner
@@ -12,7 +13,7 @@ export function mailWrite(request:typeof fetch,origin:string){
    const post=body!==undefined
    if(post)attempted=true
    return request(origin+'/api/email/'+path,{method:post?'POST':'GET',body:post?JSON.stringify(body):undefined,
-    credentials:'include',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000),
+    credentials:'include',redirect:'error',cache:'no-store',...withDeadline(20000),
     headers:{'X-Choir-Computer':computer,'Content-Type':'application/json'}})
   }
   async function read(path:string){
@@ -53,7 +54,7 @@ export function mailWrite(request:typeof fetch,origin:string){
      draft.text!==data.text_body||draft.subject!==data.subject||draft.from!==from||draft.replyToMessageID!==reply||
      JSON.stringify(draft.to)!==JSON.stringify(dest)||row.cc_addresses?.length||row.bcc_addresses?.length||row.html_body||
      (row.attachments??[]).length!==files.length||files.some((file,i)=>{
-       const bound=row.attachments[i]
+       const bound=row.attachments[+i]
        return bound.id!==file.id||bound.filename!==file.filename||bound.size_bytes!==file.size||bound.sha256!==file.hash
      }))return result('unknown')
    return {state:'saved',id:draft.id,version:created.version_hash}
@@ -74,7 +75,7 @@ export function stageMail(request:typeof fetch,origin:string){
    await verify()
    const response=await request(origin+'/api/email/attachments',{method:'POST',body:file,
     headers:{'X-Choir-Computer':computer,'X-Choir-Filename':name,'Content-Type':file.type||'application/octet-stream'},
-    credentials:'include',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(120000)})
+    credentials:'include',redirect:'error',cache:'no-store',...withDeadline(120000)})
    if(response.status!==201)return empty('error')
    const row=await response.json()
    if(row.status!=='staged'||typeof row.id!=='string'||!row.id.trim()||row.filename!==name||

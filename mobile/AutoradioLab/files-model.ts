@@ -41,8 +41,8 @@ export function kindOf(name: string, isDirectory: boolean): FileKind {
   return 'other';
 }
 
-const LABELS: Record<FileKind, string> = { folder: 'Folder', image: 'Image', video: 'Video', audio: 'Audio', pdf: 'PDF', epub: 'Book', markdown: 'Markdown', text: 'Text', code: 'Code', csv: 'Table', other: 'File' };
-export const kindLabel = (k: FileKind): string => LABELS[k];
+const LABELS = new Map(Object.entries({ folder: 'Folder', image: 'Image', video: 'Video', audio: 'Audio', pdf: 'PDF', epub: 'Book', markdown: 'Markdown', text: 'Text', code: 'Code', csv: 'Table', other: 'File' } satisfies Record<FileKind, string>));
+export const kindLabel = (k: FileKind): string => LABELS.get(k)!;
 
 const SYMBOLS: Record<FileKind, string> = {
   folder: 'symbol:sf/folder', image: 'symbol:sf/photo', video: 'symbol:sf/film', audio: 'symbol:sf/waveform', pdf: 'symbol:sf/doc.richtext', epub: 'symbol:sf/book',
@@ -73,12 +73,12 @@ export function maxBytes(k: FileKind): number {
  * and a phone with no file system (the web build) opens nothing larger. The engine's heap is 64 MiB and a turn gets 100 ms. */
 export const MEMORY_MAX = 32_000_000;
 
-const MIME: Record<string, string> = {
+const MIME = new Map(Object.entries({
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', heif: 'image/heic', pdf: 'application/pdf',
   epub: 'application/epub+zip', mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/mp4', wav: 'audio/wav',
   md: 'text/markdown', markdown: 'text/markdown', csv: 'text/csv', txt: 'text/plain', log: 'text/plain', json: 'application/json',
-};
-export const mimeOf = (name: string): string => MIME[extOf(name)] ?? 'application/octet-stream';
+} satisfies Record<string, string>));
+export const mimeOf = (name: string): string => MIME.get(extOf(name)) ?? 'application/octet-stream';
 
 // ---------------------------------------------------------------- paths and addresses
 
@@ -178,7 +178,7 @@ export function dateLabel(ms: number | null, now: number): string {
   if (day(ms) === day(now)) return 'Today';
   if (day(ms) === day(now) - 1) return 'Yesterday';
   const d = new Date(ms), n = new Date(now);
-  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}` + (d.getUTCFullYear() === n.getUTCFullYear() ? '' : ` ${d.getUTCFullYear()}`);
+  return `${d.getUTCDate()} ${MONTHS[+d.getUTCMonth()]}` + (d.getUTCFullYear() === n.getUTCFullYear() ? '' : ` ${d.getUTCFullYear()}`);
 }
 
 /** An RFC 3339 time (fractions of any length) as epoch milliseconds; null when it is not one. */

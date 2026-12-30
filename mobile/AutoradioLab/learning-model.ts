@@ -27,7 +27,7 @@ export function parseLearning(body: unknown): Read | null {
     const s = body.scorecard;
     r.card = { forecasts: int(s.forecasts), settled: int(s.settled), heardThrough: int(s.heard_through), open: int(s.open), overdue: int(s.overdue), noVerdict: int(s.no_verdict),
       heardThroughRate: dbl(s.heard_through_rate), brier: dbl(s.brier), noVerdictReasons: {}, byKind: [], byCause: [] };
-    if (isObj(s.no_verdict_reasons)) for (const [k, v] of Object.entries(s.no_verdict_reasons)) r.card.noVerdictReasons[k] = int(v);
+    if (isObj(s.no_verdict_reasons)) r.card.noVerdictReasons = Object.fromEntries(Object.entries(s.no_verdict_reasons).map(([k, v]) => [k, int(v)]));
     r.card.byKind = (Array.isArray(s.by_kind) ? s.by_kind : []).filter(isObj).filter((g) => str(g.project) !== '').map((g) => group(g, str(g.project)));
     r.card.byCause = (Array.isArray(s.by_cause) ? s.by_cause : []).filter(isObj).filter((g) => str(g.cause) !== '').map((g) => group(g, str(g.cause)));
   } else if (body.rows === undefined) return null;
@@ -48,7 +48,13 @@ export function outcomeWords(r: Row): string {
     case 'open': return 'Not yet heard';
     case 'overdue': return 'Not heard in time';
     case 'settled': return r.heardThrough === true ? 'Heard through' : r.op?.outcome === 'cut' ? 'Cut off' : 'Skipped';
-    case 'no_verdict': return ({ left: 'You left', failed: 'The app could not play it', late: 'Settled too late' } as Record<string, string>)[r.noVerdictReason] ?? 'No verdict';
+    case 'no_verdict':
+      switch (r.noVerdictReason) {
+        case 'left': return 'You left';
+        case 'failed': return 'The app could not play it';
+        case 'late': return 'Settled too late';
+        default: return 'No verdict';
+      }
     default: return 'Not yet heard';
   }
 }

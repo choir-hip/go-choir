@@ -76,12 +76,14 @@ export function stateAt(scene: ResolvedScene, frame: number): SceneFrameState {
     out.focus_ids = active.focus_ids.slice();
   }
   if (Array.isArray(active.param_overrides)) {
+    const values = new Map<string, number>();
     for (const ov of active.param_overrides) {
       if (!ov || typeof ov !== 'object') continue;
       if (typeof ov.name === 'string' && typeof ov.value === 'number' && Number.isFinite(ov.value)) {
-        out.param_values[ov.name] = ov.value;
+        values.set(ov.name, ov.value);
       }
     }
+    out.param_values = Object.fromEntries(values);
   }
   out.progress = atEnd ? 1 : (clamped - active.start_frame) / (active.end_frame - active.start_frame);
   return out;

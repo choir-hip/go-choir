@@ -1,4 +1,5 @@
 import {createCeremony,sendRegisterCode,getCeremony,postPublic,ceremonyMessage,CEREMONY_TIMEOUT_MS,refusal,CeremonyError} from '../AutoradioLab/passkey-ceremony.ts'
+import {withDeadline} from './timeout-host.ts'
 
 export type AccountResult={state:string,owner:string,message:string}
 const result=(state:string,message:string,owner=''):AccountResult=>({state,owner,message})
@@ -7,7 +8,7 @@ const changed=()=>result('changed','The account changed. Check the current accou
 
 export async function members(origin:string,request:typeof fetch){
   if(origin!=='https://choir.news')throw Error('Browser session required')
-  const response=await request(origin+'/auth/accounts',{credentials:'include',cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(8000)})
+  const response=await request(origin+'/auth/accounts',{credentials:'include',cache:'no-store',redirect:'manual',...withDeadline(8000)})
   if(response.status!==200)throw Error('Accounts unavailable')
   const data=await response.json()
   const seen=new Set<string>()
@@ -28,7 +29,7 @@ export function browserAccount(origin:string,request:typeof fetch,assertion:(opt
   let recovered:{address:string,options:unknown}|undefined
   let attempt:{email:string,attemptId:string,binding:string}|undefined
   let offer:{token:string,email:string}|undefined
-  const timed=(url:RequestInfo|URL,init?:RequestInit)=>request(url,{...init,signal:AbortSignal.timeout(init?.method==='POST'?CEREMONY_TIMEOUT_MS:8000)})
+  const timed=(url:RequestInfo|URL,init?:RequestInit)=>request(url,{...init,...withDeadline(init?.method==='POST'?CEREMONY_TIMEOUT_MS:8000)})
   const env={origin,cookies:true,fetch:timed as typeof fetch,passkeys:{get:({publicKey}:{publicKey:unknown})=>assertion(publicKey),create:async({publicKey}:{publicKey:unknown})=>{if(!create)throw Error('Unsupported');return create(publicKey)}}}
   async function session(){
     try{

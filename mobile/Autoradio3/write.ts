@@ -1,6 +1,7 @@
 // Explicit owner actions only. The browser supplies its origin. Web cookies
 // and the selected computer are checked separately from document identity.
 import {workspace,segment,editorText} from './workspace.ts'
+import {withDeadline} from './timeout-host.ts'
 import {canon,merge,projectBody} from '../AutoradioLab/texture-body.ts'
 function sourceIds(node:any):string[]{
   if(node?.type==='source_ref')return [node.attrs?.source_entity_id]
@@ -27,7 +28,7 @@ export function writeDocument(request:typeof fetch,origin:string){
     let attempted=false
     const call=async(path:string,body?:string)=>{
       if(body)attempted=true
-      return request(origin+'/api/texture/'+path,{method:body?'POST':'GET',body,credentials:'include',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json','X-Choir-Computer':computer}})
+      return request(origin+'/api/texture/'+path,{method:body?'POST':'GET',body,credentials:'include',redirect:'error',cache:'no-store',...withDeadline(20000),headers:{'Content-Type':'application/json','X-Choir-Computer':computer}})
     }
     async function read(path:string){
       const reply=await call(path)

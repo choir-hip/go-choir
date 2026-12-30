@@ -2,9 +2,10 @@
 // The same definition is implemented in Swift (AutoradioKit/Choir/ClipFingerprint.swift) for iOS and Kotlin
 // (exact-package/android/ClipFingerprint.kt) for Android; mobile/fixtures/podcast-clip-fingerprint-v1.json pins all three byte for byte.
 
-export const FP_VERSION = 1;
-export const FP_BANDS = 8;
-export const FP_FRAMES = 120;
+import { FP_VERSION, FP_BANDS, type ClipFingerprintRecord } from './clip-record.ts';
+export { FP_VERSION, FP_BANDS, FP_FRAMES, unpack, decodeBase64, parseClipFingerprintRecord, parsePodcastClip,
+  usableFingerprint, isRelocatableClip, type ClipFingerprintRecord, type PodcastClip } from './clip-record.ts';
+
 export const FP_SAMPLE_RATE = 16_000;
 export const FP_FRAME_LEN = 1024;
 export const FP_HOP = 1600;
@@ -14,32 +15,6 @@ export const FOUND_PEAK = 0.80, FOUND_MARGIN = 0.19, SECOND_EXCLUSION = 15;
 export const WEAK_PEAK = 0.68, WEAK_MARGIN = 0.15;
 export const SYMMETRIC_PEAK = 0.72, SYMMETRIC_MARGIN = 0.18;
 export const AGREE_SECONDS = 0.3;
-
-export type ClipFingerprintRecord = {
-  version: number;
-  /** Packed fingerprints (version, bands, uint16 frame count, frames). */
-  head: Uint8Array;
-  tail: Uint8Array;
-  /** Where head and tail begin in the fingerprinted file, seconds. */
-  headAt: number;
-  tailAt: number;
-  /** The clip's bounds in the fingerprinted file, seconds. */
-  start: number;
-  end: number;
-  fileBytes: number;
-  fileSeconds: number;
-  firstFrameOffset: number;
-  bitrateKbps: number;
-  seekableByBitrate: boolean;
-};
-
-export type PodcastClip = {
-  clipID: string;
-  audioURL: string;
-  start: number;
-  end: number;
-  fingerprint: ClipFingerprintRecord | null;
-};
 
 export type ClipContainer = {
   fileExtension: string;
@@ -123,13 +98,6 @@ export function pack(frames: Uint8Array): Uint8Array | null {
   return out;
 }
 
-export function unpack(packed: Uint8Array): Uint8Array | null {
-  if (packed.length < 4 + FP_BANDS || packed[0] !== FP_VERSION || packed[1] !== FP_BANDS) return null;
-  const n = (packed[2] << 8) | packed[3];
-  if (n <= 0 || packed.length !== 4 + n * FP_BANDS) return null;
-  return packed.slice(4);
-}
-
 /** Normalised cross-correlation of `template` over every position of `window` (both frame tracks); null when the window is shorter. */
 export function locate(template: Uint8Array, window: Uint8Array): Match | null {
   if (template.length === 0 || template.length % FP_BANDS !== 0 || window.length % FP_BANDS !== 0) return null;
@@ -166,82 +134,6 @@ export function locate(template: Uint8Array, window: Uint8Array): Match | null {
   for (let p = 0; p < count; p++) if (p < best - SECOND_EXCLUSION || p > best + SECOND_EXCLUSION) second = Math.max(second, scores[p]);
   const peak = scores[best];
   return { pos: best, peak, second, margin: peak - second, found: peak >= FOUND_PEAK && peak - second >= FOUND_MARGIN, seconds: best / FP_FPS };
-}
-
-/** Strict standard base64 decoder (padded); null for anything malformed. */
-export function decodeBase64(s: string): Uint8Array | null {
-  if (typeof s !== 'string' || s.length % 4 !== 0) return null;
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  const out: number[] = [];
-  for (let i = 0; i < s.length; i += 4) {
-    const c0 = s[i], c1 = s[i + 1], c2 = s[i + 2], c3 = s[i + 3];
-    const a = alphabet.indexOf(c0), b = alphabet.indexOf(c1);
-    if (a < 0 || b < 0) return null;
-    const pad2 = c2 === '=', pad3 = c3 === '=';
-    if (pad2 && !pad3) return null;
-    if (pad2 && i + 4 !== s.length) return null;
-    const c = pad2 ? 0 : alphabet.indexOf(c2), d = pad3 ? 0 : alphabet.indexOf(c3);
-    if ((!pad2 && c < 0) || (!pad3 && d < 0)) return null;
-    out.push((a << 2) | (b >> 4));
-    if (!pad2) out.push(((b & 15) << 4) | (c >> 2));
-    if (!pad3) out.push(((c & 3) << 6) | d);
-  }
-  return Uint8Array.from(out);
-}
-
-function obj(v: unknown): Record<string, unknown> | null {
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-}
-
-/** The record's additive `fingerprint` object; null when it does not decode. */
-export function parseClipFingerprintRecord(value: unknown): ClipFingerprintRecord | null {
-  const o = obj(value);
-  if (!o) return null;
-  const num = (k: string): number | null => { const v = o[k]; return typeof v === 'number' && Number.isFinite(v) ? v : null; };
-  const bytes = (k: string): Uint8Array | null => (typeof o[k] === 'string' ? decodeBase64(o[k] as string) : null);
-  const versionN = num('version'), ha = num('head_at'), ta = num('tail_at'), s = num('start'), e = num('end');
-  const head = bytes('head'), tail = bytes('tail');
-  if (versionN === null || ha === null || ta === null || s === null || e === null || head === null || tail === null) return null;
-  const whole = (x: number | null): number | null => (x !== null && Math.trunc(x) === x && x >= -9e15 && x <= 9e15 ? x : null);
-  const version = whole(versionN);
-  const ffo = whole(num('first_frame_offset') ?? 0);
-  const kbps = whole(num('bitrate_kbps') ?? 0);
-  const fb = whole(num('file_bytes') ?? 0);
-  if (version === null || ffo === null || kbps === null || fb === null) return null;
-  return {
-    version, head, tail, headAt: ha, tailAt: ta, start: s, end: e, fileBytes: fb, fileSeconds: num('file_seconds') ?? 0,
-    firstFrameOffset: ffo, bitrateKbps: kbps, seekableByBitrate: o.seekable_by_bitrate === true,
-  };
-}
-
-/** The clip a shared page handed over (a JSON row, or an already parsed object); null when it is not one. */
-export function parsePodcastClip(value: string | Record<string, unknown>): PodcastClip | null {
-  let parsed: unknown = value;
-  if (typeof value === 'string') {
-    try { parsed = JSON.parse(value); } catch { return null; }
-  }
-  const o = obj(parsed);
-  if (!o) return null;
-  const id = o.clip_id;
-  const audio = o.audio_url;
-  const start = o.start, end = o.end;
-  if (typeof id !== 'string' || id === '' || typeof audio !== 'string') return null;
-  let url: URL;
-  try { url = new URL(audio); } catch { return null; }
-  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.hostname === '') return null;
-  if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) return null;
-  const fp = obj(o.fingerprint);
-  return { clipID: id, audioURL: audio, start, end, fingerprint: fp ? parseClipFingerprintRecord(fp) : null };
-}
-
-export function usableFingerprint(rec: ClipFingerprintRecord | null): boolean {
-  if (!rec || rec.version !== FP_VERSION || !rec.seekableByBitrate || rec.bitrateKbps <= 0 || rec.end <= rec.start) return false;
-  const h = unpack(rec.head), t = unpack(rec.tail);
-  return h !== null && t !== null && h.length === FP_FRAMES * FP_BANDS && t.length === FP_FRAMES * FP_BANDS;
-}
-
-export function isRelocatableClip(clip: PodcastClip | null): boolean {
-  return clip !== null && usableFingerprint(clip.fingerprint);
 }
 
 export function byteAt(rec: ClipFingerprintRecord, seconds: number): number {

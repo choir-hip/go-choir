@@ -640,10 +640,9 @@ export function spanText(s: Span): string {
 
 /** The scenario's output lines as the server writes them (v2_project.go renderScenario), from the flat arena: the defaults, then each param at its min and at its max with the others at their defaults. */
 function flatOutputLines(s: NonNullable<TypedBlock['scenario']>): string[] {
-  const defaults: Record<string, number> = {};
-  for (const p of s.params) defaults[p.name] = p.default;
-  const rows: { label: string; env: Record<string, number> }[] = [{ label: 'the defaults', env: defaults }];
-  for (const p of s.params) for (const end of [p.min, p.max]) rows.push({ label: `${p.name}=${formatNumber(end)}`, env: { ...defaults, [p.name]: end } });
+  const defaults = new Map(s.params.map(p => [p.name, p.default] as const));
+  const rows = [{ label: 'the defaults', env: defaults }];
+  for (const p of s.params) for (const end of [p.min, p.max]) rows.push({ label: `${p.name}=${formatNumber(end)}`, env: new Map(defaults).set(p.name, end) });
   return s.outputs.map((o) => `- ${o.name} (${o.unit}): ` + rows.map((r) => `${formatNumber(evalFlat(o.expr, r.env))} at ${r.label}`).join('; '));
 }
 
@@ -668,29 +667,30 @@ const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > 
 
 /** The values a listener chose, `key=value` joined by `;` (key is `<block id>/<param>`); anything malformed or unknown is ignored. */
 export function parseValues(s: string): Record<string, number> {
-  const out: Record<string, number> = {};
+  const out = new Map<string, number>();
   for (const part of s.split(';')) {
     const i = part.lastIndexOf('=');
     if (i <= 0) continue;
     const v = Number(part.slice(i + 1));
-    if (Number.isFinite(v)) out[part.slice(0, i)] = v;
+    if (Number.isFinite(v)) out.set(part.slice(0, i), v);
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 /** Every scenario block's controls and outputs for the chosen values. A value is held inside its param's range (the evaluator refuses a value outside it); an output that cannot be computed says why and shows no number. */
 export function scenarioView(blocks: TypedBlock[], chosen: Record<string, number>): ScenarioViewOut {
   const params: ParamView[] = [], outs: OutView[] = [];
+  const choices = new Map(Object.entries(chosen));
   for (const b of blocks) {
     const s = b.scenario;
     if (!s) continue;
-    const env: Record<string, number> = {}, base: Record<string, number> = {};
+    const values = new Map<string, number>(), defaults = new Map<string, number>();
     for (const p of s.params) {
       const key = `${b.id}/${p.name}`;
       const step = stepOf(p.min, p.max);
-      const want = Object.prototype.hasOwnProperty.call(chosen, key) ? chosen[key] : p.default;
+      const want = choices.get(key) ?? p.default;
       const value = clamp(Number.isFinite(want) ? want : p.default, p.min, p.max);
-      env[p.name] = value; base[p.name] = p.default;
+      values.set(p.name, value); defaults.set(p.name, p.default);
       params.push({
         block: b.id, key, name: p.name, unit: p.unit, value, text: formatNumber(value), min: p.min, max: p.max, minText: formatNumber(p.min), maxText: formatNumber(p.max),
         down: clamp(onGrid(value - step, step, p.min), p.min, p.max), up: clamp(onGrid(value + step, step, p.min), p.min, p.max),
@@ -699,11 +699,11 @@ export function scenarioView(blocks: TypedBlock[], chosen: Record<string, number
     }
     const rows: { out: FlatOutput; now: number | null; was: number | null; error: string }[] = s.outputs.map((o) => {
       let now: number | null = null, was: number | null = null, error = '';
-      try { now = evalFlat(o.expr, env); was = evalFlat(o.expr, base); } catch (e) { error = (e as Error).message; }
+      try { now = evalFlat(o.expr, values); was = evalFlat(o.expr, defaults); } catch (e) { error = (e as Error).message; }
       return { out: o, now, was, error };
     });
     for (const r of rows) {
-      if (r.error !== '' && Object.keys(chosen).length === 0) throw new Error(`output "${r.out.name}": ${r.error}`);
+      if (r.error !== '' && choices.size === 0) throw new Error(`output "${r.out.name}": ${r.error}`);
       const top = Math.max(Math.abs(r.now ?? 0), Math.abs(r.was ?? 0));
       const frac = (v: number | null): number => (v === null || top === 0 ? 0 : Math.abs(v) / top);
       outs.push({
@@ -807,38 +807,42 @@ export type V4ViewOut = { charts: V4ChartView[]; graphs: V4GraphView[]; scenes: 
 const r1 = (n: number): number => Math.round(n * 10) / 10;
 
 export function parseV4State(s: string): Record<string, string> {
-  const out: Record<string, string> = {};
+  return Object.fromEntries(v4Entries(s));
+}
+
+function v4Entries(s: string): Map<string, string> {
+  const out = new Map<string, string>();
   for (const part of s.split(';')) {
     const i = part.indexOf('=');
     if (i <= 0) continue;
-    out[part.slice(0, i)] = part.slice(i + 1);
+    out.set(part.slice(0, i), part.slice(i + 1));
   }
   return out;
 }
 
 /** Active scene cue scenario param overrides (keyed `<target_block_id>/<param>`), applied only once the listener steps or sets `fr:<scene>` in state. */
 export function sceneParamOverrides(blocks: TypedBlock[], stateStr: string): Record<string, number> {
-  const stMap = parseV4State(stateStr);
-  const out: Record<string, number> = {};
+  const stMap = v4Entries(stateStr);
+  const out = new Map<string, number>();
   for (const b of blocks) {
     const s = b.scene;
     if (!s || s.cues.length === 0) continue;
-    if (!Object.prototype.hasOwnProperty.call(stMap, `fr:${b.id}`)) continue;
-    const rawFrame = stMap[`fr:${b.id}`];
+    if (!stMap.has(`fr:${b.id}`)) continue;
+    const rawFrame = stMap.get(`fr:${b.id}`);
     const frame = rawFrame !== undefined && Number.isFinite(Number(rawFrame)) ? Number(rawFrame) : s.cues[0].start_frame;
     const st = stateAt(s, frame);
     if (st.target_block_id === '') continue;
     const targetBlock = blocks.find((cand) => cand.scenario && (cand.id === st.target_block_id || cand.id === `v2-${st.target_block_id}`));
     const targetId = targetBlock ? targetBlock.id : st.target_block_id;
     for (const [name, val] of Object.entries(st.param_values)) {
-      out[`${targetId}/${name}`] = val;
+      out.set(`${targetId}/${name}`, val);
     }
   }
-  return out;
+  return Object.fromEntries(out);
 }
 
 export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
-  const stMap = parseV4State(stateStr);
+  const stMap = v4Entries(stateStr);
   const activeBlockSet = new Set<string>();
   const focusByBlock = new Map<string, Set<string>>();
   const markFocus = (bid: string, fids: string[]): void => {
@@ -851,7 +855,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
   for (const b of blocks) {
     const s = b.scene;
     if (!s || s.cues.length === 0) continue;
-    const rawFrame = stMap[`fr:${b.id}`];
+    const rawFrame = stMap.get(`fr:${b.id}`);
     const resetFrame = s.cues[0]?.start_frame ?? 0;
     const frame = rawFrame !== undefined && Number.isFinite(Number(rawFrame)) ? Number(rawFrame) : resetFrame;
     const st = stateAt(s, frame);
@@ -900,7 +904,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
       const barW = Math.max(2, Math.min(36, barStep * 0.85));
       const unit = c.y_unit ?? '';
       const fmtVal = (v: number): string => (unit === '' ? formatNumber(v) : `${formatNumber(v)}${unitSeparator(unit)}${unit}`);
-      const selectedKey = stMap[`pt:${b.id}`] ?? '';
+      const selectedKey = stMap.get(`pt:${b.id}`) ?? '';
       let selectedDetail = 'Select a point to inspect its value.';
       const bars: V4ChartBar[] = [], lines: V4ChartLine[] = [], dots: V4ChartDot[] = [], points: V4ChartPointBtn[] = [], summaries: V4TextItem[] = [];
 
@@ -919,7 +923,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
         }
         s.points.forEach((p, pi) => {
           const pkey = `${s.id}:${pi}`;
-          const [cx, cy] = coords[pi];
+          const [cx, cy] = coords[+pi];
           const selected = selectedKey === pkey;
           const detail = `${p.label ?? `${s.label} · ${p.x}`}: ${fmtVal(p.y)}`;
           if (selected) selectedDetail = detail;
@@ -978,7 +982,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
           });
         });
       }
-      const selectedId = stMap[`nd:${b.id}`] ?? '';
+      const selectedId = stMap.get(`nd:${b.id}`) ?? '';
       let selectedDetail = 'Select a node to inspect its status and detail.';
       const labelById = new Map(g.nodes.map((n) => [n.id, n.label]));
       const nodes: V4GraphNodeView[] = g.nodes.map((n) => {
@@ -996,7 +1000,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
     }
     if (b.scene) {
       const s = b.scene;
-      const rawFrame = stMap[`fr:${b.id}`];
+      const rawFrame = stMap.get(`fr:${b.id}`);
       const resetFrame = s.cues[0]?.start_frame ?? 0;
       const frame = rawFrame !== undefined && Number.isFinite(Number(rawFrame)) ? Number(rawFrame) : resetFrame;
       const st = stateAt(s, frame);
@@ -1004,7 +1008,7 @@ export function v4View(blocks: TypedBlock[], stateStr: string): V4ViewOut {
       const hasPrev = idx > 0;
       const hasNext = idx >= 0 && idx < s.cues.length - 1;
       const prevFrame = hasPrev ? s.cues[idx - 1].start_frame : resetFrame;
-      const nextFrame = hasNext ? s.cues[idx + 1].start_frame : st.clamped_frame;
+      const nextFrame = hasNext ? s.cues[+(idx + 1)].start_frame : st.clamped_frame;
       const cues: V4SceneCueView[] = s.cues.map((c, i) => ({
         id: c.id, words: c.spoken_text, target: c.target_block_id, focus: c.focus_ids,
         label: `${i + 1}. ${formatNumber(c.start_frame / s.fps)}s`,

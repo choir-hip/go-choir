@@ -1,4 +1,5 @@
 import {normalizeChoirDeskV4Response} from '../AutoradioLab/choir-desk-v4-model.ts'
+import {withDeadline} from './timeout-host.ts'
 
 type Item={id:string,target:string,focus:string[],label:string,value:string,detail:string}
 type Edge={from:number,to:number,path:string,relation:string}
@@ -36,7 +37,7 @@ export function deskPage(raw:unknown,now:number){
 }
 
 export async function readDesk(){
- const res=await fetch('https://choir.news/api/desk/choir/textures',{credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000)})
+ const res=await fetch('https://choir.news/api/desk/choir/textures',{credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',...withDeadline(8000)})
  if(!res.ok)throw Error('Desk unavailable')
  return deskPage(await res.json(),Date.parse(res.headers.get('Date')||''))
 }
@@ -47,7 +48,7 @@ export async function liveDesk(request:typeof fetch,origin:string,owner:string){
  const site='https://choir.news'
  async function read(path:string,privateRead:boolean){
    const res=await request(site+path,{credentials:privateRead?'include':'omit',redirect:'error',
-     cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(8000)})
+     cache:'no-store',referrerPolicy:'no-referrer',...withDeadline(8000)})
    if(!res.ok)throw Error('Reading unavailable')
    return {body:await res.json(),now:Date.parse(res.headers.get('Date')||'')}
  }
@@ -228,7 +229,7 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean,
      row.title=m.caption||''
      row.detail=''
      row.grid=[{cells:m.columns.map(c=>({text:c.label,numeric:c.numeric,date:''}))},...m.rows.map(r=>({cells:r.cells.map((c,i)=>({
-       text:c.value+(c.unit?(/^[\p{L}\p{N}]/u.test(c.unit)?' ':'')+c.unit:''),numeric:m.columns[i].numeric,date:c.as_of||''
+       text:c.value+(c.unit?(/^[\p{L}\p{N}]/u.test(c.unit)?' ':'')+c.unit:''),numeric:m.columns[+i].numeric,date:c.as_of||''
      }))}))]
    }else if(b.timeline){
      row.detail=''
@@ -257,7 +258,7 @@ export function tablePanel(rows:string[][],cut:boolean):Panel{
  const label=cut||rows.length>300||columns>width?'Preview · '+sample.length+' rows × '+width+' columns':''
  const table=panel('file','matrix',label)
  table.grid=sample.map(row=>({cells:Array.from({length:width},(_,i)=>{
-   const text=row[i]??''
+   const text=row[+i]??''
    return {text,numeric:/^[+-]?\d+(?:\.\d+)?%?$/.test(text),date:''}
  })}))
  return table

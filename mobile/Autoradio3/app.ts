@@ -1,4 +1,7 @@
+export const grants = "clock\ncrypto.random";
+
 import {sanitized} from '../AutoradioLab/mail-sanitize.ts'
+import {withDeadline} from './timeout-host.ts'
 import {crumbsOf,sortEntries,sortKey} from '../AutoradioLab/files-model.ts'
 import { headlineAndRest, hostKey } from '../AutoradioLab/reader-source-text.ts';
 // Pure transforms for the clean Exact 3 Autoradio client: the public front
@@ -210,7 +213,7 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
       const matches=id?groups.get(id):undefined
       const offset=offsets.get(id??'')??0
       if(id)offsets.set(id,offset+1)
-      const quotes=id && matches && matches.length===counts.get(id)?matches[offset]:[]
+      const quotes=id && matches && matches.length===counts.get(id)?matches[+offset]:[]
       const unique=id && !matches && bySource.get(id)
       const snapshot=[...new Set(quotes)].join('\n\n')||(unique&&unique.length===1?unique[0]:'')
       runs.push({...mark,excerpt:snapshot||mark.excerpt,pigmentQuote:snapshot||mark.pigmentQuote})
@@ -248,7 +251,7 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
   }).filter((b,i)=>i!==0 || b.kind!=='heading' || b.text!==title.trim());
 }
 
-import { samples, readCut, playableClip } from './cut.ts';
+import { samples, readCut, playableClip } from './cut-host.ts';
 
 import { resolveVoice, voiceSampleLine, VOICES } from '../AutoradioLab/voice-catalog.ts';
 export function narrators(): {id:string; label:string}[] {
@@ -292,7 +295,8 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
 type ArticleReference = { id?: string|null; route?: string | null; excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
 type ReaderSource = { excerpt: string; numbers: string; url: string; host: string; title: string };
 
-import {publicationRoute,verifiedRevision} from './publication-route.ts'
+import {publicationRoute,verifiedRevision,previousRevision,revisionLink} from './publication-route.ts'
+export {revisionLink} from './publication-route.ts'
 
 export function presentSources(refs: ArticleReference[] | null, readerPage = ""): ReaderSource[] {
   const pages = new Map<string, { url: string; host: string; title: string; excerpt: string; marks: Set<number> }>();
@@ -322,12 +326,6 @@ export function presentSources(refs: ArticleReference[] | null, readerPage = "")
     .map(({ordered, ...page}) => ({...page, numbers: ordered.join(', ')}));
 }
 
-// Match the public producer's versionPermalink for a single canonical slug.
-export function revisionLink(bare: string, permalink: string, revision: number): string {
-  if (!verifiedRevision(bare, permalink, revision)) return '';
-  return 'https://choir.news' + permalink;
-}
-
 // Only follow published neighbors. A failed publish can leave holes.
 export function publicationSteps(bare:string, permalink:string, revision:number,
   nav?:{revision:number,prev:number,next?:number|null,latest?:number|null}|null) {
@@ -342,13 +340,6 @@ export function publicationSteps(bare:string, permalink:string, revision:number,
   if (next>revision && next<latest) add(next,'Next')
   if (latest>revision) add(latest,'Latest')
   return steps
-}
-
-export function previousRevision(bare: string, permalink: string, revision: number,
-  nav?: {revision: number, prev: number} | null): string {
-  if (!nav || nav.revision !== revision || nav.prev >= revision ||
-      !revisionLink(bare, permalink, revision)) return '';
-  return revisionLink(bare, bare + '/v' + nav.prev, nav.prev);
 }
 
 // Keep the article rows mounted while queue membership changes. Return one
@@ -370,7 +361,7 @@ export function paperChoices(listings: PaperItem[], tracks: PaperItem[], index: 
   });
 }
 
-import { isSlowHost } from '../AutoradioLab/slow-host.ts';
+import { isSlowHost } from './slow-host-host.ts';
 
 import {paintControls} from './surface-host.ts'
 export function slowMotionHost(id:string,paper:string,paper2:string,inks:string,reduced:boolean): boolean {
@@ -405,7 +396,7 @@ export function fieldLayers(seed: string, width: number, height: number, body = 
   const surface = tileBody || (room ? paper : body);
   const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${surface}|${under}|${tileBody ? fg : room ? '' : inks}`, palette) : { pigment: '', light: '', dark: '' };
   return g.coats.map((coat, id) => ({
-    id, d: coat.d, under, role: coat.role, warm: g.warm, animated: !isSlowHost(), alpha: g.veil ? (tones.veil[id] ?? coat.opacity) : coat.opacity,
+    id, d: coat.d, under, role: coat.role, warm: g.warm, animated: !isSlowHost(), alpha: g.veil ? (tones.veil[+id] ?? coat.opacity) : coat.opacity,
     ink: coat.role === 'body' ? surface : coat.role === 'halo' ? (tileHalo || tones.halo) : under,
     view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
     offset: -g.bleed, width: width + 2 * g.bleed, height: height + 2 * g.bleed,
@@ -517,14 +508,9 @@ export async function addFile(owner:string,computer:string,area:string,key:strin
   return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
 }
 
-import {mailWrite,stageMail,type MailFile} from './mail-write.ts'
+import {mailWrite,type MailFile} from './mail-write.ts'
 export async function mailAction(attempt:number,owner:string,computer:string,id:string,version:string,to:string,subject:string,text:string,reply:string,files:MailFile[]):Promise<{attempt:number,owner:string,computer:string,state:string,id:string,version:string}>{
   const result=await mailWrite(fetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply,files)
-  return {attempt,owner,computer,...result}
-}
-
-export async function attachMail(attempt:number,owner:string,computer:string,files:MailFile[]){
-  const result=await stageMail(fetch,browserOrigin())(owner,computer,files.length,files.reduce((sum,f)=>sum+f.size,0),await chooseFile())
   return {attempt,owner,computer,...result}
 }
 
@@ -543,10 +529,8 @@ export async function listenerChoice(owner:string,key:string,op:string):Promise<
   return {state:await moderate(fetch,browserOrigin(),owner,key,op)}
 }
 
-import {capture,recordOp} from './record-host.ts'
+import {capture} from './record-host.ts'
 export async function takeCapture(key:string):Promise<{key:string,state:string,url:string}>{return capture(key)}
-export async function takeCommand(key:string,owner:string,op:string,text:string):Promise<{state:string}>{return recordOp(key,owner,op,text)}
-
 import {packageChange} from './package-change.ts'
 export async function requestPackage(owner:string,computer:string,key:string,op:string):Promise<{state:string}>{
   return {state:await packageChange(fetch,browserOrigin(),owner,computer,key,op)}
@@ -626,7 +610,7 @@ export async function followedEpisodes(following:{feed:string,title:string,autho
 // for open-ended Texture nodes and reject any different projection.
 export async function storyPanels(schema:string,bare:string,permalink:string,revision:number,version:string,projection:string):Promise<Panel[]>{
   if(!publicationRoute.test(bare)||!Number.isSafeInteger(revision)||revision<1||permalink!==bare+'/v'+revision||!version||!projection)throw Error('Invalid revision')
-  const response=await fetch('/api/platform/publications/resolve?route='+encodeURIComponent(permalink),{credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)})
+  const response=await fetch('/api/platform/publications/resolve?route='+encodeURIComponent(permalink),{credentials:'omit',redirect:'error',...withDeadline(15000)})
   if(response.status!==200)throw Error('Unavailable revision')
   const view=await response.json()
   if(view?.route?.bare!==bare||view.route.permalink!==permalink||view.version?.id!==version||view.version.revision!==revision||view.version.projection_hash!==projection||view.artifact?.body_doc?.schema!==schema)throw Error('Revision changed')

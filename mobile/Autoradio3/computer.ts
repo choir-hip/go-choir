@@ -1,5 +1,6 @@
 // Owner controls use the existing compute monitor and planned-update routes.
 // Only the button action can issue a POST. An ambiguous reply requires a read.
+import {withDeadline} from './timeout-host.ts'
 const refuse=():never=>{throw Error('Cannot verify the selected computer')}
 function client(request:typeof fetch,origin:string,owner:string,id:string){
   if(origin!=='https://choir.news'||!owner||!id||id==='.'||id==='..'||/[\\/\0]/.test(id))return refuse()
@@ -9,7 +10,7 @@ function client(request:typeof fetch,origin:string,owner:string,id:string){
     if(route!=='/auth/session'&&route!=='/api/compute/status')headers['X-Choir-Computer']=id
     if(body)headers['Content-Type']='application/json'
     return request(origin+route,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,
-      credentials:'include',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)})
+      credentials:'include',cache:'no-store',redirect:'error',...withDeadline(15000)})
   }
   async function get(route:string){
     const r=await send(route)

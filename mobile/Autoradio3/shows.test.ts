@@ -71,3 +71,40 @@ test('latest episodes use dates, never enclosures, and retain healthy shows on p
  expect(rows.items.map(r=>r.title)).toEqual(['May','April'])
  expect(rows.failed).toBe(1)
 })
+
+test('a publisher that never responds is cancelled at the 15 second deadline',async()=>{
+ const priorFetch=globalThis.fetch, priorTimeout=AbortSignal.timeout
+ const deadline=new AbortController()
+ let delay=0
+ try{
+  AbortSignal.timeout=ms=>{delay=ms;return deadline.signal}
+  globalThis.fetch=async(_,init)=>new Promise((_,reject)=>init?.signal?.addEventListener('abort',()=>reject(Error('expired'))))
+  const pending=episodes('https://publisher.example/rss')
+  expect(delay).toBe(15000)
+  deadline.abort()
+  await expect(pending).rejects.toThrow('expired')
+ }finally{globalThis.fetch=priorFetch;AbortSignal.timeout=priorTimeout}
+})
+
+import {startTimeout as startWebTimeout} from './timeout-web.ts'
+import {startTimeout as startHostTimeout,waitDelay as hostWaitDelay,withDeadline as hostWithDeadline} from './timeout-host.ts'
+test('web timeout clears on completion and native timeout safely omits missing AbortSignal.timeout',async()=>{
+ const priorSet=globalThis.setTimeout, priorClear=globalThis.clearTimeout
+ let cleared=0
+ try{
+  globalThis.setTimeout=(()=>42 as unknown as ReturnType<typeof setTimeout>) as typeof setTimeout
+  globalThis.clearTimeout=((id:unknown)=>{if(id===42)cleared++}) as typeof clearTimeout
+  const clear=startWebTimeout(new AbortController(),15000)
+  clear()
+  expect(cleared).toBe(1)
+ }finally{globalThis.setTimeout=priorSet;globalThis.clearTimeout=priorClear}
+
+ const priorTimeout=AbortSignal.timeout
+ try{
+  ;(AbortSignal as unknown as {timeout?:unknown}).timeout=undefined
+  expect(hostWithDeadline(15000)).toEqual({})
+  const clear=startHostTimeout(new AbortController(),15000)
+  clear()
+  await hostWaitDelay(350)
+ }finally{AbortSignal.timeout=priorTimeout}
+})

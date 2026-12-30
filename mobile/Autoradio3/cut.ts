@@ -1,19 +1,13 @@
 import {episodeMedia} from './shows.ts'
-import { parsePodcastClip, usableFingerprint, type PodcastClip } from '../AutoradioLab/clip-fingerprint.ts';
+import type { PodcastClip } from '../AutoradioLab/clip-record.ts';
+import { playableClip } from './playable-clip.ts';
+export { playableClip } from './playable-clip.ts';
 import { createClipLocator, type ClipLocation } from '../AutoradioLab/clip-locator.ts';
 
 import { briefings, renderSample } from './briefing.ts';
 type Locate = (clip: PodcastClip, signal: AbortSignal) => Promise<ClipLocation>;
 type Brief = typeof briefings.render;
 type Cut = { key: string; url: string; seconds: number; reason: string };
-
-export function playableClip(record: string) {
-  const clip = parsePodcastClip(record);
-  if (!clip || !clip.fingerprint || !usableFingerprint(clip.fingerprint) ||
-      clip.fingerprint.start < 0 || clip.fingerprint.end - clip.fingerprint.start > 900 ||
-      new URL(clip.audioURL).protocol !== 'https:') return null;
-  return clip;
-}
 
 // The selected row owns the only cut. The queue itself holds no media bytes.
 export function createCutSource(locate: Locate, brief: Brief = briefings.render) {

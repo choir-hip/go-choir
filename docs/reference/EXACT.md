@@ -1341,8 +1341,29 @@ Use the pinned compiler under the Mac build lock for `exact check web`,
 `exact check ios` and `exact check android` against that directory.
 The stage uses extensionless local imports and type re-exports. Keep
 helpers private in app.ts unless declared as Contract operations.
-The native hosts still refuse the fingerprint FFT. The stage includes
-the real audio path and must never substitute the old diagnostic stub.
+On December 30 the f8b8fc9bf6 admission compiler accepted the shared
+TypeScript on all three targets. For this check only, replace each
+`origin serving` and following root-relative URL with one absolute
+`https://choir.news/` URL in the temporary host copy. When the TypeScript
+tools live outside the default cache, set `EXACT_TS_TOOLS_DIR` to the
+directory containing the versioned esbuild/tsc folder and
+`bin/exact-ts-build`. Inspect both the message and the `actual` field in
+the JSON. A missing Android driver appears only as a warning.
+
+The stage shares clip validation in `clip-record.ts`. Web alone loads the
+locator, FFT, Mesm, browser commands and slow-host detector. Native accepts
+safe publisher enclosures, returns a refusal for speech and excerpts until
+the Deck is connected, and uses field tier 2. The entry grants `clock` and
+`crypto.random` on separate lines. Numeric indices that the compiler cannot
+infer use unary plus. Text keys use named fields or maps with plain records
+at the API boundary.
+
+Admission does not exercise native I/O. At this pin ibex installs
+`AbortController` and `AbortSignal.abort` without timers or
+`AbortSignal.timeout`/`AbortSignal.any` (`js/ibex/src/web_events.rs`).
+`timeout-web.ts` keeps Web's `setTimeout`/`clearTimeout` cancellation and
+`AbortSignal.timeout`, while `timeout-host.ts` feature-detects `AbortSignal.timeout`
+so native requests never throw `TypeError` on ibex3.
 
 ### Exact 3 native public listening build
 

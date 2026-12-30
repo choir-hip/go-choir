@@ -32,7 +32,7 @@ export type EpubBook = { title: string; author: string; language: string; chapte
 export type EpubErrorKind = 'notAZip' | 'truncated' | 'unsupported' | 'tooLarge' | 'corrupt' | 'missing' | 'protected';
 export class EpubError extends Error {
   constructor(public kind: EpubErrorKind, public detail: string) {
-    const messages: Record<EpubErrorKind, string> = {
+    const messages = new Map(Object.entries({
       notAZip: 'This file is not a readable e-book (it is not a ZIP).',
       truncated: 'This e-book file is cut short or damaged.',
       unsupported: `This e-book uses something that cannot be read here yet: ${detail}.`,
@@ -40,15 +40,15 @@ export class EpubError extends Error {
       corrupt: `This e-book is damaged: ${detail}.`,
       missing: `This e-book is incomplete: ${detail} is missing.`,
       protected: 'This book is protected and cannot be opened.',
-    };
-    super(messages[kind]);
+    } satisfies Record<EpubErrorKind, string>));
+    super(messages.get(kind));
     this.name = 'EpubError';
   }
 }
 
 const enc = new TextDecoder('utf-8');
-const u16 = (d: Uint8Array, o: number): number | null => (o >= 0 && o + 2 <= d.length ? d[o] | (d[o + 1] << 8) : null);
-const u32 = (d: Uint8Array, o: number): number | null => (o >= 0 && o + 4 <= d.length ? (d[o] | (d[o + 1] << 8) | (d[o + 2] << 16) | (d[o + 3] << 24)) >>> 0 : null);
+const u16 = (d: Uint8Array, o: number): number | null => (o >= 0 && o + 2 <= d.length ? d[+o] | (d[+(o + 1)] << 8) : null);
+const u32 = (d: Uint8Array, o: number): number | null => (o >= 0 && o + 4 <= d.length ? (d[+o] | (d[+(o + 1)] << 8) | (d[+(o + 2)] << 16) | (d[+(o + 3)] << 24)) >>> 0 : null);
 
 let crcTable: Uint32Array | null = null;
 function crc32(data: Uint8Array): number {
@@ -199,12 +199,12 @@ class Zip {
 
 // ---------------------------------------------------------------- linear XML scanner (O(N), zero lazy regexes)
 
-const ENTITIES: Record<string, string> = {
+const ENTITIES = new Map(Object.entries({
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', mdash: '—', ndash: '–', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“',
   rdquo: '”', copy: '©', reg: '®', trade: '™', eacute: 'é', egrave: 'è', agrave: 'à', aacute: 'á', ccedil: 'ç', ouml: 'ö', uuml: 'ü',
   auml: 'ä', ntilde: 'ñ', times: '×', middot: '·', bull: '•', deg: '°', laquo: '«', raquo: '»', shy: '­', thinsp: ' ', ensp: ' ',
   emsp: ' ', euro: '€', pound: '£', para: '¶', sect: '§', dagger: '†', zwj: '', zwnj: '', lrm: '', rlm: '',
-};
+} satisfies Record<string, string>));
 function decodeEntities(s: string): string {
   if (!s.includes('&')) return s;
   return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]+);/g, (_whole, ref: string) => {
@@ -213,9 +213,7 @@ function decodeEntities(s: string): string {
       if (!Number.isFinite(n) || n <= 0 || n > 0x10ffff) return '';
       try { return String.fromCodePoint(n); } catch { return ''; }
     }
-    if (Object.hasOwn(ENTITIES, ref)) return ENTITIES[ref];
-    const low = ref.toLowerCase();
-    return Object.hasOwn(ENTITIES, low) ? ENTITIES[low] : '';
+    return ENTITIES.get(ref) ?? ENTITIES.get(ref.toLowerCase()) ?? '';
   });
 }
 const localName = (n: string): string => (n.includes(':') ? n.slice(n.lastIndexOf(':') + 1) : n).toLowerCase();
@@ -228,22 +226,22 @@ function attr(tag: string, name: string, maxLen = MAX_ATTR_CHARS, rejectOverMax 
   const hasPrefix = wanted.includes(':');
   const len = tag.length;
   let i = 1;
-  while (i < len && !isWs(tag.charCodeAt(i)) && tag[i] !== '>' && tag[i] !== '/') i++;
+  while (i < len && !isWs(tag.charCodeAt(i)) && tag[+i] !== '>' && tag[+i] !== '/') i++;
   while (i < len) {
-    while (i < len && (isWs(tag.charCodeAt(i)) || tag[i] === '/' || tag[i] === '>')) i++;
+    while (i < len && (isWs(tag.charCodeAt(i)) || tag[+i] === '/' || tag[+i] === '>')) i++;
     if (i >= len) break;
     const ns = i;
-    while (i < len && !isWs(tag.charCodeAt(i)) && tag[i] !== '=' && tag[i] !== '>' && tag[i] !== '/') i++;
+    while (i < len && !isWs(tag.charCodeAt(i)) && tag[+i] !== '=' && tag[+i] !== '>' && tag[+i] !== '/') i++;
     const ne = i;
     if (ne === ns) { i++; continue; }
     const rawName = tag.slice(ns, ne);
     while (i < len && isWs(tag.charCodeAt(i))) i++;
-    if (i >= len || tag[i] !== '=') continue;
+    if (i >= len || tag[+i] !== '=') continue;
     i++;
     while (i < len && isWs(tag.charCodeAt(i))) i++;
     let valStart = i;
     let valEnd = i;
-    if (i < len && (tag[i] === '"' || tag[i] === "'")) {
+    if (i < len && (tag[+i] === '"' || tag[+i] === "'")) {
       const q = tag[i++];
       valStart = i;
       const close = tag.indexOf(q, i);
@@ -251,7 +249,7 @@ function attr(tag: string, name: string, maxLen = MAX_ATTR_CHARS, rejectOverMax 
       else { valEnd = close; i = close + 1; }
     } else {
       valStart = i;
-      while (i < len && !isWs(tag.charCodeAt(i)) && tag[i] !== '>') i++;
+      while (i < len && !isWs(tag.charCodeAt(i)) && tag[+i] !== '>') i++;
       valEnd = i;
     }
     const matched = hasPrefix ? rawName.toLowerCase() === wanted : localName(rawName) === wanted;
@@ -275,12 +273,12 @@ function findRawClose(src: string, from: number, targetLocal: string): number {
     let q = p + 2;
     while (q < len && isWs(src.charCodeAt(q))) q++;
     const ns = q;
-    while (q < len && !isWs(src.charCodeAt(q)) && src[q] !== '>' && src[q] !== '/' && src[q] !== '<') q++;
+    while (q < len && !isWs(src.charCodeAt(q)) && src[+q] !== '>' && src[+q] !== '/' && src[+q] !== '<') q++;
     if (q > ns && localName(src.slice(ns, q)) === targetLocal) {
       while (q < len && isWs(src.charCodeAt(q))) q++;
-      if (q < len && src[q] === '>') return q + 1;
+      if (q < len && src[+q] === '>') return q + 1;
     }
-    p = src.indexOf('</', src[q] === '<' ? q : (q > p ? q : p + 2));
+    p = src.indexOf('</', src[+q] === '<' ? q : (q > p ? q : p + 2));
   }
   return -1;
 }
@@ -299,7 +297,7 @@ const trimNewlines = (s: string): string => {
 function scanTokens(src: string, budget?: ParseBudget): (Tag | { text: string })[] {
   const out: (Tag | { text: string })[] = [];
   const skipStack: string[] = [];
-  const skipCounts: Record<string, number> = { script: 0, style: 0, svg: 0, math: 0 };
+  const skipCounts = new Map<string, number>();
   const hitTag = (): void => {
     if (budget && ++budget.tags > MAX_TAGS) throw new EpubError('tooLarge', 'it has too much markup to open');
   };
@@ -311,11 +309,11 @@ function scanTokens(src: string, budget?: ParseBudget): (Tag | { text: string })
       const end = findRawClose(src, i, top);
       if (end < 0) break;
       skipStack.pop();
-      skipCounts[top]--;
+      skipCounts.set(top, skipCounts.get(top)! - 1);
       i = end;
       continue;
     }
-    const ch = src[i];
+    const ch = src[+i];
     if (ch !== '<') {
       const next = src.indexOf('<', i);
       const stop = next < 0 ? len : next;
@@ -381,7 +379,7 @@ function scanTokens(src: string, budget?: ParseBudget): (Tag | { text: string })
     let quote = '';
     let found = false;
     while (j < len) {
-      const c = src[j];
+      const c = src[+j];
       if (quote !== '') {
         if (c === quote) quote = '';
       } else if (c === '"' || c === "'") {
@@ -403,10 +401,10 @@ function scanTokens(src: string, budget?: ParseBudget): (Tag | { text: string })
       const name = localName(full.slice(ns, ne));
       if (name === '') continue;
       if (SKIP_TAGS.has(name)) {
-        if (skipCounts[name] > 0) {
+        if ((skipCounts.get(name) ?? 0) > 0) {
           while (skipStack.length > 0) {
             const popped = skipStack.pop()!;
-            skipCounts[popped]--;
+            skipCounts.set(popped, skipCounts.get(popped)! - 1);
             if (popped === name) break;
           }
         }
@@ -423,7 +421,7 @@ function scanTokens(src: string, budget?: ParseBudget): (Tag | { text: string })
       const name = localName(full.slice(ns, ne));
       if (name === '') continue;
       if (SKIP_TAGS.has(name)) {
-        if (!self) { skipStack.push(name); skipCounts[name]++; }
+        if (!self) { skipStack.push(name); skipCounts.set(name, (skipCounts.get(name) ?? 0) + 1); }
       } else if (skipStack.length === 0) {
         out.push({ end: false, name, full, self });
       }
@@ -451,7 +449,7 @@ function parseOpf(xml: string, opfPath: string, budget?: ParseBudget): Opf {
   const spine: { idref: string; linear: boolean }[] = [];
   const seenIdrefs = new Set<string>();
   const opfDirParts = baseDirPartsOf(opfPath) ?? [];
-  const meta: Record<string, string> = { title: '', creator: '', language: '' };
+  const meta = new Map<string, string>();
   let curMeta = '';
   const metaParts: string[] = [];
   let metaLen = 0;
@@ -467,7 +465,7 @@ function parseOpf(xml: string, opfPath: string, budget?: ParseBudget): Opf {
     if (t.end) {
       if (curMeta !== '' && t.name === curMeta) {
         const cleaned = metaParts.join('').replace(/\s+/g, ' ').trim();
-        if (cleaned !== '' && meta[curMeta] === '') meta[curMeta] = cleaned;
+        if (cleaned !== '' && !meta.has(curMeta)) meta.set(curMeta, cleaned);
         curMeta = '';
         metaParts.length = 0;
         metaLen = 0;
@@ -493,12 +491,12 @@ function parseOpf(xml: string, opfPath: string, budget?: ParseBudget): Opf {
         spine.push({ idref, linear: true });
       }
     } else if (!t.self && (t.name === 'title' || t.name === 'creator' || t.name === 'language')) {
-      curMeta = meta[t.name] === '' ? t.name : '';
+      curMeta = meta.has(t.name) ? '' : t.name;
       metaParts.length = 0;
       metaLen = 0;
     }
   }
-  return { items, spine, title: meta.title, author: meta.creator, language: meta.language };
+  return { items, spine, title: meta.get('title') ?? '', author: meta.get('creator') ?? '', language: meta.get('language') ?? '' };
 }
 
 function parseXhtml(src: string, chapterPath: string, zip: Zip, maxBlocks = MAX_BLOCKS, budget?: ParseBudget): { title: string; blocks: EpubBlock[]; images: string[] } {
@@ -814,7 +812,7 @@ export async function parseEpub(data: Uint8Array, tick?: () => Promise<void>): P
     if (tick) await tick();
   }
 
-  const images: Record<string, EpubImage> = {};
+  const images = new Map<string, EpubImage>();
   if (usedImages.length > MAX_IMAGES) throw new EpubError('tooLarge', `it has more than ${MAX_IMAGES} pictures`);
   let imageBytes = 0;
   for (const path of usedImages) {
@@ -826,13 +824,13 @@ export async function parseEpub(data: Uint8Array, tick?: () => Promise<void>): P
     const bytes = await zip.read(e);
     const mime = imageMime(bytes);
     if (!mime) continue;
-    images[path] = { bytes, mime: mime.mime, ext: mime.ext };
+    images.set(path, { bytes, mime: mime.mime, ext: mime.ext });
   }
   // A picture whose bytes were missing or refused falls back to its alt text.
   for (const chapter of chapters) {
-    for (const b of chapter.blocks) if (b.kind === 'image' && !images[b.image]) { b.kind = 'paragraph'; b.text = b.text === '' ? '[image]' : `[image: ${b.text}]`; b.image = ''; }
+    for (const b of chapter.blocks) if (b.kind === 'image' && !images.has(b.image)) { b.kind = 'paragraph'; b.text = b.text === '' ? '[image]' : `[image: ${b.text}]`; b.image = ''; }
   }
-  return { title: opf.title, author: opf.author, language: opf.language, chapters, images, warnings };
+  return { title: opf.title, author: opf.author, language: opf.language, chapters, images: Object.fromEntries(images), warnings };
 }
 
 // The original-file reader shares these bounded archive and token primitives.

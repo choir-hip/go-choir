@@ -33,9 +33,8 @@ const list = <T>(c: Check<T>): Check<T[]> => (v) => (Array.isArray(v) ? v.map(c)
 type Shaped<F extends Record<string, Check<unknown>>> = { [K in keyof F]: ReturnType<F[K]> };
 const shape = <F extends Record<string, Check<unknown>>>(fields: F): Check<Shaped<F>> => (v) => {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return fail();
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(fields)) out[key] = fields[key]((v as Record<string, unknown>)[key]);
-  return out as Shaped<F>;
+  const input = new Map(Object.entries(v));
+  return Object.fromEntries(Object.entries(fields).map(([key, check]) => [key, check(input.get(key))])) as Shaped<F>;
 };
 
 const TIERS = ['public', 'owner'] as const;

@@ -117,7 +117,7 @@ export function brushPaint(key: string, theme: object): BrushPaint {
   const [b, u, own] = key.split('|'), body = hex(b), under = hex(u);
   const none = { pigment: '', light: '', dark: '' };
   if (!body || !under) return { key, ...none, coats: [] };
-  const inks = (own && own !== 'ground' ? own.split(';') : ['fg', 'muted', 'accent', 'accent2', 'onAccent', 'success', 'danger'].map((k) => t[k])).map(hex).filter((c) => c !== '');
+  const inks = (own && own !== 'ground' ? own.split(';') : [t.fg, t.muted, t.accent, t.accent2, t.onAccent, t.success, t.danger]).map(hex).filter((c) => c !== '');
   if (own === 'ground') {
     const g = groundWash(body, under, inks);
     return { key, ...none, coats: [g.base, g.block, g.light, g.dark].map((tint, id) => ({ id, tint })) };

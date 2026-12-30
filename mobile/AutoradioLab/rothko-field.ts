@@ -132,7 +132,7 @@ export function sha256Bytes(input: string | Uint8Array | ArrayBuffer | ArrayBuff
   const total = ((data.length + 9 + 63) >> 6) << 6;
   const padded = new Uint8Array(total);
   padded.set(data);
-  padded[data.length] = 0x80;
+  padded[+data.length] = 0x80;
   const hi = Math.floor(bitLength / 4294967296);
   const lo = bitLength >>> 0;
   padded[total - 8] = (hi >>> 24) & 0xff;
@@ -536,13 +536,16 @@ export const ROTHKO_NEIGHBOR_FAMILIES: Record<string, readonly GamutSpec[]> = Ob
   ]),
 });
 
+const neighborFamilies = new Map(Object.entries(ROTHKO_NEIGHBOR_FAMILIES));
+const gamutPresets = new Map(Object.entries(ROTHKO_GAMUT_PRESETS));
+
 export function selectIdentityGamut(identity: string = '', presetName = 'rothko-triad-cinnabar'): GamutSpec {
-  const families = ROTHKO_NEIGHBOR_FAMILIES[presetName];
+  const families = neighborFamilies.get(presetName);
   if (families && families.length) {
     const bytes = sha256Bytes(fieldIdentity(identity));
     return families[digestWord(bytes, 0) % families.length];
   }
-  return ROTHKO_GAMUT_PRESETS[presetName] || ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar'];
+  return gamutPresets.get(presetName) || ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar'];
 }
 
 function normalizeDigestBytes(digest: any): Uint8Array {
@@ -727,7 +730,7 @@ export function fitGamutToInks(
   toward?: -1 | 1,
 ) {
   const preset = typeof presetOrSpec === 'string'
-    ? (ROTHKO_GAMUT_PRESETS[presetOrSpec] || ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar'])
+    ? (gamutPresets.get(presetOrSpec) || ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar'])
     : (presetOrSpec || ROTHKO_GAMUT_PRESETS['rothko-triad-cinnabar']);
   let spec: GamutSpec = { ...preset, base: { ...preset.base }, range: { ...preset.range } };
   let gamut = sampleRothkoGamut(contentDigest, spec);
@@ -735,7 +738,7 @@ export function fitGamutToInks(
   const gates = inks.map((ink, i) => ({
     ink,
     min: Array.isArray(minRatio)
-      ? (Number.isFinite(minRatio[i]) ? minRatio[i] : FIELD_MIN_CONTRAST)
+      ? (Number.isFinite(minRatio[+i]) ? minRatio[+i] : FIELD_MIN_CONTRAST)
       : (Number.isFinite(minRatio) ? (minRatio as number) : FIELD_MIN_CONTRAST),
   }));
   const inkRgb = inks.map(toRgb01);
@@ -1003,7 +1006,7 @@ export const VEIL_CAP = 3;
 export function veilOpacity(theme: FieldTheme, unders: string[], halo: string, tier = 2): number[] {
   const t = theme as Record<string, string | undefined>;
   const paper = themeRgb01(theme.paper || theme.paper2, '#3A070B');
-  const behind = ['paper', 'paper2', 'fg', 'muted', 'accent', 'accent2', 'onAccent', 'success', 'danger'].map((k) => (t[k] ? themeRgb01(t[k], '#000000') : paper));
+  const behind = [t.paper, t.paper2, t.fg, t.muted, t.accent, t.accent2, t.onAccent, t.success, t.danger].map((color) => (color ? themeRgb01(color, '#000000') : paper));
   const over = (a: Rgb01, b: Rgb01, o: number): Rgb01 => ({ r: a.r * o + b.r * (1 - o), g: a.g * o + b.g * (1 - o), b: a.b * o + b.b * (1 - o) });
   const joint = (coats: [CoatRole, number, number, number][]): number => 1 - coats.reduce((p, c) => p * (1 - c[3]), 1);
   const through = unders.map((u) => behind.map((c) => PROJECTION.reduce((bg, coat) => over(hexToRgb01(coat[0] === 'halo' ? halo : u), bg, coat[3]), c)));

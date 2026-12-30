@@ -1,3 +1,5 @@
+import {browserOrigin} from './account-host.ts'
+import {withDeadline} from './timeout-host.ts'
 type Turn={slug?:string,text?:string,continuing?:boolean,owner:string,computer:string,thread:string,id:string,words:string,address:string,title:string}
 type Outcome={state:string,answer:string,computer:string,thread:string,id:string,owner:string}
 const origin='https://choir.news'
@@ -49,7 +51,7 @@ export function askClient(request:typeof fetch){
     async function read(path:string,workspace=false){
       const headers:Record<string,string>={accept:'application/json'}
       if(workspace)headers['X-Choir-Computer']=computer
-      const r=await request(origin+path,{headers,credentials:'include',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
+      const r=await request(origin+path,{headers,credentials:'include',redirect:'error',cache:'no-store',...withDeadline(15000)})
       if(!r.ok)throw Error('Unavailable')
       return r.json()
     }
@@ -70,7 +72,7 @@ export function askClient(request:typeof fetch){
       if(send){
         attempted=true
         try{
-          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',signal:AbortSignal.timeout(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,history,page:{address:t.address,title:t.title,text:t.text||undefined}})})
+          const response=await request(origin+'/api/chat/turns',{method:'POST',headers:{'content-type':'application/json',accept:'text/event-stream','X-Choir-Computer':computer},credentials:'include',redirect:'error',...withDeadline(120000),body:JSON.stringify({turn_id:t.id,thread_id:t.thread,words:t.words,target,history,page:{address:t.address,title:t.title,text:t.text||undefined}})})
           if([400,401,403,404,409,413,422,429].includes(response.status)){
             await response.body?.cancel().catch(()=>{})
             return result('refused')
@@ -88,7 +90,7 @@ export function askClient(request:typeof fetch){
   }
 }
 export async function ask(t:Turn,send:boolean):Promise<Outcome>{
-  if(typeof window==='undefined'||window.location.origin!==origin)throw Error('Browser session required')
+  if(browserOrigin()!==origin)throw Error('Browser session required')
   return askClient(fetch)(send?{...t,continuing:!!t.thread,thread:t.thread||crypto.randomUUID(),id:crypto.randomUUID()}:t,send)
 }
 
