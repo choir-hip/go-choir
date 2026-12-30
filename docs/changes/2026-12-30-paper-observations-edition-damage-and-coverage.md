@@ -73,3 +73,11 @@ missing object, including when hydration wraps the file error. Before
 this follow-up, two regression cases yielded false quiet editions and
 a third surfaced a raw storage error. Revert the follow-up to undo these
 three classifications. Empty and route-only policy objects remain valid exclusions. Explicit null fields refuse the observation. Live ranking and access decisions are unchanged.
+
+All four producer handlers now parse raw queries once, reject repeated
+parameters and reject blank or zero timestamps. Capture windows must
+be ordered. In tests before the change a blank at selected live data,
+and a tombstoned first version edge made revision two appear first.
+The observation reader now refuses such chains and rejects repeated
+visibility or route fields while decoding the selected manifest.
+Revert the shared query and chain validation commit to undo this step.

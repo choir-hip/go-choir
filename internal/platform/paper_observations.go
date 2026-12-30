@@ -1222,7 +1222,7 @@ func (r *paperObsTxReader) getObject(ctx context.Context, id string) (objectgrap
 func (r *paperObsTxReader) listEdgesByKind(ctx context.Context, fromID string, kind objectgraph.EdgeKind) ([]objectgraph.Edge, error) {
 	rows, err := r.tx.QueryContext(ctx,
 		`SELECT edge_id, from_id, to_id, kind, metadata, created_at, tombstone
-		 FROM og_edges WHERE from_id = ? AND kind = ? AND tombstone = FALSE ORDER BY created_at`,
+		 FROM og_edges WHERE from_id = ? AND kind = ? ORDER BY created_at`,
 		fromID, string(kind))
 	if err != nil {
 		return nil, fmt.Errorf("paper observations: list edges %s of %s: %w", kind, fromID, err)
@@ -1234,7 +1234,9 @@ func (r *paperObsTxReader) listEdgesByKind(ctx context.Context, fromID string, k
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, edge)
+		if kind == "has_version" || !edge.Tombstone {
+			out = append(out, edge)
+		}
 	}
 	return out, rows.Err()
 }
@@ -1247,6 +1249,9 @@ func (r *paperObsTxReader) publishedVersions(ctx context.Context, publicationCan
 	out := make([]publishedVersion, 0, len(edges))
 	seen := map[int]bool{}
 	for _, edge := range edges {
+		if edge.Tombstone {
+			return nil, "broken_version_chain", nil
+		}
 		if strings.TrimSpace(edge.ToID) == "" {
 			return nil, "corrupt_version_edge", nil
 		}
@@ -1264,6 +1269,18 @@ func (r *paperObsTxReader) publishedVersions(ctx context.Context, publicationCan
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Revision < out[j].Revision })
 	return out, "", nil
+}
+
+// Each supplied policy field must be one string. A map would discard
+// earlier duplicate keys before we could verify them.
+type observedPolicyField struct{ seen bool }
+
+func (f *observedPolicyField) UnmarshalJSON(raw []byte) error {
+	if f.seen || len(raw) == 0 || raw[0] != '"' {
+		return errors.New("ambiguous observation policy field")
+	}
+	f.seen = true
+	return nil
 }
 
 func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID string) (frontManifestFields, string, error) {
@@ -1296,16 +1313,12 @@ func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID
 	}
 	// A route refusal only establishes exclusion for a readable policy.
 	// Keep the actual routing decision with the public front predicate.
-	var policy map[string]json.RawMessage
+	var policy *struct {
+		Visibility observedPolicyField `json:"visibility"`
+		Route      observedPolicyField `json:"route"`
+	}
 	if err := json.Unmarshal(out.AccessPolicy, &policy); err != nil || policy == nil {
 		return out, "corrupt_manifest_policy", nil
-	}
-	// An object may omit either field. Explicit null is not a string,
-	// even though decoding null into a Go string leaves the zero value.
-	for key, value := range policy {
-		if (strings.EqualFold(key, "visibility") || strings.EqualFold(key, "route")) && (len(value) == 0 || value[0] != '"') {
-			return out, "corrupt_manifest_policy", nil
-		}
 	}
 	return out, "", nil
 }
