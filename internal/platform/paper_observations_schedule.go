@@ -147,11 +147,25 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 	windowStart := slotClock.Add(-p.editionInterval)
 	if prevDigest == "" || prevSample.IsZero() {
 		prevRes, rerr := p.svc.ReadPaperObservations(windowStart, slotClock, PaperObservationKindEditionCutoff, 0)
-		if rerr != nil {
-			return fmt.Errorf("read previous Paper edition: %w", rerr)
-		}
-		if len(prevRes.Anomalies) != 0 {
-			return fmt.Errorf("previous Paper edition ledger has %d anomalies", len(prevRes.Anomalies))
+		if rerr != nil || len(prevRes.Anomalies) != 0 {
+			reason := "previous_edition_ledger_corrupt"
+			refusalErr := fmt.Errorf("previous Paper edition ledger has %d anomalies", len(prevRes.Anomalies))
+			if rerr != nil {
+				reason = "previous_edition_ledger_unreadable"
+				refusalErr = fmt.Errorf("read previous Paper edition: %w", rerr)
+			}
+			p.mu.Lock()
+			p.lastEditionDigest = ""
+			p.lastSampleClock = time.Time{}
+			p.mu.Unlock()
+			unavailRec, ferr := p.svc.finalizeUnavailableEditionRecord(slotClock, p.svc.paperObsNow(), windowStart, reason, nil)
+			if ferr != nil {
+				return fmt.Errorf("%w (build unavailable cutoff: %v)", refusalErr, ferr)
+			}
+			if werr := p.svc.RecordPaperObservation(unavailRec); werr != nil {
+				return fmt.Errorf("%w (record unavailable cutoff: %v)", refusalErr, werr)
+			}
+			return refusalErr
 		}
 		if len(prevRes.Records) > 0 {
 			for i := len(prevRes.Records) - 1; i >= 0; i-- {

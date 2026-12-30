@@ -14,6 +14,7 @@ package platform
 
 import (
 	"encoding/json"
+	"io"
 	"log"
 	"math"
 	"os"
@@ -273,8 +274,8 @@ type frontImportanceSnapshot struct {
 
 // snapshotAt reads the configured scores file strictly as of observedAt
 // without mutating the live cache. It enforces no future leakage: a file whose
-// scored_at (or mtime when scored_at is absent) is strictly after observedAt is
-// refused as future_excluded rather than attached.
+// modification time or scored_at is strictly after observedAt is refused as
+// future_excluded rather than attached.
 func (c *frontImportanceCache) snapshotAt(observedAt time.Time) frontImportanceSnapshot {
 	c.mu.Lock()
 	path := c.path
@@ -282,26 +283,34 @@ func (c *frontImportanceCache) snapshotAt(observedAt time.Time) frontImportanceS
 	if path == "" {
 		return frontImportanceSnapshot{status: PaperScoreOverlayUnconfigured}
 	}
-	info, err := os.Stat(path)
+	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return frontImportanceSnapshot{status: PaperScoreOverlayMissing}
 		}
 		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
 	}
-	if info.IsDir() {
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
 		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
+	}
+	if afterInfo, err := f.Stat(); err != nil {
+		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
+	} else if afterInfo.ModTime().After(info.ModTime()) {
+		info = afterInfo
 	}
 	var file frontImportanceFile
 	if err := json.Unmarshal(raw, &file); err != nil || file.Version != 1 {
 		return frontImportanceSnapshot{status: PaperScoreOverlayUnreadable}
 	}
 	observedAt = observedAt.UTC()
-	refTime := info.ModTime().UTC()
+	modTime := info.ModTime().UTC()
+	refTime := modTime
 	scoredAtRaw := strings.TrimSpace(file.ScoredAt)
 	if scoredAtRaw != "" {
 		parsed, perr := parsePaperTimestamp(scoredAtRaw)
@@ -310,16 +319,24 @@ func (c *frontImportanceCache) snapshotAt(observedAt time.Time) frontImportanceS
 		}
 		refTime = parsed
 	}
-	if refTime.After(observedAt) {
+	if modTime.After(observedAt) || refTime.After(observedAt) {
+		futureAt := refTime
+		if modTime.After(futureAt) {
+			futureAt = modTime
+		}
 		return frontImportanceSnapshot{
 			status:   PaperScoreOverlayFutureExcluded,
-			scoredAt: refTime.Format(time.RFC3339Nano),
+			scoredAt: futureAt.Format(time.RFC3339Nano),
 		}
 	}
-	if observedAt.Sub(refTime) > frontImportanceMaxAge {
+	if observedAt.Sub(refTime) > frontImportanceMaxAge || observedAt.Sub(modTime) > frontImportanceMaxAge {
+		staleAt := refTime
+		if modTime.Before(staleAt) {
+			staleAt = modTime
+		}
 		return frontImportanceSnapshot{
 			status:   PaperScoreOverlayStale,
-			scoredAt: refTime.Format(time.RFC3339Nano),
+			scoredAt: staleAt.Format(time.RFC3339Nano),
 		}
 	}
 	var list *sectionlist.Published
