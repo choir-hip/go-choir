@@ -778,13 +778,10 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 		// 3. CitePrediction -> explicit cited Choir forecast events
 		rt.emitTextureRevisionCitations(ctx, wm, ownerID, computerID, docID, revEventID, authorID, committedRev, turn.Handles, cleanCitedStories, cleanCitedPreds, now)
 
-		// Emit multi-horizon prominence commitments over topical entities
-		// (never doc: entities; R56-R58), preserving the author run's IFC labels.
-		// Live Texture wakes that declare no explicit horizons get the canonical
-		// multi-horizon ladder automatically over the story's topical entities
-		// (from write.Entities, else from its cited captures' world-machine
-		// mentions) so prominence is populated for front ranking instead of
-		// falling back solely to recency.
+		// Emit explicit multi-horizon prominence commitments over topical
+		// entities (never doc: entities; R56-R58), preserving the author run's
+		// IFC labels. When a write omits ProminenceHorizons, no synthetic
+		// default ladder is fabricated.
 		if docID != "" {
 			promLabels, declassified := rt.wmProminenceProvenanceLabels(ctx, ownerID, computerID, docID, provLabels)
 			if perr := rt.wmRecordTextureProminence(ctx, wm, authorID, docID, turnKey, cleanEntities, committedRev, promLabels, declassified, turn.Write.Why, cleanProm, now); perr != nil {
@@ -824,24 +821,11 @@ func (r *rlmCallReduction) bundleWorldMachineForTextureTurn(ctx context.Context,
 }
 
 // wmBuildProminenceItems turns explicit TextureWrite.ProminenceHorizons into
-// world-machine forecast items, or -- when the live write declared none -- the
-// canonical multi-horizon ladder with a neutral 0.5 baseline precommitment.
+// world-machine forecast items. When a write omits ProminenceHorizons it
+// returns nil rather than fabricating a synthetic 0.5 default ladder.
 func wmBuildProminenceItems(specs []types.ProminenceForecastSpec, why string, blankSummary bool) []worldmachine.ProminenceForecastItem {
 	if len(specs) == 0 {
-		items := make([]worldmachine.ProminenceForecastItem, 0, len(worldmachine.ProminenceHorizonsHours))
-		for _, h := range worldmachine.ProminenceHorizonsHours {
-			summary := firstNonEmpty(wmClipSummary(why, 512), "automatic baseline prominence forecast")
-			if blankSummary {
-				summary = ""
-			}
-			items = append(items, worldmachine.ProminenceForecastItem{
-				HorizonHours: h,
-				Probability:  0.5,
-				Tense:        worldmachine.TenseForecast,
-				Summary:      summary,
-			})
-		}
-		return items
+		return nil
 	}
 	items := make([]worldmachine.ProminenceForecastItem, 0, len(specs))
 	for _, ps := range specs {
@@ -986,9 +970,9 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 		return nil
 	}
 	items := wmBuildProminenceItems(specs, why, declassified)
-	valueProvenance := worldmachine.ProminenceValueDefault
-	if len(specs) > 0 {
-		valueProvenance = worldmachine.ProminenceValueDeclared
+	if len(items) == 0 {
+		log.Printf("worldmachine: prominence declaration omitted doc=%s rev=%s", docID, revisionKey)
+		return nil
 	}
 	_, err = worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
 		StoryDocID:        docID,
@@ -999,7 +983,7 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 		CreatedAt:         now,
 		Items:             items,
 		SupersedePrevious: true,
-		ValueProvenance:   valueProvenance,
+		ValueProvenance:   worldmachine.ProminenceValueDeclared,
 	})
 	return err
 }

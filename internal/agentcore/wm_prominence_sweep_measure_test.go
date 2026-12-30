@@ -14,8 +14,8 @@ import (
 )
 
 // Failure list (written before implementation):
-//  1. An automatic default ladder is not tagged as default, or an explicit horizon is not tagged declared.
-//  2. The tag is guessed from probability 0.5 instead of the writer's declaration at emission.
+//  1. Omitting prominence_horizons fabricates a synthetic 0.5 default ladder, or an explicit 0.5 declaration is dropped/mislabelled.
+//  2. Historical ProminenceValueDefault events leak into StoryProminenceScore / StoryRevisionProminenceScore, or a newer revision without declarations silently inherits an older revision's score.
 //  3. The router search_discovered/search_provenance_unknown marks are dropped before the world-machine source.
 //  4. Feed polling is not distinguished from a web:read capture, or unknown
 //     read provenance becomes independent; false + search_provenance_unknown
@@ -31,9 +31,11 @@ func TestWMProminenceEmissionTagsValueProvenance(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	wm := rt.store.WorldMachine(owner, computer)
 
+	// (1a) Omitting ProminenceHorizons must emit zero synthetic default events.
 	if err := rt.wmRecordTextureProminence(ctx, wm, worldmachine.NewsroomStoryEntityID("doc-sweep-default"), "doc-sweep-default", "rev-default", []string{"ent:sweep-prov"}, nil, nil, false, "auto default", nil, t0); err != nil {
-		t.Fatalf("wmRecordTextureProminence default: %v", err)
+		t.Fatalf("wmRecordTextureProminence omitted: %v", err)
 	}
+	// (1b) Explicit writer-declared 0.5 must be recorded and tagged declared.
 	if err := rt.wmRecordTextureProminence(ctx, wm, worldmachine.NewsroomStoryEntityID("doc-sweep-declared"), "doc-sweep-declared", "rev-declared", []string{"ent:sweep-prov"}, nil, nil, false, "declared", []types.ProminenceForecastSpec{{HorizonHours: 1, Probability: 0.5, Summary: "declared"}}, t0.Add(time.Minute)); err != nil {
 		t.Fatalf("wmRecordTextureProminence declared: %v", err)
 	}
@@ -43,12 +45,8 @@ func TestWMProminenceEmissionTagsValueProvenance(t *testing.T) {
 	}
 	for _, h := range worldmachine.ProminenceHorizonsHours {
 		id := worldmachine.ProminenceForecastEventID("doc-sweep-default", "rev-default", h)
-		ev, ok := snap.Events[id]
-		if !ok {
-			t.Fatalf("missing default prominence event %s", id)
-		}
-		if got := worldmachine.ProminenceValueProvenance(ev); got != worldmachine.ProminenceValueDefault {
-			t.Fatalf("default ladder %dh provenance = %q, want %q", h, got, worldmachine.ProminenceValueDefault)
+		if _, ok := snap.Events[id]; ok {
+			t.Fatalf("omitted prominence_horizons fabricated synthetic event %s", id)
 		}
 	}
 	declID := worldmachine.ProminenceForecastEventID("doc-sweep-declared", "rev-declared", 1)
@@ -58,6 +56,34 @@ func TestWMProminenceEmissionTagsValueProvenance(t *testing.T) {
 	}
 	if got := worldmachine.ProminenceValueProvenance(decl); got != worldmachine.ProminenceValueDeclared {
 		t.Fatalf("declared 0.5 provenance = %q, want %q", got, worldmachine.ProminenceValueDeclared)
+	}
+
+	// (2a) Historical synthetic default events in the snapshot are excluded from scoring.
+	if _, err := worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
+		StoryDocID: "doc-historical-default", RevisionKey: "rev-hist-1",
+		AuthorEntityID: worldmachine.NewsroomStoryEntityID("doc-historical-default"),
+		TopicalEntities: []string{"ent:sweep-prov"}, CreatedAt: t0,
+		ValueProvenance: worldmachine.ProminenceValueDefault,
+		Items: []worldmachine.ProminenceForecastItem{
+			{HorizonHours: 1, Probability: 0.5, Tense: worldmachine.TenseForecast, Summary: "legacy default"},
+			{HorizonHours: 24, Probability: 0.5, Tense: worldmachine.TenseForecast, Summary: "legacy default"},
+		},
+	}); err != nil {
+		t.Fatalf("seed historical default: %v", err)
+	}
+	histSum, err := rt.StoryProminenceScore(ctx, owner, computer, "doc-historical-default", t0.Add(time.Hour))
+	if err != nil || histSum.HasProminence {
+		t.Fatalf("historical default score = %+v (err=%v), want HasProminence=false", histSum, err)
+	}
+
+	// (2b) Revision-exact prominence never inherits an older revision's score.
+	rev1Sum, err := rt.StoryRevisionProminenceScore(ctx, owner, computer, "doc-sweep-declared", "rev-declared", t0.Add(time.Hour))
+	if err != nil || !rev1Sum.HasProminence {
+		t.Fatalf("rev-declared score = %+v (err=%v), want HasProminence=true", rev1Sum, err)
+	}
+	rev2Sum, err := rt.StoryRevisionProminenceScore(ctx, owner, computer, "doc-sweep-declared", "rev-newer-without-decl", t0.Add(time.Hour))
+	if err != nil || rev2Sum.HasProminence {
+		t.Fatalf("rev-newer-without-decl inherited score = %+v (err=%v), want HasProminence=false", rev2Sum, err)
 	}
 }
 

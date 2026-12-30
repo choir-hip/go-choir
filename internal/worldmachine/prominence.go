@@ -882,8 +882,23 @@ func storyDocIDOfEvent(ev Event) string {
 }
 
 // StoryProminenceScore computes the pure multi-horizon prominence summary for
-// storyDocID from snap at time now, excluding owner-private events (Laws L1/L5).
+// storyDocID from snap at time now, excluding owner-private events (Laws L1/L5)
+// and excluding synthetic automatic 0.5 default forecasts (ProminenceValueDefault)
+// while preserving genuine writer-declared 0.5 forecasts.
 func StoryProminenceScore(snap *Snapshot, storyDocID string, now time.Time) StoryProminenceSummary {
+	return storyProminenceScoreFiltered(snap, storyDocID, "", now)
+}
+
+// StoryRevisionProminenceScore computes the multi-horizon prominence summary
+// strictly for the forecasts declared on revisionKey of storyDocID, so a newer
+// revision that omitted prominence declarations never silently inherits an
+// older revision's score. When revisionKey is empty, it falls back to
+// StoryProminenceScore.
+func StoryRevisionProminenceScore(snap *Snapshot, storyDocID, revisionKey string, now time.Time) StoryProminenceSummary {
+	return storyProminenceScoreFiltered(snap, storyDocID, strings.TrimSpace(revisionKey), now)
+}
+
+func storyProminenceScoreFiltered(snap *Snapshot, storyDocID, revisionKey string, now time.Time) StoryProminenceSummary {
 	storyDocID = strings.TrimSpace(storyDocID)
 	out := StoryProminenceSummary{StoryDocID: storyDocID}
 	if snap == nil || storyDocID == "" {
@@ -903,6 +918,9 @@ func StoryProminenceScore(snap *Snapshot, storyDocID string, now time.Time) Stor
 		if !IsProminenceEvent(ev) || IsOwnerPrivateEvent(ev) || ev.Envelope.Sealed {
 			continue
 		}
+		if ProminenceValueProvenance(ev) == ProminenceValueDefault {
+			continue
+		}
 		if !eventHasTag(ev, docTag) && ev.Envelope.AuthorEntityID != storyDeskID {
 			continue
 		}
@@ -915,10 +933,14 @@ func StoryProminenceScore(snap *Snapshot, storyDocID string, now time.Time) Stor
 			settledBrierSum += d * d
 			settledCount++
 		}
-		if supersederOf(snap, id) != "" {
+		h := prominenceHorizonHours(ev)
+		if revisionKey != "" {
+			if id != ProminenceForecastEventID(storyDocID, revisionKey, h) {
+				continue
+			}
+		} else if supersederOf(snap, id) != "" {
 			continue
 		}
-		h := prominenceHorizonHours(ev)
 		prev, exists := latestByHorizon[h]
 		if !exists || ev.Envelope.CreatedAt.After(prev.Envelope.CreatedAt) ||
 			(ev.Envelope.CreatedAt.Equal(prev.Envelope.CreatedAt) && id > prev.Envelope.ID) {

@@ -1054,14 +1054,14 @@ func (h *Handler) autoputerTextureRevisionResponseFromRecord(ctx context.Context
 // prominence score, or nil when the runtime/store has none. It reads only the
 // computer's world-machine snapshot and never writes.
 func (h *Handler) storyProminence(ctx context.Context, rev types.Revision) *float64 {
-	if h == nil || h.Core == nil || strings.TrimSpace(rev.OwnerID) == "" || strings.TrimSpace(rev.DocID) == "" {
+	if h == nil || h.Core == nil || strings.TrimSpace(rev.OwnerID) == "" || strings.TrimSpace(rev.DocID) == "" || strings.TrimSpace(rev.RevisionID) == "" {
 		return nil
 	}
 	computerID := strings.TrimSpace(rev.ComputerID)
 	if computerID == "" {
 		computerID = strings.TrimSpace(h.Core.TextureComputerID())
 	}
-	sum, err := h.Core.StoryProminenceScore(ctx, rev.OwnerID, computerID, rev.DocID, time.Now().UTC())
+	sum, err := h.Core.StoryRevisionProminenceScore(ctx, rev.OwnerID, computerID, rev.DocID, rev.RevisionID, time.Now().UTC())
 	if err != nil || !sum.HasProminence {
 		return nil
 	}

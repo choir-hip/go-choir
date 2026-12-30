@@ -217,8 +217,8 @@ func TestWMLiveTextureWakeWritesDefaultMultiHorizonProminence(t *testing.T) { //
 		}
 	}
 
-	// W3: live write with NO ProminenceHorizons and no explicit Entities (the
-	// cited capture's mention supplies the topical entity).
+	// W3: live write with NO ProminenceHorizons must emit ZERO synthetic 0.5
+	// default prominence events (no fabricated prominence).
 	turn := yaegikernel.TextureTurn{
 		Write: &yaegikernel.TextureWrite{
 			Edits: "@insert end\n# TSMC expands capacity\n",
@@ -241,25 +241,18 @@ func TestWMLiveTextureWakeWritesDefaultMultiHorizonProminence(t *testing.T) { //
 	}
 	for _, h := range worldmachine.ProminenceHorizonsHours {
 		id := worldmachine.ProminenceForecastEventID("doc-default-prom", "rev-default-prom-1", h)
-		ev, ok := snap.Events[id]
-		if !ok {
-			t.Fatalf("missing automatic prominence event %s for horizon %dh", id, h)
-		}
-		if ev.Payload == nil || ev.Payload.Claim == nil || ev.Payload.Claim.Probability != 0.5 {
-			t.Fatalf("%s claim = %+v, want neutral 0.5 baseline", id, ev.Payload)
-		}
-		joined := worldmachine.FilterTopicalEntities(ev.Envelope.JoinedEntities)
-		if len(joined) != 1 || joined[0] != "ent:tsmc" {
-			t.Fatalf("%s joined topical entities = %v, want [ent:tsmc]", id, joined)
+		if _, ok := snap.Events[id]; ok {
+			t.Fatalf("omitted prominence_horizons fabricated synthetic event %s for horizon %dh", id, h)
 		}
 	}
 	sum, err := rt.StoryProminenceScore(ctx, owner, computer, "doc-default-prom", t0.Add(time.Hour))
-	if err != nil || !sum.HasProminence || len(sum.Horizons) != len(worldmachine.ProminenceHorizonsHours) || sum.Score <= 0 || sum.Score > 1 {
-		t.Fatalf("StoryProminenceScore = %+v err=%v, want all canonical horizons in (0,1]", sum, err)
+	if err != nil || sum.HasProminence {
+		t.Fatalf("StoryProminenceScore without declarations = %+v err=%v, want HasProminence=false", sum, err)
 	}
 
-	// W4: the early live-write record (run before auto-publish) and the later
-	// turn bundle are idempotent and preserve the run's IFC labels.
+	// W4: the early live-write record with explicit multi-horizon declarations
+	// (run before auto-publish) and the later turn bundle are idempotent,
+	// join the cited capture's topical entity, and preserve IFC labels.
 	rec := &types.RunRecord{
 		RunID:        "run-early-prom",
 		OwnerID:      owner,
@@ -273,6 +266,12 @@ func TestWMLiveTextureWakeWritesDefaultMultiHorizonProminence(t *testing.T) { //
 		Edits: "@insert end\n# TSMC expands again\n",
 		Why:   "early prominence record",
 		Tense: "nowcast",
+		ProminenceHorizons: []types.ProminenceForecastSpec{
+			{HorizonHours: 1, Probability: 0.80, Summary: "Immediate supplier reactions"},
+			{HorizonHours: 24, Probability: 0.85, Summary: "Market and trade coverage"},
+			{HorizonHours: 168, Probability: 0.55, Summary: "Weekly semiconductor follow-up"},
+			{HorizonHours: 720, Probability: 0.30, Summary: "Monthly fab roadmap impact"},
+		},
 	}
 	if err := rt.RecordTextureWriteProminence(ctx, rec, "doc-early-prom", "rev-early-prom-1", earlyWrite); err != nil {
 		t.Fatalf("RecordTextureWriteProminence: %v", err)
@@ -302,9 +301,16 @@ func TestWMLiveTextureWakeWritesDefaultMultiHorizonProminence(t *testing.T) { //
 		if !ok {
 			t.Fatalf("missing early prominence event %s", id)
 		}
+		if got := worldmachine.ProminenceValueProvenance(ev); got != worldmachine.ProminenceValueDeclared {
+			t.Fatalf("%s provenance = %q, want %q", id, got, worldmachine.ProminenceValueDeclared)
+		}
 		if !types.NewLabelSet(ev.Envelope.ProvenanceLabels...).Has(types.PublisherLabel("partner_wire")) {
 			t.Fatalf("%s lost partner_wire provenance label: %v", id, ev.Envelope.ProvenanceLabels)
 		}
+	}
+	revSum, err := rt.StoryRevisionProminenceScore(ctx, owner, computer, "doc-early-prom", "rev-early-prom-1", t0.Add(time.Hour))
+	if err != nil || !revSum.HasProminence || len(revSum.Horizons) != len(worldmachine.ProminenceHorizonsHours) || revSum.Score <= 0.5 {
+		t.Fatalf("StoryRevisionProminenceScore = %+v (err=%v), want declared 4-horizon score > 0.5", revSum, err)
 	}
 	// Each horizon is one event; the later bundle adds only its revision event
 	// (not duplicate prominence events).

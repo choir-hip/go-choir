@@ -12,7 +12,7 @@ import (
 func TestPromptCoreTeachesWriteCitationsAndTurnVerbs(t *testing.T) {
 	prompt := DefaultSystemPrompt()
 	for _, want := range []string{
-		"choir.Write(edits, why)", "@all", "{{ref", "names its line",
+		"choir.Write(edits, why, opts)", "prominence_horizons", "@all", "{{ref", "names its line",
 		"choir.Done(why)", "choir.Wait(why)", "choir.Reject(record, why)",
 		`choir.Cast("research", objective, packet, req)`, `choir.Cast("management", objective, packet, req)`, "execution_request",
 		"choir.ReadDoc()", "frame", "r1..rM", "b1..bN",
