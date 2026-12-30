@@ -1283,7 +1283,7 @@ func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID
 	}
 	obj, err := r.getObject(ctx, edges[0].ToID)
 	if err != nil {
-		if errors.Is(err, objectgraph.ErrNotFound) || os.IsNotExist(err) {
+		if errors.Is(err, objectgraph.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 			return out, "missing_manifest", nil
 		}
 		return out, "", fmt.Errorf("paper observations: get manifest of %s: %w", versionCanonicalID, err)
@@ -1293,6 +1293,15 @@ func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID
 	}
 	if err := json.Unmarshal(obj.Body, &out); err != nil {
 		return out, "corrupt_manifest", nil
+	}
+	// A route refusal only establishes exclusion for a readable policy.
+	// Keep the actual routing decision with the public front predicate.
+	var policy struct {
+		Visibility string `json:"visibility"`
+		Route      string `json:"route"`
+	}
+	if err := json.Unmarshal(out.AccessPolicy, &policy); err != nil || strings.TrimSpace(policy.Visibility) == "" {
+		return out, "corrupt_manifest_policy", nil
 	}
 	return out, "", nil
 }
@@ -1836,10 +1845,12 @@ func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperO
 	if !s.isAutopaperStory(meta) {
 		return paperStoryCandidate{}, false, "", nil
 	}
-	if meta.State != "published" {
-		// Fail closed: do not reconstruct unversioned publication state
-		// (merges, yanks, tombstones) from mutable choir.publication metadata.
+	switch meta.State {
+	case "published":
+	case "merged":
 		return paperStoryCandidate{}, false, "", nil
+	default:
+		return paperStoryCandidate{}, false, "edition_parent_state_unestablished", nil
 	}
 	if strings.TrimSpace(meta.RoutePath) == "" {
 		return paperStoryCandidate{}, false, "edition_corrupt_publication_metadata", nil
