@@ -1,0 +1,935 @@
+package worldmachine
+
+// Disposable non-race benchmark overlay comparing PRODUCTION
+// worldmachine.Store.loadSnapshot (backed by LoadScopeProjected /
+// ReadObjectSnapshotProjected) against the pre-projection generic LoadScope
+// path (ScopedBackend.LoadScope / ReadObjectSnapshotFiltered + decode).
+//
+// Methodology (zero runtime changes):
+//   - Normal populated DB WITHOUT ANALYZE (sqlite_stat1 == 0): 50,000 rows
+//     (30,000 real 6-kind WM rows incl. 5% tombstones + 20,000 interleaved
+//     choir.event noise rows, ~103 MiB DB, WAL TRUNCATE).
+//   - Fresh single-connection SQLite read pool (SetMaxOpenConns(1),
+//     PRAGMA cache_size = -1024 = 1.00 MiB) opened and closed per individual
+//     run so SQLite page-cache state is fresh and identical on every run.
+//   - Phase A (UNSAMPLED timing): ZERO ReadMemStats ticker / STW sampling.
+//     Warmup (1 baseline + 1 candidate) followed by 5 balanced ABBA blocks
+//     (10 baseline + 10 candidate runs) reporting every raw run plus exact
+//     medians, IQR (p25-p75), and min/max for total, tx_hold, and post_tx.
+//   - Phase B (SEPARATE sampled heap): 2 balanced ABBA blocks (4 baseline + 4
+//     candidate runs) with clean resetHeap() before every run and 1ms
+//     ReadMemStats peak sampling, reporting in-flight peak_heap_alloc,
+//     peak_heap_inuse, total_alloc, mallocs, post_gc_retained, and 8-map
+//     SHA-256 parity (wall time deliberately excluded from Phase B).
+//
+// Exact reproduction command (Go 1.26.10, non-race, GOMAXPROCS=2, -p=1):
+//   export GOTOOLCHAIN=go1.26.10 GOFLAGS="-trimpath -gcflags=github.com/yusefmosiah/go-choir/...=-dwarf=false"
+//   OVERLAY=$(mktemp)
+//   trap 'rm -f "$OVERLAY"' EXIT
+//   printf '{"Replace":{"%s/internal/worldmachine/wm_projected_bench_test.go":"%s/docs/evidence/k23-wm-projected-cold-load-2026-12-30/wm_projected_bench_test.go.overlay"}}' "$PWD" "$PWD" > "$OVERLAY"
+//   GOMAXPROCS=2 go test -p=1 -count=1 -v -overlay="$OVERLAY" -run '^TestK23WMProjectedBenchDisposable$' ./internal/worldmachine
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"database/sql/driver"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/yusefmosiah/go-choir/internal/dbx"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+)
+
+const wmTxProbeDriverName = "sqlite-k23-wm-prod-txprobe"
+
+type wmTxProbe struct {
+	mu          sync.Mutex
+	txCount     int
+	queryCount  int
+	totalTxHold time.Duration
+}
+
+func (p *wmTxProbe) snapshot() (txCount, queryCount int, totalHold time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.txCount, p.queryCount, p.totalTxHold
+}
+
+var (
+	wmProbeOnce     sync.Once
+	wmProbeRegMu    sync.Mutex
+	wmProbeReg      = map[string]*wmTxProbe{}
+	wmProbeSeq      atomic.Uint64
+)
+
+func ensureWMProbeDriver(t *testing.T) {
+	t.Helper()
+	wmProbeOnce.Do(func() {
+		baseDB, err := sql.Open("sqlite", ":memory:")
+		if err != nil {
+			panic(err)
+		}
+		drv := baseDB.Driver()
+		_ = baseDB.Close()
+		sql.Register(wmTxProbeDriverName, &wmProbeDriver{base: drv})
+	})
+}
+
+type wmProbeDriver struct{ base driver.Driver }
+
+func (d *wmProbeDriver) Open(name string) (driver.Conn, error) {
+	key, dsn, ok := strings.Cut(name, "|")
+	if !ok {
+		return nil, fmt.Errorf("wmprobe: bad dsn")
+	}
+	wmProbeRegMu.Lock()
+	probe := wmProbeReg[key]
+	wmProbeRegMu.Unlock()
+	conn, err := d.base.Open(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &wmProbeConn{Conn: conn, probe: probe}, nil
+}
+
+type wmProbeConn struct {
+	driver.Conn
+	probe *wmTxProbe
+}
+
+func (c *wmProbeConn) Begin() (driver.Tx, error) {
+	return c.BeginTx(context.Background(), driver.TxOptions{})
+}
+
+func (c *wmProbeConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	var (
+		tx  driver.Tx
+		err error
+	)
+	if cb, ok := c.Conn.(driver.ConnBeginTx); ok {
+		tx, err = cb.BeginTx(ctx, opts)
+	} else {
+		tx, err = c.Conn.Begin()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if c.probe != nil {
+		c.probe.mu.Lock()
+		c.probe.txCount++
+		c.probe.mu.Unlock()
+	}
+	return &wmProbeTx{Tx: tx, probe: c.probe, start: time.Now()}, nil
+}
+
+func (c *wmProbeConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	if qc, ok := c.Conn.(driver.QueryerContext); ok {
+		rows, err := qc.QueryContext(ctx, query, args)
+		if !errors.Is(err, driver.ErrSkip) && c.probe != nil {
+			c.probe.mu.Lock()
+			c.probe.queryCount++
+			c.probe.mu.Unlock()
+		}
+		return rows, err
+	}
+	return nil, driver.ErrSkip
+}
+
+func (c *wmProbeConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+	if ec, ok := c.Conn.(driver.ExecerContext); ok {
+		return ec.ExecContext(ctx, query, args)
+	}
+	return nil, driver.ErrSkip
+}
+
+func (c *wmProbeConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+	if pc, ok := c.Conn.(driver.ConnPrepareContext); ok {
+		st, err := pc.PrepareContext(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		return &wmProbeStmt{Stmt: st, probe: c.probe}, nil
+	}
+	st, err := c.Conn.Prepare(query)
+	if err != nil {
+		return nil, err
+	}
+	return &wmProbeStmt{Stmt: st, probe: c.probe}, nil
+}
+
+type wmProbeStmt struct {
+	driver.Stmt
+	probe *wmTxProbe
+}
+
+func (s *wmProbeStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	if s.probe != nil {
+		s.probe.mu.Lock()
+		s.probe.queryCount++
+		s.probe.mu.Unlock()
+	}
+	if qc, ok := s.Stmt.(driver.StmtQueryContext); ok {
+		return qc.QueryContext(ctx, args)
+	}
+	vals := make([]driver.Value, len(args))
+	for i, a := range args {
+		vals[i] = a.Value
+	}
+	return s.Stmt.Query(vals)
+}
+
+func (s *wmProbeStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	if ec, ok := s.Stmt.(driver.StmtExecContext); ok {
+		return ec.ExecContext(ctx, args)
+	}
+	vals := make([]driver.Value, len(args))
+	for i, a := range args {
+		vals[i] = a.Value
+	}
+	return s.Stmt.Exec(vals)
+}
+
+type wmProbeTx struct {
+	driver.Tx
+	probe *wmTxProbe
+	start time.Time
+	done  bool
+}
+
+func (t *wmProbeTx) finish() {
+	if t.done {
+		return
+	}
+	t.done = true
+	if t.probe != nil {
+		t.probe.mu.Lock()
+		t.probe.totalTxHold += time.Since(t.start)
+		t.probe.mu.Unlock()
+	}
+}
+
+func (t *wmProbeTx) Commit() error   { err := t.Tx.Commit(); t.finish(); return err }
+func (t *wmProbeTx) Rollback() error { err := t.Tx.Rollback(); t.finish(); return err }
+
+// openFreshSingleReadConn opens a brand-new single-connection SQLite read pool
+// pinned to cacheKiB KiB, guaranteeing fresh SQLite page cache per run.
+func openFreshSingleReadConn(t *testing.T, dbPath string, cacheKiB int) (*sql.DB, *wmTxProbe, func()) {
+	t.Helper()
+	probe := &wmTxProbe{}
+	key := fmt.Sprintf("wmp-%d", wmProbeSeq.Add(1))
+	wmProbeRegMu.Lock()
+	wmProbeReg[key] = probe
+	wmProbeRegMu.Unlock()
+
+	r, err := sql.Open(wmTxProbeDriverName, key+"|"+dbx.SQLiteDSN(dbPath, dbx.SQLiteOptions{}, true))
+	if err != nil {
+		t.Fatalf("open fresh read conn: %v", err)
+	}
+	r.SetMaxOpenConns(1)
+	r.SetMaxIdleConns(1)
+	r.SetConnMaxLifetime(0)
+	if err := r.Ping(); err != nil {
+		_ = r.Close()
+		t.Fatalf("ping fresh read conn: %v", err)
+	}
+	if _, err := r.Exec(fmt.Sprintf(`PRAGMA cache_size = -%d`, cacheKiB)); err != nil {
+		_ = r.Close()
+		t.Fatalf("set cache_size: %v", err)
+	}
+	cleanup := func() {
+		_ = r.Close()
+		wmProbeRegMu.Lock()
+		delete(wmProbeReg, key)
+		wmProbeRegMu.Unlock()
+	}
+	return r, probe, cleanup
+}
+
+type wmBenchSampler struct {
+	stop      chan struct{}
+	done      chan struct{}
+	mu        sync.Mutex
+	peakAlloc uint64
+	peakInuse uint64
+	samples   int
+}
+
+func startBenchSampler(baseAlloc, baseInuse uint64) *wmBenchSampler {
+	s := &wmBenchSampler{
+		stop:      make(chan struct{}),
+		done:      make(chan struct{}),
+		peakAlloc: baseAlloc,
+		peakInuse: baseInuse,
+	}
+	go func() {
+		defer close(s.done)
+		var ms runtime.MemStats
+		tk := time.NewTicker(time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-s.stop:
+				return
+			case <-tk.C:
+				runtime.ReadMemStats(&ms)
+				s.mu.Lock()
+				if ms.HeapAlloc > s.peakAlloc {
+					s.peakAlloc = ms.HeapAlloc
+				}
+				if ms.HeapInuse > s.peakInuse {
+					s.peakInuse = ms.HeapInuse
+				}
+				s.samples++
+				s.mu.Unlock()
+			}
+		}
+	}()
+	return s
+}
+
+func (s *wmBenchSampler) finish() (peakAlloc, peakInuse uint64, samples int) {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	s.mu.Lock()
+	if ms.HeapAlloc > s.peakAlloc {
+		s.peakAlloc = ms.HeapAlloc
+	}
+	if ms.HeapInuse > s.peakInuse {
+		s.peakInuse = ms.HeapInuse
+	}
+	s.samples++
+	s.mu.Unlock()
+	close(s.stop)
+	<-s.done
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.peakAlloc, s.peakInuse, s.samples
+}
+
+func digestFullWMSnapshot(snap *Snapshot) [32]byte {
+	h := sha256.New()
+	var buf [8]byte
+	writeU64 := func(v uint64) {
+		binary.LittleEndian.PutUint64(buf[:], v)
+		h.Write(buf[:])
+	}
+	writeStr := func(s string) {
+		writeU64(uint64(len(s)))
+		h.Write([]byte(s))
+	}
+	writeMap := func(tag string, keys []string, encode func(string) []byte) {
+		slices.Sort(keys)
+		writeStr(tag)
+		writeU64(uint64(len(keys)))
+		for _, k := range keys {
+			writeStr(k)
+			b := encode(k)
+			writeU64(uint64(len(b)))
+			h.Write(b)
+		}
+	}
+	mustJSON := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			panic(err)
+		}
+		return b
+	}
+	keysOf := func(n int, iter func(func(string))) []string {
+		ks := make([]string, 0, n)
+		iter(func(k string) { ks = append(ks, k) })
+		return ks
+	}
+	writeMap("entities", keysOf(len(snap.Entities), func(f func(string)) {
+		for k := range snap.Entities {
+			f(k)
+		}
+	}), func(k string) []byte { return mustJSON(snap.Entities[k]) })
+	writeMap("sources", keysOf(len(snap.Sources), func(f func(string)) {
+		for k := range snap.Sources {
+			f(k)
+		}
+	}), func(k string) []byte { return mustJSON(snap.Sources[k]) })
+	writeMap("events", keysOf(len(snap.Events), func(f func(string)) {
+		for k := range snap.Events {
+			f(k)
+		}
+	}), func(k string) []byte { return mustJSON(snap.Events[k]) })
+	writeMap("backings", keysOf(len(snap.Backings), func(f func(string)) {
+		for k := range snap.Backings {
+			f(k)
+		}
+	}), func(k string) []byte { return mustJSON(snap.Backings[k]) })
+	writeMap("citations", keysOf(len(snap.Citations), func(f func(string)) {
+		for k := range snap.Citations {
+			f(k)
+		}
+	}), func(k string) []byte { return mustJSON(snap.Citations[k]) })
+	writeMap("supersessions", keysOf(len(snap.Supersessions), func(f func(string)) {
+		for k := range snap.Supersessions {
+			f(k)
+		}
+	}), func(k string) []byte { return []byte(snap.Supersessions[k]) })
+	writeMap("settlements", keysOf(len(snap.Settlements), func(f func(string)) {
+		for k := range snap.Settlements {
+			f(k)
+		}
+	}), func(k string) []byte { return mustJSON(snap.Settlements[k]) })
+	writeMap("backing_hashes", keysOf(len(snap.backingHashes), func(f func(string)) {
+		for k := range snap.backingHashes {
+			f(k)
+		}
+	}), func(k string) []byte { return []byte(snap.backingHashes[k]) })
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+type timingSample struct {
+	total   time.Duration
+	txHold  time.Duration
+	postTx  time.Duration
+	queries int
+	entries int
+	digest  [32]byte
+}
+
+type heapSample struct {
+	baseAlloc       uint64
+	baseInuse       uint64
+	peakAlloc       uint64
+	peakInuse       uint64
+	totalAlloc      uint64
+	mallocs         uint64
+	postGCRetained  int64
+	numGC           uint32
+	samples         int
+	queries         int
+	entries         int
+	digest          [32]byte
+}
+
+func durStats(vals []time.Duration) (med, p25, p75, minV, maxV time.Duration) {
+	cp := append([]time.Duration(nil), vals...)
+	slices.Sort(cp)
+	n := len(cp)
+	minV, maxV = cp[0], cp[n-1]
+	if n%2 == 1 {
+		med = cp[n/2]
+	} else {
+		med = (cp[n/2-1] + cp[n/2]) / 2
+	}
+	p25 = cp[n/4]
+	p75 = cp[(3*n)/4]
+	return
+}
+
+func u64Median(vals []uint64) uint64 {
+	cp := append([]uint64(nil), vals...)
+	slices.Sort(cp)
+	n := len(cp)
+	if n%2 == 1 {
+		return cp[n/2]
+	}
+	return (cp[n/2-1] + cp[n/2]) / 2
+}
+
+func i64Median(vals []int64) int64 {
+	cp := append([]int64(nil), vals...)
+	slices.Sort(cp)
+	n := len(cp)
+	if n%2 == 1 {
+		return cp[n/2]
+	}
+	return (cp[n/2-1] + cp[n/2]) / 2
+}
+
+func loadBaselineGeneric(ctx context.Context, readDB *sql.DB, scope Scope) (*Snapshot, error) {
+	ogR := objectgraph.NewSQLStore(readDB)
+	backend := objectgraph.NewScopedBackend(ogR)
+	return loadSnapshotViaGenericLoadScopeOracle(ctx, backend, scope)
+}
+
+func loadCandidateProd(ctx context.Context, readDB *sql.DB, scope Scope) (*Snapshot, error) {
+	ogR := objectgraph.NewSQLStore(readDB)
+	wm := NewStoreReadWrite(ogR, ogR, scope, nil)
+	return wm.loadSnapshot(ctx)
+}
+
+func TestK23WMProjectedBenchDisposable(t *testing.T) {
+	ensureWMProbeDriver(t)
+	ctx := context.Background()
+	writeCtx := objectgraph.WithWriter(ctx, objectgraph.WriterKernel)
+	readCtx := objectgraph.WithReader(ctx, objectgraph.WriterKernel)
+
+	dbPath := filepath.Join(t.TempDir(), "wm_prod_bench.db")
+	writeDB, err := sql.Open("sqlite", dbx.SQLiteDSN(dbPath, dbx.SQLiteOptions{}, false))
+	if err != nil {
+		t.Fatalf("open write db: %v", err)
+	}
+	writeDB.SetMaxOpenConns(1)
+	writeDB.SetMaxIdleConns(1)
+	t.Cleanup(func() { _ = writeDB.Close() })
+
+	ogW := objectgraph.NewSQLStore(writeDB)
+	if err := ogW.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	scope := Scope{OwnerID: "owner-wmprod", ComputerID: "comp-wmprod"}
+	seedWM := NewStore(ogW, scope)
+
+	const (
+		nEntities    = 1000
+		nSources     = 7000
+		nEvents      = 9000
+		nBackings    = 6000
+		nCitations   = 5000
+		nSettlements = 2000
+		wmRows       = nEntities + nSources + nEvents + nBackings + nCitations + nSettlements // 30,000
+		noiseRows    = 20000                                                                  // 50,000 total
+		cacheKiB     = 1024                                                                   // 1.00 MiB fresh per run
+	)
+	baseTime := time.Date(2026, 12, 30, 5, 22, 0, 0, time.UTC)
+	metaPad := strings.Repeat("m", 320)
+	summaryPad := strings.Repeat("s", 360)
+	noiseBodyPad := strings.Repeat("n", 680)
+
+	wmObjs := make([]objectgraph.Object, 0, wmRows)
+	addWM := func(kind objectgraph.ObjectKind, logicalID string, val any, extraMeta map[string]any, at time.Time, tomb bool) {
+		cid, err := seedWM.canonicalID(kind, logicalID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(val)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := map[string]any{"wm_id": logicalID, "pad": metaPad}
+		for k, v := range extraMeta {
+			meta[k] = v
+		}
+		normMeta, err := objectgraph.NormalizeMetadata(meta)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wmObjs = append(wmObjs, objectgraph.Object{
+			CanonicalID: cid, ObjectKind: kind, OwnerID: scope.OwnerID, ComputerID: scope.ComputerID,
+			VersionID: "v1", ContentHash: objectgraph.ContentHash(kind, body, normMeta),
+			Body: body, Metadata: normMeta, CreatedAt: at, UpdatedAt: at, Tombstone: tomb,
+		})
+	}
+
+	for i := 0; i < nEntities; i++ {
+		id := fmt.Sprintf("entity:beat:%05d", i)
+		addWM(KindEntity, id, Entity{
+			ID: id, Kind: EntityDesk, Label: fmt.Sprintf("Beat %05d %s", i, summaryPad[:160]),
+			OriginPublisher: fmt.Sprintf("pub-%03d.example", i%80),
+			CreatedAt:       baseTime.Add(time.Duration(i) * time.Second),
+			Metadata:        map[string]string{"note": summaryPad[:160]},
+		}, map[string]any{"entity_kind": string(EntityDesk)}, baseTime.Add(time.Duration(i)*time.Second), i%20 == 0)
+	}
+	for i := 0; i < nSources; i++ {
+		id := fmt.Sprintf("src:%06d", i)
+		addWM(KindSource, id, Source{
+			ID: id, ArrivedAt: baseTime.Add(time.Duration(i) * time.Second),
+			BodyRef:         fmt.Sprintf("cas:sha256:%06d:%s", i, summaryPad[:220]),
+			OriginPublisher: fmt.Sprintf("outlet-%03d.news", i%120),
+			Mentions:        []string{fmt.Sprintf("entity:beat:%05d", i%nEntities), fmt.Sprintf("entity:beat:%05d", (i+7)%nEntities)},
+			Metadata:        map[string]string{"url": fmt.Sprintf("https://outlet-%03d.news/story/%06d", i%120, i), "excerpt": summaryPad[:220]},
+		}, map[string]any{"origin_publisher": fmt.Sprintf("outlet-%03d.news", i%120)}, baseTime.Add(time.Duration(i)*time.Second), i%20 == 0)
+	}
+	for i := 0; i < nEvents; i++ {
+		id := fmt.Sprintf("ev:%06d", i)
+		at := baseTime.Add(time.Duration(i) * time.Second)
+		var ev Event
+		switch i % 4 {
+		case 0:
+			p := math.Round(float64(10+(i%80))) / 100.0
+			ev = Event{
+				Envelope: EventEnvelope{
+					ID: id, AuthorEntityID: fmt.Sprintf("entity:beat:%05d", i%nEntities),
+					Stroke: StrokeForecast, Tense: TenseForecast, BackingKind: BackingClaim,
+					InterventionMode: InterventionBaseline, CreatedAt: at,
+					Horizon: at.Add(24 * time.Hour), GraceBuffer: time.Hour,
+					JoinedEntities: []string{fmt.Sprintf("entity:beat:%05d", i%nEntities)},
+					TopicTags:      []string{"front", fmt.Sprintf("topic-%02d", i%32)},
+				},
+				Payload: &EventPayload{Claim: &ClaimSpec{
+					Probability: p, Horizon: at.Add(24 * time.Hour), GraceBuffer: time.Hour,
+					TargetKind: "prominence", Summary: fmt.Sprintf("Forecast %06d %s", i, summaryPad),
+				}},
+			}
+		case 1:
+			ev = Event{
+				Envelope: EventEnvelope{
+					ID: id, AuthorEntityID: "desk:capture",
+					Stroke: StrokeOutcome, Tense: TenseNowcast, BackingKind: BackingEvents,
+					InterventionMode: InterventionBaseline, CreatedAt: at,
+					JoinedEntities: []string{fmt.Sprintf("entity:beat:%05d", i%nEntities)},
+				},
+				Payload: &EventPayload{Collision: &CollisionSpec{
+					CaptureSourceID: fmt.Sprintf("src:%06d", i%nSources),
+					TargetEventID:   fmt.Sprintf("ev:%06d", (i/4)*4),
+					Relation:        CollisionConfirms, Uncertainty: 0.15,
+					Summary: fmt.Sprintf("Collision %06d %s", i, summaryPad),
+				}},
+			}
+		case 2:
+			exp, obs := 0.65, 1.0
+			ev = Event{
+				Envelope: EventEnvelope{
+					ID: id, AuthorEntityID: "desk:verifier",
+					Stroke: StrokeTrust, Tense: TensePast, BackingKind: BackingEvents,
+					InterventionMode: InterventionBaseline, CreatedAt: at,
+				},
+				Payload: &EventPayload{Score: &ScoreSpec{
+					ForecastEventID: fmt.Sprintf("ev:%06d", (i/4)*4), Direction: ScoreWorld,
+					ScorerEntityID: "desk:verifier", SubjectEntityID: fmt.Sprintf("entity:beat:%05d", i%nEntities),
+					Value: 0.82, ExpectedProb: &exp, ObservedOutcome: &obs, Weight: 1.0,
+					Notes: fmt.Sprintf("Score note %06d %s", i, summaryPad),
+				}},
+			}
+		default:
+			ev = Event{
+				Envelope: EventEnvelope{
+					ID: id, AuthorEntityID: fmt.Sprintf("entity:beat:%05d", i%nEntities),
+					Stroke: StrokeOutcome, Tense: TensePast, BackingKind: BackingSources,
+					InterventionMode: InterventionBaseline, CreatedAt: at,
+					JoinedEntities:   []string{fmt.Sprintf("entity:beat:%05d", i%nEntities), fmt.Sprintf("entity:beat:%05d", (i+3)%nEntities)},
+					TopicTags:        []string{fmt.Sprintf("topic-%02d", i%32), fmt.Sprintf("tag-%02d", i%16)},
+					ProvenanceLabels: []string{"public", "corroborated", summaryPad[:180]},
+				},
+			}
+		}
+		addWM(KindEvent, id, ev, map[string]any{"stroke": string(ev.Envelope.Stroke)}, at, i%20 == 0)
+	}
+	for i := 0; i < nBackings; i++ {
+		srcID := fmt.Sprintf("src:%06d", i)
+		addWM(KindBacking, srcID, Backing{
+			SourceID: srcID, EventID: fmt.Sprintf("ev:%06d", (i%2000)*4+3),
+			AttachedAt: baseTime.Add(time.Duration(i) * time.Second),
+			AttachedBy: fmt.Sprintf("desk:capture:%s", summaryPad[:180]),
+		}, map[string]any{"source_id": srcID}, baseTime.Add(time.Duration(i)*time.Second), i%20 == 0)
+	}
+	for i := 0; i < nCitations; i++ {
+		at := baseTime.Add(time.Duration(i) * time.Second)
+		if i < 1000 {
+			target := fmt.Sprintf("ev:%06d", i*4)
+			from := fmt.Sprintf("ev:%06d", (i+1000)*4)
+			addWM(KindCitation, supersessionSlotKey(target), Citation{
+				FromEventID: from, ToEventID: target, Kind: CiteSupersedes,
+				CreatedAt: at, AuthorEntityID: fmt.Sprintf("entity:beat:%05d", i%nEntities),
+			}, map[string]any{"citation_kind": CiteSupersedes}, at, i%20 == 0)
+		} else {
+			from := fmt.Sprintf("ev:%06d", i%nEvents)
+			to := fmt.Sprintf("ev:%06d", (i+13)%nEvents)
+			addWM(KindCitation, citationKey(from, to), Citation{
+				FromEventID: from, ToEventID: to, Kind: CiteSupports,
+				CreatedAt: at, AuthorEntityID: fmt.Sprintf("entity:beat:%05d:%s", i%nEntities, summaryPad[:140]),
+			}, map[string]any{"citation_kind": CiteSupports}, at, i%20 == 0)
+		}
+	}
+	for i := 0; i < nSettlements; i++ {
+		fcID := fmt.Sprintf("ev:%06d", i*4)
+		at := baseTime.Add(time.Duration(i) * time.Second)
+		verdict := VerdictMet
+		if i%2 == 1 {
+			verdict = VerdictLapsed
+		}
+		addWM(KindSettlement, fcID, HorizonSettlement{
+			ForecastEventID: fcID, Horizon: at.Add(24 * time.Hour), GraceBuffer: time.Hour,
+			SettledAt: at.Add(26 * time.Hour), Verdict: verdict,
+			WitnessSourceID: fmt.Sprintf("src:%06d", i%nSources), WitnessEventID: fmt.Sprintf("ev:%06d", i*4+3),
+			Superseded: i < 500, ShouldWake: i >= 500,
+		}, map[string]any{"forecast_event_id": fcID, "verdict": string(verdict)}, at, i%20 == 0)
+	}
+
+	seedStart := time.Now()
+	const putBatchSize = 2000
+	pending := make([]objectgraph.Object, 0, putBatchSize)
+	flush := func() {
+		if len(pending) == 0 {
+			return
+		}
+		if err := ogW.PutBatch(writeCtx, objectgraph.Batch{Objects: pending}); err != nil {
+			t.Fatal(err)
+		}
+		pending = pending[:0]
+	}
+	wmIdx := 0
+	var wmBodyBytes int64
+	for i := 0; i < wmRows+noiseRows; i++ {
+		if i%5 < 3 && wmIdx < len(wmObjs) {
+			wmBodyBytes += int64(len(wmObjs[wmIdx].Body))
+			pending = append(pending, wmObjs[wmIdx])
+			wmIdx++
+		} else {
+			cid, _ := objectgraph.BuildCanonicalID("choir.event", scope.OwnerID, objectgraph.StableSuffixFromKey(fmt.Sprintf("noise:%06d", i)))
+			body := []byte(fmt.Sprintf(`{"noise":%d,"pad":%q}`, i, noiseBodyPad))
+			pending = append(pending, objectgraph.Object{
+				CanonicalID: cid, ObjectKind: "choir.event", OwnerID: scope.OwnerID, ComputerID: scope.ComputerID,
+				VersionID: "v1", ContentHash: objectgraph.ContentHash("choir.event", body, json.RawMessage(`{}`)),
+				Body: body, Metadata: json.RawMessage(fmt.Sprintf(`{"pad":%q}`, metaPad)),
+				CreatedAt: baseTime, UpdatedAt: baseTime,
+			})
+		}
+		if len(pending) >= putBatchSize {
+			flush()
+		}
+	}
+	flush()
+	wmObjs = nil
+
+	if _, err := writeDB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatal(err)
+	}
+	var statCount int
+	if err := writeDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'sqlite_stat1'`).Scan(&statCount); err != nil {
+		t.Fatal(err)
+	}
+	if statCount != 0 {
+		t.Fatalf("expected NO ANALYZE (sqlite_stat1=0), got %d", statCount)
+	}
+	var pageCount, pageSize int64
+	_ = writeDB.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pageCount)
+	_ = writeDB.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize)
+	dbBytes := pageCount * pageSize
+
+	t.Logf("FIXTURE (NO ANALYZE, fresh 1-conn 1.00 MiB cache per run, GOMAXPROCS=%d): total_rows=%d wm_rows=%d noise_rows=%d wm_body_bytes=%d (%.2f MiB, mean=%.0f B) db_bytes=%d (%.2f MiB) seed_dur=%s sizeof(Object)=%dB sizeof(ProjectedScopeObject)=%dB",
+		runtime.GOMAXPROCS(0), wmRows+noiseRows, wmRows, noiseRows,
+		wmBodyBytes, float64(wmBodyBytes)/(1024*1024), float64(wmBodyBytes)/float64(wmRows),
+		dbBytes, float64(dbBytes)/(1024*1024), time.Since(seedStart).Round(time.Millisecond),
+		unsafe.Sizeof(objectgraph.Object{}), unsafe.Sizeof(objectgraph.ProjectedScopeObject{}))
+
+	// =========================================================================
+	// PHASE A: UNSAMPLED TIMING (ZERO ReadMemStats ticker / ZERO STW sampling)
+	// Warmup (A, B) + 5 interleaved ABBA blocks (10 baseline + 10 candidate).
+	// =========================================================================
+	runUnsampled := func(candidate bool) timingSample {
+		runtime.GC()
+		r, probe, done := openFreshSingleReadConn(t, dbPath, cacheKiB)
+		defer done()
+
+		t0 := time.Now()
+		var (
+			snap *Snapshot
+			err  error
+		)
+		if candidate {
+			snap, err = loadCandidateProd(readCtx, r, scope)
+		} else {
+			snap, err = loadBaselineGeneric(readCtx, r, scope)
+		}
+		total := time.Since(t0)
+		if err != nil {
+			t.Fatalf("unsampled run (candidate=%v): %v", candidate, err)
+		}
+		txCount, queries, txHold := probe.snapshot()
+		if txCount != 1 {
+			t.Fatalf("txCount=%d, want 1", txCount)
+		}
+		postTx := total - txHold
+		if postTx < 0 {
+			postTx = 0
+		}
+		entries := len(snap.Entities) + len(snap.Sources) + len(snap.Events) + len(snap.Backings) +
+			len(snap.Citations) + len(snap.Supersessions) + len(snap.Settlements)
+		dig := digestFullWMSnapshot(snap)
+		snap = nil
+		return timingSample{total: total, txHold: txHold, postTx: postTx, queries: queries, entries: entries, digest: dig}
+	}
+
+	wA := runUnsampled(false)
+	wB := runUnsampled(true)
+	if wA.digest != wB.digest {
+		t.Fatalf("warmup digest mismatch: A=%x B=%x", wA.digest, wB.digest)
+	}
+	wantDigest := wA.digest
+	t.Logf("PHASE_A WARMUP (unsampled, discarded): baseline=(total=%s tx_hold=%s post_tx=%s q=%d) candidate=(total=%s tx_hold=%s post_tx=%s q=%d) snap_sha256=%x",
+		wA.total.Round(time.Millisecond), wA.txHold.Round(time.Millisecond), wA.postTx.Round(time.Millisecond), wA.queries,
+		wB.total.Round(time.Millisecond), wB.txHold.Round(time.Millisecond), wB.postTx.Round(time.Millisecond), wB.queries, wantDigest[:8])
+
+	const timingBlocks = 5 // 5 ABBA blocks = 10 baseline + 10 candidate runs
+	var (
+		baseTot, candTot   []time.Duration
+		baseTx, candTx     []time.Duration
+		basePost, candPost []time.Duration
+	)
+	for blk := 1; blk <= timingBlocks; blk++ {
+		seq := []struct {
+			tag  string
+			cand bool
+		}{
+			{fmt.Sprintf("B%d.A1", blk), false},
+			{fmt.Sprintf("B%d.B1", blk), true},
+			{fmt.Sprintf("B%d.B2", blk), true},
+			{fmt.Sprintf("B%d.A2", blk), false},
+		}
+		for _, step := range seq {
+			s := runUnsampled(step.cand)
+			if s.digest != wantDigest {
+				t.Fatalf("PHASE_A %s digest mismatch: %x != %x", step.tag, s.digest, wantDigest)
+			}
+			kindLabel := "baseline_LoadScope"
+			if step.cand {
+				kindLabel = "candidate_LoadScopeProjected"
+				candTot = append(candTot, s.total)
+				candTx = append(candTx, s.txHold)
+				candPost = append(candPost, s.postTx)
+			} else {
+				baseTot = append(baseTot, s.total)
+				baseTx = append(baseTx, s.txHold)
+				basePost = append(basePost, s.postTx)
+			}
+			t.Logf("PHASE_A RAW %s (%s): total=%s tx_hold=%s post_tx=%s queries=%d entries=%d",
+				step.tag, kindLabel, s.total.Round(time.Millisecond), s.txHold.Round(time.Millisecond), s.postTx.Round(time.Millisecond), s.queries, s.entries)
+		}
+	}
+
+	bTotMed, bTotP25, bTotP75, bTotMin, bTotMax := durStats(baseTot)
+	cTotMed, cTotP25, cTotP75, cTotMin, cTotMax := durStats(candTot)
+	bTxMed, bTxP25, bTxP75, bTxMin, bTxMax := durStats(baseTx)
+	cTxMed, cTxP25, cTxP75, cTxMin, cTxMax := durStats(candTx)
+	bPostMed, bPostP25, bPostP75, bPostMin, bPostMax := durStats(basePost)
+	cPostMed, cPostP25, cPostP75, cPostMin, cPostMax := durStats(candPost)
+	pct := func(b, c time.Duration) float64 { return (float64(c-b) / float64(b)) * 100 }
+
+	t.Logf("PHASE_A SUMMARY UNSAMPLED (n=10 each, fresh 1-conn 1.00 MiB cache, NO ANALYZE, GOMAXPROCS=%d; NO live extrapolation): total med baseline=%s (iqr=%s..%s range=%s..%s) candidate=%s (iqr=%s..%s range=%s..%s) [%+.1f%%] | tx_hold med baseline=%s (iqr=%s..%s range=%s..%s) candidate=%s (iqr=%s..%s range=%s..%s) [%+.1f%%] | post_tx med baseline=%s (iqr=%s..%s range=%s..%s) candidate=%s (iqr=%s..%s range=%s..%s) [%+.1f%%]",
+		runtime.GOMAXPROCS(0),
+		bTotMed.Round(time.Millisecond), bTotP25.Round(time.Millisecond), bTotP75.Round(time.Millisecond), bTotMin.Round(time.Millisecond), bTotMax.Round(time.Millisecond),
+		cTotMed.Round(time.Millisecond), cTotP25.Round(time.Millisecond), cTotP75.Round(time.Millisecond), cTotMin.Round(time.Millisecond), cTotMax.Round(time.Millisecond),
+		pct(bTotMed, cTotMed),
+		bTxMed.Round(time.Millisecond), bTxP25.Round(time.Millisecond), bTxP75.Round(time.Millisecond), bTxMin.Round(time.Millisecond), bTxMax.Round(time.Millisecond),
+		cTxMed.Round(time.Millisecond), cTxP25.Round(time.Millisecond), cTxP75.Round(time.Millisecond), cTxMin.Round(time.Millisecond), cTxMax.Round(time.Millisecond),
+		pct(bTxMed, cTxMed),
+		bPostMed.Round(time.Millisecond), bPostP25.Round(time.Millisecond), bPostP75.Round(time.Millisecond), bPostMin.Round(time.Millisecond), bPostMax.Round(time.Millisecond),
+		cPostMed.Round(time.Millisecond), cPostP25.Round(time.Millisecond), cPostP75.Round(time.Millisecond), cPostMin.Round(time.Millisecond), cPostMax.Round(time.Millisecond),
+		pct(bPostMed, cPostMed))
+
+	// =========================================================================
+	// PHASE B: SEPARATE SAMPLED HEAP (1ms ReadMemStats; wall time NOT reported)
+	// 2 balanced ABBA blocks = 4 baseline + 4 candidate runs.
+	// =========================================================================
+	runSampledHeap := func(candidate bool) heapSample {
+		runtime.GC()
+		debug.FreeOSMemory()
+		runtime.GC()
+		var m0, m1, m2 runtime.MemStats
+		runtime.ReadMemStats(&m0)
+
+		r, probe, done := openFreshSingleReadConn(t, dbPath, cacheKiB)
+		defer done()
+
+		sampler := startBenchSampler(m0.HeapAlloc, m0.HeapInuse)
+		var (
+			snap *Snapshot
+			err  error
+		)
+		if candidate {
+			snap, err = loadCandidateProd(readCtx, r, scope)
+		} else {
+			snap, err = loadBaselineGeneric(readCtx, r, scope)
+		}
+		if err != nil {
+			sampler.finish()
+			t.Fatalf("sampled heap run (candidate=%v): %v", candidate, err)
+		}
+		peakAlloc, peakInuse, samples := sampler.finish()
+		runtime.ReadMemStats(&m1)
+		txCount, queries, _ := probe.snapshot()
+		if txCount != 1 {
+			t.Fatalf("txCount=%d, want 1", txCount)
+		}
+
+		runtime.GC()
+		runtime.ReadMemStats(&m2)
+		entries := len(snap.Entities) + len(snap.Sources) + len(snap.Events) + len(snap.Backings) +
+			len(snap.Citations) + len(snap.Supersessions) + len(snap.Settlements)
+		dig := digestFullWMSnapshot(snap)
+		runtime.KeepAlive(snap)
+		snap = nil
+
+		return heapSample{
+			baseAlloc: m0.HeapAlloc, baseInuse: m0.HeapInuse,
+			peakAlloc: peakAlloc, peakInuse: peakInuse,
+			totalAlloc: m1.TotalAlloc - m0.TotalAlloc, mallocs: m1.Mallocs - m0.Mallocs,
+			postGCRetained: int64(m2.HeapAlloc) - int64(m0.HeapAlloc),
+			numGC: m1.NumGC - m0.NumGC, samples: samples, queries: queries, entries: entries, digest: dig,
+		}
+	}
+
+	const heapBlocks = 2 // 4 baseline + 4 candidate runs
+	var (
+		bPkA, cPkA []uint64
+		bPkI, cPkI []uint64
+		bTA, cTA   []uint64
+		bMal, cMal []uint64
+		bRet, cRet []int64
+	)
+	for blk := 1; blk <= heapBlocks; blk++ {
+		seq := []struct {
+			tag  string
+			cand bool
+		}{
+			{fmt.Sprintf("H%d.A1", blk), false},
+			{fmt.Sprintf("H%d.B1", blk), true},
+			{fmt.Sprintf("H%d.B2", blk), true},
+			{fmt.Sprintf("H%d.A2", blk), false},
+		}
+		for _, step := range seq {
+			h := runSampledHeap(step.cand)
+			if h.digest != wantDigest {
+				t.Fatalf("PHASE_B %s digest mismatch: %x != %x", step.tag, h.digest, wantDigest)
+			}
+			kindLabel := "baseline_LoadScope"
+			if step.cand {
+				kindLabel = "candidate_LoadScopeProjected"
+				cPkA = append(cPkA, h.peakAlloc)
+				cPkI = append(cPkI, h.peakInuse)
+				cTA = append(cTA, h.totalAlloc)
+				cMal = append(cMal, h.mallocs)
+				cRet = append(cRet, h.postGCRetained)
+			} else {
+				bPkA = append(bPkA, h.peakAlloc)
+				bPkI = append(bPkI, h.peakInuse)
+				bTA = append(bTA, h.totalAlloc)
+				bMal = append(bMal, h.mallocs)
+				bRet = append(bRet, h.postGCRetained)
+			}
+			t.Logf("PHASE_B RAW %s (%s): base=(alloc=%.2f MiB inuse=%.2f MiB) peak_heap_alloc=%.2f MiB peak_heap_inuse=%.2f MiB total_alloc=%.2f MiB (%d B) mallocs=%d post_gc_retained=%.2f MiB num_gc=%d samples=%d queries=%d",
+				step.tag, kindLabel,
+				float64(h.baseAlloc)/(1024*1024), float64(h.baseInuse)/(1024*1024),
+				float64(h.peakAlloc)/(1024*1024), float64(h.peakInuse)/(1024*1024),
+				float64(h.totalAlloc)/(1024*1024), h.totalAlloc, h.mallocs,
+				float64(h.postGCRetained)/(1024*1024), h.numGC, h.samples, h.queries)
+		}
+	}
+
+	pctU64 := func(b, c uint64) float64 { return (float64(int64(c)-int64(b)) / float64(b)) * 100 }
+	bPkAMed, cPkAMed := u64Median(bPkA), u64Median(cPkA)
+	bPkIMed, cPkIMed := u64Median(bPkI), u64Median(cPkI)
+	bTAMed, cTAMed := u64Median(bTA), u64Median(cTA)
+	bMalMed, cMalMed := u64Median(bMal), u64Median(cMal)
+	bRetMed, cRetMed := i64Median(bRet), i64Median(cRet)
+
+	t.Logf("PHASE_B SUMMARY SAMPLED_HEAP (n=4 each, wall time excluded, fresh 1-conn 1.00 MiB cache, NO ANALYZE; NO live extrapolation): peak_heap_alloc med baseline=%.2f MiB candidate=%.2f MiB (%+.1f%%) | peak_heap_inuse med baseline=%.2f MiB candidate=%.2f MiB (%+.1f%%) | total_alloc med baseline=%.2f MiB candidate=%.2f MiB (%+.1f%%) | mallocs med baseline=%d candidate=%d (%+.1f%%) | post_gc_retained med baseline=%.2f MiB candidate=%.2f MiB | snap_sha256=%x",
+		float64(bPkAMed)/(1024*1024), float64(cPkAMed)/(1024*1024), pctU64(bPkAMed, cPkAMed),
+		float64(bPkIMed)/(1024*1024), float64(cPkIMed)/(1024*1024), pctU64(bPkIMed, cPkIMed),
+		float64(bTAMed)/(1024*1024), float64(cTAMed)/(1024*1024), pctU64(bTAMed, cTAMed),
+		bMalMed, cMalMed, pctU64(bMalMed, cMalMed),
+		float64(bRetMed)/(1024*1024), float64(cRetMed)/(1024*1024), wantDigest[:8])
+}

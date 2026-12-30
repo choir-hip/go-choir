@@ -45,6 +45,14 @@ func (s *conflictStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID,
 	return s.countingSnapshotStore.ReadObjectSnapshotFiltered(ctx, ownerID, computerID, kinds, keep)
 }
 
+func (s *conflictStore) ReadObjectSnapshotProjected(ctx context.Context, ownerID, computerID string, kinds []objectgraph.ObjectKind) ([]objectgraph.ProjectedScopeObject, error) {
+	if s.failRead.Swap(false) {
+		s.loads.Add(1)
+		return nil, errInjectedReload
+	}
+	return s.countingSnapshotStore.ReadObjectSnapshotProjected(ctx, ownerID, computerID, kinds)
+}
+
 func scoreRecovery(t *testing.T, cached, failReload bool) (events []Event, err error, loads, persisted int) {
 	t.Helper()
 	ctx := context.Background()

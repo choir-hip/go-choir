@@ -93,3 +93,22 @@ type FilteredSnapshotStore interface {
 	Store
 	ReadObjectSnapshotFiltered(ctx context.Context, ownerID, computerID string, kinds []ObjectKind, keep func(kind ObjectKind, metadata json.RawMessage) bool) ([]Object, error)
 }
+
+// ProjectedScopeObject is the narrow live-only projection for typed scope cold
+// loads (such as worldmachine.Store.loadSnapshot) that decode Body directly
+// into domain maps without retaining unused header columns or duplicating the
+// full []Object slice.
+type ProjectedScopeObject struct {
+	CanonicalID string
+	ObjectKind  ObjectKind
+	ContentHash string
+	Body        []byte
+}
+
+// ProjectedSnapshotStore reads only live objects of the requested kinds into
+// narrow ProjectedScopeObject records inside one serializable read-only
+// transaction, closing the transaction before restoring canonical_id order.
+type ProjectedSnapshotStore interface {
+	Store
+	ReadObjectSnapshotProjected(ctx context.Context, ownerID, computerID string, kinds []ObjectKind) ([]ProjectedScopeObject, error)
+}

@@ -254,7 +254,7 @@ func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 	if err := s.checkReady(); err != nil {
 		return nil, err
 	}
-	objs, err := s.backend.LoadScope(ctx, s.scope.OwnerID, s.scope.ComputerID, allWorldMachineKinds)
+	rows, err := s.backend.LoadScopeProjected(ctx, s.scope.OwnerID, s.scope.ComputerID, allWorldMachineKinds)
 	if err != nil {
 		return nil, fmt.Errorf("load worldmachine scope: %w", err)
 	}
@@ -268,16 +268,23 @@ func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 		Settlements:   make(map[string]HorizonSettlement),
 		backingHashes: make(map[string]string),
 	}
-	for _, obj := range objs {
-		if obj.Tombstone {
-			continue
-		}
-		apply, _, err := decodeSnapshotObject(obj)
+	for i := range rows {
+		r := rows[i]
+		// Release raw body and string references immediately as each row
+		// decodes into the domain maps after the read transaction has closed.
+		rows[i] = objectgraph.ProjectedScopeObject{}
+		apply, _, err := decodeSnapshotObject(objectgraph.Object{
+			CanonicalID: r.CanonicalID,
+			ObjectKind:  r.ObjectKind,
+			ContentHash: r.ContentHash,
+			Body:        r.Body,
+		})
 		if err != nil {
 			return nil, err
 		}
 		apply(snap)
 	}
+	rows = nil
 	return snap, nil
 }
 

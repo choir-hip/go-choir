@@ -57,6 +57,28 @@ func (s *countingSnapshotStore) ReadObjectSnapshotFiltered(ctx context.Context, 
 	return out, err
 }
 
+func (s *countingSnapshotStore) ReadObjectSnapshotProjected(ctx context.Context, ownerID, computerID string, kinds []objectgraph.ObjectKind) ([]objectgraph.ProjectedScopeObject, error) {
+	s.loads.Add(1)
+	if s.entered != nil {
+		s.entered <- struct{}{}
+	}
+	if s.release != nil {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return nil, context.DeadlineExceeded
+		}
+	}
+	out, err := s.SQLStore.ReadObjectSnapshotProjected(ctx, ownerID, computerID, kinds)
+	if s.publish != nil {
+		s.readDone <- struct{}{}
+		<-s.publish
+	}
+	return out, err
+}
+
 func newCacheTestStore(t *testing.T) (*Store, *countingSnapshotStore, *SnapshotCache) {
 	t.Helper()
 	db := dbxtest.SQLite(t).Write

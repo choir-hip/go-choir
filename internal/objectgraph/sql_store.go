@@ -905,6 +905,14 @@ func snapshotObjectsByIDSQL(n int) string {
 	return `SELECT h.obj_id, ` + objectColumnsSQL + objectFromSQL + ` WHERE h.obj_id IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `) ORDER BY h.obj_id`
 }
 
+// snapshotProjectedByIDSQL reads only the columns required by typed scope cold
+// loads (canonical_id, object_kind, content_hash, tombstone, b.obj_id, b.body)
+// in ascending INTEGER PRIMARY KEY (obj_id) order, keeping b.obj_id so missing
+// og_bodies rows still fail with ErrMissingBody even on tombstoned headers.
+func snapshotProjectedByIDSQL(n int) string {
+	return `SELECT h.obj_id, h.canonical_id, h.object_kind, h.content_hash, h.tombstone, b.obj_id, b.body` + objectFromSQL + ` WHERE h.obj_id IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `) ORDER BY h.obj_id`
+}
+
 func dedupSnapshotKinds(kinds []ObjectKind) []ObjectKind {
 	if len(kinds) <= 1 {
 		return kinds
@@ -1207,6 +1215,226 @@ func (s *SQLStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, comp
 		return readableObjects(ctx, objects), nil
 	}
 	return objects, nil
+}
+
+// ReadObjectSnapshotProjected implements ProjectedSnapshotStore for narrow
+// kind-scoped live cold loads (such as worldmachine.Store.loadSnapshot).
+// It enforces the same custody checks, snapshot slot serialization,
+// beforeSnapshot WAL handoff, single ReadOnly transaction, covering-index
+// obj_id scan, ascending 256-rowid LEFT JOIN, ErrMissingBody check (including
+// tombstoned rows), and failure-timing redaction as ReadObjectSnapshotFiltered,
+// while projecting only the 5 needed columns, skipping tombstones after body
+// verification, and closing the SQLite ReadOnly transaction BEFORE restoring
+// canonical_id ASC order.
+func (s *SQLStore) ReadObjectSnapshotProjected(ctx context.Context, ownerID, computerID string, kinds []ObjectKind) ([]ProjectedScopeObject, error) {
+	readObjectSnapshotFilteredCalls.Add(1)
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("objectgraph sql: nil store")
+	}
+	if len(kinds) == 0 {
+		return nil, fmt.Errorf("objectgraph sql: projected snapshot requires at least one object kind")
+	}
+	if err := checkReadKinds(ctx, kinds); err != nil {
+		return nil, err
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return nil, fmt.Errorf("objectgraph sql: snapshot owner_id and computer_id are required")
+	}
+	started := time.Now()
+	timing := SnapshotFilteredFailureTiming{
+		KindsCount: len(kinds),
+		Filtered:   false,
+	}
+	fail := func(phase string, err error) ([]ProjectedScopeObject, error) {
+		timing.Kinds = safeRegisteredKindSummary(kinds)
+		timing.Phase = phase
+		timing.ErrKind = classifySnapshotFailureErr(ctx, err)
+		timing.Total = time.Since(started)
+		s.emitSnapshotFailure(timing)
+		return nil, err
+	}
+
+	slotStart := time.Now()
+	release, err := s.acquireSnapshotSlot(ctx)
+	timing.SlotWait = time.Since(slotStart)
+	if err != nil {
+		return fail("slot", err)
+	}
+	defer release()
+	if s.beforeSnapshot != nil {
+		gapStart := time.Now()
+		s.beforeSnapshot(ctx)
+		timing.SnapshotGap = time.Since(gapStart)
+		if err := ctx.Err(); err != nil {
+			return fail("snapshot_gap", fmt.Errorf("objectgraph sql: before snapshot tx: %w", err))
+		}
+	}
+	beginStart := time.Now()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	timing.BeginTx = time.Since(beginStart)
+	if err != nil {
+		return fail("begin_tx", fmt.Errorf("objectgraph sql: begin snapshot tx: %w", err))
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	dedupKinds := dedupSnapshotKinds(kinds)
+	var objIDs []int64
+	for _, k := range dedupKinds {
+		if err := ctx.Err(); err != nil {
+			return fail("header_query", fmt.Errorf("objectgraph sql: snapshot headers: %w", err))
+		}
+		qStart := time.Now()
+		rows, err := tx.QueryContext(ctx, snapshotKindObjIDsSQL, string(k), ownerID, computerID)
+		timing.HeaderQuery += time.Since(qStart)
+		if err != nil {
+			return fail("header_query", fmt.Errorf("objectgraph sql: snapshot headers: %w", err))
+		}
+		iStart := time.Now()
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				timing.HeaderIter += time.Since(iStart)
+				return fail("header_iter", fmt.Errorf("objectgraph sql: scan snapshot header id: %w", err))
+			}
+			objIDs = append(objIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			timing.HeaderIter += time.Since(iStart)
+			return fail("header_iter", fmt.Errorf("objectgraph sql: iterate snapshot header ids: %w", err))
+		}
+		rows.Close()
+		timing.HeaderIter += time.Since(iStart)
+	}
+	timing.IDsSelected = len(objIDs)
+	if len(objIDs) == 0 {
+		commitStart := time.Now()
+		if err := tx.Commit(); err != nil {
+			timing.Commit = time.Since(commitStart)
+			return fail("commit", fmt.Errorf("objectgraph sql: snapshot commit: %w", err))
+		}
+		timing.Commit = time.Since(commitStart)
+		return nil, nil
+	}
+
+	sortIDStart := time.Now()
+	slices.Sort(objIDs)
+	projected := make([]ProjectedScopeObject, 0, len(objIDs))
+	argsBuf := make([]any, snapshotFetchBatch)
+	timing.HeaderIter += time.Since(sortIDStart)
+
+	if s.snapshotAfterIDsHook != nil {
+		s.snapshotAfterIDsHook()
+	}
+
+	for start := 0; start < len(objIDs); start += snapshotFetchBatch {
+		if err := ctx.Err(); err != nil {
+			return fail("body_fetch", fmt.Errorf("objectgraph sql: fetch bodies: %w", err))
+		}
+		batch := objIDs[start:min(start+snapshotFetchBatch, len(objIDs))]
+		timing.BodyBatches++
+		args := argsBuf[:len(batch)]
+		for i, id := range batch {
+			if j := start + i; j > 0 && objIDs[j-1] == id {
+				return fail("body_fetch", fmt.Errorf("%w: duplicate obj_id in snapshot", ErrMissingBody))
+			}
+			args[i] = id
+		}
+		batchStart := time.Now()
+		rows, err := tx.QueryContext(ctx, snapshotProjectedByIDSQL(len(batch)), args...)
+		if err != nil {
+			timing.BodyFetch += time.Since(batchStart)
+			return fail("body_fetch", fmt.Errorf("objectgraph sql: fetch bodies: %w", err))
+		}
+		n := 0
+		for rows.Next() {
+			var (
+				objID       int64
+				canonicalID string
+				kindStr     string
+				contentHash string
+				tombstone   bool
+				bodyObjID   sql.NullInt64
+				body        []byte
+			)
+			if err := rows.Scan(&objID, &canonicalID, &kindStr, &contentHash, &tombstone, &bodyObjID, &body); err != nil {
+				rows.Close()
+				timing.BodyFetch += time.Since(batchStart)
+				return fail("body_fetch", fmt.Errorf("objectgraph sql: scan projected object: %w", err))
+			}
+			if n >= len(batch) || objID != batch[n] {
+				rows.Close()
+				timing.BodyFetch += time.Since(batchStart)
+				return fail("body_fetch", fmt.Errorf("%w: unexpected obj_id in snapshot", ErrMissingBody))
+			}
+			timing.HeadersScanned++
+			if tombstone {
+				timing.HeadersTombstone++
+			}
+			// Preserve exact ErrMissingBody parity even for tombstoned headers.
+			if !bodyObjID.Valid || bodyObjID.Int64 != objID {
+				rows.Close()
+				timing.BodyFetch += time.Since(batchStart)
+				return fail("body_fetch", fmt.Errorf("%w: %s", ErrMissingBody, canonicalID))
+			}
+			timing.BodiesFetched++
+			timing.BodyBytes += int64(len(body))
+			n++
+			if tombstone {
+				continue
+			}
+			timing.HeadersKept++
+			projected = append(projected, ProjectedScopeObject{
+				CanonicalID: canonicalID,
+				ObjectKind:  ObjectKind(kindStr),
+				ContentHash: contentHash,
+				Body:        body,
+			})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			timing.BodyFetch += time.Since(batchStart)
+			return fail("body_fetch", fmt.Errorf("objectgraph sql: iterate bodies: %w", err))
+		}
+		rows.Close()
+		timing.BodyFetch += time.Since(batchStart)
+		if n != len(batch) {
+			return fail("body_fetch", fmt.Errorf("%w: missing snapshot object in batch", ErrMissingBody))
+		}
+	}
+
+	objIDs = nil
+	clear(argsBuf)
+
+	// Close the SQLite ReadOnly transaction BEFORE canonical sorting so WAL
+	// checkpointing is not pinned during CPU-bound sorting or caller decoding.
+	commitStart := time.Now()
+	if err := tx.Commit(); err != nil {
+		timing.Commit = time.Since(commitStart)
+		return fail("commit", fmt.Errorf("objectgraph sql: snapshot commit: %w", err))
+	}
+	timing.Commit = time.Since(commitStart)
+
+	if s.snapshotBeforeSortHook != nil {
+		s.snapshotBeforeSortHook()
+	}
+	if err := ctx.Err(); err != nil {
+		return fail("canon_sort", fmt.Errorf("objectgraph sql: sort snapshot objects: %w", err))
+	}
+
+	canonStart := time.Now()
+	slices.SortFunc(projected, func(a, b ProjectedScopeObject) int { return cmp.Compare(a.CanonicalID, b.CanonicalID) })
+	timing.CanonSort = time.Since(canonStart)
+
+	if s.snapshotAfterSortHook != nil {
+		s.snapshotAfterSortHook()
+	}
+	if err := ctx.Err(); err != nil {
+		return fail("canon_sort", fmt.Errorf("objectgraph sql: sort snapshot objects: %w", err))
+	}
+	return projected, nil
 }
 
 // trajectoryRefsSQL is one kind's refs for one trajectory, through the
@@ -2489,8 +2717,9 @@ func (s *SQLStore) Close() error {
 
 // Compile-time assertions.
 var (
-	_ Store      = (*SQLStore)(nil)
-	_ BatchStore = (*SQLStore)(nil)
+	_ Store                  = (*SQLStore)(nil)
+	_ BatchStore             = (*SQLStore)(nil)
+	_ ProjectedSnapshotStore = (*SQLStore)(nil)
 )
 
 type rowScanner interface {

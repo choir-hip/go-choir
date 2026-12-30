@@ -127,6 +127,40 @@ func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID strin
 	return out, nil
 }
 
+// LoadScopeProjected reads live objects matching (ownerID, computerID) and
+// kinds into narrow ProjectedScopeObject records. When the underlying read
+// store implements ProjectedSnapshotStore (e.g. SQLStore) and kinds is
+// non-empty, it avoids fetching unused header columns, avoids copying a second
+// []Object slice, and closes the SQLite read transaction before restoring
+// canonical_id order. Otherwise it falls back cleanly to LoadScope.
+func (b *ScopedBackend) LoadScopeProjected(ctx context.Context, ownerID, computerID string, kinds []ObjectKind) ([]ProjectedScopeObject, error) {
+	if b == nil || b.readStore == nil {
+		return nil, fmt.Errorf("objectgraph: nil scoped backend")
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	if ownerID == "" || computerID == "" {
+		return nil, fmt.Errorf("objectgraph: LoadScopeProjected requires non-empty owner_id and computer_id")
+	}
+	ctx = ensureReader(ctx)
+	if ps, ok := b.readStore.(ProjectedSnapshotStore); ok && len(kinds) > 0 {
+		return ps.ReadObjectSnapshotProjected(ctx, ownerID, computerID, kinds)
+	}
+	objs, err := b.LoadScope(ctx, ownerID, computerID, kinds)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ProjectedScopeObject, len(objs))
+	for i, obj := range objs {
+		out[i] = ProjectedScopeObject{
+			CanonicalID: obj.CanonicalID,
+			ObjectKind:  obj.ObjectKind,
+			ContentHash: obj.ContentHash,
+			Body:        obj.Body,
+		}
+	}
+	return out, nil
+}
+
 // CommitConditional applies conditions and batch atomically. On a
 // ConditionalBatchStore (such as SQLStore), every condition check and mutation
 // runs inside one database transaction. On a non-batch store (such as

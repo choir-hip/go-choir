@@ -114,3 +114,44 @@ this branch):
    ASC` and slices to `limit`, an indexed `ORDER BY updated_at DESC LIMIT ?`
    read would avoid scanning all historical `choir.trajectory` rows as
    trajectory count grows.
+
+## Red-Ceremony Assessment: Narrow Typed WM Cold-Load Projection (2026-12-30)
+
+- **Mutation class:** `red` (touches canonical object-graph read projection and
+  World Machine cold-load cache fill path; requires two-seat non-author review
+  before landing).
+- **Conjecture delta:** `worldmachine.Store.loadSnapshot` is the sole
+  production caller of `ScopedBackend.LoadScope`. Even after `dac5f315e7`'s
+  joined read eliminated SQLite's temp B-tree, cold loads still materialize a
+  full `[]objectgraph.Object` (`216 B/row` + unused `Metadata` + 6 unused
+  header fields), copy it into a second `out []Object` slice inside
+  `LoadScope`, hold the SQLite `ReadOnly` transaction open through canonical
+  sorting, and retain `out []Object` simultaneously while decoding into
+  `*worldmachine.Snapshot` maps. Introducing a narrow optional projection
+  (`ProjectedScopeObject` / `ReadObjectSnapshotProjected` /
+  `LoadScopeProjected`) for `SQLStore` cold loads closes the SQLite read
+  transaction before canonical sorting and JSON decoding, drops unused header
+  columns and the `LoadScope` slice duplicate, and clears each projected row
+  slot as it decodes while preserving exact canonical collision/error order,
+  custody checks, WAL-gap handoff, slot serialization, and fallback parity.
+- **Protected surfaces:** `internal/objectgraph` read custody (`checkReadKinds`),
+  snapshot slot serialization (`snapshotSem`), WAL maintenance handoff
+  (`beforeSnapshot`), `ErrMissingBody` integrity (including tombstoned rows),
+  failure-timing redaction (`safeRegisteredKindSummary`), and
+  `internal/worldmachine` `SnapshotCache` consistency/isolation (Laws L1–L9).
+  No guest-security host/tap surface (`nix/guest-security-surfaces.txt`) is
+  touched; generic `LoadScope` and `ReadObjectSnapshotFiltered` remain intact.
+- **Evidence class:** Local `-race` unit/contract suites (`internal/objectgraph`,
+  `internal/worldmachine`, `internal/store`, `GOMAXPROCS=2 -p=1`) plus
+  separated unsampled repeated interleaved timing medians and sampled heap
+  measurements on a normal populated DB without `ANALYZE` and fresh
+  single-connection read pool per run. **Not** live/staging proof; no
+  extrapolation of local timings to live Paper. Precommitment claim
+  `20261230T0522Z-k23-wm-projected-cold-load` remains `status: open`.
+- **Rollback:** Revert the commits on this branch (`git revert <head>..<base>`
+  back to `dac5f315e7`); zero schema, tape, or persisted-format changes.
+- **Heresy delta:** Adds one narrow optional read interface
+  (`ProjectedSnapshotStore`) strictly for typed scope cold loads rather than
+  mutating generic `ReadObjectSnapshotFiltered` semantics or streaming inside
+  an open SQLite read transaction (which would extend WAL snapshot pinning
+  across CPU-bound JSON decoding and break canonical collision/error order).
