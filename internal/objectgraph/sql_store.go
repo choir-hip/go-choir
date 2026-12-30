@@ -1,11 +1,13 @@
 package objectgraph
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -1840,7 +1842,7 @@ func headersByKindOwnerSQL(kind, ownerID string, limit int) (string, []any) {
 // bodiesByIDSQL is a body-only fetch of n obj_ids: each one a rowid seek of
 // og_bodies.
 func bodiesByIDSQL(n int) string {
-	return `SELECT obj_id, body FROM og_bodies WHERE obj_id IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `)`
+	return `SELECT obj_id, body FROM og_bodies WHERE obj_id IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `) ORDER BY obj_id`
 }
 
 // attachBodies fills each header's body from og_bodies inside tx, in
@@ -1848,23 +1850,38 @@ func bodiesByIDSQL(n int) string {
 // ErrMissingBody. The obj_ids are only meaningful inside tx: a deleted row's
 // obj_id can be reused by a later insert.
 func attachBodies(ctx context.Context, tx *sql.Tx, headers []HeaderRow) ([]Object, error) {
-	out := make([]Object, len(headers))
-	at := make(map[int64]int, len(headers))
-	for i, h := range headers {
-		out[i] = h.Object
-		at[h.ObjID] = i
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	found := make([]bool, len(headers))
-	for start := 0; start < len(headers); start += snapshotFetchBatch {
-		batch := headers[start:min(start+snapshotFetchBatch, len(headers))]
+	// Canonical IDs can scatter each IN batch across the entire body tree.
+	// Order small (rowid, destination) pairs once, without moving headers
+	// or changing the caller's order. The SQL order lets us verify each
+	// returned key before using its destination, including for NULL bodies.
+	type lookup struct {
+		id  int64
+		dst int
+	}
+	order := make([]lookup, len(headers))
+	out := make([]Object, len(headers))
+	for i := range headers {
+		order[i] = lookup{headers[i].ObjID, i}
+		out[i] = headers[i].Object
+	}
+	slices.SortFunc(order, func(a, b lookup) int { return cmp.Compare(a.id, b.id) })
+	for start := 0; start < len(order); start += snapshotFetchBatch {
+		batch := order[start:min(start+snapshotFetchBatch, len(order))]
 		args := make([]any, len(batch))
-		for i, h := range batch {
-			args[i] = h.ObjID
+		for i, key := range batch {
+			if j := start + i; j > 0 && order[j-1].id == key.id {
+				return nil, fmt.Errorf("%w: %s", ErrMissingBody, out[order[j-1].dst].CanonicalID)
+			}
+			args[i] = key.id
 		}
 		rows, err := tx.QueryContext(ctx, bodiesByIDSQL(len(batch)), args...)
 		if err != nil {
 			return nil, fmt.Errorf("objectgraph sql: fetch bodies: %w", err)
 		}
+		n := 0
 		for rows.Next() {
 			var id int64
 			var body []byte
@@ -1872,20 +1889,24 @@ func attachBodies(ctx context.Context, tx *sql.Tx, headers []HeaderRow) ([]Objec
 				rows.Close()
 				return nil, fmt.Errorf("objectgraph sql: scan body: %w", err)
 			}
-			if i, ok := at[id]; ok {
-				out[i].Body = body
-				found[i] = true
+			if n >= len(batch) {
+				rows.Close()
+				return nil, fmt.Errorf("%w: unexpected body key in snapshot", ErrMissingBody)
 			}
+			if id != batch[n].id {
+				rows.Close()
+				return nil, fmt.Errorf("%w: %s", ErrMissingBody, out[batch[n].dst].CanonicalID)
+			}
+			out[batch[n].dst].Body = body
+			n++
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("objectgraph sql: iterate bodies: %w", err)
 		}
 		rows.Close()
-	}
-	for i, ok := range found {
-		if !ok {
-			return nil, fmt.Errorf("%w: %s", ErrMissingBody, out[i].CanonicalID)
+		if n != len(batch) {
+			return nil, fmt.Errorf("%w: %s", ErrMissingBody, out[batch[n].dst].CanonicalID)
 		}
 	}
 	return out, nil
