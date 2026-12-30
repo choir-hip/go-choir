@@ -39,3 +39,19 @@ All five defects share one root cause: **asymmetric fail-closed boundary enforce
 Belief: closing these five boundary asymmetries with tests written before code makes corrupt-predecessor handling, HTTP anomaly refusal, append isolation, overlay mtime gating, and version-timestamp validation consistent across all K27 observation paths without changing live ranking, schema, or unrelated subsystems.
 
 Remaining error: local disposable PostgreSQL 17 tests prove the producer and HTTP contract, not live 7-day staging operation on `choir.news`.
+
+## Ledger scope and integrity
+
+The prospective JSONL writer serializes the configured owner list even
+in backlog-only observations. Account purge preserves published links
+and stories with detached authors, but has no reason to retain this
+separate membership list. Preserve a deterministic scope comparison
+without storing the list. A set digest still allows membership guesses
+given candidate IDs. Keep it internal. Public titles and canonical links
+remain publication evidence under the existing publication rule.
+
+The content digest intentionally ignores finalization time to compare
+identical samples. Drift is derived from the two sample clocks and
+should be covered. Test changed drift and reordered owner sets before
+integrating. This is a red change to host evidence only, reversible by
+reverting before collection. Never mix differently hashed observations.

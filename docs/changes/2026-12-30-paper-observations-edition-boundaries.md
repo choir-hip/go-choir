@@ -56,3 +56,19 @@ invalid non-empty `published_at` in `observePublicationSnapshotTx`.
 
 Undo: Revert the commit (`rollback: revert`); no schema, index, gateway,
 capture readiness, embedding usage, or live front ranking paths changed.
+
+### Ledger scope and drift
+
+The daily file previously enumerated configured owners and accepted a
+modified slot drift with the original digest. Both failures reproduced
+in TestPaperObservationScopeAndDrift. Bind the sorted owner set by
+digest and include drift in content checks. Keep recorded_at outside
+the digest so identical samples can be finalized at different times.
+The scope digest supports comparison and can reveal membership guesses.
+The ledger remains internal. Published links and titles follow the
+published-piece retention decision in account_purge.go. This does not
+provide file rotation or independently authenticated timestamps.
+
+Red host evidence change before first deployment. No new authority or
+change to front selection. Revert this commit to undo the wire change.
+Do not mix earlier fixture files into a prospective baseline.

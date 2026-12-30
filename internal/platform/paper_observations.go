@@ -91,8 +91,8 @@ var ErrPaperObservationFutureClock = errors.New("paper observations: slot_clock 
 // PaperObservationScope pins which Paper computer and Autopaper owner
 // allowlist produced an observation.
 type PaperObservationScope struct {
-	ComputerID string   `json:"computer_id,omitempty"`
-	OwnerIDs   []string `json:"owner_ids,omitempty"`
+	ComputerID     string `json:"computer_id,omitempty"`
+	OwnerSetSHA256 string `json:"owner_set_sha256,omitempty"`
 }
 
 // PaperObservationRecord is one append-only, fixed-clock observation persisted
@@ -333,12 +333,11 @@ func (s *Service) paperObsScope() PaperObservationScope {
 	scope.ComputerID = s.paperObs.computerID
 	s.paperObs.mu.Unlock()
 
-	s.frontMu.RLock()
-	for owner := range s.autopaperOwners {
-		scope.OwnerIDs = append(scope.OwnerIDs, owner)
-	}
-	s.frontMu.RUnlock()
-	sort.Strings(scope.OwnerIDs)
+	// Bind the configured set without retaining a separate owner directory
+	// in daily artifacts. The digest is for equality, not anonymization.
+	raw, _ := json.Marshal(s.paperAutopaperOwnersSorted())
+	sum := sha256.Sum256(raw)
+	scope.OwnerSetSHA256 = hex.EncodeToString(sum[:])
 	return scope
 }
 
@@ -1999,12 +1998,11 @@ func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperO
 }
 
 func computePaperObservationSHA256(rec PaperObservationRecord) (string, error) {
-	// Hash canonical content independent of wall-clock recorded_at / slot_drift_ms
+	// Hash canonical content independent of finalization time. Bind sample drift
 	// so two observations at the same fixed slot_clock over identical state yield
 	// the exact same content_sha256.
 	canonical := rec
 	canonical.RecordedAt = ""
-	canonical.SlotDriftMS = 0
 	canonical.ContentSHA256 = ""
 	raw, err := json.Marshal(canonical)
 	if err != nil {

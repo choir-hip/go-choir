@@ -2936,3 +2936,30 @@ func TestPaperObservationInvalidPublishedAtInSnapshotFailsClosed(t *testing.T) {
 		}
 	})
 }
+
+func TestPaperObservationScopeAndDrift(t *testing.T) {
+	svc, _, _ := newPaperObsFixture(t)
+	scope := func(owners ...string) string {
+		svc.SetAutopaperOwners(owners)
+		raw, err := json.Marshal(svc.paperObsScope())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	a := scope("one-private-owner", "two-private-owner")
+	if strings.Contains(a, "private-owner") || strings.Contains(a, "owner_ids") {
+		t.Error("raw owner list in observation scope")
+	}
+	if a != scope("two-private-owner", "one-private-owner") || a == scope("one-private-owner", "three-private-owner") {
+		t.Error("scope must bind membership independent of order")
+	}
+	rec, err := svc.ObservePaperBacklogSample(context.Background(), time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.SlotDriftMS++
+	if err := svc.RecordPaperObservation(rec); err == nil {
+		t.Error("accepted changed drift")
+	}
+}
