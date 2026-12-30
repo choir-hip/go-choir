@@ -72,6 +72,8 @@ const (
 	// rows from the working store; the rows stay on the
 	// sealed tape in the batches that recorded them.
 	ProjectionOpTextureSourceSetRetire = "texture_source_set_retire_recorded"
+	// ProjectionOpColdPackRetire compares archived versions before removal.
+	ProjectionOpColdPackRetire = "cold_pack_retire_recorded"
 	// ProjectionOpTextureSourceEntityRetire removes verified orphan versions.
 	ProjectionOpTextureSourceEntityRetire = "texture_source_entity_retire_recorded"
 	ProjectionBatchMediaType              = "application/vnd.choir.projection-batch+json"
@@ -108,12 +110,13 @@ var projectionOpKinds = map[string]struct{}{
 	ProjectionOpActorWakeRetire:            {},
 	ProjectionOpTextureSourceSetRetire:     {},
 	ProjectionOpTextureSourceEntityRetire:  {},
+	ProjectionOpColdPackRetire:             {},
 }
 
 func isProjectionV2OnlyKind(kind string) bool {
 	switch kind {
 	case ProjectionOpRunMemoryEntry, ProjectionOpRunMemoryEntries, ProjectionOpSelfDevelopmentStartIntent, ProjectionOpSelfDevelopmentOperation, ProjectionOpTextureAgentMutation, ProjectionOpTextureDocumentAlias, ProjectionOpTextureDocumentAliasDelete,
-		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire, ProjectionOpActorWakeRetire, ProjectionOpTextureSourceSetRetire, ProjectionOpTextureSourceEntityRetire:
+		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire, ProjectionOpActorWakeRetire, ProjectionOpTextureSourceSetRetire, ProjectionOpTextureSourceEntityRetire, ProjectionOpColdPackRetire:
 		return true
 	default:
 		return false
@@ -784,6 +787,15 @@ func (b ProjectionBatch) Validate() error {
 		if kind == ProjectionOpActorWakeRetire {
 			if _, err := DecodeActorWakeRetire(op.Body); err != nil {
 				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
+			}
+		}
+		if kind == ProjectionOpColdPackRetire {
+			p, err := DecodeColdPackRetire(op.Body)
+			if err != nil {
+				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
+			}
+			if p.ComputerID != b.ComputerID {
+				return fmt.Errorf("%w: op %d: cold pack retirement computer mismatch", ErrProjectionBatchInvalid, i)
 			}
 		}
 		if kind == ProjectionOpTextureSourceEntityRetire {

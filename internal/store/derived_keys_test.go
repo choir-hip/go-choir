@@ -42,6 +42,7 @@ var maintainedOGWriters = map[string][]string{
 	"coldpack/sqlite.go":                    {"RehydratePack"},             // writes through objectgraph.WriteObjectTx and calls DerivedKeys().Maintain
 	"objectgraph/sql_store.go":              {"<package>", "DeleteObject"}, // <package>: upsertObjectSQL, used by PutObject and putBatchTx
 	"store/project.go":                      {"projectObject"},             // writes through objectgraph.WriteObjectStmts / WriteObjectTx
+	"store/cold_pack_retire.go":             {"projectColdPackRetire"},
 	"store/object_retire.go":                {"projectObjectRetire"},
 	"store/actor_wake_retire.go":            {"projectActorWakeRetire"},
 	"store/texture_source_entity_retire.go": {"projectTextureSourceEntityRetire"},
@@ -268,5 +269,21 @@ func TestProjectorKeepsDerivedKeysInItsTransaction(t *testing.T) {
 		computerevent.ProjectionOp{Kind: computerevent.ProjectionOpObject, CanonicalID: runID, Body: object(runID, "choir.run", map[string]any{"agent_id": "texture:b"}, `{}`, now.Add(time.Minute))})
 	if got := key(runID, objectgraph.KeyRunAgentID); got != "texture:b" {
 		t.Fatalf("an update through the projector left run key %q, want texture:b", got)
+	}
+}
+
+// ColdPackTestHarness exposes the recording tape to the external store test.
+// coldpack imports store for SQLite registration, so an internal test importing
+// coldpack would create a cycle.
+func ColdPackTestHarness(t *testing.T) (*Store, string, func() *Store) {
+	h := newWebCaptureReplayHarness(t, "pc")
+	return h.live, h.live.statePath, func() *Store {
+		t.Helper()
+		replay := openProjectStore(t)
+		if err := h.appender.ReconstructInto(t.Context(), replay); err != nil {
+			t.Fatal(err)
+		}
+		requireSameJSON(t, "cold retirement replay", textureReplayWitness(t, h.live), textureReplayWitness(t, replay))
+		return replay
 	}
 }

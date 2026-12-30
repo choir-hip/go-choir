@@ -87,7 +87,23 @@ func (s *Store) observeWorldMachineBatchAfterCommit(batch *computerevent.Project
 	}
 	byScope := map[worldmachine.Scope][]objectgraph.Object{}
 	for _, op := range batch.Ops {
-		if strings.TrimSpace(op.Kind) != computerevent.ProjectionOpObject {
+		switch strings.TrimSpace(op.Kind) {
+		case computerevent.ProjectionOpColdPackRetire:
+			p, err := computerevent.DecodeColdPackRetire(op.Body)
+			if err != nil {
+				cache.Reset()
+				return
+			}
+			if strings.HasPrefix(p.ObjectKind, "choir.wm_") {
+				// Only the committed graph knows which candidates matched the CAS.
+				// Discard earlier writes so they cannot repopulate a reloaded scope.
+				scope := worldmachine.Scope{OwnerID: p.OwnerID, ComputerID: p.ComputerID}
+				delete(byScope, scope)
+				cache.Invalidate(scope)
+			}
+			continue
+		case computerevent.ProjectionOpObject:
+		default:
 			continue
 		}
 		// Most ops are not world-machine objects; read the header alone first.
