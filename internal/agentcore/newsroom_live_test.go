@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,18 @@ func TestLiveNewsroom(t *testing.T) {
 	if e := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:tech"); e != nil {
 		t.Fatal(e)
 	}
+	if len(pub.editions) != 2 || pub.editions[0].Edition.Section != "world" || pub.editions[1].Edition.Section != "tech" || pub.editions[1].Edition.Entries[0].BeatSlug != "tech" {
+		t.Fatal(pub.editions)
+	}
+	legacyID := newsDigest([]string{o, c, "beat:tech", ref})
+	if pub.editions[1].Edition.FrontRevisionID == "rev-beat-"+shortHashHex(legacyID) {
+		t.Fatal("export reused a pre-cutover revision without an edition receipt")
+	}
+	prior, err := rt.previousBeatEdition(withKernelReader(ctx), o, c, "beat:tech")
+	if err != nil || prior != pub.editions[1].Edition.EditionID {
+		t.Fatal(prior, err)
+	}
+	pub.editions = nil
 	if head("front:front") != 1 {
 		t.Fatal("missing nomination")
 	}
@@ -359,5 +372,20 @@ func TestNewsroomHostHardeningRegressions(t *testing.T) {
 	}
 	if applied, err := rt.appliedNews(ctx, o, c, "front:front", ""); err != nil || applied != nil {
 		t.Fatalf("rejected Front decision treated as applied: %+v %v", applied, err)
+	}
+}
+
+func TestNewsroomBroadsheet(t *testing.T) {
+	var stories []newsStory
+	for i := 1; i <= 30; i++ {
+		id := fmt.Sprintf("pub%d", i)
+		stories = append(stories, newsStory{PublicationID: id, RevisionID: "rev-" + id, VersionNumber: i, Route: "/pub/texture/" + id, Text: "Story " + id})
+		if i < 7 {
+			continue
+		}
+		_, sources, _, raw, err := buildNewsIndex(BeatIndexDocPrefix+"world", stories)
+		if err != nil || len(sources) != i || strings.Count(raw, `"type":"paragraph"`) != i-6 || !strings.HasSuffix(sources[i-1].Target.URI, fmt.Sprintf("/%s/v%d", id, i)) {
+			t.Fatal(i, err)
+		}
 	}
 }

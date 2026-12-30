@@ -1420,3 +1420,45 @@ func TestStoryActivityIgnoresFutureStampedStories(t *testing.T) {
 		t.Fatalf("future-stamped story blocked folding: %+v", got)
 	}
 }
+
+func TestBeatGraphRoutingWithoutUnrelatedBodies(t *testing.T) {
+	og, scope := newEgressSQLStore(t)
+	wm := NewStore(og, scope)
+	at := time.Now().UTC()
+	seedSparseBeatSpine(t, wm, at)
+	ctx := t.Context()
+	check := func(want string) {
+		t.Helper()
+		slug, err := wm.ResolveSubbeat(ctx, []string{"entity:choir_agents"})
+		if err != nil || slug != want {
+			t.Fatalf("got %q, %v, want %q", slug, err, want)
+		}
+	}
+	check("ai/multi-agent-systems/choir")
+	author := NewsroomBeatEntityID("ai/multi-agent-systems/choir")
+	ev := Event{Envelope: EventEnvelope{ID: "wm:test:topic", AuthorEntityID: author, Stroke: StrokeForecast, JoinedEntities: []string{author, "entity:forecast_only"}}}
+	forecast, err := wm.marshalObject(KindEvent, ev.Envelope.ID, ev, map[string]any{"author_entity_id": author, "stroke": "forecast"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := og.PutObject(ctx, forecast); err != nil {
+		t.Fatal(err)
+	}
+	topics := []string{"entity:forecast_only"}
+	_, want := ResolveBeatForSnapshot(beatSnapshot(t, wm), topics, nil)
+	if got, err := wm.ResolveSubbeat(ctx, topics); err != nil || got != want || want != "ai/multi-agent-systems/choir" {
+		t.Fatal(got, want, err)
+	}
+	callTestBeatLifecycleEvent(t, wm, NewsroomBeatEntityID("ai/multi-agent-systems/choir"), NewsroomBeatEntityID("ai/multi-agent-systems"), "wm:test:dormant", BeatLifecycleDormant, at.Add(time.Hour))
+	obj, err := wm.marshalObject(KindEvent, "unrelated", "invalid event", map[string]any{"author_entity_id": NewsroomFrontEntityID, "backing_kind": "claim", "stroke": "forecast"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := og.PutObject(ctx, obj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wm.Snapshot(ctx); err == nil {
+		t.Fatal("fixture must break a full snapshot")
+	}
+	check("ai/multi-agent-systems")
+}

@@ -1173,7 +1173,7 @@ func (rt *Runtime) ProduceBeatIndexAt(ctx context.Context, ownerID, computerID, 
 		return BeatIndexBuild{}, err
 	}
 	identity := "beat-index:" + build.Subject + ":" + shortHashHex(string(build.BodyDoc))
-	revID, err := rt.persistBeatIndexV2(ctx, ownerID, computerID, role, build.Subject, doc, entities, build.Content, string(build.BodyDoc), "beat RLM authored its live v2 index Texture", identity, now)
+	revID, err := rt.persistBeatIndexV2(ctx, ownerID, computerID, role, build.Subject, doc, entities, build.Content, string(build.BodyDoc), "beat RLM authored its live v2 index Texture", identity, "", now)
 	if err != nil {
 		return BeatIndexBuild{}, err
 	}
@@ -1191,7 +1191,7 @@ func (rt *Runtime) ProduceBeatIndex(ctx context.Context, ownerID, computerID, su
 // Texture custodian writer, refusing any document other than the beat's own
 // index subject (one custodian per kind). The revision is deterministic for a
 // given identity, so a replay returns the same revision.
-func (rt *Runtime) persistBeatIndexV2(ctx context.Context, ownerID, computerID, role, subject string, doc texturedoc.DocV2, entities []texturedoc.SourceEntity, content, rawDoc, why, identity string, now time.Time) (string, error) {
+func (rt *Runtime) persistBeatIndexV2(ctx context.Context, ownerID, computerID, role, subject string, doc texturedoc.DocV2, entities []texturedoc.SourceEntity, content, rawDoc, why, identity, editionID string, now time.Time) (string, error) {
 	if rt == nil || rt.store == nil {
 		return "", beatIndexErr("runtime store unavailable")
 	}
@@ -1262,6 +1262,9 @@ func (rt *Runtime) persistBeatIndexV2(ctx context.Context, ownerID, computerID, 
 	}
 	body := json.RawMessage(rawDoc)
 	provenance := json.RawMessage(`{"authored_by":"beat-rlm","beat_subject":` + mustJSONString(docSubjectFromDocID(docID)) + `}`)
+	if editionID != "" {
+		provenance = mustCanonicalJSON(map[string]string{"authored_by": "beat-rlm", "beat_subject": docSubjectFromDocID(docID), "edition_id": editionID})
+	}
 	schema := doc.Schema
 	if schema == "" {
 		schema = texturedoc.SchemaV2
@@ -1398,7 +1401,7 @@ func (r *rlmCallReduction) commitTextureTurnV2Reducer(ctx context.Context, in ya
 	if r.rec != nil && !r.rec.CreatedAt.IsZero() {
 		now = r.rec.CreatedAt.UTC()
 	}
-	revID, err := rt.persistBeatIndexV2(ctx, r.scope.OwnerID, r.scope.ComputerID, fromRole, subject, doc, entities, proj.Text, string(mustCanonicalJSON(doc)), strings.TrimSpace(turn.Write.Why), identity, now)
+	revID, err := rt.persistBeatIndexV2(ctx, r.scope.OwnerID, r.scope.ComputerID, fromRole, subject, doc, entities, proj.Text, string(mustCanonicalJSON(doc)), strings.TrimSpace(turn.Write.Why), identity, "", now)
 	if err != nil {
 		return "", true, err
 	}

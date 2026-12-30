@@ -19,6 +19,7 @@ type FrontEditionRequest struct {
 }
 
 type FrontEdition struct {
+	Section              string                 `json:"section,omitempty"`
 	SchemaVersion        string                 `json:"schema_version"`
 	EditionID            string                 `json:"edition_id"`
 	PredecessorEditionID string                 `json:"predecessor_edition_id"`
@@ -90,11 +91,20 @@ func NormalizeFrontEdition(e FrontEdition) FrontEdition {
 
 var frontEditionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$`)
 
-func ValidFrontEditionID(id string) bool { return id != "head" && frontEditionID.MatchString(id) }
+var frontEditionSection = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+func ValidFrontEditionSection(s string) bool {
+	return s != "head" && s != "front" && s != "opinion" && frontEditionSection.MatchString(s)
+}
+
+// Reserve every mutable pointer key in the otherwise immutable ID namespace.
+func ValidFrontEditionID(id string) bool {
+	return id != "head" && !strings.HasPrefix(id, "head:") && frontEditionID.MatchString(id)
+}
 
 func ValidateFrontEdition(e FrontEdition) error {
 	required := func(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 256 }
-	if e.SchemaVersion != FrontEditionSchemaVersion || !ValidFrontEditionID(e.EditionID) ||
+	if e.Section != "" && !ValidFrontEditionSection(e.Section) || e.SchemaVersion != FrontEditionSchemaVersion || !ValidFrontEditionID(e.EditionID) ||
 		e.PredecessorEditionID != "" && (!ValidFrontEditionID(e.PredecessorEditionID) || e.PredecessorEditionID == e.EditionID) {
 		return fmt.Errorf("invalid front edition identity")
 	}

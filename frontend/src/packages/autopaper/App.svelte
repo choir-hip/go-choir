@@ -3,7 +3,7 @@
 
   A masthead (the nameplate over a double rule, then the edition line: the
   reader's date, the tagline, when the paper last moved), then the stories
-  in front-page order (rankFrontStories in autopaper.ts): the lead with the
+  in committed order or local rank order: the lead with the
   largest headline and its dek, the top tier with deks, briefs as headlines
   only, and the rest as a compact list of more stories, with older stories
   paged in below. Columns follow the width of this component, not of the
@@ -64,6 +64,8 @@
   // The first page is the front page; older pages extend "More stories" in
   // the order the server returns them, so paging never reshuffles the front.
   let frontStories: FrontStory[] = [];
+  let frontEdition = "";
+  let hasSections = false;
   let olderStories: FrontStory[] = [];
   let nextCursor = '';
   let status: 'loading' | 'ready' | 'error' = 'loading';
@@ -83,6 +85,7 @@
   // not a filter over the front page's rows, so a quiet section still shows
   // its older stories (docs/archive/problems/autopaper-section-pages-empty-2026-10-15.md).
   type SectionPage = {
+    editionID?: string;
     first: FrontStory[];
     older: FrontStory[];
     cursor: string;
@@ -96,7 +99,7 @@
   /** Empty pages (the server stopped scanning) followed before giving up. */
   const EMPTY_PAGE_FOLLOWS = 4;
 
-  $: sectioned = usesSections(frontStories);
+  $: sectioned = hasSections || usesSections(frontStories);
   $: activeSection = sectioned ? section : FRONT_SECTION_ID;
   $: onFront = activeSection === FRONT_SECTION_ID;
   $: shares = onFront ? sectionShares(visits) : null;
@@ -107,7 +110,9 @@
   $: viewStatus = onFront ? status : status === 'error' ? 'error' : sectionPage?.status || 'loading';
   $: viewLoadingMore = onFront ? loadingMore : !!sectionPage?.loadingMore;
   $: viewCount = viewFirst.length + viewOlder.length;
-  $: layout = layoutFrontPage(rankFrontStories(viewFirst, { sectionShares: shares }));
+  $: viewEdition = onFront ? frontEdition : sectionPage?.editionID;
+  $: layout = layoutFrontPage(viewEdition ? viewFirst : rankFrontStories(viewFirst, { sectionShares: shares }));
+  $: deskLead = viewEdition ? viewFirst.find(story => story.is_lead) : undefined;
   $: moreStories = [...layout.more, ...viewOlder];
   // The More stories block carries the Older stories button whenever the
   // server has more for this page (a section's cursor is that section's).
@@ -124,14 +129,16 @@
     try {
       const page = await fetchFrontPage('', FRONT_FIRST_PAGE_SIZE);
       frontStories = page.stories;
-      if (page.sections?.length) sectionItems = [AUTOPAPER_SECTIONS[0], ...page.sections];
+      frontEdition = page.edition_id || "";
+      hasSections = !!page.sections?.length;
+      sectionItems = page.sections?.length ? [AUTOPAPER_SECTIONS[0], ...page.sections] : AUTOPAPER_SECTIONS;
       olderStories = [];
       nextCursor = page.next_cursor || '';
       sectionPages = {};
       today = new Date();
       status = 'ready';
       void loadOpinion();
-      if (usesSections(frontStories) && section !== FRONT_SECTION_ID) void loadSection(section);
+      if ((hasSections || usesSections(frontStories)) && section !== FRONT_SECTION_ID) void loadSection(section);
     } catch (_err) {
       status = 'error';
     }
@@ -166,7 +173,7 @@
     setSectionPage(id, { first: [], older: [], cursor: '', status: 'loading', loadingMore: false });
     try {
       const page = await fetchSectionPage(id, '', FRONT_FIRST_PAGE_SIZE);
-      setSectionPage(id, { first: page.stories, cursor: page.next_cursor || '', status: 'ready' });
+      setSectionPage(id, { first: page.stories, editionID: page.edition_id, cursor: page.next_cursor || '', status: 'ready' });
     } catch (_err) {
       setSectionPage(id, { status: 'error' });
     }
@@ -296,13 +303,13 @@
       {:else}
         <div class="ap-grid" data-autopaper-grid>
           {#if layout.lead}
-            <div class="ap-cell ap-cell-lead" data-autopaper-lead>
-              <AutopaperStory story={layout.lead} tier="lead" rank={0} onOpen={openStory} />
+            <div class="ap-cell" class:ap-cell-lead={!deskLead || deskLead === layout.lead} data-autopaper-lead={!deskLead || deskLead === layout.lead ? "" : undefined}>
+              <AutopaperStory story={layout.lead} tier={deskLead && deskLead !== layout.lead ? 'top' : 'lead'} rank={0} onOpen={openStory} />
             </div>
           {/if}
           {#each layout.top as story, i (story.publication_id)}
-            <div class="ap-cell ap-cell-top">
-              <AutopaperStory {story} tier="top" rank={i + 1} onOpen={openStory} />
+            <div class="ap-cell ap-cell-top" class:ap-cell-lead={story === deskLead} data-autopaper-lead={story === deskLead ? "" : undefined}>
+              <AutopaperStory {story} tier={story === deskLead ? 'lead' : 'top'} rank={i + 1} onOpen={openStory} />
             </div>
           {/each}
           {#if layout.briefs.length}
@@ -310,8 +317,8 @@
               <p class="ap-label" aria-hidden="true">In brief</p>
               <ul class="ap-briefs">
                 {#each layout.briefs as story, i (story.publication_id)}
-                  <li>
-                    <AutopaperStory {story} tier="brief" rank={1 + layout.top.length + i} onOpen={openStory} />
+                  <li data-autopaper-lead={story === deskLead ? "" : undefined}>
+                    <AutopaperStory {story} tier={story === deskLead ? 'lead' : 'brief'} rank={1 + layout.top.length + i} onOpen={openStory} />
                   </li>
                 {/each}
               </ul>
@@ -325,10 +332,10 @@
             {#if moreStories.length}
               <ol class="ap-more-list">
                 {#each moreStories as story, i (story.publication_id)}
-                  <li>
+                  <li data-autopaper-lead={story === deskLead ? "" : undefined}>
                     <AutopaperStory
                       {story}
-                      tier="more"
+                      tier={story === deskLead ? 'lead' : 'more'}
                       rank={1 + layout.top.length + layout.briefs.length + i}
                       onOpen={openStory}
                     />
@@ -353,7 +360,7 @@
         <ol class="ap-more-list">
           {#each opinionStories as story, i (story.publication_id)}
             <li>
-              <AutopaperStory {story} tier="more" rank={i} onOpen={openStory} />
+              <AutopaperStory {story} tier={story === deskLead ? 'lead' : 'more'} rank={i} onOpen={openStory} />
             </li>
           {/each}
         </ol>

@@ -26,11 +26,22 @@ type frontQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+func frontHeadID(section string) string {
+	if section == "" {
+		return "head"
+	}
+	return "head:" + section
+}
+
 // Only the absence of the pointer permits chronological fallback. An unreadable
 // pointer or missing target is a store failure, never a fresh paper.
 func readFrontHead(ctx context.Context, q frontQuery) (string, error) {
+	return readFrontHeadForSection(ctx, q, "")
+}
+
+func readFrontHeadForSection(ctx context.Context, q frontQuery, section string) (string, error) {
 	var raw []byte
-	err := q.QueryRowContext(ctx, `SELECT body FROM og_objects WHERE canonical_id=?`, frontEditionPrefix+"head").Scan(&raw)
+	err := q.QueryRowContext(ctx, `SELECT body FROM og_objects WHERE canonical_id=?`, frontEditionPrefix+frontHeadID(section)).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -49,7 +60,11 @@ func (s *Service) GetCurrentFrontEdition(ctx context.Context) (*types.FrontEditi
 	if err != nil || id == "" {
 		return nil, err
 	}
-	return s.GetFrontEdition(ctx, id)
+	e, err := s.GetFrontEdition(ctx, id)
+	if err == nil && e.Section != "" {
+		return nil, errors.New("invalid global front head")
+	}
+	return e, err
 }
 
 func (s *Service) GetFrontEdition(ctx context.Context, id string) (*types.FrontEdition, error) {
@@ -91,7 +106,7 @@ func (s *Service) putFrontEdition(ctx context.Context, owner string, e types.Fro
 	}
 	defer tx.Rollback()
 	// A row lock alone cannot serialize two attempts to create the first head.
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(?,0))`, frontEditionPrefix+"head"); err != nil {
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(?,0))`, frontEditionPrefix+frontHeadID(e.Section)); err != nil {
 		return nil, err
 	}
 	var existing []byte
@@ -106,12 +121,23 @@ func (s *Service) putFrontEdition(ctx context.Context, owner string, e types.Fro
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	head, err := readFrontHead(ctx, tx)
+	head, err := readFrontHeadForSection(ctx, tx, e.Section)
 	if err != nil {
 		return nil, err
 	}
 	if head != e.PredecessorEditionID {
 		return nil, ErrFrontEditionConflict
+	}
+	if head != "" {
+		var prior []byte
+		err = tx.QueryRowContext(ctx, `SELECT body FROM og_objects WHERE canonical_id=? AND object_kind='choir.front_edition' AND NOT tombstone FOR SHARE`, frontEditionPrefix+head).Scan(&prior)
+		if err != nil {
+			return nil, err
+		}
+		var predecessor types.FrontEdition
+		if json.Unmarshal(prior, &predecessor) != nil || predecessor.EditionID != head || predecessor.Section != e.Section || types.ValidateFrontEdition(predecessor) != nil {
+			return nil, ErrFrontEditionConflict
+		}
 	}
 	if owner == "" {
 		// Direct service callers have no guest envelope. Resolve the publisher
@@ -156,7 +182,7 @@ func (s *Service) putFrontEdition(ctx context.Context, owner string, e types.Fro
 	if err = og.insertFrontObject(ctx, tx, owner, e.EditionID, body); err != nil {
 		return nil, err
 	}
-	if err = og.insertFrontObject(ctx, tx, owner, "head", mustJSONRaw(frontHead{e.EditionID})); err != nil {
+	if err = og.insertFrontObject(ctx, tx, owner, frontHeadID(e.Section), mustJSONRaw(frontHead{e.EditionID})); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -294,4 +320,33 @@ func (s *Service) frontPin(ctx context.Context, tx *sql.Tx, owner string, r type
 	p.meta.Title = p.manifest.Title
 	p.meta.FrontUpdatedAt = p.vm.PublishedAt
 	return &p, nil
+}
+
+// Keep the scorer's labels and order, then append committed beats without
+// scores. Read pointer keys only via B-tree range scan, never historical edition bodies.
+func (s *Service) addBeatSections(ctx context.Context, page *FrontPage) (*FrontPage, error) {
+	prefix := frontEditionPrefix + "head:"
+	upper := frontEditionPrefix + "head;"
+	rows, err := s.store.corpus().QueryContext(ctx, `SELECT canonical_id FROM og_objects WHERE object_kind='choir.front_edition' AND NOT tombstone AND canonical_id >= ? AND canonical_id < ? ORDER BY canonical_id`, prefix, upper)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for _, section := range page.Sections {
+		seen[section.ID] = true
+	}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		id, ok := strings.CutPrefix(key, prefix)
+		if !ok || !types.ValidFrontEditionSection(id) || seen[id] || id == "offbeats" {
+			continue
+		}
+		label := strings.NewReplacer("-", " ", "_", " ").Replace(id)
+		page.Sections = append(page.Sections, FrontSectionInfo{ID: id, Label: strings.ToUpper(label[:1]) + label[1:]})
+	}
+	return page, rows.Err()
 }

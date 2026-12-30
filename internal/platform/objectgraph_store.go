@@ -1244,7 +1244,7 @@ func (o *ObjectGraphStore) insertFrontObject(ctx context.Context, tx *sql.Tx, ow
 	}
 	query := `INSERT INTO og_objects (canonical_id,object_kind,owner_id,content_hash,body,body_size,metadata,created_at,updated_at)
  VALUES (?,?,?,?,?,?,'{}',now(),now())`
-	if id == "head" {
+	if id == "head" || strings.HasPrefix(id, "head:") {
 		query += ` ON CONFLICT (canonical_id) DO UPDATE SET owner_id=excluded.owner_id,content_hash=excluded.content_hash,body=excluded.body,body_size=excluded.body_size,tombstone=FALSE,updated_at=excluded.updated_at`
 	}
 	_, err := tx.ExecContext(ctx, query, obj.CanonicalID, string(obj.ObjectKind), owner, objectgraph.ContentHash(obj.ObjectKind, body, obj.Metadata), body, len(body))

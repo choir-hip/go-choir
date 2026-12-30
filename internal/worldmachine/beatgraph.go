@@ -1964,3 +1964,28 @@ func RunBeatLifecycleSweep(ctx context.Context, wm *Store, now time.Time, opts B
 	}
 	return res, nil
 }
+
+// ResolveSubbeat uses desk lineage, parent outcomes and Beat forecasts.
+// Forecast joins can add topics even when the original seed lacked them.
+func (s *Store) ResolveSubbeat(ctx context.Context, topics []string) (string, error) {
+	if err := s.checkReady(); err != nil {
+		return "", err
+	}
+	objects, err := s.backend.LoadBeatRouting(ctx, s.scope.OwnerID, s.scope.ComputerID)
+	if err != nil {
+		return "", err
+	}
+	snap := &Snapshot{Entities: map[string]Entity{}, Events: map[string]Event{}}
+	for _, obj := range objects {
+		if obj.Tombstone {
+			continue
+		}
+		apply, _, err := decodeSnapshotObject(obj)
+		if err != nil {
+			return "", err
+		}
+		apply(snap)
+	}
+	_, slug := ResolveBeatForSnapshot(snap, topics, nil)
+	return slug, nil
+}

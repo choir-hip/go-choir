@@ -175,7 +175,16 @@ func (s *Service) RecordFrontRender(ctx context.Context, limit int, cursor, sect
 		}
 		rows = append(rows, frontRowOf(st))
 	}
-	scored := frontrank.RankScored(rows)
+	decider, rule := "frontrank", frontRenderRule
+	var scored []frontrank.Scored
+	if page.EditionID != "" {
+		decider, rule = "front_edition", "Committed order of edition "+page.EditionID
+		for _, row := range rows {
+			scored = append(scored, frontrank.Scored{Row: row})
+		}
+	} else {
+		scored = frontrank.RankScored(rows)
+	}
 	shown := make([]types.DecisionShown, len(scored))
 	ids := make([]string, len(scored))
 	for i, sc := range scored {
@@ -192,6 +201,9 @@ func (s *Service) RecordFrontRender(ctx context.Context, limit int, cursor, sect
 		ids[i] = sc.Row.PublicationID
 	}
 	raw, _ := json.Marshal(shown)
+	if page.EditionID != "" {
+		raw = append([]byte(page.EditionID+"\x00"), raw...)
+	}
 	sum := sha256.Sum256(raw)
 	hash := hex.EncodeToString(sum[:16])
 
@@ -199,8 +211,8 @@ func (s *Service) RecordFrontRender(ctx context.Context, limit int, cursor, sect
 	rec := types.DecisionRecord{
 		OwnerID: frontRenderOwner, ComputerID: frontRenderOwner, CaptureID: types.DecisionPageID,
 		Stage: types.DecisionStagePageRender, Decision: types.DecisionRenderedPage,
-		DeciderKind: types.DeciderRule, Decider: "frontrank", CommandID: hash,
-		Candidates: ids, CandidatesShown: len(ids), At: now, Shown: shown, Rule: frontRenderRule,
+		DeciderKind: types.DeciderRule, Decider: decider, CommandID: hash,
+		Candidates: ids, CandidatesShown: len(ids), At: now, Shown: shown, Rule: rule,
 	}
 	body, err := json.Marshal(rec)
 	if err != nil {

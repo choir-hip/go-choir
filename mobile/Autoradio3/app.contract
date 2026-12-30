@@ -16,6 +16,7 @@ type Edition = { state: string, rows: Track[] }
 
 type ImageCredit = { attribution: string?, creator: string?, license: string?, source_url: string?, label: string?, ai_generated: bool? }
 type FrontStory = {
+  is_lead: bool?,
   publication_id: string?,
   revision_id: string?,
   image_url: string?,
@@ -39,6 +40,7 @@ type FrontStory = {
 type PaperSection = { id: string, label: string }
 
 type FrontFeed = {
+  edition_id: string?,
   sections: PaperSection[]?,
   next_cursor: string?,
   stories: FrontStory[],
@@ -1122,6 +1124,9 @@ component App:
   resource allStories = paperStories(firstFront ? displayedFront : category) as shape Track[] else empty()
   resource personal = personalFront(displayedFront, topics) when mineOpen && topicsBound && topics.length > 0 as shape Edition else empty()
   derive listings = mineOpen && topicsBound && topics.length > 0 && personal.state == "ready" ? personal.rows : allStories
+  derive listingFeed = firstFront ? displayedFront : category
+  derive designatedLead = (listingFeed.edition_id ?? "") != "" ? (match listingFeed.stories.filter(s => (s.is_lead ?? false)).at(0) { case some(item) => item.route.bare, case none => "" }) : ""
+  derive leadRoute = listings.filter(row => row.route == designatedLead).length > 0 ? designatedLead : (listings.at(0)?.route ?? "")
   resource choices = paperChoices(listings, tracks, index) when seeded && (paperOpen || readerPage != "") as shape PaperChoice[] else empty()
   derive nextPage = mineOpen ? "" : (firstFront ? displayedFront.next_cursor : category.next_cursor) ?? ""
   derive listingBusy = pending(allStories) || pending(personal) || (firstFront ? (!holdingFront && pending(front)) : pending(category))
@@ -3361,16 +3366,16 @@ component App:
                           for story, n in listings key=story.route:
                             column testId=`paper-story-${n}` width="100%" position="relative" padding="14px 14px" gap=4 box-sizing="border-box":
                               if colorField:
-                                if n == 0:
-                                  PaintedField(tag="paper-field-0", layers=(leadLayers.length > 0 ? leadLayers : paperRowLayers), measure=leadSize, body="transparent")
+                                if story.route == leadRoute:
+                                  PaintedField(tag=`paper-field-${n}`, layers=(leadLayers.length > 0 ? leadLayers : paperRowLayers), measure=leadSize, body="transparent")
                                 else:
                                   PaintedField(tag=`paper-field-${n}`, layers=paperRowLayers, measure=rowSize, body="transparent")
                               button id=`front-${story.route}` disabled=(story.articleRevision <= 0) press=readFront(story.route, `${story.route}/v${story.articleRevision}`) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
                                 column testId=`story-layout-${n}` width="100%" align-items="start" gap=6 padding="0" box-sizing="border-box":
-                                  text story.title class=theme.read font-size=(n == 0 ? (leadWidth > 850 ? 36 : leadWidth > 540 ? 30 : 25) : 20) font-weight=700 color=theme.fg text-align="left" line-height=1.18
+                                  text story.title class=theme.read font-size=(story.route == leadRoute ? (leadWidth > 850 ? 36 : leadWidth > 540 ? 30 : 25) : 20) font-weight=700 color=theme.fg text-align="left" line-height=1.18
                                   if story.imageUrl != "":
                                     column testId=`paper-figure-${n}` width="100%" gap=4:
-                                      image story.imageUrl testId=`paper-art-${n}` width="100%" height=(viewport.height <= 600 && !desktop ? 140 : n == 0 ? 224 : 164) object-fit="contain" aria-label=story.imageAlt
+                                      image story.imageUrl testId=`paper-art-${n}` width="100%" height=(viewport.height <= 600 && !desktop ? 140 : story.route == leadRoute ? 224 : 164) object-fit="contain" aria-label=story.imageAlt
                                       if story.imageCredit != "":
                                         text story.imageCredit font-family="system-ui" font-size=13 color=theme.muted text-align="left"
                                   if story.dek != "":

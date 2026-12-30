@@ -777,13 +777,11 @@ func (rt *Runtime) assignCaptureToSubbeatResearch(ctx context.Context, ownerID, 
 	}
 	slug := ""
 	if topics := newsroomTopicalEntities(packet.Entities); len(topics) > 0 {
-		snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
+		var err error
+		slug, err = rt.store.WorldMachine(ownerID, computerID).ResolveSubbeat(wmKernelContext(ctx), topics)
 		if err != nil {
-			release()
 			return SubbeatResearchReceipt{}, fmt.Errorf("resolve subbeat: %w", err)
 		}
-		_, slug = worldmachine.ResolveBeatForSnapshot(snap, topics, nil)
-		release()
 	}
 	if slug == "" {
 		slug = worldmachine.NewsroomRoleOffbeats

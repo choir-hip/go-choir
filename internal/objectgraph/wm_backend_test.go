@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -307,5 +308,104 @@ func TestMemoryStoreImplementsFilteredSnapshotStore(t *testing.T) {
 	}
 	if len(loaded) != 2 {
 		t.Fatalf("LoadScope on MemoryStore = %d objects, want 2 WM objects", len(loaded))
+	}
+}
+
+func TestLoadBeatRoutingUsesKindOwnerComputerIndex(t *testing.T) {
+	db := openTestDB(t)
+	sqlStore := NewSQLStore(db)
+	ctx := context.Background()
+	if err := sqlStore.EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	owner, computer := "owner-paper", "comp-paper"
+	checkPlan := func(stage string) {
+		t.Helper()
+		rows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+beatRoutingSQL, owner, computer, owner, computer)
+		if err != nil {
+			t.Fatalf("%s explain: %v", stage, err)
+		}
+		defer rows.Close()
+		var details []string
+		seeks := 0
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				t.Fatalf("%s scan: %v", stage, err)
+			}
+			details = append(details, detail)
+			if strings.Contains(detail, "SCAN h") {
+				t.Fatalf("%s degraded to full header scan: %s\nfull plan:\n%s", stage, detail, strings.Join(details, "\n"))
+			}
+			if strings.Contains(detail, "SEARCH h USING INDEX idx_og_objects_kind_owner_computer") {
+				seeks++
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("%s rows: %v", stage, err)
+		}
+		if seeks != 2 {
+			t.Fatalf("%s expected 2 idx_og_objects_kind_owner_computer seeks, got %d\nfull plan:\n%s", stage, seeks, strings.Join(details, "\n"))
+		}
+	}
+	checkPlan("empty")
+
+	// Seed a skewed Paper-shaped DB and run ANALYZE to confirm SQLite still
+	// seeks idx_og_objects_kind_owner_computer rather than scanning og_objects.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2000 {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO og_objects(canonical_id,object_kind,owner_id,computer_id,content_hash,metadata,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
+			fmt.Sprintf("obj:choir.event:%d", i), "choir.event", owner, computer, fmt.Sprintf("h%d", i), `{}`, now, now); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		if err := sqlStore.PutObject(WithWriter(ctx, WriterKernel), Object{
+			CanonicalID: fmt.Sprintf("obj:choir.wm_entity:%d", i),
+			ObjectKind:  "choir.wm_entity",
+			OwnerID:     owner,
+			ComputerID:  computer,
+			ContentHash: fmt.Sprintf("he%d", i),
+			Body:        []byte(`{"id":"desk:newsroom:beat:world"}`),
+			Metadata:    json.RawMessage(`{"entity_kind":"desk"}`),
+			CreatedAt:   time.Now().UTC(),
+			UpdatedAt:   time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := sqlStore.PutObject(WithWriter(ctx, WriterKernel), Object{
+			CanonicalID: fmt.Sprintf("obj:choir.wm_event:%d", i),
+			ObjectKind:  "choir.wm_event",
+			OwnerID:     owner,
+			ComputerID:  computer,
+			ContentHash: fmt.Sprintf("hv%d", i),
+			Body:        []byte(`{"stroke":"forecast"}`),
+			Metadata:    json.RawMessage(`{"stroke":"forecast","author_entity_id":"desk:newsroom:beat:world"}`),
+			CreatedAt:   time.Now().UTC(),
+			UpdatedAt:   time.Now().UTC(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	checkPlan("analyzed")
+
+	got, err := NewScopedBackend(sqlStore).LoadBeatRouting(WithReader(ctx, WriterKernel), " "+owner+" ", " "+computer+" ")
+	if err != nil {
+		t.Fatalf("LoadBeatRouting: %v", err)
+	}
+	if len(got) != 40 {
+		t.Fatalf("LoadBeatRouting returned %d objects, want 40 (20 desks + 20 beat events)", len(got))
 	}
 }

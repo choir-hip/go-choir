@@ -33,6 +33,10 @@ export type ImageProvenance = {
 };
 
 export type FrontStory = {
+  rank?: number;
+  is_lead?: boolean;
+  folded_under?: string;
+  beat_slug?: string;
   publication_id: string;
   title: string;
   dek: string;
@@ -67,6 +71,7 @@ export type FrontStory = {
 };
 
 export type FrontPage = {
+  edition_id?: string;
   stories: FrontStory[];
   next_cursor?: string;
   /** The paper's section list, in order; absent when the server has none (the default list applies). */
@@ -171,6 +176,7 @@ export async function fetchFrontPage(cursor = '', limit = 20, section = ''): Pro
     ? page.sections.filter((s: any) => isSectionId(s?.id) && s.id !== FRONT_SECTION_ID && typeof s?.label === 'string' && s.label)
     : [];
   return {
+    ...(typeof page?.edition_id === 'string' && page.edition_id.trim() ? { edition_id: page.edition_id } : {}),
     stories: Array.isArray(page?.stories) ? page.stories : [],
     next_cursor: page?.next_cursor || '',
     ...(sections.length ? { sections } : {}),
@@ -321,6 +327,10 @@ export type RankOptions = {
   sectionShares?: Record<string, number> | null;
 };
 
+export function orderedFront(page: FrontPage, options: RankOptions = {}): FrontStory[] {
+  return page.edition_id?.trim() ? page.stories : rankFrontStories(page.stories, options);
+}
+
 /** The stories in front-page order, most prominent first. Pure and stable. */
 export function rankFrontStories(stories: FrontStory[], options: RankOptions = {}): FrontStory[] {
   const list = Array.isArray(stories) ? stories : [];
@@ -391,7 +401,7 @@ export const AUTOPAPER_SECTIONS: { id: string; label: string }[] = [
 // it as `sections`); AUTOPAPER_SECTIONS is the default until a page arrives
 // and the label source for the Texture related-stories line. Any id of the
 // list's shape is a section id; the server refuses what is not one.
-const SECTION_ID_PATTERN = /^[a-z0-9_]{1,32}$/;
+const SECTION_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const SECTION_STORAGE_KEY = 'choir.autopaper.section.v1';
 export const SECTION_VISITS_STORAGE_KEY = 'choir.autopaper.section-visits.v1';
 

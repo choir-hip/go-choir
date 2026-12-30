@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	BeatDecisionSchemaV1  = "choir.beat_decision.v1"
-	FrontDecisionSchemaV1 = "choir.front_decision.v1"
+	MaxNewsroomEditorialEntries = 30
+	BeatDecisionSchemaV1        = "choir.beat_decision.v1"
+	FrontDecisionSchemaV1       = "choir.front_decision.v1"
 )
 
 // NewsroomEntry has no route. Only the publication acknowledgement supplies it.
@@ -76,7 +77,7 @@ func validateNewsCast(c ThreeCast) error {
 	return validateNewsClaims(c.Forecast)
 }
 func ValidateBeatDecision(d BeatDecision) error {
-	if d.SchemaVersion != BeatDecisionSchemaV1 || strings.TrimSpace(d.BeatSlug) == "" || len(d.OrderedEntries) == 0 && len(d.Withdrawals) == 0 {
+	if len(d.OrderedEntries) > MaxNewsroomEditorialEntries || d.SchemaVersion != BeatDecisionSchemaV1 || strings.TrimSpace(d.BeatSlug) == "" || len(d.OrderedEntries) == 0 && len(d.Withdrawals) == 0 {
 		return fmt.Errorf("invalid beat decision")
 	}
 	if err := validateNewsCast(d.ThreeCast); err != nil {
@@ -111,7 +112,7 @@ func (e NewsroomEntry) EditionEntry(route string) FrontEditionEntry {
 	return FrontEditionEntry{PublicationID: e.PublicationID, VersionNumber: e.VersionNumber, RevisionID: e.RevisionID, RoutePath: route, Rank: e.Rank, IsLead: e.Lead, Prominence: e.Prominence, FoldedUnder: e.FoldedUnder, BeatSlug: e.BeatSlug}
 }
 func ValidateFrontDecision(d FrontDecision) error {
-	if d.SchemaVersion != FrontDecisionSchemaV1 || len(d.NominationRefs) == 0 {
+	if len(d.Entries) > MaxNewsroomEditorialEntries || d.SchemaVersion != FrontDecisionSchemaV1 || len(d.NominationRefs) == 0 {
 		return fmt.Errorf("invalid front decision")
 	}
 	if err := validateNewsCast(d.ThreeCast); err != nil {

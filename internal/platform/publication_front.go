@@ -35,6 +35,10 @@ const (
 // FrontStory is one row of the front list: one story publication, shown by
 // its latest version or the edition's pinned version.
 type FrontStory struct {
+	Rank        int    `json:"rank,omitempty"`
+	IsLead      bool   `json:"is_lead,omitempty"`
+	FoldedUnder string `json:"folded_under,omitempty"`
+	BeatSlug    string `json:"beat_slug,omitempty"`
 	ImageFields
 	PublicationID  string     `json:"publication_id"`
 	Title          string     `json:"title"`
@@ -93,6 +97,7 @@ type FrontRoute struct {
 // FrontPage is one page of the front list. NextCursor is empty on the last
 // page.
 type FrontPage struct {
+	EditionID  string       `json:"edition_id,omitempty"`
 	Stories    []FrontStory `json:"stories"`
 	NextCursor string       `json:"next_cursor,omitempty"`
 	// Sections is the paper's section list, from the scorer's published
@@ -276,11 +281,9 @@ var (
 	frontSectionScanMax   = 2000
 )
 
-// ListFrontStoriesInSection is ListFrontStories restricted to stories whose
-// attached section (the host scores file) is section; an empty section is
-// the unfiltered front list. A section that is not one of frontSections is
-// ErrInvalidFrontSection. The Opinion section is filtered in SQL by its
-// publish mode, so an empty or rare Opinion section does not walk the paper.
+// ListFrontStoriesInSection uses the committed Front or Beat order when
+// available, including before the first section scores arrive. Otherwise the
+// scores file defines section membership. Opinion uses its own publish mode.
 //
 // A filtered page is filled by reading further publication batches, at most
 // frontSectionScanMax publications per call. NextCursor is set whenever
@@ -303,9 +306,6 @@ func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, curs
 		return nil, fmt.Errorf("platform service: object graph store unavailable")
 	}
 	section = strings.TrimSpace(section)
-	if section != "" && section != FrontSectionOpinion && !s.frontSectionValid(section) {
-		return nil, ErrInvalidFrontSection
-	}
 	if limit <= 0 {
 		limit = frontDefaultLimit
 	}
@@ -317,13 +317,13 @@ func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, curs
 		return nil, ErrInvalidFrontCursor
 	}
 	if after != nil && after.EditionID != "" {
-		if section != "" || !attachImportance {
+		if section == FrontSectionOpinion || !attachImportance {
 			return nil, ErrInvalidFrontCursor
 		}
-		return s.listFrontEdition(ctx, og, limit, after.EditionID, after.Offset)
+		return s.listFrontEdition(ctx, og, limit, section, after.EditionID, after.Offset)
 	}
-	if section == "" && attachImportance {
-		id, err := readFrontHead(ctx, s.store.corpus())
+	if attachImportance && (section == "" || types.ValidFrontEditionSection(section)) {
+		id, err := readFrontHeadForSection(ctx, s.store.corpus(), section)
 		if err != nil {
 			return nil, err
 		}
@@ -332,13 +332,16 @@ func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, curs
 			if after != nil {
 				return nil, ErrInvalidFrontCursor
 			}
-			return s.listFrontEdition(ctx, og, limit, id, 0)
+			return s.listFrontEdition(ctx, og, limit, section, id, 0)
 		}
 	}
 	if section == FrontSectionOpinion {
 		return s.listFrontOpinion(ctx, og, limit, after)
 	}
 	if section != "" {
+		if !s.frontSectionValid(section) {
+			return nil, ErrInvalidFrontSection
+		}
 		return s.listFrontSection(ctx, og, limit, after, section, attachImportance)
 	}
 
@@ -392,6 +395,9 @@ func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, curs
 		s.attachFrontImportance(page.Stories)
 	}
 	page.Sections = s.frontSectionInfos()
+	if attachImportance {
+		return s.addBeatSections(ctx, page)
+	}
 	return page, nil
 }
 
@@ -522,6 +528,9 @@ func (s *Service) listFrontSection(ctx context.Context, og *ObjectGraphStore, li
 		s.attachFrontImportance(page.Stories)
 	}
 	page.Sections = s.frontSectionInfos()
+	if attachImportance {
+		return s.addBeatSections(ctx, page)
+	}
 	return page, nil
 }
 
@@ -752,7 +761,7 @@ func (s *Service) frontVersionRow(ctx context.Context, pub frontPublicationRow, 
 	}
 }
 
-func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, limit int, id string, offset int) (*FrontPage, error) {
+func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, limit int, section, id string, offset int) (*FrontPage, error) {
 	e, owner, err := s.frontEditionByID(ctx, id)
 	if offset > 0 && errors.Is(err, objectgraph.ErrNotFound) {
 		return nil, ErrInvalidFrontCursor
@@ -760,10 +769,10 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 	if err != nil {
 		return nil, err
 	}
-	if offset >= len(e.Entries) {
+	if e.Section != section || offset >= len(e.Entries) {
 		return nil, ErrInvalidFrontCursor
 	}
-	page := &FrontPage{Stories: []FrontStory{}, Sections: s.frontSectionInfos()}
+	page := &FrontPage{EditionID: id, Stories: []FrontStory{}, Sections: s.frontSectionInfos()}
 	for offset < len(e.Entries) && len(page.Stories) < limit {
 		r := e.Entries[offset]
 		offset++
@@ -776,6 +785,7 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 		}
 		row := s.frontVersionRow(ctx, pin.pub, pin.meta, pin.version, pin.vm, pin.manifest, pin.count, false)
 		row.Prominence = &r.Prominence
+		row.Rank, row.IsLead, row.FoldedUnder, row.BeatSlug = r.Rank, r.IsLead, r.FoldedUnder, r.BeatSlug
 		page.Stories = append(page.Stories, row)
 	}
 	if offset < len(e.Entries) {
@@ -783,7 +793,7 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 	}
 	s.attachFrontEntities(ctx, og, page.Stories)
 	s.attachFrontScores(page.Stories, true)
-	return page, nil
+	return s.addBeatSections(ctx, page)
 }
 
 // opinionRespondsTo is the story an opinion piece answers. The verified link

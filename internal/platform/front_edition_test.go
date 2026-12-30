@@ -243,3 +243,106 @@ func TestFrontEditionRouteWithdrawalAndImmutability(t *testing.T) {
 		t.Fatal(raw, err)
 	}
 }
+
+func TestFrontEditionSection(t *testing.T) {
+	f, a := editionFixture(t)
+	ctx := t.Context()
+	put := f.svc.PutFrontEdition
+	if _, err := put(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"head", "front", "opinion", "bad/path", "Tech", " world"} {
+		bad := a
+		bad.Section = slug
+		bad.EditionID = "bad"
+		if _, err := put(ctx, bad); !errors.Is(err, errInvalidFrontEdition) {
+			t.Fatal(slug, err)
+		}
+	}
+	b := a
+	b.EditionID = "head:world"
+	if _, err := put(ctx, b); !errors.Is(err, errInvalidFrontEdition) {
+		t.Fatal(err)
+	}
+	b.Section = "world"
+	b.EditionID = "world-1"
+	b.PredecessorEditionID = "a"
+	if _, err := put(ctx, b); !errors.Is(err, ErrFrontEditionConflict) {
+		t.Fatal(err)
+	}
+	b.PredecessorEditionID = ""
+	b.Entries[0].BeatSlug = "world"
+	b.Entries[1].FoldedUnder = b.Entries[0].PublicationID
+	if _, err := put(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	list := f.svc.ListFrontStoriesInSection
+	page, err := list(ctx, 1, "", "world")
+	if err != nil || page.EditionID != "world-1" || len(page.Stories) != 1 || !page.Stories[0].IsLead || page.Stories[0].Rank != 1 || page.Stories[0].BeatSlug != "world" || page.NextCursor == "" {
+		t.Fatal(page, err)
+	}
+	b.PredecessorEditionID = b.EditionID
+	b.EditionID = "world-2"
+	if _, err := put(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"", "business", "opinion"} {
+		if _, err := list(ctx, 1, page.NextCursor, slug); !errors.Is(err, ErrInvalidFrontCursor) {
+			t.Fatal(slug, err)
+		}
+	}
+	next, err := list(ctx, 1, page.NextCursor, "world")
+	if err != nil || next.EditionID != "world-1" || len(next.Stories) != 1 || next.Stories[0].FoldedUnder != b.Entries[0].PublicationID {
+		t.Fatal(next, err)
+	}
+	for slug, id := range map[string]string{"": "a", "world": "world-2"} {
+		p, err := list(ctx, 1, "", slug)
+		if err != nil || p.EditionID != id {
+			t.Fatal(slug, p, err)
+		}
+	}
+}
+
+// A committed beat must remain pageable before the next scores file arrives.
+func TestFrontEditionBeforeSectionScores(t *testing.T) {
+	f, e := editionFixture(t)
+	e.Section = "science"
+	ctx := t.Context()
+	if _, err := f.svc.PutFrontEdition(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.svc.ListFrontStoriesInSection(ctx, 1, "", e.Section)
+	if err != nil || page.EditionID != e.EditionID || page.NextCursor == "" {
+		t.Fatal(page, err)
+	}
+	next, err := f.svc.ListFrontStoriesInSection(ctx, 1, page.NextCursor, e.Section)
+	if err != nil || len(next.Stories) != 1 || next.Stories[0].Rank != 2 {
+		t.Fatal(next, err)
+	}
+}
+
+func TestFrontEditionDiscoveryAndRender(t *testing.T) {
+	f, e := editionFixture(t)
+	ctx := t.Context()
+	e.Section = "space-flight"
+	if _, err := f.svc.PutFrontEdition(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.svc.ListFrontStories(ctx, 60, "")
+	if err != nil || len(page.Sections) != 1 || page.Sections[0].ID != e.Section {
+		t.Fatal(page, err)
+	}
+	page.EditionID = "first"
+	if ok, err := f.svc.RecordFrontRender(ctx, 60, "", "", page); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	rows := renderRows(t, f.svc)
+	if len(rows) != 1 || rows[0].Decider != "front_edition" || rows[0].Shown[0].PublicationID != page.Stories[0].PublicationID || rows[0].Shown[0].Score != nil {
+		t.Fatal(rows)
+	}
+	page.EditionID = "second"
+	if ok, err := f.svc.RecordFrontRender(ctx, 60, "", "", page); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	f.svc.FlushFrontRenders()
+}

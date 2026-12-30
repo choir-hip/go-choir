@@ -2,6 +2,7 @@ package objectgraph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -192,4 +193,54 @@ func (b *ScopedBackend) CommitConditional(ctx context.Context, conditions []Obje
 		}
 	}
 	return nil
+}
+
+// beatRoutingSQL loads only desk entities and newsroom beat/front routing events
+// in one consistent WAL read snapshot. Using UNION ALL binds object_kind in
+// idx_og_objects_kind_owner_computer on both branches even after ANALYZE on a
+// skewed single-tenant Paper store (an OR or IN branch degrades to SCAN h).
+const beatRoutingSQL = objectSelectSQL + ` WHERE h.object_kind='choir.wm_entity' AND h.owner_id=? AND h.computer_id=? AND h.tombstone=0
+ AND CASE WHEN json_valid(h.metadata) THEN json_extract(h.metadata,'$.entity_kind')='desk' ELSE 1 END
+UNION ALL
+` + objectSelectSQL + ` WHERE h.object_kind='choir.wm_event' AND h.owner_id=? AND h.computer_id=? AND h.tombstone=0
+ AND CASE WHEN json_valid(h.metadata) THEN
+ (json_extract(h.metadata,'$.stroke')='outcome' AND json_extract(h.metadata,'$.author_entity_id')='desk:newsroom:front')
+ OR (json_extract(h.metadata,'$.stroke') IN ('outcome','forecast') AND json_extract(h.metadata,'$.author_entity_id') GLOB 'desk:newsroom:beat:*')
+ ELSE 1 END`
+
+// LoadBeatRouting reads one consistent view without entering the full-snapshot
+// queue. Lifecycle claims can only be authored by Front or a parent Beat.
+// Filter headers before joining bodies, including on a cold guest read pool.
+func (b *ScopedBackend) LoadBeatRouting(ctx context.Context, owner, computer string) ([]Object, error) {
+	owner = strings.TrimSpace(owner)
+	computer = strings.TrimSpace(computer)
+	if b == nil || b.readStore == nil || owner == "" || computer == "" {
+		return nil, fmt.Errorf("objectgraph: beat routing requires a scoped store")
+	}
+	ctx = ensureReader(ctx)
+	kinds := []ObjectKind{"choir.wm_entity", "choir.wm_event"}
+	if s, ok := b.readStore.(*SQLStore); ok && s.db != nil {
+		if err := checkReadKinds(ctx, kinds); err != nil {
+			return nil, err
+		}
+		return s.queryObjects(ctx, beatRoutingSQL, owner, computer, owner, computer)
+	}
+	if fs, ok := b.readStore.(FilteredSnapshotStore); ok {
+		return fs.ReadObjectSnapshotFiltered(ctx, owner, computer, kinds, func(k ObjectKind, raw json.RawMessage) bool {
+			var m struct {
+				Entity string `json:"entity_kind"`
+				Author string `json:"author_entity_id"`
+				Stroke string `json:"stroke"`
+			}
+			if json.Unmarshal(raw, &m) != nil {
+				return true
+			}
+			if k == kinds[0] {
+				return m.Entity == "desk"
+			}
+			return m.Stroke == "outcome" && m.Author == "desk:newsroom:front" ||
+				(m.Stroke == "outcome" || m.Stroke == "forecast") && strings.HasPrefix(m.Author, "desk:newsroom:beat:")
+		})
+	}
+	return b.LoadScope(ctx, owner, computer, kinds)
 }

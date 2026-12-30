@@ -134,3 +134,25 @@ test('W1: the SDK exports the window names the Compute Monitor and the prompt ba
   }
   expect(sdk.isHeavyAppId('no-such-app')).toBe(false);
 });
+
+// The signed-in Autopaper package reads the same edition through the SDK.
+test('desk order survives fetch, legacy pages still rank', async () => {
+  const stories = ['z', 'a'].map((publication_id, i) => ({
+    publication_id, title: publication_id, updated_at: '2026-12-30T00:00:00Z',
+    prominence: i, is_lead: i === 1, rank: i + 1,
+  }));
+  const previous = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => Response.json({ edition_id: 'desk', sections: [{id:'space-flight',label:'Space flight'}], stories }));
+    const { fetchFrontPage, rankFrontStories } = await vite.ssrLoadModule('/src/lib/app-sdk.ts');
+    const { orderedFront } = await vite.ssrLoadModule('/src/lib/autopaper.ts');
+    const page = await fetchFrontPage();
+    expect(page.sections?.[0].id).toBe('space-flight');
+    expect(page.edition_id).toBe('desk');
+    expect(orderedFront(page)).toEqual(stories);
+    expect(orderedFront({...page, edition_id: ''})).toEqual(rankFrontStories(page.stories));
+    expect(orderedFront({ stories: page.stories })).not.toEqual(stories);
+  } finally {
+    globalThis.fetch = previous;
+  }
+});

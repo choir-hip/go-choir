@@ -43,7 +43,7 @@
     formatWhen,
     FRONT_FIRST_PAGE_SIZE,
     layoutFrontPage,
-    rankFrontStories,
+    orderedFront,
     type FrontStory,
   } from './autopaper';
   import {
@@ -63,13 +63,15 @@
   // ---- the front list (the default prompt's edition, shown at first paint) ----
 
   let frontStories: FrontStory[] = [];
+  let committed = false;
   let frontStatus: 'loading' | 'ready' | 'error' = 'loading';
 
   async function loadFront() {
     frontStatus = 'loading';
     try {
       const page = await fetchFrontPage('', FRONT_FIRST_PAGE_SIZE);
-      frontStories = page.stories;
+      committed = !!page.edition_id;
+      frontStories = orderedFront(page);
       frontStatus = 'ready';
     } catch (_err) {
       frontStatus = 'error';
@@ -154,12 +156,12 @@
 
   // ---- what is shown ----
 
-  $: layout = layoutFrontPage(
-    shownMode === 'custom'
-      ? customStories
-      : rankFrontStories(frontStories).slice(0, EDITION_STORY_LIMIT),
-  );
-  $: shownCount = shownMode === 'custom' ? customStories.length : Math.min(frontStories.length, EDITION_STORY_LIMIT);
+  $: shownStories = shownMode === 'custom' ? customStories
+    : committed ? frontStories : frontStories.slice(0, EDITION_STORY_LIMIT);
+  $: layout = layoutFrontPage(shownStories);
+  $: shownCount = shownStories.length;
+  // A designated lead can be below rank one. Style it in place.
+  $: deskLead = committed && shownMode !== 'custom' ? shownStories.find(story => story.is_lead) : undefined;
   $: edition = editionTime(frontStories);
   $: editionISO = Number.isFinite(edition) ? new Date(edition).toISOString() : '';
   $: busy = askState === 'loading' || (shownMode === 'front' && frontStatus === 'loading');
@@ -201,7 +203,7 @@
   let promptTimer: ReturnType<typeof setTimeout> | undefined;
   let loadTimer: ReturnType<typeof setTimeout> | undefined;
 
-  $: firstAutoradioStory = autoradioFirstStory(frontStories, rankFrontStories);
+  $: firstAutoradioStory = autoradioFirstStory(frontStories, undefined);
   $: rawEmbedView = embedView(embedRaw);
   $: view = playPrompt ? latePlayView(rawEmbedView, true) : rawEmbedView;
   $: autoradioField = fk('autoradio', firstAutoradioStory?.publication_id || 'none', firstAutoradioStory?.latest_revision ?? '');
@@ -851,13 +853,13 @@
         {:else}
           <div class="pl-grid" class:pl-dim={askState === 'loading'} data-landing-grid>
             {#if layout.lead}
-              <div class="pl-cell pl-cell-lead" data-landing-lead use:rothkoField={storyField(layout.lead)} use:rothkoField={figureField(layout.lead)}>
-                <AutopaperStory story={layout.lead} tier="lead" rank={0} />
+              <div class="pl-cell" class:pl-cell-lead={!deskLead || deskLead === layout.lead} data-landing-lead={!deskLead || deskLead === layout.lead ? "" : undefined} use:rothkoField={storyField(layout.lead)} use:rothkoField={figureField(layout.lead)}>
+                <AutopaperStory story={layout.lead} tier={deskLead && deskLead !== layout.lead ? 'top' : 'lead'} rank={0} />
               </div>
             {/if}
             {#each layout.top as story, i (story.publication_id)}
-              <div class="pl-cell pl-cell-top" use:rothkoField={storyField(story)} use:rothkoField={figureField(story)}>
-                <AutopaperStory {story} tier="top" rank={i + 1} />
+              <div class="pl-cell pl-cell-top" class:pl-cell-lead={story === deskLead} data-landing-lead={story === deskLead ? "" : undefined} use:rothkoField={storyField(story)} use:rothkoField={figureField(story)}>
+                <AutopaperStory {story} tier={story === deskLead ? 'lead' : 'top'} rank={i + 1} />
               </div>
             {/each}
             {#if layout.briefs.length}
@@ -865,7 +867,7 @@
                 <p class="pl-label" aria-hidden="true">In brief</p>
                 <ul class="pl-list">
                   {#each layout.briefs as story, i (story.publication_id)}
-                    <li><AutopaperStory {story} tier="brief" rank={1 + layout.top.length + i} /></li>
+                    <li data-landing-lead={story === deskLead ? "" : undefined}><AutopaperStory {story} tier={story === deskLead ? 'lead' : 'brief'} rank={1 + layout.top.length + i} /></li>
                   {/each}
                 </ul>
               </section>
@@ -876,7 +878,7 @@
               <p class="pl-label" aria-hidden="true">More stories</p>
               <ol class="pl-list pl-list-more">
                 {#each layout.more as story, i (story.publication_id)}
-                  <li><AutopaperStory {story} tier="more" rank={1 + layout.top.length + layout.briefs.length + i} /></li>
+                  <li data-landing-lead={story === deskLead ? "" : undefined}><AutopaperStory {story} tier={story === deskLead ? 'lead' : 'more'} rank={1 + layout.top.length + layout.briefs.length + i} /></li>
                 {/each}
               </ol>
             </section>

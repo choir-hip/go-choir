@@ -14,6 +14,7 @@ import { buildMine, parseList, rankStories, sections } from '../AutoradioLab/pap
 
 type FrontRoute = { bare: string; permalink: string };
 type FrontStory = {
+  is_lead?: boolean | null;
   image_url?: string | null; image_alt?: string | null; image_provenance?: unknown;
   title: string;
   dek: string;
@@ -24,7 +25,7 @@ type FrontStory = {
   route: FrontRoute;
 };
 type PaperSection = { id: string; label: string };
-type FrontFeed = { stories: FrontStory[]; sections?: PaperSection[] | null };
+type FrontFeed = { edition_id?: string | null; stories: FrontStory[]; sections?: PaperSection[] | null };
 export function paperSections(feed: FrontFeed): PaperSection[] {
   const seen = new Set<string>();
   return (feed.sections ?? []).filter(({id,label}) => {
@@ -48,7 +49,7 @@ export function personalFront(feed: FrontFeed, topics: string[]): { state: strin
   const mine = buildMine(stories, topics, sections(paperSections(feed), stories));
   const newest = stories.reduce((time, story) => Math.max(time, story.updated ?? 0), 0);
   const byRoute = new Map(paperStories(feed).map(row => [row.route, row]));
-  const ranked = rankStories(mine.stories, newest, mine.priority);
+  const ranked = feed.edition_id?.trim() ? mine.stories : rankStories(mine.stories, newest, mine.priority);
   return { state: mine.state, rows: ranked.flatMap(s => byRoute.get(s.route) ?? []) };
 }
 
