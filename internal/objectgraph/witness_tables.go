@@ -12,11 +12,21 @@ const ObjectsWitnessQuery = `SELECT h.canonical_id, h.object_kind, h.owner_id, h
 	FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id
 	ORDER BY h.canonical_id`
 
+// The v3 witness includes secondary index SQL verbatim. Keep the historical
+// entry for split stores even after the physical b-tree is gone.
+const RetiredScopeIndex = "idx_og_objects_kind_owner_computer"
+const RetiredScopeIndexSQL = "CREATE INDEX " + RetiredScopeIndex + " ON og_objects(object_kind, owner_id, computer_id, canonical_id)"
+
 // WitnessLogicalTables are the object graph's logical tables for the state
 // witness (computerversion.SQLiteStateExtractor.LogicalTables).
 func WitnessLogicalTables() map[string]computerversion.LogicalTable {
 	return map[string]computerversion.LogicalTable{
-		"og_objects": {Query: ObjectsWitnessQuery, Members: []string{"og_objects", "og_bodies"}, DecodeBlob: DecodeWitnessBlob},
+		"og_objects": {
+			Query:          ObjectsWitnessQuery,
+			Members:        []string{"og_objects", "og_bodies"},
+			DecodeBlob:     DecodeWitnessBlob,
+			RetiredIndexes: map[string]string{RetiredScopeIndex: RetiredScopeIndexSQL},
+		},
 	}
 }
 

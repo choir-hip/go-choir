@@ -311,7 +311,7 @@ func TestMemoryStoreImplementsFilteredSnapshotStore(t *testing.T) {
 	}
 }
 
-func TestLoadBeatRoutingUsesKindOwnerComputerIndex(t *testing.T) {
+func TestLoadBeatRoutingUsesOwnerComputerKindIndex(t *testing.T) {
 	db := openTestDB(t)
 	sqlStore := NewSQLStore(db)
 	ctx := context.Background()
@@ -335,10 +335,10 @@ func TestLoadBeatRoutingUsesKindOwnerComputerIndex(t *testing.T) {
 				t.Fatalf("%s scan: %v", stage, err)
 			}
 			details = append(details, detail)
-			if strings.Contains(detail, "SCAN h") {
+			if strings.Contains(detail, "SCAN h") || strings.Contains(detail, "TEMP B-TREE") {
 				t.Fatalf("%s degraded to full header scan: %s\nfull plan:\n%s", stage, detail, strings.Join(details, "\n"))
 			}
-			if strings.Contains(detail, "SEARCH h USING INDEX idx_og_objects_kind_owner_computer") {
+			if strings.Contains(detail, "SEARCH h USING INDEX idx_og_objects_owner_computer_kind") {
 				seeks++
 			}
 		}
@@ -346,13 +346,13 @@ func TestLoadBeatRoutingUsesKindOwnerComputerIndex(t *testing.T) {
 			t.Fatalf("%s rows: %v", stage, err)
 		}
 		if seeks != 2 {
-			t.Fatalf("%s expected 2 idx_og_objects_kind_owner_computer seeks, got %d\nfull plan:\n%s", stage, seeks, strings.Join(details, "\n"))
+			t.Fatalf("%s expected 2 idx_og_objects_owner_computer_kind seeks, got %d\nfull plan:\n%s", stage, seeks, strings.Join(details, "\n"))
 		}
 	}
 	checkPlan("empty")
 
 	// Seed a skewed Paper-shaped DB and run ANALYZE to confirm SQLite still
-	// seeks idx_og_objects_kind_owner_computer rather than scanning og_objects.
+	// seeks idx_og_objects_owner_computer_kind rather than scanning og_objects.
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

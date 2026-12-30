@@ -23,7 +23,7 @@ import (
 //  3. The cursor skips or repeats a row at a page boundary, or the pages are
 //     not in canonical-ID order.
 
-const scopePageIndex = "idx_og_objects_kind_owner_computer"
+const scopePageIndex = "idx_og_objects_owner_computer_kind"
 
 func putScopeObject(t *testing.T, store *SQLStore, id string, kind ObjectKind, owner, computer string, at time.Time) {
 	t.Helper()
@@ -102,7 +102,7 @@ func walkScopePages(t *testing.T, store *SQLStore, kind, owner, computer string,
 	}
 }
 
-func TestScopePagePlanSeeksTheKindOwnerComputerIndex(t *testing.T) {
+func TestScopePagePlanSeeksTheOwnerComputerKindIndex(t *testing.T) {
 	db := openTestDB(t)
 	store := NewSQLStore(db)
 	if err := store.EnsureSchema(context.Background()); err != nil {

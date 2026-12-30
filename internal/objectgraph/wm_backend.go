@@ -197,12 +197,12 @@ func (b *ScopedBackend) CommitConditional(ctx context.Context, conditions []Obje
 
 // beatRoutingSQL loads only desk entities and newsroom beat/front routing events
 // in one consistent WAL read snapshot. Using UNION ALL binds object_kind in
-// idx_og_objects_kind_owner_computer on both branches even after ANALYZE on a
+// idx_og_objects_owner_computer_kind on both branches even after ANALYZE on a
 // skewed single-tenant Paper store (an OR or IN branch degrades to SCAN h).
-const beatRoutingSQL = objectSelectSQL + ` WHERE h.object_kind='choir.wm_entity' AND h.owner_id=? AND h.computer_id=? AND h.tombstone=0
+const beatRoutingSQL = scopedObjectSelectSQL + ` WHERE h.object_kind='choir.wm_entity' AND h.owner_id=? AND h.computer_id=? AND h.tombstone=0
  AND CASE WHEN json_valid(h.metadata) THEN json_extract(h.metadata,'$.entity_kind')='desk' ELSE 1 END
 UNION ALL
-` + objectSelectSQL + ` WHERE h.object_kind='choir.wm_event' AND h.owner_id=? AND h.computer_id=? AND h.tombstone=0
+` + scopedObjectSelectSQL + ` WHERE h.object_kind='choir.wm_event' AND h.owner_id=? AND h.computer_id=? AND h.tombstone=0
  AND CASE WHEN json_valid(h.metadata) THEN
  (json_extract(h.metadata,'$.stroke')='outcome' AND json_extract(h.metadata,'$.author_entity_id')='desk:newsroom:front')
  OR (json_extract(h.metadata,'$.stroke') IN ('outcome','forecast') AND json_extract(h.metadata,'$.author_entity_id') GLOB 'desk:newsroom:beat:*')

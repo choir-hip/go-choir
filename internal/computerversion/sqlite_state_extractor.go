@@ -36,7 +36,7 @@ const (
 // Observations produced, for database D:
 //   - sqlite:D:schema: SHA-256 over the sqlite_master entries (type, name,
 //     table name, sql text), sorted by name, of every observed table and its
-//     indexes and triggers.
+//     indexes and triggers, including retired logical index definitions.
 //   - sqlite:D:schema:T: the same digest for one table's entries.
 //   - sqlite:D:table:T: SHA-256 over the rows of T in primary-key order in
 //     the canonical row encoding below, after the configured exclusions. A
@@ -105,6 +105,9 @@ type SQLiteStateExtractor struct {
 
 // LogicalTable is one logical table of SQLiteStateExtractor.LogicalTables.
 type LogicalTable struct {
+	// RetiredIndexes preserves the original sqlite_master SQL in witness v3
+	// after a physical index is retired. A present definition always wins.
+	RetiredIndexes map[string]string
 	// Query selects the logical table's stored columns in their pre-split
 	// declaration order, ordered by its pre-split primary key.
 	Query string
@@ -201,7 +204,7 @@ func (e SQLiteStateExtractor) DigestsTx(ctx context.Context, tx *sql.Tx) (StateD
 		TableSchemas: map[string]string{},
 		Tables:       map[string]string{},
 	}
-	out.SchemaHash = schemaDigest(entries, "")
+
 	tables := make([]string, 0)
 	for _, entry := range entries {
 		if entry.typ == "table" {
@@ -241,6 +244,19 @@ func (e SQLiteStateExtractor) DigestsTx(ctx context.Context, tx *sql.Tx) (StateD
 			}
 		}
 	}
+	// Only active logical tables get their historical schema. In particular
+	// a pre-split snapshot must still hash its own unmodified catalog.
+	for table, lt := range active {
+		for name, ddl := range lt.RetiredIndexes {
+			i := sort.Search(len(entries), func(i int) bool { return entries[i].name >= name })
+			if i == len(entries) || entries[i].name != name {
+				entries = append(entries, schemaEntry{})
+				copy(entries[i+1:], entries[i:])
+				entries[i] = schemaEntry{typ: "index", name: name, table: table, sql: ddl}
+			}
+		}
+	}
+	out.SchemaHash = schemaDigest(entries, "")
 	for _, table := range tables {
 		if err := ctx.Err(); err != nil {
 			return StateDigests{}, err

@@ -208,7 +208,6 @@ func objectIndexes() []string {
 		"idx_og_objects_updated ON og_objects(updated_at)",
 		"idx_og_objects_kind_id ON og_objects(object_kind, canonical_id)",
 		"idx_og_objects_owner_computer_kind ON og_objects(owner_id, computer_id, object_kind, canonical_id)",
-		"idx_og_objects_kind_owner_computer ON og_objects(object_kind, owner_id, computer_id, canonical_id)",
 		"idx_og_objects_kind_owner_updated ON og_objects(object_kind, owner_id, updated_at)",
 	}
 	for _, mc := range metadataIndexColumns {
@@ -777,7 +776,9 @@ const objectColumnsSQL = `h.canonical_id, h.object_kind, h.owner_id, h.computer_
 // objectFromSQL is the FROM clause of every full-object read.
 const objectFromSQL = ` FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id = h.obj_id`
 
-// objectSelectSQL is SELECT objectColumnsSQL objectFromSQL.
+// Scoped reads bind owner and computer even on a single-tenant database.
+const scopedObjectSelectSQL = `SELECT ` + objectColumnsSQL + ` FROM og_objects h INDEXED BY idx_og_objects_owner_computer_kind LEFT JOIN og_bodies b ON b.obj_id = h.obj_id`
+
 const objectSelectSQL = `SELECT ` + objectColumnsSQL + objectFromSQL
 
 func (s *SQLStore) GetObject(ctx context.Context, id string) (Object, error) {
@@ -803,26 +804,7 @@ func (s *SQLStore) ListObjects(ctx context.Context, filter ListFilter) ([]Object
 			return nil, err
 		}
 	}
-	query := objectSelectSQL + ` WHERE 1=1`
-	var args []any
-	if filter.Kind != "" {
-		query += ` AND h.object_kind = ?`
-		args = append(args, string(filter.Kind))
-	}
-	if filter.OwnerID != "" {
-		query += ` AND h.owner_id = ?`
-		args = append(args, filter.OwnerID)
-	}
-	if filter.ComputerID != "" {
-		query += ` AND h.computer_id = ?`
-		args = append(args, filter.ComputerID)
-	}
-	if filter.Tombstone != nil {
-		query += ` AND h.tombstone = ?`
-		args = append(args, *filter.Tombstone)
-	}
-	query += ` ORDER BY h.updated_at DESC LIMIT ?`
-	args = append(args, NormalizedLimit(filter.Limit))
+	query, args := listObjectsSQL(filter)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("objectgraph sql: list objects: %w", err)
@@ -845,6 +827,34 @@ func (s *SQLStore) ListObjects(ctx context.Context, filter ListFilter) ([]Object
 	return out, nil
 }
 
+func listObjectsSQL(filter ListFilter) (string, []any) {
+	query := objectSelectSQL + ` WHERE 1=1`
+	var args []any
+	if filter.Kind != "" {
+		query += ` AND h.object_kind = ?`
+		args = append(args, string(filter.Kind))
+	}
+	if filter.OwnerID != "" {
+		query += ` AND h.owner_id = ?`
+		args = append(args, filter.OwnerID)
+	}
+	if filter.ComputerID != "" {
+		query += ` AND h.computer_id = ?`
+		args = append(args, filter.ComputerID)
+	}
+	if filter.Tombstone != nil {
+		query += ` AND h.tombstone = ?`
+		args = append(args, *filter.Tombstone)
+	}
+	query += ` ORDER BY h.updated_at DESC LIMIT ?`
+	args = append(args, NormalizedLimit(filter.Limit))
+	return query, args
+}
+
+// The scope index groups by kind. Sort the fully materialized result in Go
+// instead of asking SQLite to spool joined bodies to a temporary b-tree.
+const scopeSnapshotSQL = scopedObjectSelectSQL + ` WHERE h.owner_id = ? AND h.computer_id = ?`
+
 // ReadObjectSnapshot returns the complete owner/computer object scope from one
 // serializable read transaction. Callers filter the immutable result in memory
 // so state and its event watermark cannot come from different commits.
@@ -861,7 +871,7 @@ func (s *SQLStore) ReadObjectSnapshot(ctx context.Context, ownerID, computerID s
 		return nil, fmt.Errorf("objectgraph sql: begin snapshot tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := tx.QueryContext(ctx, objectSelectSQL+` WHERE h.owner_id = ? AND h.computer_id = ? ORDER BY h.canonical_id`, ownerID, computerID)
+	rows, err := tx.QueryContext(ctx, scopeSnapshotSQL, ownerID, computerID)
 	if err != nil {
 		return nil, fmt.Errorf("objectgraph sql: query snapshot: %w", err)
 	}
@@ -880,6 +890,7 @@ func (s *SQLStore) ReadObjectSnapshot(ctx context.Context, ownerID, computerID s
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("objectgraph sql: snapshot commit: %w", err)
 	}
+	slices.SortFunc(objects, func(a, b Object) int { return cmp.Compare(a.CanonicalID, b.CanonicalID) })
 	return readableObjects(ctx, objects), nil
 }
 
@@ -893,7 +904,7 @@ func snapshotHeadersSQL(nKinds int) string {
 	if nKinds == 0 {
 		return `SELECT ` + headerColumnsSQL + ` FROM og_objects INDEXED BY idx_og_objects_owner_computer_kind WHERE owner_id = ? AND computer_id = ?`
 	}
-	return `SELECT ` + headerColumnsSQL + ` FROM og_objects INDEXED BY idx_og_objects_kind_owner_computer WHERE object_kind = ? AND owner_id = ? AND computer_id = ? ORDER BY canonical_id`
+	return `SELECT ` + headerColumnsSQL + ` FROM og_objects INDEXED BY idx_og_objects_owner_computer_kind WHERE object_kind = ? AND owner_id = ? AND computer_id = ? ORDER BY canonical_id`
 }
 
 // ReadObjectSnapshotFiltered is the scoped variant of ReadObjectSnapshot for
@@ -1528,12 +1539,8 @@ func (s *SQLStore) ListObjectsPage(ctx context.Context, kind, afterCanonicalID s
 
 // ObjectsByKindOwnerComputerPageSQL is one keyset page of the objects of one
 // kind, one owner and one computer_id (the empty string is a value: the
-// legacy, computer-less rows). The (object_kind, owner_id, computer_id) index
-// carries canonical_id as its suffix, so the engine seeks the scope and the
-// cursor and reads `limit` index entries in order, with no sort; ListObjectsPage's
-// plan for the same cursor reads every remaining row of the kind into a TopN.
-// A store without that index (a populated store never migrated) answers the
-// same rows through idx_og_objects_kind_owner, which every store has.
+// legacy, computer-less rows). The three equalities fix the prefix of
+// idx_og_objects_owner_computer_kind, leaving canonical_id in cursor order.
 const ObjectsByKindOwnerComputerPageSQL = objectSelectSQL + `
 	 WHERE h.object_kind = ? AND h.owner_id = ? AND h.computer_id = ? AND h.canonical_id > ?
 	 ORDER BY h.canonical_id ASC LIMIT ?`

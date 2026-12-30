@@ -414,6 +414,10 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 				continue
 			}
 			wait = telemetryRetireInterval
+			// Drop outside boot, before this wake's bounded incremental vacuum.
+			if _, err := s.DropRedundantObjectIndexes(ctx); err != nil {
+				log.Printf("store: redundant object index: %v", err)
+			}
 			// Pages an interrupted previous wake (a deploy restart, a failed
 			// backlog) already freed go back to the filesystem before this
 			// wake does any long retirement work.
