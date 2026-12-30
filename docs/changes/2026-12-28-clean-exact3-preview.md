@@ -2865,7 +2865,7 @@ Keep the programme node mounted and permit only a naturally ended,
 audible background player to continue into the linked summary.
 Reject mismatched, paused, muted and interrupted handoffs. Test
 two offscreen advances on both simulator families and recheck
-Android playback with the stable node. Proof pending. Revert this
+Android playback with the stable node. Revert this
 orange change to return to foreground-only Apple transitions.
 
 The first iPhone run stalled with the original two files. The Apple
@@ -2874,3 +2874,8 @@ ignores EXACT_ROOT. Check a finalized CAF data chunk rather than a
 partly written file, and keep the simulated controls inside ready.
 Swift then saw the same cached Darwin module under two paths.
 Give the overlay its own skelios output and reuse the Rust products.
+
+The [post-main simulator runs](../evidence/k26-ui-perf-2026-12-29.md#apple-background-transitions)
+both advanced twice while Home was visible. Pause and Stop worked
+after return. The Moto also advanced twice offscreen. Both host
+checks and 25 shared tests passed. Physical Apple proof remains open.
