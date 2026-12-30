@@ -17,7 +17,9 @@ import (
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/vocabmigrate"
 )
 
 func TestVocabWriteGuardAcceptsEveryRegisteredRoleAfterCutover(t *testing.T) {
@@ -31,6 +33,12 @@ func TestVocabWriteGuardAcceptsEveryRegisteredRoleAfterCutover(t *testing.T) {
 		agentprofile.Management, agentprofile.Engineering, agentprofile.Research,
 		agentprofile.Texture, agentprofile.Conductor,
 		agentprofile.ManagementTask, "verifier", "verifier_multimodal",
+		deskmanifest.Beat, deskmanifest.Front,
+	}
+	for _, name := range deskmanifest.ProfileNames() {
+		if d, ok := deskmanifest.Lookup(name); ok && (d.Kind == deskmanifest.KindSystem || d.Kind == deskmanifest.KindRole) {
+			roles = append(roles, name)
+		}
 	}
 	for _, role := range roles {
 		if _, err := agentprofile.Canonical(role); err != nil {
@@ -38,6 +46,9 @@ func TestVocabWriteGuardAcceptsEveryRegisteredRoleAfterCutover(t *testing.T) {
 		}
 		if err := s.vocabWriteGuard(context.Background(), agent(role), nil); err != nil {
 			t.Errorf("write guard refused registered role %q after cutover: %v", role, err)
+		}
+		if got, ok := vocabmigrate.NormalizeHistoricProfile(role); !ok || got != role {
+			t.Errorf("NormalizeHistoricProfile(%q) = (%q, %v), want (%q, true)", role, got, ok, role)
 		}
 	}
 	if err := s.vocabWriteGuard(context.Background(), agent("boss"), nil); err == nil {

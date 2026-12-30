@@ -100,13 +100,22 @@ func VerifyServingVocabulary(active string, fields ...Field) error {
 		if active == VocabularyV1 {
 			_, ok = ForwardV1ToV2(value)
 		} else {
-			ok = v2LiveSet[value] || registeredPackageDesk(value)
+			ok = v2LiveSet[value] || registeredLiveProfile(value) || registeredPackageDesk(value)
 		}
 		if !ok {
 			return fmt.Errorf("vocabfence: %s=%q not in %s vocabulary", f.Key, f.Value, active)
 		}
 	}
 	return nil
+}
+
+// registeredLiveProfile reports whether value is an active first-party desk or
+// run role registered as an agent profile in deskmanifest. Asking the registry
+// keeps the V2 fence and NormalizeHistoricProfile in lockstep with registered
+// system desks and roles (e.g. beat, front) without duplicating desk names.
+func registeredLiveProfile(value string) bool {
+	d, ok := deskmanifest.Lookup(value)
+	return ok && d.Profile && (d.Kind == deskmanifest.KindSystem || d.Kind == deskmanifest.KindRole)
 }
 
 // registeredPackageDesk reports whether the value is a package desk's role

@@ -290,3 +290,31 @@ func TestPreMigrationFixtureFoldsIdentically(t *testing.T) {
 		}
 	}
 }
+
+func TestV2LiveSetMatchesNormalizeHistoricProfile(t *testing.T) {
+	for role := range v2LiveSet {
+		got, ok := NormalizeHistoricProfile(role)
+		if !ok || got != role {
+			t.Errorf("NormalizeHistoricProfile(%q) = (%q, %v), want (%q, true)", role, got, ok, role)
+		}
+		if err := VerifyServingVocabulary(VocabularyV2, Field{Key: "role", Value: role}); err != nil {
+			t.Errorf("VerifyServingVocabulary(v2, %q): %v", role, err)
+		}
+	}
+	for _, role := range []string{"beat", "front", "management_task"} {
+		if err := VerifyServingVocabulary(VocabularyV2, Field{Key: "role", Value: role}); err != nil {
+			t.Errorf("VerifyServingVocabulary(v2, %q): %v", role, err)
+		}
+		if got, ok := NormalizeHistoricProfile(role); !ok || got != role {
+			t.Errorf("NormalizeHistoricProfile(%q) = (%q, %v), want (%q, true)", role, got, ok, role)
+		}
+	}
+	for _, role := range []string{"beat", "front"} {
+		if err := VerifyServingVocabulary(VocabularyV1, Field{Key: "role", Value: role}); err == nil {
+			t.Errorf("VerifyServingVocabulary(v1, %q) = nil, want refusal", role)
+		}
+	}
+	if got, ok := NormalizeHistoricProfile("unknown-desk"); ok || got != "" {
+		t.Errorf("NormalizeHistoricProfile(unknown-desk) = (%q, %v), want (\"\", false)", got, ok)
+	}
+}

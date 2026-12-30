@@ -373,6 +373,9 @@ func NormalizeHistoricProfile(token string) (string, bool) {
 	if v2, ok := normalizeV2Live[key]; ok {
 		return v2, true
 	}
+	if registeredLiveProfile(key) {
+		return key, true
+	}
 	if v2, ok := ForwardV1ToV2(key); ok {
 		return v2, true
 	}
