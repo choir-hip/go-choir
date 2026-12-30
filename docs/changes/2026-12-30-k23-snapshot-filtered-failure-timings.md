@@ -48,3 +48,17 @@ after acquiring the graph slot. Cancellation there precedes BeginTx and
 has its own phase. Kind summaries are constructed only on failure. The
 worker still owns checkpoint work and its lifecycle. No change to the
 header query or to the graph read deadline is included.
+
+Combined verification on 896999d9a71d6ab314c2936537e010e016eec0e7
+ran uncached on the Mac. The full objectgraph race suite passed in
+189.213 seconds including TestSnapshotGapTiming. The store race selection
+TestWALMaintenance|TestWALBound|TestReopen|TestClose passed in 44.940
+seconds. This supplements the earlier component claim. The phase shows
+where cancellation was observed. A near-zero snapshot_gap does not establish
+a wait, and a concurrent deadline can mask a more specific error in the
+aggregate classification. Underlying errors still reach the caller.
+
+```sh
+go test -count=1 -race ./internal/objectgraph
+go test -race -count=1 -run 'TestWALMaintenance|TestWALBound|TestReopen|TestClose' ./internal/store
+```
