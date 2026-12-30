@@ -4,6 +4,7 @@ package objectgraph
 // or legacy TEXT changes witness type during a pass.
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 )
@@ -15,7 +16,8 @@ func TestBodyCompactionGuardAndExclusions(t *testing.T) {
 	put := func(id string, kind ObjectKind) int64 {
 		return writeObj(t, db, splitObj(id, kind, "o", raw, "{}", time.Unix(1, 0)))
 	}
-	for _, k := range []ObjectKind{commitmentRecordKind, "choir.event", "choir.run", "choir.run_acceptance", "choir.worker_update", "choir.lease", "choir.decision_record", "choir.package_install", legacyPackageInstallKind} {
+	excluded := []ObjectKind{commitmentRecordKind, "choir.event", "choir.run", "choir.run_acceptance", "choir.worker_update", "choir.lease", "choir.decision_record", "choir.package_install", legacyPackageInstallKind}
+	for _, k := range excluded {
 		put(string(k), k)
 	}
 	check := func() {
@@ -32,7 +34,17 @@ func TestBodyCompactionGuardAndExclusions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := scanBodyPage(ctx, db, "")
+	kinds, err := BodyCompactionKinds(ctx, db)
+	if err != nil || len(kinds) != 1 || kinds[0] != "choir.texture_revision" {
+		t.Fatalf("eligible kinds = %v, err = %v; want [choir.texture_revision]", kinds, err)
+	}
+	for _, k := range excluded {
+		ep, err := scanBodyPage(ctx, db, k, "")
+		if err != nil || len(ep.rows) != 0 {
+			t.Fatalf("excluded kind %s returned %d candidates: %v", k, len(ep.rows), err)
+		}
+	}
+	page, err := scanBodyPage(ctx, db, "choir.texture_revision", "")
 	if err != nil || len(page.rows) != 1 {
 		t.Fatalf("candidates %d: %v", len(page.rows), err)
 	}
@@ -93,4 +105,34 @@ func TestBodyPreparedUpsert(t *testing.T) {
 	if err != nil || !bytes.Equal(got.Body, obj.Body) || got.ContentHash != obj.ContentHash {
 		t.Fatalf("prepared read: %v", err)
 	}
+}
+
+func TestBodyCompactionIndexSeeks(t *testing.T) {
+	db, _ := openSplitStore(t)
+	check := func(query, bounds string, args ...any) {
+		t.Helper()
+		rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var plan string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan += detail + "\n"
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(plan)
+		if !strings.Contains(plan, "SEARCH") || !strings.Contains(plan, "idx_og_objects_kind_id "+bounds) || strings.Contains(plan, "TEMP B-TREE") {
+			t.Fatalf("expected indexed seek: %s", plan)
+		}
+	}
+	check(nextBodyKindSQL, "(object_kind>?)", "choir.event")
+	check(scanBodyPageSQL, "(object_kind=? AND canonical_id>?)", maxDecodedBody, "choir.texture_revision", "cursor")
 }

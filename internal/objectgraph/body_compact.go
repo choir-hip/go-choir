@@ -3,7 +3,7 @@ package objectgraph
 import (
 	"context"
 	"database/sql"
-	"strings"
+	"slices"
 	"time"
 )
 
@@ -18,22 +18,54 @@ type bodyPage struct {
 	rows   []bodyCandidate
 }
 
-// Bound visited headers too. Filtering in WHERE could pin a WAL snapshot
-// through millions of excluded or already encoded rows. TEXT is witnessed
-// as TEXT, so only BLOBs are eligible for replacement.
-func scanBodyPage(ctx context.Context, read *sql.DB, cursor string) (bodyPage, error) {
-	var page bodyPage
-	args := []any{}
-	for _, k := range plainBodyKinds {
-		args = append(args, k)
+// Seek past a whole kind at once. SELECT DISTINCT can walk every entry
+// of the covering index, including millions of plain SQL JSON headers.
+const nextBodyKindSQL = `SELECT object_kind FROM og_objects
+ WHERE object_kind>? ORDER BY object_kind LIMIT 1`
+
+// BodyCompactionKinds discovers the pass once, largest targets first,
+// preserving the index's lexical order for all remaining kinds.
+func BodyCompactionKinds(ctx context.Context, read *sql.DB) ([]ObjectKind, error) {
+	var kinds []ObjectKind
+	var last ObjectKind
+	for {
+		var kind ObjectKind
+		err := read.QueryRowContext(ctx, nextBodyKindSQL, last).Scan(&kind)
+		if err == sql.ErrNoRows {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		last = kind
+		if !slices.Contains(plainBodyKinds, kind) {
+			kinds = append(kinds, kind)
+		}
 	}
-	args = append(args, maxDecodedBody, cursor)
-	rows, err := read.QueryContext(ctx, `SELECT h.canonical_id,h.obj_id,h.object_kind,
- CASE WHEN h.object_kind NOT IN (`+strings.TrimSuffix(strings.Repeat("?,", len(plainBodyKinds)), ",")+`)
- AND typeof(b.body)='blob' AND length(b.body) BETWEEN 512 AND ?
+	var ordered []ObjectKind
+	for _, kind := range []ObjectKind{"choir.texture_revision", "choir.source_ref", "choir.source_entity", "choir.run_memory"} {
+		if i := slices.Index(kinds, kind); i >= 0 {
+			ordered = append(ordered, kind)
+			kinds = slices.Delete(kinds, i, i+1)
+		}
+	}
+	return append(ordered, kinds...), nil
+}
+
+// CASE keeps the limit on visited headers even for already encoded rows.
+// TEXT is witnessed as TEXT, so only BLOBs are eligible for replacement.
+const scanBodyPageSQL = `SELECT h.canonical_id,h.obj_id,h.object_kind,
+ CASE WHEN typeof(b.body)='blob' AND length(b.body) BETWEEN 512 AND ?
  AND substr(b.body,1,4)<>X'28B52FFD' THEN b.body END
  FROM og_objects h LEFT JOIN og_bodies b ON b.obj_id=h.obj_id
- WHERE h.canonical_id>? ORDER BY h.canonical_id LIMIT 200`, args...)
+ WHERE h.object_kind=? AND h.canonical_id>? ORDER BY h.canonical_id LIMIT 200`
+
+func scanBodyPage(ctx context.Context, read *sql.DB, kind ObjectKind, cursor string) (bodyPage, error) {
+	var page bodyPage
+	if slices.Contains(plainBodyKinds, kind) {
+		return page, nil
+	}
+	rows, err := read.QueryContext(ctx, scanBodyPageSQL, maxDecodedBody, kind, cursor)
 	if err != nil {
 		return page, err
 	}
@@ -85,8 +117,8 @@ func applyBodyBatch(ctx context.Context, write *sql.DB, rows []bodyCandidate) (B
 
 // CompactBodyPage releases the read snapshot before encoding and takes
 // the writer only for guarded updates. Replaying a partial page is safe.
-func CompactBodyPage(ctx context.Context, read, write *sql.DB, cursor string, total *BodyCompactionStats) (string, error) {
-	page, err := scanBodyPage(ctx, read, cursor)
+func CompactBodyPage(ctx context.Context, read, write *sql.DB, kind ObjectKind, cursor string, total *BodyCompactionStats) (string, error) {
+	page, err := scanBodyPage(ctx, read, kind, cursor)
 	if err != nil {
 		return "", err
 	}

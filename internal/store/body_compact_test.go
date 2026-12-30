@@ -107,3 +107,78 @@ func TestBodyCompactionShutdown(t *testing.T) {
 		conn.Close()
 	}
 }
+
+func TestBodyCompactionKindOrderAndBoundary(t *testing.T) {
+	s := newIncrementalTapeHarness(t).store
+	ctx := t.Context()
+	// All excluded IDs precede every eligible ID in the old global walk.
+	for _, kind := range []string{"choir.commitment_record", "choir.event"} {
+		if _, err := s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<5000)
+ INSERT INTO og_objects(canonical_id,object_kind,owner_id,content_hash,metadata,created_at,updated_at)
+ SELECT '000:'||?||i,?,'o','hash','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM n`, kind, kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := []byte(`{"value":"` + string(bytes.Repeat([]byte("x"), 1024)) + `"}`)
+	kinds := []objectgraph.ObjectKind{"choir.texture_revision", "choir.source_ref", "choir.source_entity", "choir.run_memory", "choir.artifact", "choir.attribution"}
+	for i, kind := range kinds {
+		if _, err := s.db.Exec(`INSERT INTO og_objects(canonical_id,object_kind,owner_id,content_hash,metadata,created_at,updated_at)
+ VALUES(?,?,'o',?,'{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, fmt.Sprintf("z%d", len(kinds)-i), kind, objectgraph.ContentHash(kind, raw, []byte("{}"))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec("INSERT INTO og_bodies(obj_id,body) SELECT obj_id,? FROM og_objects WHERE canonical_id LIKE 'z%' OR canonical_id LIKE '000:%'", raw); err != nil {
+		t.Fatal(err)
+	}
+	want := textureReplayWitness(t, s)
+	if err := s.saveBodyCursor("zzzz-legacy"); err != nil {
+		t.Fatal(err)
+	}
+	for i, kind := range kinds {
+		c, err := s.loadBodyCompactor()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 && c.cursor != string(kind)+"\x00" {
+			t.Fatalf("boundary %q", c.cursor)
+		}
+		if err := c.step(ctx, s); err != nil || c.stats.Rows != 1 || c.cursor != fmt.Sprintf("%s\x00z%d", kind, len(kinds)-i) {
+			t.Fatalf("expected one immediate write for %s, got %+v: %v", kind, c, err)
+		}
+		if err := c.step(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		if i == len(kinds)-1 && !c.draining {
+			t.Fatalf("unexpected extra kind: %+v", c)
+		}
+	}
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM og_bodies WHERE body=?", raw).Scan(&n); err != nil || n != 10000 {
+		t.Fatalf("plain rows %d: %v", n, err)
+	}
+	if !reflect.DeepEqual(want, textureReplayWitness(t, s)) {
+		t.Fatal("kind pass changed witness")
+	}
+}
+
+func TestBodyCompactionIdleCheckpoint(t *testing.T) {
+	s := newIncrementalTapeHarness(t).store
+	if _, err := s.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4000)
+ INSERT INTO og_objects(canonical_id,object_kind,owner_id,content_hash,metadata,created_at,updated_at)
+ SELECT printf('idle:%04d',i),'choir.texture_revision','o','hash','{}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM n`); err != nil {
+		t.Fatal(err)
+	}
+	var c bodyCompactor
+	for i := 1; i <= 20; i++ {
+		if err := c.step(t.Context(), s); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := s.loadBodyCompactor()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i < 20 && saved.cursor != "" || i == 20 && saved.cursor != "choir.texture_revision\x00idle:4000" {
+			t.Fatalf("page %d checkpoint %q", i, saved.cursor)
+		}
+	}
+}

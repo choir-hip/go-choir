@@ -7,17 +7,21 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
 type bodyCompactor struct {
-	cursor   string
-	done     bool
-	draining bool
-	stats    objectgraph.BodyCompactionStats
-	freed    int64
+	cursor    string
+	kinds     []objectgraph.ObjectKind
+	idlePages int
+	done      bool
+	draining  bool
+	stats     objectgraph.BodyCompactionStats
+	freed     int64
 }
 
 // Local hint only, outside the SQLite witness. A lost cursor repeats
@@ -27,7 +31,12 @@ func (s *Store) loadBodyCompactor() (bodyCompactor, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}
-	return bodyCompactor{cursor: string(b)}, err
+	cursor := string(b)
+	// Z2 stored only a global ID. It cannot locate a kind in this pass.
+	if !strings.Contains(cursor, "\x00") {
+		cursor = ""
+	}
+	return bodyCompactor{cursor: cursor}, err
 }
 
 func (s *Store) saveBodyCursor(cursor string) error {
@@ -48,30 +57,58 @@ func (s *Store) saveBodyCursor(cursor string) error {
 }
 
 func (c *bodyCompactor) step(ctx context.Context, s *Store) error {
-	if !c.draining {
-		old := c.stats.Rows
-		scanStart := time.Now()
-		next, err := objectgraph.CompactBodyPage(ctx, s.readDB, s.db, c.cursor, &c.stats)
+	if !c.draining && c.kinds == nil {
+		kinds, err := objectgraph.BodyCompactionKinds(ctx, s.readDB)
 		if err != nil {
 			return err
 		}
-		if next == "" {
-			c.draining = true
+		kind, _, _ := strings.Cut(c.cursor, "\x00")
+		if i := slices.Index(kinds, objectgraph.ObjectKind(kind)); i >= 0 {
+			kinds = kinds[i:]
 		} else {
-			if err := s.saveBodyCursor(next); err != nil {
+			// A restored database may no longer contain the saved kind.
+			c.cursor = ""
+		}
+		c.kinds = kinds
+		c.draining = len(kinds) == 0
+	}
+	if !c.draining {
+		_, key, _ := strings.Cut(c.cursor, "\x00")
+		old := c.stats.Rows
+		start := time.Now()
+		next, err := objectgraph.CompactBodyPage(ctx, s.readDB, s.db, c.kinds[0], key, &c.stats)
+		if err != nil {
+			return err
+		}
+		changed := c.stats.Rows != old
+		boundary := next == ""
+		nextKinds := c.kinds
+		nextDraining := c.draining
+		if boundary && len(nextKinds) > 1 {
+			nextKinds = nextKinds[1:]
+		} else if boundary {
+			// Keep the final high-water mark for subsequent boots.
+			nextDraining = true
+			next = key
+		}
+		nextCursor := string(nextKinds[0]) + "\x00" + next
+		nextIdle := c.idlePages + 1
+		if changed || boundary || nextIdle >= 20 {
+			if err := s.saveBodyCursor(nextCursor); err != nil {
 				return err
 			}
-			c.cursor = next
-			if c.stats.Rows == old {
-				// Pace read-only scan pages too so skipping excluded or already-compressed
-				// rows on a large database does not peg disk I/O.
-				if pause := 9 * time.Since(scanStart); pause > 0 {
-					select {
-					case <-ctx.Done():
-						return ctx.Err()
-					case <-time.After(pause):
-					}
-				}
+			nextIdle = 0
+		}
+		c.kinds = nextKinds
+		c.draining = nextDraining
+		c.cursor = nextCursor
+		c.idlePages = nextIdle
+		if !changed && !c.draining {
+			// Yield on read-only pages without multiplying slow disk stalls.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(min(time.Since(start), 10*time.Millisecond)):
 				return nil
 			}
 		}
@@ -117,7 +154,8 @@ func (s *Store) startBodyCompaction(parent context.Context) {
 			for err == nil && !c.done && ctx.Err() == nil {
 				err = c.step(ctx, s)
 				if c.done || time.Since(last) >= time.Minute {
-					log.Printf("store: body compression rows=%d logical=%d physical=%d saved=%d reclaimed_pages=%d done=%t", c.stats.Rows, c.stats.Logical, c.stats.Physical, c.stats.Logical-c.stats.Physical, c.freed, c.done)
+					kind, _, _ := strings.Cut(c.cursor, "\x00")
+					log.Printf("store: body compression kind=%s rows=%d logical=%d physical=%d saved=%d reclaimed_pages=%d done=%t", kind, c.stats.Rows, c.stats.Logical, c.stats.Physical, c.stats.Logical-c.stats.Physical, c.freed, c.done)
 					last = time.Now()
 				}
 			}
