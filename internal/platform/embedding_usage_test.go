@@ -1708,12 +1708,15 @@ func TestEmbeddingUsageExplicitEndAfterRepeatedSnapshots(t *testing.T) {
 	f := newVecFixture(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 29, 20, 0, 0, 0, time.UTC)
-	setTestClock(f.store, now)
-	for range 2 {
+	clock := setTestClock(f.store, now)
+	for i := range 2 {
+		*clock = now.Add(time.Duration(i) * time.Microsecond)
 		if _, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// Establish a later logical floor, then simulate a backwards clock.
+	*clock = now
 	if _, err := f.store.embedWithUsage(ctx, f.emb, embedCallOpts{
 		Shape: "bounded", Caller: "test", Unit: EmbedderUnitBulk, Attempt: 1,
 	}, []string{"at the excluded endpoint"}); err != nil {
@@ -1726,5 +1729,42 @@ func TestEmbeddingUsageExplicitEndAfterRepeatedSnapshots(t *testing.T) {
 	}
 	if len(page.Records) != 0 || page.SnapshotUntil == nil || !page.SnapshotUntil.Equal(end) || page.CoverageComplete {
 		t.Fatalf("rows=%d snapshot=%v complete=%v", len(page.Records), page.SnapshotUntil, page.CoverageComplete)
+	}
+}
+
+// An export with no intervening event must not move time forward. Its own
+// returned bound must be reusable without changing the completeness verdict.
+func TestEmbeddingUsageSnapshotDoesNotAdvanceOnRead(t *testing.T) {
+	s := &Store{}
+	now := time.Date(2026, 12, 30, 4, 36, 0, 0, time.UTC)
+	setTestClock(s, now)
+	first, open, _ := s.snapshotUsageExport(time.Time{})
+	if open {
+		t.Fatal("initial export incomplete")
+	}
+	for range 5 {
+		next, open, _ := s.snapshotUsageExport(time.Time{})
+		if !first.Equal(next) || open {
+			t.Errorf("read moved bound %v to %v open=%v", first, next, open)
+		}
+		repeated, open, _ := s.snapshotUsageExport(next)
+		if !repeated.Equal(next) || open {
+			t.Fatalf("cannot reuse returned bound %v open=%v", next, open)
+		}
+	}
+}
+
+func TestEmbeddingUsageMissingScopeTableRefusesCoverage(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	if err := f.store.ensureEmbeddingUsageTable(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.corpus().ExecContext(ctx, "ALTER TABLE embedding_usage_scopes RENAME TO unavailable_scopes"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner"})
+	if err == nil || page.CoverageComplete {
+		t.Fatalf("missing scope ledger returned complete=%t err=%v", page.CoverageComplete, err)
 	}
 }

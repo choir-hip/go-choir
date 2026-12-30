@@ -50,3 +50,12 @@ PostgreSQL control traversed seven mixed captures in pages of two and
 checked that targeted key selection can use indexes with sequential
 scans discouraged. It does not measure a production query plan or
 latency. Revert the page query change to restore the full outer join.
+
+Owner usage exports require the shared attribution table. Coverage is
+computed only after successful iteration. An unbounded read advances
+past new dispatches without accumulating artificial time on idle reads.
+Pinned NDJSON pages reuse the initial flush. The missing-table and idle
+clock controls failed before the fixes. The local embedding usage tests
+passed after accounting for calls at the previous endpoint. Revert this
+red evidence change to undo it. A process-local complete export is
+insufficient for a multi-boot holdout.

@@ -219,11 +219,12 @@ type vectorState struct {
 	usageWriterMu        sync.Mutex
 	usageWriter          *embeddingUsageWriter
 	usageWriterClosed    bool
-	usagePurgeMu        sync.Mutex
-	usageInFlight       map[uint64]*embedUsageInFlight
-	usageInFlightSeq    uint64
-	usageActivePurge    map[string]int
-	usageWatermarkFloor time.Time
+	usagePurgeMu         sync.Mutex
+	usageInFlight        map[uint64]*embedUsageInFlight
+	usageInFlightSeq     uint64
+	usageActivePurge     map[string]int
+	usageWatermarkFloor  time.Time
+	usageLatestAttempt   time.Time // protected by usagePurgeMu, advanced only by dispatch
 	// Test seams (nil in production).
 	usageWriteHook  func(context.Context, EmbeddingUsageRecord) error
 	usageListHook   func() error
