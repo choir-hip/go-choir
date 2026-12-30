@@ -108,8 +108,7 @@ component Autoradio:
   view:
     column navigationBack="back" width="100%" height="100%" align-items="center" background-color="#3A070B":
       if ready:
-        for sourceFile in [sourceURL] key=sourceFile:
-          audio sourceFile id="programme" metadata=MediaMetadata(title=title, artist="Autoradio", album="Choir", artwork="") paused=paused play=started pause=pause ended=finish error=reject testId="mobile-audio" height=0 width=0 aria-label="Current programme"
+        audio sourceURL id="programme" metadata=MediaMetadata(title=title, artist="Autoradio", album="Choir", artwork="") paused=paused play=started pause=pause ended=finish error=reject testId="mobile-audio" height=0 width=0 aria-label="Current programme"
       column navigationKey=`${top(nav).id}` navigationBar="none" width="100%" max-width=760 box-sizing="border-box" min-height=0 flex=1 padding="16px 20px" gap=12:
         row align-items="center" justify-content="space-between":
           if inReader:

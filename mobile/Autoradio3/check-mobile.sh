@@ -28,11 +28,11 @@ exact test
 node <<'JS'
 const fs = require('node:fs')
 const contract = fs.readFileSync('app.contract','utf8')
-const audio = contract.split('\n').find(line=>line.trim().startsWith('audio sourceFile '))
+const audio = contract.split('\n').find(line=>line.trim().startsWith('audio sourceURL '))
 const controls = ['play','pause','ended','error'].map(event=>{
   const handler = audio.split(' ').find(s=>s.startsWith(event+'=')).split('=')[1]
   const args = event === 'error' ? '("unavailable")' : ''
-  return '        button "'+event+'" press='+handler+args+' testId="report-'+event+'"'
+  return '      button "'+event+'" press='+handler+args+' testId="report-'+event+'"'
 })
 fs.writeFileSync('app.contract',contract.replace(audio,audio+'\n'+controls.join('\n')))
 JS

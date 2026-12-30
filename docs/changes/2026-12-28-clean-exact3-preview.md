@@ -2855,3 +2855,15 @@ On main dfb6ff36a9 the [Moto repeat](../evidence/k26-ui-perf-2026-12-29.md#andro
 observed two advances, resumed within 2 ms of Pause on story three
 and released the session on Stop. Physical focus loss at the exact
 boundary and playback failure cleanup remain unproved.
+
+### Apple background summary continuity
+
+The iPhone simulator retired its first CAF after Home but waited
+for foreground before starting story two. The source-keyed player
+remount and the Apple host both treat a replacement as a fresh Play.
+Keep the programme node mounted and permit only a naturally ended,
+audible background player to continue into the linked summary.
+Reject mismatched, paused, muted and interrupted handoffs. Test
+two offscreen advances on both simulator families and recheck
+Android playback with the stable node. Proof pending. Revert this
+orange change to return to foreground-only Apple transitions.

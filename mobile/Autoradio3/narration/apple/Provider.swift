@@ -90,7 +90,7 @@ final class SpeechSynthesisModule: ExactModule {
 // Voice callbacks can race a control tap. Serialize the writer and cleanup,
 // and close the file before publishing its URL to the media element.
 private final class SpeechOutput: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-  let name = UUID().uuidString + ".caf"
+  let name: String
   private let url: URL
   private let lock = NSLock()
   private var writer: AVAudioFile?
@@ -100,6 +100,9 @@ private final class SpeechOutput: NSObject, AVSpeechSynthesizerDelegate, @unchec
 
   init(keeping: String?, complete: @escaping @MainActor @Sendable (SpeechOutput, Bool) -> Void) throws {
     self.complete = complete
+    // Link only to the private file retained by this writer.
+    let previous = keeping?.prefix(36)
+    name = UUID().uuidString + (previous.map { "_" + String($0) } ?? "") + ".caf"
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("autoradio")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     for old in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
