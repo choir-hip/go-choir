@@ -1197,6 +1197,9 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	case isDistributionPath(path):
 		h.HandleDistributionAPI(w, r)
 		return
+	case path == types.PublicEventsPath:
+		h.HandlePlatformEvents(w, r)
+		return
 	case path == "/api/platform/publications/front":
 		h.HandlePlatformFrontStories(w, r)
 		return

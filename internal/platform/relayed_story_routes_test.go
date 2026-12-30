@@ -34,6 +34,7 @@ var storyRoutes = []string{
 	types.StoryVerdictsPath,
 	types.StoryRelationsPath,
 	types.FrontEditionPath,
+	types.EventProjectionPath,
 	types.StoryEntitiesPath,
 	types.StoryEntityCandidatesPath,
 }
@@ -59,8 +60,8 @@ func TestTheStoryRoutesAreRelayedForPostAndRefusedForOtherMethods(t *testing.T) 
 		}
 		// Past the identity gate, FrontEdition enforces Paper authority before
 		// payload validation (403); the other story routes judge the empty body (400).
-		if path == types.FrontEditionPath {
-			if code != http.StatusForbidden || !strings.Contains(string(body), "only the Paper computer may commit a front edition") {
+		if path == types.FrontEditionPath || path == types.EventProjectionPath {
+			if code != http.StatusForbidden || !strings.Contains(string(body), "only the Paper computer may commit") {
 				t.Errorf("POST %s by non-Paper bound guest: %d %s, want the service's 403 Paper-only refusal", path, code, body)
 			}
 		} else if code != http.StatusBadRequest {

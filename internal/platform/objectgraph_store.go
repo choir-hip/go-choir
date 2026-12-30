@@ -141,6 +141,9 @@ func (o *ObjectGraphStore) PutObject(ctx context.Context, obj objectgraph.Object
 	if obj.ObjectKind == "choir.front_edition" || strings.HasPrefix(obj.CanonicalID, frontEditionPrefix) {
 		return ErrFrontEditionConflict
 	}
+	if strings.HasPrefix(obj.CanonicalID, eventProjectionPrefix) {
+		return ErrEventProjectionConflict
+	}
 	if o == nil || o.store == nil || o.store.db == nil {
 		return fmt.Errorf("platform objectgraph: nil store")
 	}
@@ -192,6 +195,9 @@ func (o *ObjectGraphStore) PutObject(ctx context.Context, obj objectgraph.Object
 func (o *ObjectGraphStore) InsertObjectIfAbsent(ctx context.Context, obj objectgraph.Object) (bool, error) {
 	if obj.ObjectKind == "choir.front_edition" || strings.HasPrefix(obj.CanonicalID, frontEditionPrefix) {
 		return false, ErrFrontEditionConflict
+	}
+	if strings.HasPrefix(obj.CanonicalID, eventProjectionPrefix) {
+		return false, ErrEventProjectionConflict
 	}
 	if o == nil || o.store == nil || o.store.db == nil {
 		return false, fmt.Errorf("platform objectgraph: nil store")
@@ -311,6 +317,9 @@ func (o *ObjectGraphStore) getObjectsChunk(ctx context.Context, args []any, out 
 func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {
 	if strings.HasPrefix(id, frontEditionPrefix) {
 		return ErrFrontEditionConflict
+	}
+	if strings.HasPrefix(id, eventProjectionPrefix) {
+		return ErrEventProjectionConflict
 	}
 	if o == nil || o.store == nil || o.store.db == nil {
 		return fmt.Errorf("platform objectgraph: nil store")
@@ -1091,6 +1100,9 @@ func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch
 	for _, obj := range batch.Objects {
 		if obj.ObjectKind == "choir.front_edition" || strings.HasPrefix(obj.CanonicalID, frontEditionPrefix) {
 			return ErrFrontEditionConflict
+		}
+		if strings.HasPrefix(obj.CanonicalID, eventProjectionPrefix) {
+			return ErrEventProjectionConflict
 		}
 	}
 	if o == nil || o.store == nil || o.store.db == nil {

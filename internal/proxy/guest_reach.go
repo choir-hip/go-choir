@@ -147,6 +147,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	// verdicts to Store B, both bound to the guest's owner and computer.
 	s.HandleFunc(types.StoryPublishPath, h.HandleGuestTexturePublication)
 	s.HandleFunc(types.StoryVerdictsPath, h.HandlePlatformObjectGraph)
+	s.HandleFunc(types.EventProjectionPath, h.HandlePlatformObjectGraph)
 	s.HandleFunc(types.FrontEditionPath, h.HandlePlatformObjectGraph)
 	s.HandleFunc(types.StoryRelationsPath, h.HandlePlatformObjectGraph)
 	s.HandleFunc(types.StoryEntitiesPath, h.HandlePlatformObjectGraph)

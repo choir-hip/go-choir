@@ -146,6 +146,7 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/platform/support-verdicts", "POST"),
 		exact("/internal/platform/story-relations", "POST"),
 		exact("/internal/platform/front-editions", "POST"),
+		exact("/internal/platform/event-projections", "POST"),
 		exact("/internal/platform/story-entities", "POST"),
 		exact("/internal/platform/story-entities/candidates", "POST"),
 	},

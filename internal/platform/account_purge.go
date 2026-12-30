@@ -188,7 +188,7 @@ type AccountPurgeCounts struct {
 	// was skipped: its edges may still name them.
 	AttributionNodesSkipped int `json:"attribution_nodes_skipped"`
 	// The graph event identity rows of the account (choir.event_claim,
-	// choir.event_projection and their in_event edges): all of them go.
+	// choir.event_projection and their in_event edges) exclude global public projections.
 	GraphClaimsDeleted int              `json:"graph_claims_deleted"`
 	GraphEdgesDeleted  int64            `json:"graph_edges_deleted"`
 	GraphEventsDeleted int              `json:"graph_events_deleted"`
@@ -243,6 +243,7 @@ var accountKeptKinds = map[string]bool{
 	"choir.publication_source_entity": true, "choir.publication_transclusion": true, "choir.publication_policy": true,
 	"choir.verifier_attestation": true, "choir.publication_resolved_blocks": true, "choir.publication_check": true,
 	"choir.support_judgement": true,
+	"choir.event_projection":  true, // Global editions only. Owner graph events are purged separately.
 	"choir.front_edition":     true,
 	"choir.take":              true, "choir.take_outcome": true,
 }

@@ -56,6 +56,7 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 		mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]int{"recorded": len(req.Verdicts)})
 	})
+	corpusMux.HandleFunc(types.EventProjectionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	corpusMux.HandleFunc(types.FrontEditionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	var relations []types.StoryRelationsRequest
 	corpusMux.HandleFunc(types.StoryRelationsPath, func(w http.ResponseWriter, r *http.Request) {
@@ -193,10 +194,16 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 	if rec := send(types.StoryRelationsPath, "10.200.1.2", types.StoryRelationsRequest{OwnerID: "paper-owner", ComputerID: paperComputerID, Relations: rel}); rec.Code != http.StatusOK {
 		t.Fatalf("guest relations = %d %s", rec.Code, rec.Body)
 	}
+	if rec := send(types.EventProjectionPath, "10.200.1.2", types.EventProjectionRequest{OwnerID: "paper-owner", ComputerID: paperComputerID, Projection: types.EventProjection{ComputerID: "other"}}); rec.Code != 403 {
+		t.Fatal("nested event identity mismatch accepted")
+	}
 	for _, tc := range []struct {
 		owner, computer string
 		want            int
 	}{{"reader-owner", paperComputerID, 403}, {"paper-owner", "computer-other", 403}, {"paper-owner", paperComputerID, 200}} {
+		if rec := send(types.EventProjectionPath, "10.200.1.2", types.EventProjectionRequest{OwnerID: tc.owner, ComputerID: tc.computer}); rec.Code != tc.want {
+			t.Fatalf("event projection: %d %s", rec.Code, rec.Body)
+		}
 		if rec := send(types.FrontEditionPath, "10.200.1.2", types.FrontEditionRequest{OwnerID: tc.owner, ComputerID: tc.computer}); rec.Code != tc.want {
 			t.Fatalf("front edition: %d %s", rec.Code, rec.Body)
 		}

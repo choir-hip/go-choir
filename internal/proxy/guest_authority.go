@@ -385,6 +385,19 @@ func (h *Handler) checkGuestObjectGraphRequest(r *http.Request, ownership *vmctl
 		// owner from the binding before relaying it.
 		return nil
 	}
+	if r.URL.Path == types.EventProjectionPath {
+		var req struct {
+			OwnerID    string `json:"owner_id"`
+			ComputerID string `json:"computer_id"`
+			Projection struct {
+				ComputerID string `json:"computer_id"`
+			} `json:"projection"`
+		}
+		if r.Method != http.MethodPost || json.Unmarshal(body, &req) != nil || req.OwnerID != ownership.UserID || req.ComputerID != ownership.ComputerID || req.Projection.ComputerID != "" && req.Projection.ComputerID != req.ComputerID {
+			return fmt.Errorf("guest caller is not bound to event owner and computer")
+		}
+		return nil
+	}
 	if r.URL.Path == "/internal/platform/captures" || r.URL.Path == types.StoryVerdictsPath || r.URL.Path == types.FrontEditionPath || r.URL.Path == types.StoryRelationsPath || r.URL.Path == types.StoryEntitiesPath || r.URL.Path == types.StoryEntityCandidatesPath {
 		// corpusd sees the proxy as an internal caller, so the guest's
 		// ownership of the captures it writes is checked here, as for

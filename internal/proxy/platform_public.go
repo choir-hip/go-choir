@@ -15,6 +15,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/hostauth"
 	"github.com/yusefmosiah/go-choir/internal/platform"
+	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
 type proposalRequest struct {
@@ -588,4 +589,36 @@ func publicationIDFromAPIProposalPath(path string) string {
 		return ""
 	}
 	return strings.Trim(strings.TrimSuffix(strings.TrimPrefix(path, prefix), suffix), "/")
+}
+
+// HandlePlatformEvents serves only corpusd's public projection, without
+// resolving a computer or forwarding caller credentials.
+func (h *Handler) HandlePlatformEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, errorResponse{Error: "method not allowed"})
+		return
+	}
+	target, err := joinBasePath(h.cfg.CorpusdURL, types.InternalEventsPath)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "invalid corpus URL"})
+		return
+	}
+	q := url.Values{}
+	for _, key := range []string{"event_id", "limit", "beat", "cursor"} {
+		if v := r.URL.Query().Get(key); v != "" {
+			q.Set(key, v)
+		}
+	}
+	var page types.EventPage
+	status, err := h.getPlatformJSON(r, target+"?"+q.Encode(), &page)
+	if err != nil {
+		if status == http.StatusBadRequest {
+			writeJSON(w, status, errorResponse{Error: "invalid event query"})
+			return
+		}
+		writeJSON(w, http.StatusBadGateway, errorResponse{Error: "event lookup failed"})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, page)
 }

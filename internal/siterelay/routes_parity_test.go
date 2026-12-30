@@ -136,6 +136,7 @@ var guestCalls = []guestCall{
 	relayedCall(8086, "POST", "/internal/platform/support-verdicts"),
 	relayedCall(8086, "POST", "/internal/platform/story-relations"),
 	relayedCall(8086, "POST", "/internal/platform/front-editions"),
+	relayedCall(8086, "POST", "/internal/platform/event-projections"),
 	relayedCall(8086, "POST", "/internal/platform/story-entities"),
 	relayedCall(8086, "POST", "/internal/platform/story-entities/candidates"),
 	closedCall(8086, "POST", "/internal/platform/entities/visual", whyEntityVisual),

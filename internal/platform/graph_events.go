@@ -279,7 +279,7 @@ func (o *ObjectGraphStore) graphStats(ctx context.Context, owner string) (GraphE
 		query string
 		args  []any
 	}{
-		{&st.Events, `SELECT COUNT(*) FROM og_objects WHERE owner_id = ? AND object_kind = ?`, []any{owner, string(ogKindEventProjection)}},
+		{&st.Events, `SELECT COUNT(*) FROM og_objects WHERE owner_id = ? AND object_kind = ? AND NOT starts_with(canonical_id, ?)`, []any{owner, string(ogKindEventProjection), eventProjectionPrefix}},
 		{&st.Claims, `SELECT COUNT(*) FROM og_objects WHERE owner_id = ? AND object_kind = ?`, []any{owner, string(ogKindEventClaim)}},
 		{&st.Edges, `SELECT COUNT(*) FROM og_edges e JOIN og_objects c ON c.canonical_id = e.to_id
 			WHERE c.owner_id = ? AND c.object_kind = ? AND e.kind = ? AND NOT e.tombstone`, []any{owner, string(ogKindEventProjection), string(edgeInEvent)}},
@@ -956,12 +956,17 @@ func (s *Service) purgeGraphEvents(ctx context.Context, og *ObjectGraphStore, ow
 	if err := step(3); err != nil {
 		return err
 	}
+	var after string
 	for {
-		objs, err := og.ListObjectsByKindPage(ctx, ogKindEventProjection, owner, "", page)
+		objs, err := og.ListObjectsByKindPage(ctx, ogKindEventProjection, owner, after, page)
 		if err != nil {
 			return fmt.Errorf("graph events: %w", err)
 		}
 		for _, o := range objs {
+			after = o.CanonicalID
+			if strings.HasPrefix(after, eventProjectionPrefix) {
+				continue
+			}
 			if err := og.DeleteObject(ctx, o.CanonicalID); err != nil {
 				return fmt.Errorf("graph event %s: %w", o.CanonicalID, err)
 			}

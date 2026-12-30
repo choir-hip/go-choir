@@ -327,3 +327,28 @@ func TestHandlePublicationProposalReadsPrivateDerivativeAndPostsProjection(t *te
 		t.Fatalf("client delivery_state = %q, want corpusd's recorded_for_author", clientResp.DeliveryState)
 	}
 }
+
+func TestPublicEventsReadOnly(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corpus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/internal/platform/events" || r.URL.RawQuery != "beat=world&limit=1" || r.Header.Get("X-Internal-Caller") != "true" {
+			t.Errorf("unexpected relay %v", r.URL)
+		}
+		w.Write([]byte(`{"events":[{"title":"Harbor"}]}`))
+	}))
+	defer corpus.Close()
+	h, err := NewHandler(&Config{AllowDirectAutoputerForTests: true, Port: "0", ComputerURL: corpus.URL, AuthPublicKeyPath: "/unused/in/test", CorpusdURL: corpus.URL}, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for method, want := range map[string]int{"GET": 200, "POST": 405} {
+		w := httptest.NewRecorder()
+		h.HandleAPI(w, httptest.NewRequest(method, "/api/platform/events?beat=world&limit=1&owner=ignored", nil))
+		if w.Code != want || want == 200 && !strings.Contains(w.Body.String(), "Harbor") {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+	}
+}
