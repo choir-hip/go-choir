@@ -128,3 +128,30 @@ Keep the same threshold and failure backoff. Failure list for the drill
 Live acceptance still requires repeated resets, continued publication and
 bounded guest WAL across ordinary traffic. No main database or host image
 shrink follows from this experiment.
+
+### Bound the reader's share of maintenance
+
+Independent review found that even with caller cancellation, a two-minute
+worker could exhaust a 90-second load or a 15-second intake deadline.
+At 02:06 UTC the same guest observability counters showed 20 incomplete
+passes and 895,786,912 WAL bytes. At 02:15 they showed 39 incomplete
+passes and 2,244,823,232 bytes. The last pass took 52 ms. Give the
+reader at most 250 ms (under 2% of 15 seconds), skipping the offer on
+shorter deadlines. This is a conservative wait budget, not a checkpoint
+duration prediction. Other readers remain free to take a mark throughout.
+Test a stalled worker, a short deadline, rearming after a timed pass,
+and wait and reset accounting. A worker still running after the reader's
+budget expires must remain governed by the store lifecycle.
+
+The disposable 896999d9a filtered-reader drill (60c5d5e7c4) exposed
+three variants of one scheduling problem. A busy reset after complete
+backfill did not arm a handoff. Cancellation let the next reader race
+the same worker. Another checkpointer could consume the opportunity with
+a single busy result. A gap is a short interval shared by adjacent reads,
+not an exclusive lock over all SQLite traffic. Accept a busy timed reset
+as a reason to offer it. Share the original deadline across cancellation.
+Yield once on initial checkpoint contention. Never block unrelated reads
+or extend the deadline to guarantee a reset. The first repeated local run
+after introducing the budget failed, with the specific assertion lost in
+truncated output. The repeat observed a 247 ms reset. Test worker outcome
+independently from completion within the reader budget.

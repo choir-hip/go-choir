@@ -140,3 +140,22 @@ times including a continuing pin and a reopened database. These fixtures
 cannot establish the live holder or the cost of delaying a scope load.
 Watch scope deadlines, publication, incomplete runs, resets and guest WAL
 bytes after rollout. Revert the retry commit to restore timer-only behavior.
+
+### Bound handoff time and distinguish attempts from resets
+
+The reader now waits for at most a 250 ms timer, skips a short caller
+deadline and shares the remaining interval with a replacement after
+cancellation. Only a periodic incomplete backfill or busy reset without
+an error arms one offer. A new worker clears that state. On initial
+PASSIVE contention the gap cycle yields once for the usual round pause.
+Other readers and writers continue throughout. A checkpoint can outlast
+the reader wait and fail to reset. The counters under wal.maintenance
+distinguish gap_offers, gap_runs, gap_resets, cumulative gap_wait_ms
+and gap_wait_timeouts. A timed pass can supersede a queued offer.
+
+The short deadline and busy reset controls failed before their fixes.
+Three local race runs passed after the fixes. A 269 ms checkpoint
+completed beyond the reader budget. The revised drill waits separately
+for the worker's outcome. This supersedes the expectation that every
+worker reset will precede the next read. Live durability remains open.
+Revert the handoff changes together to restore periodic checks only.
