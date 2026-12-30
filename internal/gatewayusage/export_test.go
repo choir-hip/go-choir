@@ -312,3 +312,110 @@ func TestIdleWriterRequiresConfirmation(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+func closedFixture(id string, start, end time.Time, last uint64) ClosedWriter {
+	open := gateway.JournalBounds{WriterID: id, Opened: start, First: 1}
+	proposal := open
+	proposal.Sealed = &end
+	proposal.Closed = true
+	proposal.Provisional = true
+	proposal.Last = last
+	proposal.Synced = last
+	ack := proposal
+	ack.Provisional = false
+	ack.WritesOK = true
+	return ClosedWriter{Open: open, Proposal: proposal, Ack: ack}
+}
+
+func TestClosedHostWindow(t *testing.T) {
+	w, own := fixture()
+	w.Writers = nil
+	foreign := append([]gateway.AttemptReceipt(nil), own...)
+	var rows []gateway.AttemptReceipt
+	for i := range own {
+		foreign[i].ComputerID = "excluded"
+		foreign[i].CallID = "30000000-0000-4000-8000-000000000003"
+		foreign[i].RequestedModel = "unrelated-model"
+		own[i].Sequence = uint64(2*i + 1)
+		foreign[i].Sequence = own[i].Sequence + 1
+		rows = append(rows, own[i], foreign[i])
+	}
+	seal := closedFixture(writer, w.Start.Add(-time.Hour), w.End, 6)
+	read := func(rs []gateway.AttemptReceipt, ss ...ClosedWriter) ([]Outcome, error) {
+		return ExportClosedHost(strings.NewReader(lines(rs)), w, ss)
+	}
+	got, err := read(rows, seal)
+	if err != nil || len(got) != 2 || got[0].RecordID != project(own[1], false).RecordID || got[1].RecordID != project(own[2], false).RecordID {
+		t.Fatalf("wrong selected attempts: count=%d err=%v", len(got), err)
+	}
+	strict := w
+	strict.Writers = []Bounds{{writer, 1, 6, true}}
+	reject(t, strict, lines(rows))
+	refuse := func(rs []gateway.AttemptReceipt, ss ...ClosedWriter) {
+		t.Helper()
+		if out, err := read(rs, ss...); err == nil || out != nil {
+			t.Fatal("bad journal returned evidence")
+		}
+	}
+	refuse(rows[:5], seal)
+	refuse(rows, seal, seal)
+	refuse(rows)
+	missingAck := seal
+	missingAck.Ack = gateway.JournalBounds{}
+	refuse(rows, missingAck)
+	for name, edit := range map[string]func([]gateway.AttemptReceipt){
+		"scope":          func(r []gateway.AttemptReceipt) { r[3].ComputerID = w.Computer },
+		"cut":            func(r []gateway.AttemptReceipt) { r[0].OccurredAt = w.Start.Add(-time.Nanosecond) },
+		"foreign_damage": func(r []gateway.AttemptReceipt) { r[5].Final = false },
+		"prior_to_open":  func(r []gateway.AttemptReceipt) { r[1].OccurredAt = seal.Open.Opened.Add(-time.Second) },
+		"after_close":    func(r []gateway.AttemptReceipt) { r[5].OccurredAt = w.End.Add(time.Second) },
+	} {
+		t.Run(name, func(t *testing.T) { rs := append([]gateway.AttemptReceipt(nil), rows...); edit(rs); refuse(rs, seal) })
+	}
+	mid := w.Start.Add(time.Minute)
+	left := closedFixture(writer, w.Start, mid, 6)
+	right := closedFixture(other, mid, w.End, 0)
+	if got, err := read(rows, right, left); err != nil || len(got) != 2 {
+		t.Fatalf("adjacent idle coverage %v", err)
+	}
+	refuse(rows, left, closedFixture(other, mid.Add(time.Nanosecond), w.End, 0))
+	if got, err := read(nil, closedFixture(writer, w.Start, w.End, 0)); err != nil || len(got) != 0 {
+		t.Fatal("confirmed idle interval refused")
+	}
+	for i := range rows {
+		rows[i].OccurredAt = w.Start.Add(-time.Minute)
+	}
+	if got, err := read(rows, seal); err != nil || len(got) != 0 {
+		t.Fatal("outside activity counted")
+	}
+}
+
+func TestClosedHostOverlap(t *testing.T) {
+	w, own := fixture()
+	scratch := []Bounds{{WriterID: "unchanged"}}
+	w.Writers = scratch[:0]
+	a := closedFixture(writer, w.Start, w.End, 3)
+	b := closedFixture(other, w.Start, w.End, 3)
+	var mixed []gateway.AttemptReceipt
+	for i, r := range own {
+		r.Sequence = uint64(i + 1)
+		foreign := r
+		foreign.WriterID = other
+		foreign.CallID = "40000000-0000-4000-8000-000000000004"
+		foreign.ComputerID = "another-computer"
+		mixed = append(mixed, foreign, r)
+	}
+	raw := lines(mixed)
+	got, err := ExportClosedHost(strings.NewReader(raw), w, []ClosedWriter{b, a})
+	if err != nil || len(got) != 2 || got[0].RecordID != project(own[1], false).RecordID || got[1].RecordID != project(own[2], false).RecordID {
+		t.Fatal("interleaved writer selection failed", err)
+	}
+	if scratch[0].WriterID != "unchanged" {
+		t.Error("mutated caller bounds")
+	}
+	for _, ss := range [][]ClosedWriter{{a}, {b}} {
+		if out, err := ExportClosedHost(strings.NewReader(raw), w, ss); err == nil || out != nil {
+			t.Fatal("accepted uninventoried writer")
+		}
+	}
+}
