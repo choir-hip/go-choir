@@ -4,15 +4,18 @@ title: Read object bodies in rowid order inside the original snapshot
 class: orange
 ---
 
-The [Paper trace](../problems/paper-refresh-wal-checkpoint-exceeds-deploy-probe-timeout-2026-12-25.md#world-machine-scope-deadlines-december-30-utc)
-shows recurring load timeouts. The reader formerly batched the surviving
-headers in caller order. It now sorts integer key and destination pairs,
+Why: The [Paper trace](../problems/paper-refresh-wal-checkpoint-exceeds-deploy-probe-timeout-2026-12-25.md#world-machine-scope-deadlines-december-30-utc)
+shows recurring load timeouts.
+
+Replaced: Batching the surviving headers in caller order.
+
+What: The reader sorts integer key and destination pairs,
 fetches the same batches of at most 256 keys in increasing key order and
 verifies each returned key before placing the body at its original position.
 No schema, write, authority, deadline or transaction boundary changes.
 Applies to filtered snapshots, trajectory reads and filtered owner lists.
 
-Local proof used uncached objectgraph and worldmachine tests, objectgraph
+Proof: Local verification used uncached objectgraph and worldmachine tests, objectgraph
 vet and focused race tests including rowid query plans, NULL, missing
 and duplicate bodies, ordering across batches and cancellation.
 
@@ -30,5 +33,6 @@ reads per sample, times in ms were as follows.
 
 Host load varied. These samples establish neither a reliable speedup on
 Paper nor relief of its WAL. After deployment compare scope deadlines,
-successful loads, publication health and allocated log bytes. Revert
-the change if reader costs or health regress. No migration to undo.
+successful loads, publication health and allocated log bytes.
+
+Undo: Revert the change if reader costs or health regress. No migration to undo.
