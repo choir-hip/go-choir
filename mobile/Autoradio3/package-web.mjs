@@ -213,8 +213,8 @@ export function scopedHTML(input) {
  width:calc(100% + var(--field-extra))!important;
  height:calc(100% + var(--field-extra))!important;
 }
-/* Composite desktop Paper contours and strokes consistently across overlay dismissal. */
-@media (min-width:840px){[data-testid^="paper-field-"] [data-testid="field-contour"],[data-testid^="paper-field-"] [data-testid="field-contour"]>svg,[data-testid^="paper-field-"] [data-testid="field-strokes"],[data-testid^="paper-field-"] [data-testid="field-strokes"]>svg{transform:translateZ(0)}}
+/* Composite desktop Paper contours and strokes into fixed-bounds layers across overlay dismissal. */
+@media (min-width:840px){[data-testid^="paper-field-"] [data-testid="field-contour"],[data-testid^="paper-field-"] [data-testid="field-strokes"]{contain:paint;transform:translateZ(0)}}
 /* Keep brushTiles' excess and seeded origins until measurement catches up. */
 [data-testid="field-contour"]~[data-testid="field-strokes"]>svg:first-child{
  min-width:calc(100% + var(--pigment-x));min-height:calc(100% + var(--pigment-y))
