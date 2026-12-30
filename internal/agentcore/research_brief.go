@@ -191,6 +191,53 @@ func recordBriefThreads(rec types.CommitmentRecord) []briefThread {
 	var all []briefThread
 	switch {
 	case rec.Directive != nil && rec.Directive.Subtype == types.CommitmentDirectiveCast && strings.TrimSpace(rec.Directive.Objective) != "":
+		if rec.Cast != nil && rec.Cast.ResearchSubbeat != nil {
+			// Host subbeat Research assignments keep Directive.Objective as a
+			// constant A6 sentence (subbeatRouterInvestigateQuestion); when
+			// set to that boilerplate, derive corpus-brief queries from the
+			// event's actual headline, explicit questions, and capture titles.
+			obj := strings.TrimSpace(rec.Directive.Objective)
+			var headlineKey string
+			if obj != "" && !isSubbeatRouterBoilerplateObjective(obj) {
+				headlineKey = strings.ToLower(obj)
+				all = append(all, briefThread{Kind: "objective", Text: obj})
+			} else if rec.Cast.EvidencePacket != nil {
+				if h := strings.TrimSpace(rec.Cast.EvidencePacket.Headline); h != "" {
+					headlineKey = strings.ToLower(h)
+					all = append(all, briefThread{Kind: "objective", Text: h})
+				}
+			}
+			for _, q := range rec.Cast.ResearchSubbeat.Questions {
+				if q = strings.TrimSpace(q); q != "" {
+					all = append(all, briefThread{Kind: "question", Text: q})
+				}
+			}
+			if rec.Cast.EvidencePacket != nil {
+				addedTitles := 0
+				seenTitles := map[string]bool{}
+				if headlineKey != "" {
+					seenTitles[headlineKey] = true
+				}
+				for _, cap := range rec.Cast.EvidencePacket.Captures {
+					if title := strings.TrimSpace(cap.Title); title != "" {
+						key := strings.ToLower(title)
+						if seenTitles[key] {
+							continue
+						}
+						seenTitles[key] = true
+						all = append(all, briefThread{Kind: "question", Text: title})
+						addedTitles++
+						if addedTitles >= 2 {
+							break
+						}
+					}
+				}
+			}
+			if len(all) == 0 {
+				all = append(all, briefThread{Kind: "objective", Text: rec.Directive.Objective})
+			}
+			return all
+		}
 		all = append(all, briefThread{Kind: "objective", Text: rec.Directive.Objective})
 		if rec.Cast != nil {
 			for _, h := range rec.Cast.Hypotheses {

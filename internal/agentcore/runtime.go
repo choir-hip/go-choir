@@ -680,6 +680,10 @@ type Runtime struct {
 	// actorObligations reads the actor tape for the "what is owed" surface
 	// (bound by the actor runtime adapter; guarded by deliveryHooksMu).
 	actorObligations func(context.Context) (ActorObligations, error)
+	// actorMailboxPending reports whether a specific actor mailbox has any
+	// unprocessed durable update (bound by the actor runtime adapter; guarded
+	// by deliveryHooksMu).
+	actorMailboxPending func(ctx context.Context, ownerID, computerID, agentID string) (bool, error)
 	// unservedTextureCloser closes one open Texture work item the crash boot
 	// left with no run (bound by the Texture owner; guarded by
 	// deliveryHooksMu). See closeUnservedTextureWorkAfterCrash.

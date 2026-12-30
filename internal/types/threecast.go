@@ -1,7 +1,10 @@
 package types
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"time"
@@ -46,6 +49,37 @@ type CastFactor struct {
 	Omissions         []string `json:"omissions,omitempty"`
 	Disputes          []string `json:"disputes,omitempty"`
 	PriorRevisionRefs []string `json:"prior_revision_refs,omitempty"`
+}
+
+// UnmarshalJSON accepts either the full structured CastFactor JSON object
+// (with strict unknown-field rejection) or a plain JSON string shorthand
+// mapped to CastFactor{Summary: s}.
+func (c *CastFactor) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*c = CastFactor{}
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		*c = CastFactor{Summary: s}
+		return nil
+	}
+	type wire CastFactor
+	var w wire
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&w); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return fmt.Errorf("trailing data after cast factor object")
+	}
+	*c = CastFactor(w)
+	return nil
 }
 
 // ThreeCastForecastClaim is one precommitted, falsifiable prediction in a

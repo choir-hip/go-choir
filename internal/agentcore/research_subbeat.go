@@ -32,7 +32,7 @@ const (
 	runMetadataResearchSubbeat      = "research_subbeat"
 	maxPeerSubbeatCastsPerHostRound = 3
 
-	subbeatResearchInboxPrompt = "Your inbox has a host or peer research assignment for your persistent subbeat Research desk: read it with choir.Records() (each record has seq, kind, from, objective and body; a host subbeat assignment Cast carries assignment_id, subbeat, question, optional candidate_story_id and verified evidence capture_ids; a peer subbeat Cast from research:subbeat:<peer> asks for cross-subbeat context through the four-stroke protocol). The first message normally opens with your continuing beat 3-cast (pastcast/nowcast/forecast) and a corpus brief for the assigned question and evidence, or a sentence saying why there is none; if neither is there, search the corpus yourself first. Start from what the brief holds, read every assigned and cited capture with choir.ReadCapture(capture_id), read individual factors of peer or story 3-casts when helpful with choir.ReadDeskCast(desk_id, \"pastcast\"|\"nowcast\"|\"forecast\"), search this computer's corpus (including published Textures at exact revisions) with choir.SearchWireCorpus and choir.Read(read_url) for what the brief lacks, then search the web with choir.SearchAll only for what the corpus lacks, and read every page before citing it. When a development spans another subbeat and you need context from that beat, you may coordinate with peer subbeat Research desks (research:subbeat:<other_slug>) through the four-stroke protocol using choir.Cast with an explicit forecast probability and question, and reply to peer Casts with a sourced choir.ReportPacket(r.From, packet, \"\"). There is no direct story write here: this run happens before any open or feed, so investigate and recommend only. You must never open or feed a story, and never edit, draft or manage a story or document, and do not try to; you have no such authority. For a host assignment, return a sourced final recommendation to the host assignment's own inbox in r.From with choir.ReportPacket(r.From, packet, \"\"). The packet must carry a typed recommendation object matched to the assignment: schema_version \"choir.research_subbeat_recommendation.v1\", assignment_id, subbeat and action \"new\" (with title and main_point), \"existing\" (with story_id) or \"hold\" (with reason), plus summary and updated three_cast (schema_version \"choir.three_cast.v1\" with pastcast, nowcast, forecast_summary/forecast). Every claim must name its source_ids and sources must carry the capture_id or URI you actually read. Optionally include up to 16 attributed_claims (speaker_entity_id, subject_entity_ids, source_capture_ids, statement, domain_tag, RFC3339 stated_at and optional horizon) and 16 claim_settlements (claim_id from choir.SpeakerDependability(entityID), outcome confirmed/contradicted/unresolved, RFC3339 observed_at, evidence_capture_ids, rationale). Use only public evidence and existing entity IDs. Send one final packet with work_disposition \"completed\"; interim packets before it may carry findings but no recommendation is complete until the final packet."
+	subbeatResearchInboxPrompt = "Your inbox has a host or peer research assignment for your persistent subbeat Research desk: read it with choir.Records() (each record has seq, kind, from, objective and body; a host subbeat assignment Cast carries assignment_id, subbeat, question, optional candidate_story_id and verified evidence capture_ids; a peer subbeat Cast from research:subbeat:<peer> asks for cross-subbeat context through the four-stroke protocol). The first message normally opens with your continuing beat 3-cast (pastcast/nowcast/forecast) and a corpus brief for the assigned question and evidence, or a sentence saying why there is none; if neither is there, search the corpus yourself first. Start from what the brief holds, read every assigned and cited capture with choir.ReadCapture(capture_id), read individual factors of peer or story 3-casts when helpful with choir.ReadDeskCast(desk_id, \"pastcast\"|\"nowcast\"|\"forecast\"), search this computer's corpus (including published Textures at exact revisions) with choir.SearchWireCorpus and choir.Read(read_url) for what the brief lacks, then search the web with choir.SearchAll only for what the corpus lacks, and read every page before citing it. When a development spans another subbeat and you need context from that beat, you may coordinate with peer subbeat Research desks (research:subbeat:<other_slug>) through the four-stroke protocol using choir.Cast with an explicit forecast probability and question, and reply to peer Casts with a sourced choir.ReportPacket(r.From, packet, \"\"). There is no direct story write here: this run happens before any open or feed, so investigate and recommend only. You must never open or feed a story, and never edit, draft or manage a story or document, and do not try to; you have no such authority. For a host assignment, return a sourced final recommendation to the host assignment's own inbox in r.From with choir.ReportPacket(r.From, packet, \"\"). Set top-level \"work_disposition\": \"completed\" on the final packet and carry \"recommendation\": {\"schema_version\": \"choir.research_subbeat_recommendation.v1\", \"assignment_id\": ..., \"subbeat\": ..., \"action\": \"new\" (with \"title\" and \"main_point\") | \"existing\" (with \"story_id\") | \"hold\" (with \"reason\"), \"summary\": ..., \"three_cast\": {\"schema_version\": \"choir.three_cast.v1\", \"pastcast\": {\"summary\": ...}, \"nowcast\": {\"summary\": ...}, \"forecast_summary\": ..., \"forecast\": [{\"claim_id\": \"f1\", \"claim\": ..., \"horizon_hours\": 24, \"probability\": 0.7}]}}. Every claim must name its source_ids and sources must carry the capture_id or URI you actually read. Optionally include up to 16 attributed_claims (speaker_entity_id, subject_entity_ids, source_capture_ids, statement, domain_tag, RFC3339 stated_at and optional horizon) and 16 claim_settlements (claim_id from choir.SpeakerDependability(entityID), outcome confirmed/contradicted/unresolved, RFC3339 observed_at, evidence_capture_ids, rationale). Use only public evidence and existing entity IDs. Interim packets before the final packet may carry findings, but no recommendation is complete until the final packet with top-level work_disposition \"completed\"."
 )
 
 // ErrSubbeatResearchAssignmentOpen refuses a second host assignment for one
@@ -214,7 +214,66 @@ func (rt *Runtime) assignSubbeatResearchWithEvidence(ctx context.Context, ownerI
 		return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: conversation %s: %w", conversation, err)
 	}
 	if state.Open {
-		return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
+		// An open round whose subbeat desk has no active/blocked run, no unread
+		// inbox records, and no pending actor mailbox or outbox wake is
+		// provably orphaned (its Cast was already read by a run that exited or
+		// was passivated after initial_dispatch without committing a final
+		// Report) and would otherwise block the subbeat indefinitely. Reclaim
+		// it deterministically; preserve live, blocked, unread, or
+		// planned-restart-resumable work.
+		kctx := withKernelReader(ctx)
+		if _, activeErr := rt.latestActiveRunByAgent(kctx, ownerID, deskID); activeErr == nil {
+			return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
+		} else if !errors.Is(activeErr, store.ErrNotFound) {
+			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: active run check %s: %w", deskID, activeErr)
+		}
+		head, hErr := rt.store.InboxHead(kctx, ownerID, computerID, deskID)
+		if hErr != nil {
+			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: open-round head %s: %w", deskID, hErr)
+		}
+		cur, cErr := rt.store.ReaderCursor(kctx, ownerID, computerID, deskID, deskID)
+		if cErr != nil {
+			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: open-round cursor %s: %w", deskID, cErr)
+		}
+		if head > cur {
+			// Unread assignment is still waiting to run; nudge the actor wake
+			// with round and head so each round gets a distinct update_id, and
+			// keep the round open.
+			if rt.DispatchActorActive() {
+				content, _ := json.Marshal(map[string]any{
+					"inbox":   deskID,
+					"re_wake": conversation,
+					"round":   state.Round,
+					"head":    head,
+				})
+				if dErr := rt.DispatchActor(ctx, ownerID, computerID, deskID, "inbox_record", string(content), "", ""); dErr != nil {
+					log.Printf("subbeat research: re-wake dispatch %s round %d head %d: %v", deskID, state.Round, head, dErr)
+				}
+			}
+			return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
+		}
+		if pending, pErr := rt.subbeatHasPendingResumeWake(kctx, ownerID, computerID, deskID); pErr != nil {
+			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: pending wake check %s: %w", deskID, pErr)
+		} else if pending {
+			return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
+		}
+		closure := types.NewRoundClosureRecord(hostInbox, deskID, state.Round, "orphaned_round_reclaimed", "")
+		closure.ComputerID = computerID
+		closeReq := types.CommitInboxRecordsRequest{
+			OwnerID:    ownerID,
+			ComputerID: computerID,
+			CommandID:  fmt.Sprintf("subbeat-orphan-closure:%s:%d", conversation, state.Round),
+			Records:    []types.CommitmentRecord{closure},
+		}
+		closeDigest, dErr := store.ComputeCommitInboxRecordsDigest(closeReq)
+		if dErr != nil {
+			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: orphan closure digest %s: %w", conversation, dErr)
+		}
+		closeReq.CommandDigest = closeDigest
+		if _, err := rt.store.CommitInboxRecords(ctx, closeReq); err != nil {
+			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: reclaim orphaned round %d of %s: %w", state.Round, deskID, err)
+		}
+		log.Printf("subbeat research: reclaimed orphaned open round %d of %s (no active run, no pending wake, cursor=%d head=%d)", state.Round, deskID, cur, head)
 	}
 
 	raw, err := json.Marshal(assignment)
@@ -792,9 +851,9 @@ func (rt *Runtime) assignCaptureToSubbeatResearch(ctx context.Context, ownerID, 
 			captureIDs = append(captureIDs, id)
 		}
 	}
-	question := "Investigate this corroborated event against prior reporting, existing stories, and independent sources; recommend new, existing, or hold with updated pastcast, nowcast, and forecast."
+	question := subbeatRouterInvestigateQuestion
 	if strings.TrimSpace(d.StoryDoc) != "" {
-		question = fmt.Sprintf("Investigate new independent reporting related to existing story %s; verify whether to update that story, open a distinct story, or hold, and update pastcast, nowcast, and forecast.", strings.TrimSpace(d.StoryDoc))
+		question = fmt.Sprintf(subbeatRouterUpdateQuestionPrefix+"%s; verify whether to update that story, open a distinct story, or hold, and update pastcast, nowcast, and forecast.", strings.TrimSpace(d.StoryDoc))
 	}
 	assignment := types.ResearchSubbeatAssignment{
 		SchemaVersion:    types.ResearchSubbeatAssignmentSchemaV1,
@@ -806,6 +865,16 @@ func (rt *Runtime) assignCaptureToSubbeatResearch(ctx context.Context, ownerID, 
 		CaptureIDs:       captureIDs,
 	}
 	return rt.assignSubbeatResearchWithEvidence(withKernelReader(ctx), ownerID, computerID, assignment, packet, labels)
+}
+
+const (
+	subbeatRouterInvestigateQuestion  = "Investigate this corroborated event against prior reporting, existing stories, and independent sources; recommend new, existing, or hold with updated pastcast, nowcast, and forecast."
+	subbeatRouterUpdateQuestionPrefix = "Investigate new independent reporting related to existing story "
+)
+
+func isSubbeatRouterBoilerplateObjective(obj string) bool {
+	trimmed := strings.TrimSpace(obj)
+	return trimmed == subbeatRouterInvestigateQuestion || strings.HasPrefix(trimmed, subbeatRouterUpdateQuestionPrefix)
 }
 
 // HandleSubbeatResearchHostInbox processes unread final sourced reports
@@ -1277,4 +1346,56 @@ func (rt *Runtime) feedStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 	}
 	rt.paperFunnel.textureStarted.Add(1)
 	return true, nil
+}
+
+// subbeatHasPendingResumeWake reports whether a subbeat desk still has a
+// durable wake queued (either unprojected in choir.actor_wake_outbox or
+// unprocessed in the actor mailbox). When no actor mailbox inspector is bound,
+// it fails closed if the desk's latest run is a planned-restart passivation
+// ("runtime_restarted") whose initial_dispatch may still be awaiting delivery.
+func (rt *Runtime) subbeatHasPendingResumeWake(ctx context.Context, ownerID, computerID, deskID string) (bool, error) {
+	if rt == nil || rt.store == nil {
+		return false, nil
+	}
+	wakes, err := rt.store.ListUnprojectedActorWakes(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, w := range wakes {
+		if strings.TrimSpace(w.OwnerID) != ownerID {
+			continue
+		}
+		if wComp := strings.TrimSpace(w.ComputerID); wComp != "" && computerID != "" && wComp != computerID {
+			continue
+		}
+		// Only called when head <= cur (zero unread inbox records); an already-
+		// satisfied inbox_record outbox wake cannot reactivate a parked run.
+		if strings.TrimSpace(w.Kind) == "inbox_record" {
+			continue
+		}
+		if strings.TrimSpace(w.TargetAgentID) == deskID || strings.TrimSpace(w.AgentID) == deskID {
+			return true, nil
+		}
+	}
+	if reader := rt.actorMailboxPendingReader(); reader != nil {
+		return reader(ctx, ownerID, computerID, deskID)
+	}
+	if computerID != "" {
+		rec, err := rt.store.GetLatestPassivatedLifecycleRunByAgent(ctx, ownerID, computerID, deskID)
+		if err == nil {
+			return strings.TrimSpace(metadataStringValue(rec.Metadata, "passivated_reason")) == "runtime_restarted", nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return false, err
+		}
+	}
+	rec, err := rt.store.GetLatestRunByAgent(ctx, ownerID, deskID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return rec.State == types.RunPassivated &&
+		strings.TrimSpace(metadataStringValue(rec.Metadata, "passivated_reason")) == "runtime_restarted", nil
 }

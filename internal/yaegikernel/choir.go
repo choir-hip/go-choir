@@ -1721,6 +1721,9 @@ func (s *ChoirScope) stageWrite(t *Tray, edits, why string, opts []any) (string,
 				return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
 			}
 			if m.ThreeCast != nil {
+				if strings.TrimSpace(m.ThreeCast.SchemaVersion) == "" {
+					m.ThreeCast.SchemaVersion = types.ThreeCastSchemaV1
+				}
 				if err := types.ValidateThreeCast(m.ThreeCast); err != nil {
 					return fmt.Errorf("choir: Write refused, nothing staged: %w", err)
 				}

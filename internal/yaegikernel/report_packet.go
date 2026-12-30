@@ -17,6 +17,19 @@ const reportPacketShape = `packet shape: {"kind":"evidence_update","summary":"..
 	`"sources":[{"source_id":"s1","kind":"web_source","target":{"uri":"https://...","title":"..."},` +
 	`"selectors":[{"kind":"text_quote","quote":"..."}],"excerpt":"..."}],"questions":["..."]}`
 
+const subbeatRecommendationShape = `subbeat final packet fields: top-level "work_disposition":"completed", ` +
+	`"recommendation":{"schema_version":"choir.research_subbeat_recommendation.v1","assignment_id":"...","subbeat":"...",` +
+	`"action":"new","title":"...","main_point":"...","summary":"...",` +
+	`"three_cast":{"schema_version":"choir.three_cast.v1","pastcast":{"summary":"..."},"nowcast":{"summary":"..."},` +
+	`"forecast_summary":"...","forecast":[{"claim_id":"f1","claim":"...","horizon_hours":24,"probability":0.7}]}}`
+
+func reportPacketHint(packetJSON string) string {
+	if strings.Contains(packetJSON, "recommendation") || strings.Contains(packetJSON, "three_cast") {
+		return reportPacketShape + "; " + subbeatRecommendationShape
+	}
+	return reportPacketShape
+}
+
 // checkReportPacket validates a ReportPacket body at the call with the same
 // contract the reducer applies at commit (coagentpacket), and defaults
 // schema_version. A malformed packet fails in the cell that wrote it instead
@@ -26,16 +39,24 @@ func checkReportPacket(packetJSON string) (string, error) {
 	decoder := json.NewDecoder(strings.NewReader(packetJSON))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&packet); err != nil {
-		return "", fmt.Errorf("choir: ReportPacket: %v; %s", err, reportPacketShape)
+		return "", fmt.Errorf("choir: ReportPacket: %v; %s", err, reportPacketHint(packetJSON))
 	}
 	if decoder.More() {
-		return "", fmt.Errorf("choir: ReportPacket: trailing data after the packet; %s", reportPacketShape)
+		return "", fmt.Errorf("choir: ReportPacket: trailing data after the packet; %s", reportPacketHint(packetJSON))
 	}
 	if strings.TrimSpace(packet.SchemaVersion) == "" {
 		packet.SchemaVersion = types.CoagentSourcePacketSchemaV1
 	}
+	if packet.Recommendation != nil {
+		if strings.TrimSpace(packet.Recommendation.SchemaVersion) == "" {
+			packet.Recommendation.SchemaVersion = types.ResearchSubbeatRecommendationSchemaV1
+		}
+		if packet.Recommendation.ThreeCast != nil && strings.TrimSpace(packet.Recommendation.ThreeCast.SchemaVersion) == "" {
+			packet.Recommendation.ThreeCast.SchemaVersion = types.ThreeCastSchemaV1
+		}
+	}
 	if err := coagentpacket.Validate(coagentpacket.Normalize(packet)); err != nil {
-		return "", fmt.Errorf("choir: ReportPacket: %v; %s", err, reportPacketShape)
+		return "", fmt.Errorf("choir: ReportPacket: %v; %s", err, reportPacketHint(packetJSON))
 	}
 	raw, err := json.Marshal(packet)
 	if err != nil {

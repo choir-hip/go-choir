@@ -68,6 +68,20 @@ func (rt *Runtime) SetActorObligationsReader(fn func(context.Context) (ActorObli
 	rt.actorObligations = fn
 }
 
+// SetActorMailboxPendingReader binds the per-mailbox unprocessed-update check
+// used to distinguish truly orphaned rounds from runs with queued wakes.
+func (rt *Runtime) SetActorMailboxPendingReader(fn func(ctx context.Context, ownerID, computerID, agentID string) (bool, error)) {
+	rt.deliveryHooksMu.Lock()
+	defer rt.deliveryHooksMu.Unlock()
+	rt.actorMailboxPending = fn
+}
+
+func (rt *Runtime) actorMailboxPendingReader() func(ctx context.Context, ownerID, computerID, agentID string) (bool, error) {
+	rt.deliveryHooksMu.RLock()
+	defer rt.deliveryHooksMu.RUnlock()
+	return rt.actorMailboxPending
+}
+
 type obligationsActors struct {
 	Due           int                     `json:"due"`
 	Deferred      int                     `json:"deferred"`

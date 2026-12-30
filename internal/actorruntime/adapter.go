@@ -179,6 +179,7 @@ func New(cfg provideriface.Config, s *store.Store, bus *events.EventBus, provide
 	rt.SetDispatchActorRedrive(a.dispatchRedrive)
 	rt.SetScheduleActorRedrive(a.scheduleRedrive)
 	rt.SetActorObligationsReader(a.actorObligations)
+	rt.SetActorMailboxPendingReader(a.actorMailboxPending)
 
 	return a
 }
@@ -239,6 +240,25 @@ func (a *Adapter) actorObligations(ctx context.Context) (agentcore.ActorObligati
 		})
 	}
 	return out, nil
+}
+
+// actorMailboxPending reports whether an actor's durable mailbox still holds
+// at least one unprocessed non-inbox_record update (such as an
+// initial_dispatch queued for a planned-restart resume).
+func (a *Adapter) actorMailboxPending(ctx context.Context, ownerID, computerID, agentID string) (bool, error) {
+	if a == nil || a.log == nil {
+		return false, nil
+	}
+	updates, err := a.log.Unprocessed(ctx, scopedActorMailboxID(ownerID, computerID, agentID))
+	if err != nil {
+		return false, err
+	}
+	for _, u := range updates {
+		if strings.TrimSpace(u.Kind) != "inbox_record" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func actorDispatchUpdateID(ownerID, computerID, toAgentID, kind, content, trajectoryID, fromAgentID string) string {
