@@ -185,6 +185,7 @@ func Open(dbPath string) (*Store, error) {
 		return nil, err
 	}
 	s.startProjectionBatchCatchUp()
+	s.startWALMaintenance()
 	return s, nil
 }
 
@@ -490,9 +491,10 @@ func (s *Store) Reopen(path string) error {
 	s.refreshLeaseWorkspace()
 	s.resumeLeaseWork()
 	s.kickLeaseRowOntoTape()
-	// The event index window's catch-up (event_index_trim.go) for the
-	// adopted store.
+	// The event index window's catch-up (event_index_trim.go) and independent
+	// WAL maintenance (wal_maintenance.go) for the adopted store.
 	s.startProjectionBatchCatchUp()
+	s.startWALMaintenance()
 	return nil
 }
 
@@ -519,9 +521,17 @@ func (s *Store) Close() error {
 		tape.appender.InterruptDetachedWork()
 	}
 	deadline := time.Now().Add(closeDeadline)
-	// The lease goroutines end before the write connection is pinned (a
-	// statement of theirs in flight would fail the pin closed).
+	// The lease goroutines and independent WAL maintenance worker end before
+	// the write connection is pinned (a statement or maintenance connection in
+	// flight would hold the database across Close).
 	s.drainLeaseWork(deadline)
+	if err := s.stopWALMaintenance(deadline); err != nil {
+		s.resumeLeaseWork()
+		if telemetryStopped {
+			s.resumeTelemetry()
+		}
+		return fmt.Errorf("%w (%v)", ErrPoolStatementLive, err)
+	}
 	// Pin the write connection by the deadline: no statement or transaction
 	// is using the database when it closes.
 	pinCtx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -531,6 +541,7 @@ func (s *Store) Close() error {
 		conn, err := s.db.Conn(pinCtx)
 		if err != nil {
 			s.resumeLeaseWork()
+			s.startWALMaintenance()
 			if telemetryStopped {
 				s.resumeTelemetry()
 			}

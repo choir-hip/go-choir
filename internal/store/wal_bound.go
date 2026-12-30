@@ -75,11 +75,12 @@ type WALCheckpoint struct {
 
 // WALStats is the WAL as /api/observability reports it.
 type WALStats struct {
-	JournalSizeLimit int64          `json:"journal_size_limit"`
-	WALBytes         int64          `json:"wal_bytes"`
-	Checkpoints      int64          `json:"checkpoints"`
-	CheckpointErrors int64          `json:"checkpoint_errors"`
-	LastCheckpoint   *WALCheckpoint `json:"last_checkpoint,omitempty"`
+	JournalSizeLimit int64                `json:"journal_size_limit"`
+	WALBytes         int64                `json:"wal_bytes"`
+	Checkpoints      int64                `json:"checkpoints"`
+	CheckpointErrors int64                `json:"checkpoint_errors"`
+	LastCheckpoint   *WALCheckpoint       `json:"last_checkpoint,omitempty"`
+	Maintenance      *WALMaintenanceStats `json:"maintenance,omitempty"`
 }
 
 // CheckpointAfterLongRead runs one PASSIVE checkpoint after a long read
@@ -124,6 +125,7 @@ func (s *Store) WALStats() WALStats {
 		st.LastCheckpoint = &last
 	}
 	s.walBound.mu.Unlock()
+	st.Maintenance = s.walMaintenanceStatsSnapshot()
 	st.WALBytes = s.walFileBytes()
 	return st
 }
