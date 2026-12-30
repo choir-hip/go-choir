@@ -141,3 +141,12 @@ to classify the trace. Preserve it along with errors.Is. A rowid seek
 check alone also cannot exclude a temporary sorter. Require no temporary
 B-tree for singleton, partial and full fetches. Pin an actual read before
 a separate writer reuses a key, then verify the old body in a later batch.
+
+### Independent maintenance connection, Dec 30
+
+The candidate inherits the ordinary writer DSN. A maintenance probe could
+create an absent database, wait on open with a 30 second busy timeout or
+convert a replacement database to WAL. SQLite also returns negative frame
+counts outside WAL mode. Test these paths before accepting any reset claim.
+An existing-file connection with no journal-mode assignment should avoid
+these effects. This does not establish the cause of Paper's long reads.

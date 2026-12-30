@@ -32,6 +32,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -733,5 +734,44 @@ func TestWALMaintenanceCloseWhileCycleInFlight(t *testing.T) {
 	}
 	if got := s.walFileBytes(); got != 0 {
 		t.Fatalf("WAL after Close = %d B, want 0 B", got)
+	}
+}
+
+func TestWALMaintenanceExistingOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "existing.db")
+	probe := func() *sql.DB {
+		db, err := defaultOpenWALMaintenanceDB(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		return db
+	}
+	missing := probe()
+	if err := missing.Ping(); err == nil {
+		t.Error("opened missing database")
+	}
+	missing.Close()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Error("created database")
+	}
+	original, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := original.Exec("CREATE TABLE sample(x)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := original.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db := probe()
+	var timeout int
+	var mode string
+	if err := db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != 0 {
+		t.Errorf("timeout %d err %v", timeout, err)
+	}
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "delete" {
+		t.Errorf("mode %s err %v", mode, err)
 	}
 }
