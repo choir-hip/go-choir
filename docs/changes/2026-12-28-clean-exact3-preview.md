@@ -2737,3 +2737,17 @@ Only successful completion can release it directly.
 CI 52652736901 counted 140 lines of Android device speech as general
 native code. Declare Speech.kt alone on the voice list. The gate then
 passes with the existing ceiling. Revert the declaration with the provider.
+
+### Prepare the next spoken summary during playback
+
+A Moto poll saw 1,019 ms between the last playing observation of one
+title and the first of its successor. The player lost its session while
+Exact waited for another rendered file. Prior end, pause and handoff
+defects share a boundary between preparing speech and playing a story.
+Keep selection in Exact. During confirmed playback prepare only its
+immediate successor. Preserve the current file and title during the
+write and on refusal. Never repeat synthesis on Resume, reuse pending
+or ready work on Next, discard a superseded result on a jump and
+release both files on Stop. Test terminal playback separately. The
+pinned hosts still defer new playback in background. Proof pending.
+Revert this change to render only on selection.

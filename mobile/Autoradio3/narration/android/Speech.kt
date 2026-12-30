@@ -18,14 +18,14 @@ import kotlin.coroutines.suspendCoroutine
 
 private fun ExactModuleContext.reader() = service(Reader::class.java) { Reader() }
 
-suspend fun renderSpeech(context: ExactModuleContext, text: String, lang: String): SpeechFile {
+suspend fun renderSpeech(context: ExactModuleContext, text: String, lang: String, keep: String): SpeechFile {
     val reader = context.reader()
     val id = UUID.randomUUID().toString()
     return suspendCoroutine { reply ->
         reader.main.post {
             val app = context.androidContext?.applicationContext
             if (app == null) reply.resumeWithException(IllegalStateException("Speech request retired"))
-            else reader.start(app, text, lang, id, reply)
+            else reader.start(app, text, lang, id, reply, keep)
         }
         context.onStop { reader.main.post { reader.cancelPending(id) } }
     }
@@ -43,20 +43,27 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     private var engine: TextToSpeech? = null
     private var initializing = false
     private var closed = false
+    private var retained: File? = null
     private var file: File? = null
     private var request: Request? = null
     private data class Request(
         val id: String, val text: String, val lang: String, val reply: Continuation<SpeechFile>
     )
 
-    fun start(app: Context, text: String, lang: String, id: String, reply: Continuation<SpeechFile>) {
-        stop()
+    fun start(app: Context, text: String, lang: String, id: String, reply: Continuation<SpeechFile>, keep: String) {
+        retained?.delete()
+        retained = null
+        if (request == null && file != null && keep == "app:/tmp/autoradio/${file?.name}") {
+            retained = file
+            file = null
+        }
+        discardWriter()
         request = Request(id, text, lang, reply)
         try {
             check(!closed && text.isNotEmpty())
             val dir = File(app.cacheDir, "tmp/autoradio")
             check(dir.isDirectory || dir.mkdirs())
-            dir.listFiles()?.filter { it.extension == "wav" }?.forEach { it.delete() }
+            dir.listFiles()?.filter { it.extension == "wav" && it != retained }?.forEach { it.delete() }
             file = File(dir, "$id.wav")
             if (engine == null) {
                 initializing = true
@@ -69,13 +76,13 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
                         else {
                             engine?.shutdown()
                             engine = null
-                            stop()
+                            discardWriter()
                         }
                     }
                 }
             } else if (!initializing) write()
         } catch (e: Exception) {
-            stop()
+            discardWriter()
         }
     }
 
@@ -87,7 +94,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
             check(voice.setLanguage(Locale.forLanguageTag(active.lang)) >= 0)
             check(voice.synthesizeToFile(active.text, null, checkNotNull(file), active.id) == TextToSpeech.SUCCESS)
         } catch (e: Exception) {
-            stop()
+            discardWriter()
         }
     }
 
@@ -102,7 +109,7 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
             if (active.id != id) return@post
             val output = file
             if (!completed || output == null || output.length() <= 44) {
-                stop()
+                discardWriter()
                 return@post
             }
             request = null
@@ -111,10 +118,16 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
     }
 
     fun cancelPending(id: String) {
-        if (request?.id == id) stop()
+        if (request?.id == id) discardWriter()
     }
 
     fun stop() {
+        discardWriter()
+        retained?.delete()
+        retained = null
+    }
+
+    private fun discardWriter() {
         val pending = request
         request = null
         if (initializing) {

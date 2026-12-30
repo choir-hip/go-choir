@@ -12,21 +12,33 @@ component Autoradio:
   state broken = false
   state limit = 12
   derive count = front.stories.length
-  derive sourceURL = requested && !failed(rendered) && !pending(rendered) ? (rendered?.url ?? "") : ""
+  // Once playback starts, hold its URL while rendered prepares the successor.
+  state held = ""
+  state preparing = -1
+  derive loaded = !failed(rendered) && !pending(rendered) ? (rendered?.url ?? "") : ""
+  derive sourceURL = requested ? (held != "" ? held : loaded) : ""
   derive ready = sourceURL != ""
   derive title = front.stories.at(index)?.title ?? ""
   action retry:
     refresh front
+  action prepare(at: number, keep: string):
+    let item = front.stories.at(at)
+    preparing = at
+    send rendered = renderSpeech(text=(item?.title ?? "") + ". " + (item?.dek ?? ""), lang="en-US", keep=keep)
   action start(at: number):
     if at >= 0 && at < count:
-      let item = front.stories.at(at)
+      let reuse = preparing == at && (pending(rendered) || loaded != "")
+      held = ""
       index = at
       requested = true
       paused = false
       broken = false
       onAir = false
-      send rendered = renderSpeech(text=(item?.title ?? "") + ". " + (item?.dek ?? ""), lang="en-US")
+      if !reuse:
+        prepare(at, "")
   action stop:
+    held = ""
+    preparing = -1
     requested = false
     onAir = false
     cancelSpeech()
@@ -42,6 +54,9 @@ component Autoradio:
     onAir = false
     paused = true
   action started:
+    if ready && held == "" && index + 1 < count:
+      held = sourceURL
+      prepare(index + 1, loaded)
     onAir = true
     paused = false
   action resume:
@@ -85,7 +100,7 @@ component Autoradio:
                         text item.title flex=1 min-width=0 color="#F4ECE2" font-size=17
                   if index + 1 + limit < count:
                     button "More stories" press=more min-height=48 color="#E8C67D"
-          if broken || (requested && failed(rendered)):
+          if broken || (requested && !ready && failed(rendered)):
             text "Couldn’t start narration. Check your device voice." color="#E8C67D"
           row width="100%" align-items="center" justify-content="space-between" background-color="#2C060A":
             button "Previous" press=start(max(0,index - 1)) disabled=(index == 0) appearance="none" min-height=52 min-width=68 color="#D6BEA6"

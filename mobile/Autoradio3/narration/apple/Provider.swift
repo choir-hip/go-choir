@@ -7,6 +7,7 @@ import Foundation
 
 final class SpeechSynthesisModule: ExactModule {
   private var voice: AVSpeechSynthesizer?
+  private var retained: SpeechOutput?
   private var file: SpeechOutput?
   private var reply: CheckedContinuation<SpeechFile, Error>?
 
@@ -14,15 +15,21 @@ final class SpeechSynthesisModule: ExactModule {
     context: CallContext, args: LocalSpeechSynthesis_RenderSpeechArgs
   ) async throws -> SpeechFile {
     try Task.checkCancellation()
-    stop()
-    let output = try SpeechOutput { [weak self] output, success in
+    retained?.discard()
+    retained = nil
+    if reply == nil, let current = file, args.keep == "app:/tmp/autoradio/" + current.name {
+      retained = current
+      file = nil
+    }
+    discardWriter()
+    let output = try SpeechOutput(keeping: retained?.name) { [weak self] output, success in
       guard let self, self.file === output, let reply = self.reply else { return }
       self.reply = nil
       if success {
         self.voice = nil
         reply.resume(returning: SpeechFile(url: "app:/tmp/autoradio/" + output.name))
       } else {
-        self.stop()
+        self.discardWriter()
         reply.resume(throwing: ModuleCallError.declaredRefusal(reason: "Voice produced no audio."))
       }
     }
@@ -37,7 +44,7 @@ final class SpeechSynthesisModule: ExactModule {
           DispatchQueue.main.async { [weak self] in
             guard let self, self.file === output else { return }
             guard let selected, !text.isEmpty else {
-              self.stop()
+              self.discardWriter()
               return
             }
             let utterance = AVSpeechUtterance(string: text)
@@ -51,7 +58,7 @@ final class SpeechSynthesisModule: ExactModule {
       }
     } onCancel: {
       Task { @MainActor [weak self] in
-        if self?.file === output { self?.stop() }
+        if self?.file === output { self?.discardWriter() }
       }
     }
   }
@@ -63,6 +70,12 @@ final class SpeechSynthesisModule: ExactModule {
   override func destroy() { stop() }
 
   private func stop() {
+    discardWriter()
+    retained?.discard()
+    retained = nil
+  }
+
+  private func discardWriter() {
     let old = file
     file = nil
     voice?.delegate = nil
@@ -85,12 +98,12 @@ private final class SpeechOutput: NSObject, AVSpeechSynthesizerDelegate, @unchec
 
   private let complete: @MainActor @Sendable (SpeechOutput, Bool) -> Void
 
-  init(complete: @escaping @MainActor @Sendable (SpeechOutput, Bool) -> Void) throws {
+  init(keeping: String?, complete: @escaping @MainActor @Sendable (SpeechOutput, Bool) -> Void) throws {
     self.complete = complete
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("autoradio")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     for old in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-      where old.pathExtension == "caf" {
+      where old.pathExtension == "caf" && old.lastPathComponent != keeping {
       try? FileManager.default.removeItem(at: old)
     }
     url = directory.appendingPathComponent(name)

@@ -1366,11 +1366,16 @@ stage-mobile.sh shares the manifest and publicFront declarations with
 Web, binding the serving origin to choir.news. mobile.contract owns the
 queue for both native hosts. mobile-field.ts emits literal SVG paths from
 the shared paint model at build time because native admission rejects
-dynamic paths. The staged local speech module renders only the
-selected summary. iOS writes a CAF under the app's temporary directory.
+dynamic paths. The staged local speech module renders the selection first.
+On confirmed Play the Contract pins its URL in held and requests the
+next summary in the same mutation slot. Keep the completed current file
+only when its URL matches the Contract argument. The argument is never
+opened as a file path. A failed write discards its own output, leaving
+the playing item intact. iOS writes a CAF under the app's temporary directory.
 Android writes a WAV under cacheDir/tmp. Both map to app:/tmp/autoradio/
 on this pin. A unique filename per selection gives Exact a fresh audio
-node. Stop, replacement and module destruction retire the file.
+node. Stop and module destruction retire both files. Starting a new
+write releases any retained predecessor.
 
 The Contract owns Play, Pause, Resume, Stop and advance. The player
 reports completion separately from speech synthesis. Android requires

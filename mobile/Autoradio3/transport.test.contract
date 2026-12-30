@@ -3,13 +3,15 @@ test "Only an ended event advances and the final story stops":
   answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
   answer call "cancelSpeech" with null
   tap "mobile-play"
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
   tap "report-play"
+  expect sent renderSpeech times == 2
+  expect state sourceURL == "app:/tmp/first.wav"
   expect state onAir == true
   tap "report-pause"
   tap "report-ended"
-  expect sent renderSpeech times == 1
+  expect sent renderSpeech times == 2
   tap "report-play"
-  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
   tap "report-ended"
   expect sent renderSpeech times == 2
   expect state sourceURL == "app:/tmp/second.wav"
@@ -30,4 +32,74 @@ test "A refused file stops the player without skipping":
   expect state requested == false
   expect tree missing "mobile-audio"
   expect sent renderSpeech times == 1
+  expect no failures
+
+test "Pending successor on mobile-next":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  answer call "cancelSpeech" with null
+  tap "mobile-play"
+  defer send rendered
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
+  tap "report-play"
+  expect state sourceURL == "app:/tmp/first.wav"
+  expect sent renderSpeech times == 2
+  tap "mobile-next"
+  expect tree missing "mobile-audio"
+  release send rendered
+  expect state sourceURL == "app:/tmp/second.wav"
+  expect text "mobile-headline" == "Second"
+  expect sent renderSpeech times == 2
+  expect no failures
+
+test "Pending successor on mobile-stop":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  answer call "cancelSpeech" with null
+  tap "mobile-play"
+  defer send rendered
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
+  tap "report-play"
+  expect state sourceURL == "app:/tmp/first.wav"
+  expect sent renderSpeech times == 2
+  tap "mobile-stop"
+  expect tree missing "mobile-audio"
+  release send rendered
+  expect tree missing "mobile-audio"
+  expect enabled "mobile-play"
+  expect sent renderSpeech times == 2
+  expect no failures
+
+test "Failed preparation leaves current audio live and retries on advance":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  tap "mobile-play"
+  fail call "renderSpeech" as unavailable times 1
+  tap "report-play"
+  expect state sourceURL == "app:/tmp/first.wav"
+  expect enabled "mobile-pause"
+  expect state onAir == true
+  answer call "renderSpeech" with {"url":"app:/tmp/retry.wav"}
+  tap "report-ended"
+  expect sent renderSpeech times == 3
+  expect state sourceURL == "app:/tmp/retry.wav"
+  expect text "mobile-headline" == "Second"
+
+test "Jump supersedes preparation and ignores its delayed reply":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
+  tap "mobile-next"
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  tap "mobile-previous"
+  defer send rendered
+  answer call "renderSpeech" with {"url":"app:/tmp/old-second.wav"}
+  tap "report-play"
+  answer call "renderSpeech" with {"url":"app:/tmp/fresh-second.wav"}
+  tap "mobile-next"
+  answer call "renderSpeech" with {"url":"app:/tmp/replacement.wav"}
+  tap "mobile-previous"
+  release send rendered
+  expect state sourceURL == "app:/tmp/replacement.wav"
+  expect text "mobile-headline" == "First"
+  expect sent renderSpeech times == 4
   expect no failures

@@ -1,4 +1,5 @@
 """Run with one adb test phone and a long Autoradio story already playing."""
+import argparse
 import re
 import subprocess
 import time
@@ -37,11 +38,42 @@ def dispatch(key, expected, title):
     return position
 
 
+def measure_advance(title):
+    """Observe a natural transition. Never dispatch a key when ownership is absent."""
+    last_playing = time.monotonic()
+    deadline = last_playing + 100
+    missing = 0
+    while time.monotonic() < deadline:
+        time.sleep(0.1)
+        try:
+            state, _, current = snapshot()
+        except RuntimeError:
+            missing += 1
+            continue
+        now = time.monotonic()
+        if state != 'PLAYING':
+            continue
+        if current != title:
+            if not re.search(r'mCurrentFocus=.*' + re.escape(APP) + '/', shell('dumpsys', 'window')):
+                raise RuntimeError('Autoradio left the foreground')
+            print('Title transition', round(1000 * (now - last_playing)), 'ms,',
+                  missing, 'polls without a readable programme session')
+            return
+        last_playing = now
+    raise RuntimeError('No new playing title observed in 100 seconds')
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--advance', action='store_true',
+                        help='Observe the next playing title in foreground and leave it playing')
+    args = parser.parse_args()
     state, _, title = snapshot()
     focus = shell('dumpsys', 'window')
     if state != 'PLAYING' or not re.search(r'mCurrentFocus=.*' + re.escape(APP) + '/', focus):
         raise RuntimeError('Start Autoradio in the foreground')
+    if args.advance:
+        return measure_advance(title)
     shell('input', 'keyevent', 'KEYCODE_HOME')
     time.sleep(2)
     if re.search(r'mCurrentFocus=.*' + re.escape(APP) + '/', shell('dumpsys', 'window')):
