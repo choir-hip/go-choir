@@ -1288,3 +1288,42 @@ func TestCaptureReadinessReversedMultiRowPutBatchNoDeadlockAndPreservesDuplicate
 		}
 	}
 }
+
+// R12. A host write clock alone cannot prove visibility at an edition cutoff.
+func TestCaptureReadinessVisibilityBoundary(t *testing.T) {
+	f := newVecFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cutoff := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, cutoff.Add(-time.Minute))
+	cap := f.capture(t, readyOwner, readyComputer, "visibility", "Visibility", "visibility test body", *clock, false)
+	tx, err := f.store.corpus().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	*clock = cutoff.Add(-time.Second)
+	f.store.recordCaptureVectorReadyTxSavepoint(ctx, tx, []captureVectorReadyEvent{{
+		CaptureID: cap.CanonicalID, OwnerID: readyOwner, ComputerID: readyComputer, Reason: CaptureReadyReasonVectorStored, Source: CaptureReadySourceWorkerFast,
+	}})
+	*clock = cutoff
+	read := func() int {
+		t.Helper()
+		page, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{OwnerID: readyOwner, ComputerID: readyComputer, ReadyUntil: cutoff})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(page.Records)
+	}
+	if n := read(); n != 0 {
+		t.Fatalf("before commit got %d records", n)
+	}
+	*clock = cutoff.Add(time.Second)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if n := read(); n != 1 {
+		t.Fatalf("after commit got %d records", n)
+	}
+	t.Log("same ready window before commit 0, after commit 1")
+}
