@@ -418,6 +418,19 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 			// backlog) already freed go back to the filesystem before this
 			// wake does any long retirement work.
 			s.reclaimFreePagesLogged(ctx, "wake start")
+			// Drop retired redundant og_objects indexes out-of-band (never in
+			// store.Open) and immediately run a bounded incremental vacuum if
+			// any existed so freed pages return to the filesystem without
+			// blocking boot. Already-upgraded stores probe sqlite_master on
+			// the read handle and do zero write work.
+			if dropped, dropErr := s.DropRedundantObjectIndexes(ctx); dropErr != nil {
+				log.Printf("store: drop redundant object indexes: after %d dropped: %v", len(dropped), dropErr)
+				if len(dropped) > 0 {
+					s.reclaimFreePagesLogged(ctx, "redundant object index drop error")
+				}
+			} else if len(dropped) > 0 {
+				s.reclaimFreePagesLogged(ctx, "redundant object index drop")
+			}
 			// The actor log is its own file, so it goes first: a failure below
 			// does not starve it.
 			s.pruneActorContent(ctx)

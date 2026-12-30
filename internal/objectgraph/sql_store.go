@@ -201,14 +201,15 @@ func derivedColumns() []generatedColumn {
 // page names canonical_id. The generated-column indexes are partial: most
 // rows hold NULL there, and an equality lookup implies NOT NULL. The
 // snapshot phase 1 filters on (owner_id, computer_id[, object_kind]);
-// ListObjects filters on object_kind + owner_id + computer_id. Every index is
-// over header columns, so an index build reads no body.
+// ListObjects and ObjectsByKindOwnerComputerPageSQL filter on equality-bound
+// (owner_id, computer_id, object_kind) ordered by canonical_id and share
+// idx_og_objects_owner_computer_kind. Every index is over header columns, so
+// an index build reads no body.
 func objectIndexes() []string {
 	indexes := []string{
 		"idx_og_objects_updated ON og_objects(updated_at)",
 		"idx_og_objects_kind_id ON og_objects(object_kind, canonical_id)",
 		"idx_og_objects_owner_computer_kind ON og_objects(owner_id, computer_id, object_kind, canonical_id)",
-		"idx_og_objects_kind_owner_computer ON og_objects(object_kind, owner_id, computer_id, canonical_id)",
 		"idx_og_objects_kind_owner_updated ON og_objects(object_kind, owner_id, updated_at)",
 	}
 	for _, mc := range metadataIndexColumns {
@@ -224,6 +225,25 @@ func objectIndexes() []string {
 		ChoirEventRetireIndex+" ON og_objects(event_kind, updated_at, event_phase) WHERE object_kind = 'choir.event'",
 		ActorWakeOutboxRetireIndex+" ON og_objects(updated_at, canonical_id) WHERE object_kind = 'choir.actor_wake_outbox'",
 	)
+}
+
+// RedundantObjectIndexes returns the fixed allowlist of historical full-table
+// secondary indexes on og_objects that have been retired from objectIndexes
+// because every query shape they served is strictly subsumed by the remaining
+// indexes. Background store maintenance drops any of these that still exist
+// on upgraded stores and reclaims the freed pages incrementally.
+//
+//   - idx_og_objects_kind_owner_computer (object_kind, owner_id, computer_id,
+//     canonical_id): every 1-, 2-, 3-, and 4-column prefix is subsumed by
+//     idx_og_objects_kind_id, idx_og_objects_kind_owner_updated, and
+//     idx_og_objects_owner_computer_kind. All queries that bind computer_id
+//     also equality-bind owner_id and object_kind, so
+//     idx_og_objects_owner_computer_kind provides the identical canonical_id
+//     ASC scan order with no temp sort.
+func RedundantObjectIndexes() []string {
+	return []string{
+		"idx_og_objects_kind_owner_computer",
+	}
 }
 
 // ObjectHeaderTableDDL is the og_objects header table without its secondary
@@ -1508,12 +1528,12 @@ func (s *SQLStore) ListObjectsPage(ctx context.Context, kind, afterCanonicalID s
 
 // ObjectsByKindOwnerComputerPageSQL is one keyset page of the objects of one
 // kind, one owner and one computer_id (the empty string is a value: the
-// legacy, computer-less rows). The (object_kind, owner_id, computer_id) index
-// carries canonical_id as its suffix, so the engine seeks the scope and the
-// cursor and reads `limit` index entries in order, with no sort; ListObjectsPage's
-// plan for the same cursor reads every remaining row of the kind into a TopN.
-// A store without that index (a populated store never migrated) answers the
-// same rows through idx_og_objects_kind_owner, which every store has.
+// legacy, computer-less rows). Because object_kind, owner_id and computer_id
+// are all equality-bound, idx_og_objects_owner_computer_kind (owner_id,
+// computer_id, object_kind, canonical_id) seeks the scope and the cursor and
+// reads `limit` index entries in canonical_id order with no sort;
+// ListObjectsPage's plan for the same cursor reads every remaining row of the
+// kind into a TopN.
 const ObjectsByKindOwnerComputerPageSQL = objectSelectSQL + `
 	 WHERE h.object_kind = ? AND h.owner_id = ? AND h.computer_id = ? AND h.canonical_id > ?
 	 ORDER BY h.canonical_id ASC LIMIT ?`

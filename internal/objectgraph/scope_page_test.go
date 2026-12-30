@@ -16,14 +16,14 @@ import (
 // Ways it can fail, written before the code:
 //  1. The engine plans it as ListObjectsPage was planned: the kind index and
 //     a sort over every remaining row of the kind per page (quadratic over
-//     the pages). The plan test pins an index range on (kind, owner,
-//     computer) with the cursor, in index order.
+//     the pages). The plan test pins an index range on (owner, computer,
+//     kind) with the cursor, in index order.
 //  2. It returns rows of another owner, another kind, or a non-empty
 //     computer; the empty computer is matched exactly.
 //  3. The cursor skips or repeats a row at a page boundary, or the pages are
 //     not in canonical-ID order.
 
-const scopePageIndex = "idx_og_objects_kind_owner_computer"
+const scopePageIndex = "idx_og_objects_owner_computer_kind"
 
 func putScopeObject(t *testing.T, store *SQLStore, id string, kind ObjectKind, owner, computer string, at time.Time) {
 	t.Helper()
