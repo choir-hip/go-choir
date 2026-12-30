@@ -1500,3 +1500,25 @@ func (s *Store) OutstandingDispatches(ctx context.Context, ownerID, computerID, 
 	sort.Slice(out, func(i, j int) bool { return out[i].InboxSeq < out[j].InboxSeq })
 	return out, nil
 }
+
+// CountSentCastsByParent counts committed Cast records sent by senderInbox
+// whose ParentID equals parentID. Used by subbeat Research desks to enforce
+// per-host-round peer four-stroke Cast budgets across multiple cells and runs.
+func (s *Store) CountSentCastsByParent(ctx context.Context, ownerID, computerID, senderInbox, parentID string) (int, error) {
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	senderInbox, parentID = strings.TrimSpace(senderInbox), strings.TrimSpace(parentID)
+	if senderInbox == "" || parentID == "" {
+		return 0, nil
+	}
+	sent, err := s.listInboxRecordsBy(ctx, ownerID, computerID, "sender_inbox", senderInbox)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, rec := range sent {
+		if rec.IsCast() && strings.TrimSpace(rec.ParentID) == parentID {
+			count++
+		}
+	}
+	return count, nil
+}

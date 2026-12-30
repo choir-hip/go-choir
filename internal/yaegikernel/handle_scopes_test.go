@@ -29,14 +29,14 @@ func newTestBroker(t *testing.T) (*Broker, *HandleIssuer) {
 // Written independently of internal/deskmanifest: this table is the authority
 // the batch must not widen, and it is the narrowing it applies.
 var pinnedHandleScopes = map[string][]BrokerAction{
-	"management":               {ActionReadFile, ActionListDir, ActionProductAPI, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket},
-	"texture":                  {ActionReadFile, ActionListDir, ActionReadCapture, ActionTextureCheck, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage},
+	"management":               {ActionReadFile, ActionListDir, ActionProductAPI, ActionReadCapture, ActionReadDeskCast, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket},
+	"texture":                  {ActionReadFile, ActionListDir, ActionReadCapture, ActionReadDeskCast, ActionTextureCheck, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage},
 	"research":                 append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions["research"]...),
 	SessionRoleResearchWeb:     append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions[SessionRoleResearchWeb]...),
 	SessionRoleResearchTexture: append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions[SessionRoleResearchTexture]...),
 	SessionRoleManagementTask:  {ActionReadFile, ActionListDir, ActionReadCapture, ActionStories},
-	"front":                    {ActionReadFile, ActionListDir, ActionReadCapture, ActionTextureCheck},
-	"beat":                     {ActionReadFile, ActionListDir, ActionReadCapture, ActionTextureCheck},
+	"front":                    {ActionReadFile, ActionListDir, ActionReadCapture, ActionReadDeskCast, ActionTextureCheck},
+	"beat":                     {ActionReadFile, ActionListDir, ActionReadCapture, ActionReadDeskCast, ActionTextureCheck},
 	"engineering":              {ActionExec, ActionReadFile, ActionWriteFile, ActionListDir},
 	"":                         {ActionReadFile, ActionListDir},
 	"not-a-desk":               {ActionReadFile, ActionListDir},
@@ -80,7 +80,7 @@ func TestHandleScopesAreExactlyTheDesksTable(t *testing.T) {
 var verbDispatch = map[string]BrokerAction{
 	"ReadFile": ActionReadFile, "ListDir": ActionListDir, "WriteFile": ActionWriteFile, "Exec": ActionExec,
 	"SearchStart": ActionSearchStart, "Read": ActionRead, "PollSource": ActionPollSource, "SourceAPI": ActionSourceAPI,
-	"ReadCapture": ActionReadCapture, "SearchWireCorpus": ActionSearchWireCorpus,
+	"ReadCapture": ActionReadCapture, "ReadDeskCast": ActionReadDeskCast, "SearchWireCorpus": ActionSearchWireCorpus,
 	"ReadEvidence": ActionReadEvidence, "ListEvidence": ActionListEvidence, "RunMemoryEntry": ActionGetRunMemoryEntry,
 	"ProductAPI": ActionProductAPI, "Stories": ActionStories, "ShotStart": ActionShotStart, "ShotWait": ActionShotWait, "Screens": ActionScreens, "InstallPacket": ActionInstallPacket, "Research": ActionResearch, "System1": ActionSystem1,
 	"RelateStories":  ActionRelateStories,

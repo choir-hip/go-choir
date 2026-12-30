@@ -44,8 +44,8 @@ func TestStoryClusterRouterReverifiesAMatchedStory(t *testing.T) {
 	}
 	view.MatchedStoryDoc = public
 	d, err := rt.evaluateCaptureRoute(ctx, owner, computer, view, routerPosteriorCounts{}, nil, false)
-	if err != nil || d.Action != captureRouteFeed || d.StoryDoc != public {
-		t.Fatalf("public match = %s %q, %v; want a feed of %s", d.Action, d.StoryDoc, err, public)
+	if err != nil || d.Action != captureRouteResearch || d.StoryDoc != public {
+		t.Fatalf("public match = %s %q, %v; want research for %s", d.Action, d.StoryDoc, err, public)
 	}
 }
 

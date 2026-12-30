@@ -341,6 +341,7 @@ var verbDispatch = map[string]dispatch{
 	"RequestLease":     {"request_lease", false},
 	"ReadMail":         {"read_mail", false},
 	"WorldView":        {"world_view", false},
+	"ReadDeskCast":     {"read_desk_cast", false},
 	"Get":              {"object_get", false},
 	"List":             {"object_list", false},
 }
@@ -368,7 +369,7 @@ var system = []Desk{
 		Grants: []Grant{G("act.cast"), G("act.ask"), G("act.reply"), G("act.cancel"), G("cancel.assignment"),
 			G("act.escalate"), G("act.precommit"), G("act.report"), G("act.report_packet"), G("act.resolve"), G("act.disagree"),
 			G("product.api"), G("captures.read"), G("intake.read"), G("intake.dispose"), G("assignment.verify"), G("assignment.shots"), G("assignment.install_review"),
-			G("delegate.task"), G("calibration.read"), G("calibration.restate"),
+			G("delegate.task"), G("calibration.read"), G("calibration.restate"), G("desk.cast.read"),
 			G("updates.read"), G("cell.deadline", "5m0s"),
 			// The admission ledger and the platform update (MA4.9): one
 			// holder each, first-party only.
@@ -393,7 +394,7 @@ var system = []Desk{
 		// turn with Done, Wait or Reject. It is the sole writer of canonical
 		// document revisions. It reads the captures its frame names; it
 		// never fetches the world.
-		Grants: []Grant{G("act.cast"), G("act.ask"), G("doc.read"), G("captures.read"),
+		Grants: []Grant{G("act.cast"), G("act.ask"), G("doc.read"), G("captures.read"), G("desk.cast.read"),
 			G("commit.texture_revision"), G("lifecycle.done"), G("texture.turn"), G("updates.read"),
 			G("image.search"), G("story.image")},
 		Sandbox: Sandbox{Profile: "desk_cell", UID: 61002},
@@ -422,7 +423,7 @@ var system = []Desk{
 			G("act.escalate"), G("act.precommit"), G("act.report"), G("act.report_packet"), G("act.resolve"), G("act.disagree"),
 			G("world.read"), G("texture.search"), G("captures.read"), G("source.poll"), G("source.api"), G("evidence.read"), G("run.memory"),
 			G("research.spawn"), G("system1.call"), G("story.relate"), G("capsule.read"), G("corpus.read"), G("wiki.read"),
-			G("image.search")},
+			G("image.search"), G("desk.cast.read")},
 		Sandbox:    Sandbox{Profile: "desk_cell", UID: 61003},
 		Taint:      TaintUntrustedInput,
 		Memory:     Memory{WorkerMaxBytes: 768 * mib},
@@ -504,7 +505,7 @@ var system = []Desk{
 		// reads its region and checks/writes only its own beat index Texture
 		// (beat.index), never a story Texture custodian kind, and holds
 		// neither research's world grants nor its taint.
-		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"),
+		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"), G("desk.cast.read"),
 			G("act.cast"), G("act.ask"), G("act.report"), G("captures.read")},
 		Sandbox:   Sandbox{Profile: "desk_cell", UID: 61004},
 		Taint:     TaintPrivileged,
@@ -518,7 +519,7 @@ var system = []Desk{
 		// grants (the same narrow set, with beat.spawn so a beat can spawn
 		// sub-beats bounded by depth), 384 MiB, privileged taint, and no
 		// ownership of another desk's custodian kinds.
-		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"),
+		Grants: []Grant{G("beat.spawn"), G("beat.index"), G("doc.read"), G("texture.turn"), G("desk.cast.read"),
 			G("act.cast"), G("act.report"), G("captures.read")},
 		Sandbox:   Sandbox{Profile: "desk_cell", UID: 61004},
 		Taint:     TaintPrivileged,

@@ -872,7 +872,7 @@ func (rt *Runtime) researchBriefOpeningCore(ctx context.Context, rec *types.RunR
 		b.res.text = briefNoBriefText(b.res.reason)
 		return done()
 	}
-	conversation := types.InboxConversationID(deskmanifest.DocumentInbox(channelIDForRun(rec)), inbox)
+	conversation := researchSubbeatConversationID(rec, inbox, recs)
 	plan := researchBriefThreads(recs, conversation)
 	if len(plan.threads) == 0 {
 		// A later run of the same research agent starts with its conversation's
@@ -901,6 +901,26 @@ func (rt *Runtime) researchBriefOpeningCore(ctx context.Context, rec *types.RunR
 	ctx = researchtools.WithCorpusCaller(ctx, researchtools.CorpusCallerBrief)
 	b.res = buildResearchBrief(ctx, plan, rt.researchBriefSearcher())
 	b.res.from, b.res.unread = plan.from, len(recs)
+	if subbeat, ok := deskmanifest.ResearchSubbeatOfInbox(inbox); ok {
+		var prefixParts []string
+		var subbeatLabels types.LabelSet
+		if history, hLabels := rt.researchSubbeatHistoryBrief(ctx, rec.OwnerID, rec.ComputerID, subbeat); history != "" {
+			prefixParts = append(prefixParts, history)
+			subbeatLabels = subbeatLabels.Union(hLabels)
+		}
+		if assignmentContext, aLabels := researchSubbeatAssignmentBrief(recs); assignmentContext != "" {
+			prefixParts = append(prefixParts, assignmentContext)
+			subbeatLabels = subbeatLabels.Union(aLabels)
+		}
+		if len(prefixParts) > 0 {
+			prefix := strings.Join(prefixParts, "\n\n")
+			b.res.text = prefix + "\n\n" + b.res.text
+			b.res.tokens += estimateTextTokens(prefix)
+			// Always propagate assignment, history, and plan provenance labels
+			// even if buildResearchBrief returned early (e.g., answered == 0).
+			b.res.labels = b.res.labels.Union(plan.labels, subbeatLabels, worldReadLabels)
+		}
+	}
 	if b.res.panicked > 0 {
 		// Once per brief, with the run and no query text.
 		log.Printf("runtime: research brief run=%s: a corpus search panicked (%d of %d threads); the run starts without those threads", rec.RunID, b.res.panicked, len(plan.threads))

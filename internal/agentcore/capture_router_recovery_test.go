@@ -542,7 +542,7 @@ func TestCaptureRouterRecoveryPreservesWireAndSearchProvenance(t *testing.T) {
 		}
 		var openOutcome *LearningOutcome
 		for _, rec := range routerLearningRecords(t, rt, owner, computer) {
-			if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteOpen && rec.Outcome != nil {
+			if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteResearch && rec.Outcome != nil {
 				out := *rec.Outcome
 				openOutcome = &out
 			}
@@ -590,7 +590,7 @@ func TestCaptureRouterRecoveryPreservesWireAndSearchProvenance(t *testing.T) {
 		}
 		var outcome *LearningOutcome
 		for _, rec := range routerLearningRecords(t, rt, owner, computer) {
-			if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteOpen && rec.Outcome != nil {
+			if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteResearch && rec.Outcome != nil {
 				out := *rec.Outcome
 				outcome = &out
 			}

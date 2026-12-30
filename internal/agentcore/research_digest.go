@@ -453,6 +453,9 @@ func (rt *Runtime) researchDigestOpening(ctx context.Context, rec *types.RunReco
 	if rt == nil || rt.store == nil || rec == nil || !deskmanifest.IsResearchInbox(agentIDForRun(rec)) || !deskmanifest.SpawnsResearch(agentProfileForRun(rec)) {
 		return nil
 	}
+	if deskmanifest.IsResearchSubbeatInbox(agentIDForRun(rec)) {
+		return nil
+	}
 	doc := strings.TrimSpace(channelIDForRun(rec))
 	owner, computer := strings.TrimSpace(rec.OwnerID), strings.TrimSpace(rec.ComputerID)
 	if doc == "" || owner == "" || computer == "" {

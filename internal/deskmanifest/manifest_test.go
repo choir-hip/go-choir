@@ -70,14 +70,14 @@ func TestOnlyEngineeringHoldsExecAndWriteFile(t *testing.T) {
 // pinnedFrame is each desk's frame table, written out. It equals the table in
 // yaegikernel's frame_role_test.go, which is pinned against the module sets.
 var pinnedFrame = map[string][]string{
-	Management:      {"product_api", "read_capture", "stories", "shot_start", "shot_wait", "screens", "install_packet"},
-	Texture:         {"read_capture", "texture_check", "image_search", "view_image", "forecast_image", "image_priors", "select_story_image", "refuse_story_image"},
-	Research:        {"search_start", "read", "search_wire_corpus", "read_evidence", "list_evidence", "get_run_memory_entry", "research", "poll_source", "read_capture", "system1", "relate_stories", "relate", "source_api", "texture_search", "corpus_captures", "corpus_texts", "corpus_near", "corpus_edges", "entity_visual", "wiki_query", "image_search", "view_image", "forecast_image", "image_priors"},
+	Management:      {"product_api", "read_capture", "read_desk_cast", "stories", "shot_start", "shot_wait", "screens", "install_packet"},
+	Texture:         {"read_capture", "read_desk_cast", "texture_check", "image_search", "view_image", "forecast_image", "image_priors", "select_story_image", "refuse_story_image"},
+	Research:        {"search_start", "read", "search_wire_corpus", "read_evidence", "list_evidence", "get_run_memory_entry", "research", "poll_source", "read_capture", "read_desk_cast", "system1", "relate_stories", "relate", "source_api", "texture_search", "corpus_captures", "corpus_texts", "corpus_near", "corpus_edges", "entity_visual", "wiki_query", "image_search", "view_image", "forecast_image", "image_priors"},
 	ResearchWeb:     {"search_start", "read", "read_capture", "search_wire_corpus", "read_evidence", "list_evidence"},
 	ResearchTexture: {"texture_search"},
 	ManagementTask:  {"read_capture", "stories"},
-	Front:           {"read_capture", "texture_check"},
-	Beat:            {"read_capture", "texture_check"},
+	Front:           {"read_capture", "read_desk_cast", "texture_check"},
+	Beat:            {"read_capture", "read_desk_cast", "texture_check"},
 	Engineering:     {},
 	Conductor:       {},
 }

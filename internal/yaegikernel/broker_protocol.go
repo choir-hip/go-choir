@@ -106,6 +106,10 @@ const (
 	// desk: choir.WorldView (K9 WM3b). Never returns raw captures or document
 	// bodies.
 	ActionWorldView BrokerAction = "world_view"
+	// ActionReadDeskCast retrieves one individual factor (pastcast, nowcast,
+	// or forecast) from a permitted desk's unified 3-cast structure:
+	// choir.ReadDeskCast(deskID, factor, revisionRef...).
+	ActionReadDeskCast BrokerAction = "read_desk_cast"
 )
 
 // BrokerRequest is the flat DTO sent from an untrusted Yaegi activation to the broker.
@@ -464,6 +468,14 @@ type WorldViewPayload struct {
 	IncludeTrust bool     `json:"include_trust,omitempty"`
 }
 
+// ReadDeskCastPayload defines ActionReadDeskCast: retrieves a single factor
+// (pastcast, nowcast, or forecast) from another desk's unified 3-cast.
+type ReadDeskCastPayload struct {
+	DeskID      string `json:"desk_id"`
+	Factor      string `json:"factor"`
+	RevisionRef string `json:"revision_ref,omitempty"`
+}
+
 // ObjectGetPayload defines ActionObjectGet: one object of the desk's package
 // by kind and id (MA3.8).
 type ObjectGetPayload struct {
@@ -541,7 +553,7 @@ func (r *BrokerRequest) Validate() error {
 	case ActionExec, ActionReadFile, ActionWriteFile, ActionListDir,
 		ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionTextureSearch,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
-		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView,
+		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionTextureCheck,
 		ActionEntityVisual, ActionWikiQuery,
 		ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage:

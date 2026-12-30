@@ -207,7 +207,7 @@ var actionPayloads = map[BrokerAction]any{
 	ActionReadEvidence: ReadEvidencePayload{}, ActionListEvidence: ListEvidencePayload{},
 	ActionGetRunMemoryEntry: GetRunMemoryEntryPayload{}, ActionProductAPI: ProductAPIPayload{}, ActionStories: StoriesPayload{}, ActionShotStart: ShotStartPayload{}, ActionShotWait: ShotWaitPayload{}, ActionScreens: ScreensPayload{}, ActionInstallPacket: InstallPacketPayload{},
 	ActionSystem1: System1Payload{}, ActionRelateStories: RelateStoriesPayload{}, ActionRelate: RelatePayload{},
-	ActionRequestLease: RequestLeasePayload{}, ActionObjectGet: ObjectGetPayload{}, ActionObjectList: ObjectListPayload{}, ActionReadMail: ReadMailPayload{}, ActionWorldView: WorldViewPayload{},
+	ActionRequestLease: RequestLeasePayload{}, ActionObjectGet: ObjectGetPayload{}, ActionObjectList: ObjectListPayload{}, ActionReadMail: ReadMailPayload{}, ActionWorldView: WorldViewPayload{}, ActionReadDeskCast: ReadDeskCastPayload{},
 	ActionCorpusCaptures: CorpusCapturesPayload{}, ActionCorpusTexts: CorpusTextsPayload{}, ActionCorpusNear: CorpusNearPayload{}, ActionCorpusEdges: CorpusEdgesPayload{},
 	ActionEntityVisual: EntityVisualPayload{}, ActionWikiQuery: WikiQueryPayload{},
 	ActionImageSearch: ImageSearchPayload{}, ActionViewImage: ViewImagePayload{}, ActionForecastImage: ForecastImagePayload{}, ActionImagePriors: ImagePriorsPayload{}, ActionSelectStoryImage: SelectStoryImagePayload{}, ActionRefuseStoryImage: RefuseStoryImagePayload{},

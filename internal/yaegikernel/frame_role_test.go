@@ -22,18 +22,18 @@ import (
 // is written out here on purpose, independent of internal/deskmanifest: a
 // manifest edit that widens a desk changes this table too, in review.
 var pinnedFrameActions = map[string][]BrokerAction{
-	"management": {ActionProductAPI, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket},
-	"texture":    {ActionReadCapture, ActionTextureCheck, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage},
+	"management": {ActionProductAPI, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionReadDeskCast},
+	"texture":    {ActionReadCapture, ActionTextureCheck, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage, ActionReadDeskCast},
 	"research": {ActionSearchStart, ActionRead, ActionSearchWireCorpus,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry, ActionResearch,
-		ActionPollSource, ActionReadCapture, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionTextureSearch,
+		ActionPollSource, ActionReadCapture, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionTextureSearch, ActionReadDeskCast,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionEntityVisual, ActionWikiQuery, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors},
 	SessionRoleResearchWeb: {ActionSearchStart, ActionRead, ActionReadCapture, ActionSearchWireCorpus,
 		ActionReadEvidence, ActionListEvidence},
 	SessionRoleResearchTexture: {ActionTextureSearch},
 	SessionRoleManagementTask:  {ActionReadCapture, ActionStories},
-	deskmanifest.Front:         {ActionReadCapture, ActionTextureCheck},
-	deskmanifest.Beat:          {ActionReadCapture, ActionTextureCheck},
+	deskmanifest.Front:         {ActionReadCapture, ActionTextureCheck, ActionReadDeskCast},
+	deskmanifest.Beat:          {ActionReadCapture, ActionTextureCheck, ActionReadDeskCast},
 	"engineering":              {},
 }
 
@@ -41,7 +41,7 @@ var allBrokerActions = []BrokerAction{
 	ActionExec, ActionReadFile, ActionWriteFile, ActionListDir,
 	ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionReadEvidence,
 	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionResearch, ActionPollSource,
-	ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView,
+	ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
 	ActionTextureSearch, ActionTextureCheck, ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges,
 	ActionEntityVisual, ActionWikiQuery, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage,
 }

@@ -95,7 +95,7 @@ const runMetadataResearchCastID = "cast_id"
 // a research run: the newest unread Cast in its research inbox conversation
 // that carries an objective (the same record researchBriefThreads chooses).
 func (rt *Runtime) researchTriggerCastID(ctx context.Context, ownerID, computerID, deskAgentID string) string {
-	if rt == nil || rt.store == nil || !deskmanifest.IsResearchInbox(deskAgentID) {
+	if rt == nil || rt.store == nil || !deskmanifest.IsResearchStoryInbox(deskAgentID) {
 		return ""
 	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)

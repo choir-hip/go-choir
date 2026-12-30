@@ -533,6 +533,11 @@ func reportBodyFromPacket(rawPacket, claim string) (*types.CommitmentReport, boo
 		}
 	}
 	report.Settled, report.Dropped = packet.Settled, packet.Dropped
+	if packet.Recommendation != nil {
+		recommendation := types.NormalizeResearchSubbeatRecommendation(*packet.Recommendation)
+		report.Recommendation = &recommendation
+		report.Sources = append([]types.CoagentPacketSource(nil), packet.Sources...)
+	}
 	final := packet.Final
 	switch strings.TrimSpace(string(packet.WorkDisposition)) {
 	case string(types.WorkItemCompleted), "empty":
@@ -624,6 +629,8 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 	var castPlan *engineeringCastPlan
 	var localIDs []yaegikernel.StagedIntent
 	var tasks []types.ManagementTask
+	var ensurePeerSubbeatDesks []string
+	peerSubbeatCastsStaged := 0
 	openRound := map[string]bool{}
 	sender := outwardSender(r.scope)
 	opensStory := false
@@ -686,11 +693,21 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			localIDs = append(localIDs, in)
 			continue
 		}
+		if deskmanifest.IsResearchSubbeatInbox(r.scope.DeskAgentID) && recordsIntent(in) {
+			if in.Kind != yaegikernel.IntentReport && in.Kind != yaegikernel.IntentCast {
+				return nil, fmt.Errorf("reduce: %s: a subbeat research desk may send only Report or peer four-stroke Cast, not %s", in.LocalID, in.Kind)
+			}
+		}
 		route, routeErr := ResolveAddress(r.scope.DeskAgentID, r.scope.OwnerID, in.ToDesk)
 		if routeErr != nil && recordsIntent(in) {
 			return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, routeErr)
 		}
 		toInbox, onRoute := route.Inbox, route.OnRoute
+		if deskmanifest.IsResearchSubbeatInbox(r.scope.DeskAgentID) && recordsIntent(in) {
+			if deskmanifest.IsResearchHostInbox(toInbox) && in.Kind != yaegikernel.IntentReport {
+				return nil, fmt.Errorf("reduce: %s: a subbeat research desk returns only Report to its scoped host inbox, not %s", in.LocalID, in.Kind)
+			}
+		}
 		if recordsIntent(in) && strings.TrimSpace(in.ToDesk) != "" && !onRoute {
 			return nil, fmt.Errorf("reduce: %s: %q is not on the records path from %s", in.LocalID, in.ToDesk, r.scope.DeskAgentID)
 		}
@@ -724,6 +741,21 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 		if err != nil {
 			return nil, err
 		}
+		if deskmanifest.IsResearchSubbeatInbox(r.scope.DeskAgentID) && rec.Report != nil {
+			if err := r.bindResearchSubbeatReply(ctx, &rec, toInbox, in); err != nil {
+				return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
+			}
+		}
+		if deskmanifest.IsResearchSubbeatInbox(r.scope.DeskAgentID) && rec.IsCast() && deskmanifest.IsResearchSubbeatInbox(toInbox) {
+			if rec.PSuccess == nil || !(*rec.PSuccess >= 0 && *rec.PSuccess <= 1) || rec.Weight == nil || !(*rec.Weight > 0) {
+				return nil, fmt.Errorf("reduce: %s: peer subbeat four-stroke Cast requires explicit forecast probability (p_success in [0,1]) and positive weight", in.LocalID)
+			}
+			if err := r.validatePeerSubbeatCast(ctx, &rec, toInbox, peerSubbeatCastsStaged); err != nil {
+				return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
+			}
+			ensurePeerSubbeatDesks = appendUniqueString(ensurePeerSubbeatDesks, toInbox)
+			peerSubbeatCastsStaged++
+		}
 		if rec.Final && deskmanifest.AdmitsAssignments(deskProfile) && deskmanifest.IsDocumentInbox(toInbox) {
 			if err := r.requireChildOutcomesRead(ctx, conversation); err != nil {
 				return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
@@ -739,6 +771,11 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 		}
 		records = append(records, rec)
 		localIDs = append(localIDs, in)
+	}
+	for _, peerDesk := range ensurePeerSubbeatDesks {
+		if _, err := rt.ensureResearchSubbeatDeskAgent(ctx, r.scope.OwnerID, r.scope.ComputerID, peerDesk); err != nil {
+			return nil, fmt.Errorf("reduce: ensure peer subbeat desk %s: %w", peerDesk, err)
+		}
 	}
 	// Engineering's progress Reports also reach the Texture they serve, as
 	// platform-authored progress records in the same transaction, when the
@@ -870,7 +907,7 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 				// A research Report counts once its record is committed: a Report the
 				// commit refused or dropped is never logged.
 				logResearchReport(r.scope.RunID, r.scope.DeskAgentID, in.Packet, records[i].Final)
-				if deskmanifest.IsResearchInbox(r.scope.DeskAgentID) {
+				if deskmanifest.IsResearchStoryInbox(r.scope.DeskAgentID) {
 					doc := strings.TrimPrefix(strings.TrimSpace(r.scope.DeskAgentID), deskmanifest.ResearcherName()+":")
 					receipt := committed.Records[i]
 					triggerCastID := ""
@@ -1069,6 +1106,9 @@ const researchStoryEntitiesPrompt = "When you send your final Report the platfor
 // desk's prompt, and for a story's research desk under the finish rule the
 // ask to record the story's entities.
 func (rt *Runtime) recordsInboxPrompt(ctx context.Context, ownerID, computerID, deskAgentID string) string {
+	if deskmanifest.IsResearchSubbeatInbox(deskAgentID) {
+		return subbeatResearchInboxPrompt
+	}
 	profile, _, _ := strings.Cut(strings.TrimSpace(deskAgentID), ":")
 	prompt, _ := recordsInboxPromptFor(profile)
 	if !deskmanifest.SpawnsResearch(profile) || prompt == "" || rt == nil || rt.store == nil {
@@ -1115,6 +1155,8 @@ func (rt *Runtime) WakeRecordsInbox(ctx context.Context, ownerID, computerID, de
 	var err error
 	if isApp {
 		agent, err = rt.ensureAppDeskAgent(ctx, ownerID, computerID, deskAgentID, appDesk)
+	} else if deskmanifest.IsResearchSubbeatInbox(deskAgentID) {
+		agent, err = rt.ensureResearchSubbeatDeskAgent(ctx, ownerID, computerID, deskAgentID)
 	} else if deskmanifest.AdmitsAssignments(profile) {
 		if deskAgentID != persistentManagementAgentID(ownerID) {
 			return nil, nil
@@ -1158,15 +1200,19 @@ func (rt *Runtime) WakeRecordsInbox(ctx context.Context, ownerID, computerID, de
 		"request_source":        inboxRecordRequestSource,
 	}
 	if deskmanifest.SpawnsResearch(profile) {
-		// Wake routing, platform bookkeeping: the host reads the document only
-		// for its trajectory id, as the kernel, not as the research desk.
-		doc, err := rt.store.GetLifecycleDocument(withKernelReader(ctx), ownerID, computerID, agent.ChannelID)
-		if err != nil {
-			return nil, fmt.Errorf("records inbox: document %s: %w", agent.ChannelID, err)
-		}
-		metadata[runMetadataTrajectoryID] = doc.TrajectoryID
-		if castID := rt.researchTriggerCastID(ctx, ownerID, computerID, deskAgentID); castID != "" {
-			metadata[runMetadataResearchCastID] = castID
+		if subbeat, ok := deskmanifest.ResearchSubbeatOfInbox(deskAgentID); ok {
+			metadata[runMetadataResearchSubbeat] = subbeat
+		} else {
+			// Wake routing, platform bookkeeping: the host reads the document only
+			// for its trajectory id, as the kernel, not as the research desk.
+			doc, err := rt.store.GetLifecycleDocument(withKernelReader(ctx), ownerID, computerID, agent.ChannelID)
+			if err != nil {
+				return nil, fmt.Errorf("records inbox: document %s: %w", agent.ChannelID, err)
+			}
+			metadata[runMetadataTrajectoryID] = doc.TrajectoryID
+			if castID := rt.researchTriggerCastID(ctx, ownerID, computerID, deskAgentID); castID != "" {
+				metadata[runMetadataResearchCastID] = castID
+			}
 		}
 	}
 	rec, err := rt.StartRunWithMetadata(ctx, prompt, ownerID, metadata)

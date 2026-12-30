@@ -113,6 +113,10 @@ func Normalize(packet types.SourcePacket) types.SourcePacket {
 		}
 	}
 	packet.Actions = actions
+	if packet.Recommendation != nil {
+		recommendation := types.NormalizeResearchSubbeatRecommendation(*packet.Recommendation)
+		packet.Recommendation = &recommendation
+	}
 	return packet
 }
 
@@ -128,6 +132,11 @@ func Validate(packet types.SourcePacket) error {
 	}
 	if d := packet.WorkDisposition; d != "" && d != types.WorkItemOpen && d != types.WorkItemCompleted {
 		return fmt.Errorf("update_coagent work_disposition %q must be open or completed", d)
+	}
+	if packet.Recommendation != nil {
+		if err := types.ValidateResearchSubbeatRecommendation(*packet.Recommendation); err != nil {
+			return fmt.Errorf("update_coagent recommendation: %w", err)
+		}
 	}
 	if Empty(packet) {
 		return fmt.Errorf("update_coagent requires at least one of claims, sources, actions, questions, or notes")
@@ -317,7 +326,8 @@ func Empty(packet types.SourcePacket) bool {
 		len(packet.Sources) == 0 &&
 		len(packet.Actions) == 0 &&
 		len(packet.Questions) == 0 &&
-		len(packet.Notes) == 0
+		len(packet.Notes) == 0 &&
+		packet.Recommendation == nil
 }
 
 func trimNonEmpty(items []string) []string {

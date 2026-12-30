@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/actor"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/textureowner"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -215,5 +216,64 @@ func TestTextureRecordsWakeRetryRunsAStrandedReactivatedRun(t *testing.T) {
 	}
 	if after.State == types.RunPending {
 		t.Fatalf("the retried wake left the stranded run pending: %+v", after)
+	}
+}
+
+func TestSubbeatResearchHostInboxWakeAppliesRecommendation(t *testing.T) {
+	env := newAdapterTestEnv(t)
+	owner, computer := "owner-subbeat-wake", "autoputer-test"
+	env.adapter.Runtime.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	if _, err := env.adapter.Runtime.AssignSubbeatResearch(env.ctx, owner, computer, types.ResearchSubbeatAssignment{
+		AssignmentID: "asgn-wake-1",
+		Subbeat:      "sports",
+		Question:     "Verify match suspension report",
+		CaptureIDs:   []string{"cap-1"},
+	}); err != nil {
+		t.Fatalf("AssignSubbeatResearch: %v", err)
+	}
+	desk := deskmanifest.ResearchSubbeatInbox("sports")
+	host := deskmanifest.ResearchSubbeatHostInbox("sports")
+	rec := types.ResearchSubbeatRecommendation{
+		SchemaVersion: types.ResearchSubbeatRecommendationSchemaV1,
+		AssignmentID:  "asgn-wake-1",
+		Subbeat:       "sports",
+		Action:        types.ResearchSubbeatActionHold,
+		Reason:        "Single uncorroborated rumor.",
+		Summary:       "Hold for corroboration.",
+	}
+	repReq := types.CommitInboxRecordsRequest{
+		OwnerID: owner, ComputerID: computer, CommandID: "subbeat-wake-reply-1",
+		Cursor: &types.InboxCursorAdvance{ReaderAgentID: desk, Inbox: desk, ExpectedSeq: 0, Seq: 1},
+		Records: []types.CommitmentRecord{{
+			SchemaID:    types.CommitmentRecordSchemaV1,
+			RecordID:    "subbeat-wake-rep-1",
+			Kind:        types.CommitmentKindReport,
+			Discrepancy: types.DiscrepancyUnresolved,
+			Report:      &types.CommitmentReport{Summary: rec.Summary, StopReason: "completed", Recommendation: &rec},
+			Provenance:  types.CommitmentProvenance{AgentID: desk, Desk: desk},
+			EmitterKind: types.CommitmentEmitterAgent,
+			ComputerID:  computer,
+			Inbox:       host,
+			SenderInbox: desk,
+			Addressee:   host,
+			Final:       true,
+		}},
+	}
+	var err error
+	repReq.CommandDigest, err = store.ComputeCommitInboxRecordsDigest(repReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.CommitInboxRecords(env.ctx, repReq); err != nil {
+		t.Fatalf("commit subbeat reply: %v", err)
+	}
+	handler := newActorHandler(env.adapter.Runtime, textureowner.NewHandler(env.adapter.Runtime))
+	toMailbox := scopedActorMailboxID(owner, computer, host)
+	if _, err := handler.HandleUpdate(env.ctx, host, actor.Update{UpdateID: "subbeat-wake-1", ToAgentID: toMailbox, FromAgentID: desk, Kind: "inbox_record"}, nil); err != nil {
+		t.Fatalf("handleInboxRecord(%s): %v", host, err)
+	}
+	cur, err := env.store.ReaderCursor(env.ctx, owner, computer, host, host)
+	if err != nil || cur != 1 {
+		t.Fatalf("host inbox cursor = %d (%v), want 1 after wake", cur, err)
 	}
 }

@@ -171,9 +171,9 @@ func TestCorroborationCompletionCommitsWhileJevIsInFlight(t *testing.T) {
 			t.Fatalf("capture %s on event %s; want %s", id, got, eventID)
 		}
 	}
-	docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-	if err != nil || len(docs) != 1 {
-		t.Fatalf("stories = %d, %v; want one", len(docs), err)
+	reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("research requests = %d, %v; want one", len(reqs), err)
 	}
 	guardFree(t, rt, owner, computer)
 }
@@ -277,6 +277,7 @@ func TestCaptureRouterNeverPublishedOpensBeforeFeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitPaperPipelineIdle(t, rt)
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 
 	logs := captureLog(t)
 	if _, err := rt.resolveEvents(ctx, owner, computer, []eventInput{
@@ -288,8 +289,8 @@ func TestCaptureRouterNeverPublishedOpensBeforeFeeds(t *testing.T) {
 	}
 	waitPaperPipelineIdle(t, rt)
 	out := logs.String()
-	open := strings.Index(out, "capture router: event="+eventID(computer, fireID)+" action=open")
-	feed := strings.Index(out, "capture router: event="+eventID(computer, floodID)+" action=feed")
+	open := strings.Index(out, "capture router: event="+eventID(computer, fireID)+" action=investigate")
+	feed := strings.Index(out, "capture router: event="+eventID(computer, floodID)+" action=investigate")
 	if open < 0 || feed < 0 {
 		t.Fatalf("open at %d, feed at %d; want both dispatched:\n%s", open, feed, out)
 	}
@@ -411,9 +412,9 @@ func TestCorroborationCompletionBetweenChunksNeverRoutesAnObsoleteGeneration(t *
 	if forecast(oldID) || !forecast(currentID) {
 		t.Fatalf("forecasts old=%v current=%v; want only the current generation", forecast(oldID), forecast(currentID))
 	}
-	docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-	if err != nil || len(docs) != 1 {
-		t.Fatalf("stories = %d, %v; want one", len(docs), err)
+	reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("research requests = %d, %v; want one", len(reqs), err)
 	}
 }
 

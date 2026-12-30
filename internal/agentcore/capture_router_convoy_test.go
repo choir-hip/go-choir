@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/researchtools"
 	"github.com/yusefmosiah/go-choir/internal/search"
@@ -203,8 +204,8 @@ func TestCorroborationSaturationWritesNoForecastAndKeepsRouting(t *testing.T) {
 	if got := len(paperSearchIntsAttempts(t, rt, owner, computer)); got != 0 {
 		t.Fatalf("claims = %d; want 0", got)
 	}
-	if got := convoyForecasts(t, rt, owner, computer, captureRouteOpen); got != 1 {
-		t.Fatalf("open forecasts in the saturated pass = %d; want 1", got)
+	if got := convoyForecasts(t, rt, owner, computer, captureRouteResearch); got != 1 {
+		t.Fatalf("research forecasts in the saturated pass = %d; want 1", got)
 	}
 	if client.callCount() != 0 || report.Deferred != 3 || retryCount(rt, owner, computer) != 3 {
 		t.Fatalf("calls=%d deferred=%d retries=%d; want 0, 3, 3", client.callCount(), report.Deferred, retryCount(rt, owner, computer))
@@ -303,9 +304,9 @@ func TestCorroborationViewReadFailureKeepsFetchedCaptures(t *testing.T) {
 		if _, err := rt.resolveEvents(ctx, owner, computer, singles(1)); err != nil {
 			t.Fatal(err)
 		}
-		waitPaperCondition(t, "the corroborated story", func() bool {
-			docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-			return err == nil && len(docs) == 1
+		waitPaperCondition(t, "the corroborated research assignment", func() bool {
+			reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+			return err == nil && len(reqs) == 1
 		})
 		waitPaperPipelineIdle(t, rt)
 		if reads.Load() != 3 || client.callCount() != 1 {

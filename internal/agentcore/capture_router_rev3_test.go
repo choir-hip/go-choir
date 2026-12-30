@@ -210,8 +210,8 @@ func TestCaptureRouterReadCaptureTransientFailureRetriesAndOpens(t *testing.T) {
 	if _, err := rt.resolveEvents(ctx, owner, computer, nil); err != nil {
 		t.Fatal(err)
 	}
-	if docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0); err != nil || len(docs) != 1 {
-		t.Fatalf("retry after transient read failure produced stories=%+v err=%v; want 1", docs, err)
+	if reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0); err != nil || len(reqs) != 1 {
+		t.Fatalf("retry after transient read failure produced research requests=%+v err=%v; want 1", reqs, err)
 	}
 }
 
@@ -405,15 +405,15 @@ func TestEventLayerNeighborRecoveryPreservesSearchProvenanceAndNeverClearsP0(t *
 		}
 		openFound := false
 		for _, rec := range routerLearningRecords(t, rt, owner, computer) {
-			if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteOpen {
+			if rec.Stroke == types.LearningStrokeOutcome && (rec.Action == captureRouteOpen || rec.Action == captureRouteResearch) {
 				openFound = true
 				if rec.Outcome == nil || rec.Outcome.NaturalOrigins != 1 || rec.Outcome.SearchDiscoveredOrigins < 1 {
-					t.Fatalf("open outcome counted recovered peer as natural: %+v", rec.Outcome)
+					t.Fatalf("outcome counted recovered peer as natural: %+v", rec.Outcome)
 				}
 			}
 		}
 		if !openFound {
-			t.Fatal("no open outcome recorded for corroborated event")
+			t.Fatal("no research/open outcome recorded for corroborated event")
 		}
 	}
 	t.Run("search-derived peer retains lineage", func(t *testing.T) {
@@ -490,15 +490,14 @@ func TestCaptureRouterPrivateOpenerHeadlineNeverEntersOpenOrFeedEvidencePacket(t
 		rt, owner, computer := eventRuntime(t, &eventJudge{answers: map[string]eventAnswer{}})
 		rt.researchDeps = &researchtools.Dependencies{Captures: newSink()}
 		rt.routeTouchedEvents(ctx, owner, computer, []eventShadowView{newView("ev-private-opener-open")})
-		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-		if err != nil || len(docs) != 1 {
-			t.Fatalf("open stories=%+v err=%v; want 1", docs, err)
+		reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+		if err != nil || len(reqs) != 1 {
+			t.Fatalf("open research requests=%+v err=%v; want 1", reqs, err)
 		}
-		opening := routerOpeningCast(t, rt, owner, computer, docs[0].DocID)
-		if opening == nil || opening.Cast.EvidencePacket == nil {
-			t.Fatal("no opening Cast with EvidencePacket")
+		if reqs[0].Cast == nil || reqs[0].Cast.EvidencePacket == nil {
+			t.Fatal("no research assignment Cast with EvidencePacket")
 		}
-		if got := opening.Cast.EvidencePacket.Headline; got == secret || got != "Public report one" {
+		if got := reqs[0].Cast.EvidencePacket.Headline; got == secret || got != "Public report one" {
 			t.Fatalf("open EvidencePacket headline=%q; want first verified public member title", got)
 		}
 	})
@@ -508,21 +507,14 @@ func TestCaptureRouterPrivateOpenerHeadlineNeverEntersOpenOrFeedEvidencePacket(t
 		doc := openStoryOf(t, rt.store, owner, computer, "cell-1:cast:c1", "Harbor fire", "Whether the harbor fire is contained", "", []string{"pub1"}, time.Now().UTC().Add(-time.Minute))
 		seedStoryFeedDisposition(t, rt, owner, computer, "pub1", doc)
 		rt.routeTouchedEvents(ctx, owner, computer, []eventShadowView{newView("ev-private-opener-feed")})
-		recs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.DocumentInbox(doc), 0, 0)
-		if err != nil {
-			t.Fatal(err)
+		reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+		if err != nil || len(reqs) != 1 {
+			t.Fatalf("feed research requests=%+v err=%v; want 1", reqs, err)
 		}
-		var feed *types.CommitmentRecord
-		for i := range recs {
-			if recs[i].IsCast() && recs[i].Cast != nil && recs[i].Cast.EvidencePacket != nil &&
-				len(recs[i].Cast.Captures) == 1 && recs[i].Cast.Captures[0] == "pub2" {
-				feed = &recs[i]
-			}
+		if reqs[0].Cast == nil || reqs[0].Cast.EvidencePacket == nil {
+			t.Fatalf("no feed research assignment Cast with EvidencePacket: %+v", reqs)
 		}
-		if feed == nil {
-			t.Fatalf("no feed Cast with EvidencePacket in story inbox: %+v", recs)
-		}
-		if got := feed.Cast.EvidencePacket.Headline; got == secret || got != "Public report one" {
+		if got := reqs[0].Cast.EvidencePacket.Headline; got == secret || got != "Public report one" {
 			t.Fatalf("feed EvidencePacket headline=%q; want first verified public member title", got)
 		}
 	})

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/researchtools"
 	"github.com/yusefmosiah/go-choir/internal/search"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
@@ -253,9 +254,9 @@ func TestCaptureRouterCorroborationSearchDoesNotBlockRouting(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > 1500*time.Millisecond {
 		t.Fatalf("routing a 2-origin event took %v behind a blocked search; want milliseconds", elapsed)
 	}
-	docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-	if err != nil || len(docs) != 1 {
-		t.Fatalf("stories while search still blocked = %+v, %v; want 1 opened immediately", docs, err)
+	reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("research requests while search still blocked = %+v, %v; want 1 assigned immediately", reqs, err)
 	}
 	atOpen := time.Now()
 	client.releaseSearch()
@@ -360,9 +361,9 @@ func TestCaptureRouterCorroborationDedupAndStaleGeneration(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("second origin resolve: %v", err)
 		}
-		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-		if err != nil || len(docs) != 1 {
-			t.Fatalf("stories after second origin = %+v, %v; want 1", docs, err)
+		reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+		if err != nil || len(reqs) != 1 {
+			t.Fatalf("research requests after second origin = %+v, %v; want 1", reqs, err)
 		}
 		eventID := eventOf(t, rt, owner, computer, "g1")
 		if got := paperSearchEventOrigins(t, rt, owner, computer, eventID); got != 2 {
@@ -378,9 +379,9 @@ func TestCaptureRouterCorroborationDedupAndStaleGeneration(t *testing.T) {
 		})
 		// Give any wrongly triggered re-route/flush time to appear.
 		time.Sleep(100 * time.Millisecond)
-		docsAfter, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-		if err != nil || len(docsAfter) != 1 {
-			t.Fatalf("stories after stale result = %+v, %v; want still 1", docsAfter, err)
+		reqsAfter, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+		if err != nil || len(reqsAfter) != 1 {
+			t.Fatalf("research assignments after stale result = %+v, %v; want still 1", reqsAfter, err)
 		}
 		if got := paperSearchEventOrigins(t, rt, owner, computer, eventID); got != 2 {
 			t.Fatalf("origins after stale result = %d; want 2 (no corrupted third member)", got)
@@ -426,9 +427,9 @@ func TestCaptureRouterCorroborationDedupAndStaleGeneration(t *testing.T) {
 			t.Fatalf("initial resolve: %v", err)
 		}
 		client.releaseSearch()
-		waitPaperCondition(t, "reconciled corroboration to open the event", func() bool {
-			docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-			return err == nil && len(docs) == 1
+		waitPaperCondition(t, "reconciled corroboration to assign research", func() bool {
+			reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+			return err == nil && len(reqs) == 1
 		})
 		eventID := eventOf(t, rt, owner, computer, "r1")
 		if got := paperSearchEventOrigins(t, rt, owner, computer, eventID); got != 2 {
@@ -477,9 +478,9 @@ func TestCaptureRouterCorroborationUnblocksTextureAsynchronously(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("initial resolve: %v", err)
 	}
-	waitPaperCondition(t, "corroboration to open the story", func() bool {
-		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-		return err == nil && len(docs) == 1
+	waitPaperCondition(t, "corroboration to assign research", func() bool {
+		reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+		return err == nil && len(reqs) == 1
 	})
 	eventID := eventOf(t, rt, owner, computer, "u1")
 	ev, ok := rt.eventSummary(ctx, owner, computer, eventID)
@@ -685,9 +686,9 @@ func TestCaptureRouterCorroborationIgnoresSchedulingPassCancel(t *testing.T) {
 	if got := client.callCount(); got != 1 {
 		t.Fatalf("search calls = %d; want 1", got)
 	}
-	docs, err := rt.store.ListStoryDocuments(context.Background(), owner, computer, time.Time{}, "", 0)
-	if err != nil || len(docs) != 1 {
-		t.Fatalf("stories after corroborated capture = %+v, %v; want 1", docs, err)
+	reqs, err := rt.store.ListInboxRecords(context.Background(), owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("research requests after corroborated capture = %+v, %v; want 1", reqs, err)
 	}
 }
 
@@ -869,8 +870,8 @@ func TestCaptureRouterCorroborationLongGuardWaitCommitsWithFreshWriteContext(t *
 		if !ok || len(ev.Outlets) != 2 || !ev.Corroborated || ev.SearchDiscoveredOrigins != 1 {
 			return false
 		}
-		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-		return err == nil && len(docs) == 1
+		reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+		return err == nil && len(reqs) == 1
 	})
 	waitPaperPipelineIdle(t, rt)
 	if got := client.callCount(); got != 1 {
@@ -899,6 +900,13 @@ func TestPaperFunnelCountersAndLine(t *testing.T) {
 		capItem("f2", "Second report of the quake", "https://www.dw.com/en/f2", ""),
 	}); err != nil {
 		t.Fatal(err)
+	}
+	// K27 Research-first: Texture does not start until subbeat Research reports.
+	if got := rt.PaperFunnelTelemetryStats(); got.TwoOutletReady != 1 || got.TextureStarted != 0 {
+		t.Fatalf("before research: two_outlet_ready=%d texture_started=%d; want 1 and 0", got.TwoOutletReady, got.TextureStarted)
+	}
+	if n := drainSubbeatResearchForTest(t, rt, owner, computer); n != 1 {
+		t.Fatalf("drainSubbeatResearchForTest = %d, want 1", n)
 	}
 	stats := rt.PaperFunnelTelemetryStats()
 	if stats.Captures != 2 {

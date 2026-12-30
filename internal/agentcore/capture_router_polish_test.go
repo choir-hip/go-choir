@@ -107,7 +107,7 @@ func TestCaptureRouterRecordsSourceOriginLeadTelemetry(t *testing.T) {
 	recs := routerLearningRecords(t, rt, owner, computer)
 	var forecast, outcome *LearningRecord
 	for i := range recs {
-		if recs[i].Action != captureRouteOpen {
+		if recs[i].Action != captureRouteResearch {
 			continue
 		}
 		if recs[i].Stroke == types.LearningStrokeForecast {

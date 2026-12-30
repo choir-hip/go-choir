@@ -97,6 +97,10 @@ var catalogue = map[string]grantSpec{
 	// calibration, self-vs-external differences, trust, lessons, and collision
 	// counts without raw world captures or private document texts.
 	"world.view": {Verbs: []string{"WorldView"}},
+	// Individual cross-desk 3-cast retrieval (Pastcast / Nowcast / Forecast):
+	// lets any authorized desk read one factor of another desk's 3-cast via
+	// choir.ReadDeskCast with IFC label propagation and exact revision pins.
+	"desk.cast.read": {Verbs: []string{"ReadDeskCast"}},
 	// Host-gateway read-only source API calls (e.g., github_actions for lane-ci
 	// and research's keyed source APIs). Split from source.poll so a first-party
 	// app desk can hold SourceAPI without PollSource; FirstPartyOnlyVerb keeps

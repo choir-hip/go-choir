@@ -1035,7 +1035,7 @@ func wmCaptureScoreDesk(deskRole string, cellExec toolregistry.ExecutionContext)
 	if rec := cellExec.RunRecord; rec != nil && strings.TrimSpace(rec.AgentID) != "" {
 		agentID = strings.TrimSpace(rec.AgentID)
 	}
-	return deskmanifest.IsResearchInbox(agentID)
+	return deskmanifest.IsResearchStoryInbox(agentID)
 }
 
 // observeCaptureEgressWorldMachine runs after a successful, gate-admitted

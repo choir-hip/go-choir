@@ -48,6 +48,7 @@ import (
 const (
 	captureRouteOpen          = "open"
 	captureRouteFeed          = "feed"
+	captureRouteResearch      = "investigate"
 	captureRouteAttachQuiet   = "attach_quiet"
 	captureRouteSearch1Source = "search_1source"
 	captureRoutePark          = "park"
@@ -449,7 +450,7 @@ func (rt *Runtime) evaluateCaptureRouteWithDispositions(ctx context.Context, own
 		sort.Strings(delta)
 		d.StoryDoc, d.DeltaOrigins = story, newOrigins
 		if newOrigins > 0 && len(delta) > 0 {
-			d.Action, d.DeltaCaptureIDs = captureRouteFeed, delta
+			d.Action, d.DeltaCaptureIDs = captureRouteResearch, delta
 		} else {
 			d.Action = captureRouteAttachQuiet
 		}
@@ -473,7 +474,7 @@ func (rt *Runtime) evaluateCaptureRouteWithDispositions(ctx context.Context, own
 	// search found the independent outlets the law asks for.
 	if total >= store.EventMinOrigins && lawL9Corroborated(view.Publishers, view.Origins) &&
 		(hasScheduled || hasLead && len(view.SearchLineages) > 0) {
-		d.Action = captureRouteOpen
+		d.Action = captureRouteResearch
 		return d, nil
 	}
 	// One counted report, or a lead with none, may search once; the rest
@@ -572,7 +573,7 @@ func routerOutcomeTerminal(rec *LearningRecord) bool {
 		return false
 	}
 	switch rec.Action {
-	case captureRouteOpen, captureRouteFeed, captureRouteAttachQuiet, captureRoutePark:
+	case captureRouteResearch, captureRouteOpen, captureRouteFeed, captureRouteAttachQuiet, captureRoutePark:
 		return rec.Outcome.Success
 	case captureRouteSearch1Source:
 		// Completed or indeterminate search (receipt recorded, or the claim
@@ -677,7 +678,7 @@ func (rt *Runtime) routesAsFirstPublish(ctx context.Context, ownerID, computerID
 		return false
 	}
 	d, err := rt.evaluateCaptureRouteWithDispositions(ctx, ownerID, computerID, view, routerPosteriorCounts{}, nil, false, dispos)
-	return err == nil && d.Action == captureRouteOpen
+	return err == nil && (d.Action == captureRouteOpen || (d.Action == captureRouteResearch && d.StoryDoc == ""))
 }
 
 // orderFirstPublishes moves the events that would open a first story ahead of
@@ -783,8 +784,8 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		rt.paperFunnel.eventsRouted.Add(1)
 	}
 	defer func() {
-		log.Printf("capture router: pass events=%d open=%d feed=%d search=%d park=%d deferred=%d dur=%s",
-			len(combined), acted[captureRouteOpen], acted[captureRouteFeed], acted[captureRouteSearch1Source], acted[captureRoutePark],
+		log.Printf("capture router: pass events=%d investigate=%d open=%d feed=%d search=%d park=%d deferred=%d dur=%s",
+			len(combined), acted[captureRouteResearch], acted[captureRouteOpen], acted[captureRouteFeed], acted[captureRouteSearch1Source], acted[captureRoutePark],
 			len(deferred), time.Since(started).Round(time.Millisecond))
 	}()
 	canSearch := rt.searchClient() != nil
@@ -894,7 +895,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		if decision.Action == captureRouteSearch1Source {
 			later.SearchTries++
 		}
-		needsSideEffect := decision.Action == captureRouteOpen || decision.Action == captureRouteFeed || decision.Action == captureRouteSearch1Source
+		needsSideEffect := decision.Action == captureRouteResearch || decision.Action == captureRouteOpen || decision.Action == captureRouteFeed || decision.Action == captureRouteSearch1Source
 		if needsSideEffect {
 			// Commit batched park/attach_quiet outcomes before a side-effecting
 			// action, so this action's own forecast sees the same committed
@@ -1280,6 +1281,8 @@ func viewOriginBreakdown(view eventShadowView) (natural, discovered int) {
 func (rt *Runtime) logCaptureRoute(view eventShadowView, d captureRouteDecision) {
 	total := len(d.Origins)
 	switch d.Action {
+	case captureRouteResearch:
+		log.Printf("event layer shadow route: event=%s action=would_research story=%s new_origins=%d total_origins=%d", d.EventID, d.StoryDoc, d.DeltaOrigins, total)
 	case captureRouteFeed:
 		log.Printf("event layer shadow route: event=%s action=would_feed story=%s new_origins=%d total_origins=%d", d.EventID, d.StoryDoc, d.DeltaOrigins, total)
 	case captureRouteAttachQuiet:
@@ -1303,7 +1306,7 @@ func routerForecastRecord(view eventShadowView, d captureRouteDecision) Learning
 	switch d.Action {
 	case captureRouteSearch1Source:
 		prob = clamp01(d.Posteriors.Ps)
-	case captureRouteOpen, captureRouteFeed:
+	case captureRouteResearch, captureRouteOpen, captureRouteFeed:
 		prob = clamp01(d.Posteriors.Pm)
 	case captureRouteAttachQuiet, captureRoutePark:
 		prob = clamp01(d.Posteriors.P0)
@@ -1529,6 +1532,28 @@ func (rt *Runtime) commitLearningRecord(ctx context.Context, ownerID, computerID
 
 func (rt *Runtime) performCaptureRoute(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) LearningOutcome {
 	switch d.Action {
+	case captureRouteResearch:
+		// K27 Research-first: verified corroborated evidence routes to the
+		// persistent subbeat Research desk before any story is opened or fed.
+		rt.paperFunnel.twoOutletReady.Add(1)
+		receipt, err := rt.assignCaptureToSubbeatResearch(ctx, ownerID, computerID, view, d, metaCache)
+		if err != nil {
+			log.Printf("capture router: research assign event=%s: %v", d.EventID, err)
+			return LearningOutcome{Verdict: "error", Error: err.Error()}
+		}
+		var natural, discovered int
+		if strings.TrimSpace(d.StoryDoc) != "" && len(d.DeltaCaptureIDs) > 0 {
+			natural, discovered = deltaOriginBreakdown(view, d.DeltaCaptureIDs)
+		} else {
+			natural, discovered = viewOriginBreakdown(view)
+		}
+		newOrigins := natural + discovered
+		if newOrigins == 0 {
+			newOrigins = len(d.Origins)
+		}
+		return LearningOutcome{Verdict: captureRouteResearch, Success: true, StoryDoc: d.StoryDoc,
+			NewOrigins: newOrigins, NaturalOrigins: natural, SearchDiscoveredOrigins: discovered,
+			Summary: fmt.Sprintf("assigned to subbeat research desk %s (%s)", receipt.Inbox, receipt.Assignment)}
 	case captureRouteOpen:
 		// The event reached >=2 distinct origins and is eligible for a Texture
 		// open; count readiness separately from an actual Texture dispatch.
@@ -1878,9 +1903,10 @@ func (rt *Runtime) storyOpenRecordExists(ctx context.Context, ownerID, computerI
 // authors. A cell's records carry ids the host mints from the cell's own.
 const captureRouterOpenRecordPrefix = "capture-router:open:"
 
-// isRouterOpeningCast reports whether the host's Capture Router authored rec.
+// isRouterOpeningCast reports whether the host's Capture Router or verified
+// subbeat Research host applier authored rec.
 func isRouterOpeningCast(rec types.CommitmentRecord) bool {
-	return rec.Provenance.Origin == types.OriginSystem && strings.HasPrefix(rec.RecordID, captureRouterOpenRecordPrefix)
+	return (rec.Provenance.Origin == types.OriginSystem && strings.HasPrefix(rec.RecordID, captureRouterOpenRecordPrefix)) || isSubbeatResearchOpeningCast(rec)
 }
 
 func (rt *Runtime) openStoryFromRouter(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (string, bool, error) {

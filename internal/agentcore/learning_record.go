@@ -193,7 +193,7 @@ func (f *routerLearningFold) applyOutcome(rec LearningRecord) {
 		if out.Success {
 			f.counts.Quiet++
 		}
-	case captureRouteOpen, captureRouteFeed:
+	case captureRouteResearch, captureRouteOpen, captureRouteFeed:
 		if out.Success {
 			f.counts.Material++
 		}

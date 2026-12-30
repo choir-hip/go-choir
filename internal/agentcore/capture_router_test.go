@@ -233,22 +233,16 @@ func TestCaptureRouterOpensCorroboratedEventCorpusFirst(t *testing.T) {
 		t.Fatalf("open minted %d management tasks; want 0", n)
 	}
 	docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-	if err != nil || len(docs) != 1 {
-		t.Fatalf("stories = %+v, %v; want 1 opened by capture_router", docs, err)
+	if err != nil || len(docs) != 0 {
+		t.Fatalf("stories before research = %+v, %v; want 0 before subbeat research reports", docs, err)
 	}
-	recs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.DocumentInbox(docs[0].DocID), 0, 0)
-	if err != nil || len(recs) == 0 {
-		t.Fatalf("story inbox = %+v, %v", recs, err)
+	recs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("subbeat research inbox = %+v, %v", recs, err)
 	}
-	var opening *types.CommitmentRecord
-	for i := range recs {
-		if recs[i].IsCast() && recs[i].Cast != nil {
-			opening = &recs[i]
-			break
-		}
-	}
-	if opening == nil || opening.Cast.EvidencePacket == nil {
-		t.Fatalf("opening Cast lacks EvidencePacket: %+v", opening)
+	opening := &recs[0]
+	if !opening.IsCast() || opening.Cast == nil || opening.Cast.EvidencePacket == nil {
+		t.Fatalf("research assignment Cast lacks EvidencePacket: %+v", opening)
 	}
 	pkt := opening.Cast.EvidencePacket
 	if len(pkt.Captures) != 2 || len(pkt.IndependentPublishers) != 2 || len(opening.Cast.Captures) != 2 {
@@ -258,18 +252,23 @@ func TestCaptureRouterOpensCorroboratedEventCorpusFirst(t *testing.T) {
 	var forecast, outcome *LearningRecord
 	for i := range learning {
 		r := learning[i]
-		if r.Action == captureRouteOpen && r.Stroke == types.LearningStrokeForecast {
+		if r.Action == captureRouteResearch && r.Stroke == types.LearningStrokeForecast {
 			forecast = &learning[i]
 		}
-		if r.Action == captureRouteOpen && r.Stroke == types.LearningStrokeOutcome {
+		if r.Action == captureRouteResearch && r.Stroke == types.LearningStrokeOutcome {
 			outcome = &learning[i]
 		}
 	}
 	if forecast == nil || outcome == nil || forecast.DecisionID != outcome.DecisionID || outcome.ParentID != learningRecordID(forecast.DecisionID, types.LearningStrokeForecast) {
 		t.Fatalf("learning join = forecast %+v outcome %+v", forecast, outcome)
 	}
-	if outcome.Outcome == nil || outcome.Outcome.StoryDoc != docs[0].DocID || outcome.Outcome.NewOrigins != 2 {
-		t.Fatalf("open outcome = %+v; want story %s new_origins=2", outcome.Outcome, docs[0].DocID)
+	if outcome.Outcome == nil || outcome.Outcome.NewOrigins != 2 {
+		t.Fatalf("research outcome = %+v; want new_origins=2", outcome.Outcome)
+	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
+	docs, err = rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
+	if err != nil || len(docs) != 1 {
+		t.Fatalf("stories after subbeat research = %+v, %v; want 1", docs, err)
 	}
 }
 
@@ -296,16 +295,22 @@ func TestCaptureRouterFeedAndAttachQuiet(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Before Research completes, Texture inbox must not advance.
+	beforeResearch, _ := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.DocumentInbox(doc), 0, 0)
+	if len(beforeResearch) != len(before) {
+		t.Fatalf("story inbox advanced before Research reported: %d -> %d", len(before), len(beforeResearch))
+	}
+	if !routerHasForecast(routerLearningRecords(t, rt, owner, computer), captureRouteResearch) {
+		t.Fatal("research action recorded no forecast")
+	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	afterFeed, _ := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.DocumentInbox(doc), 0, 0)
 	if len(afterFeed) != len(before)+1 {
-		t.Fatalf("feed records %d -> %d; want exactly one consolidated feed", len(before), len(afterFeed))
+		t.Fatalf("feed records %d -> %d; want exactly one consolidated feed after research", len(before), len(afterFeed))
 	}
 	feed := afterFeed[len(afterFeed)-1]
-	if feed.Cast == nil || feed.Cast.EvidencePacket == nil || strings.Join(feed.Cast.Captures, ",") != "d2" {
-		t.Fatalf("feed Cast = %+v; want delta capture d2 with EvidencePacket", feed.Cast)
-	}
-	if !routerHasForecast(routerLearningRecords(t, rt, owner, computer), captureRouteFeed) {
-		t.Fatal("feed action recorded no forecast")
+	if feed.Cast == nil || feed.Cast.EvidencePacket == nil {
+		t.Fatalf("feed Cast = %+v; want EvidencePacket", feed.Cast)
 	}
 
 	// A repeat origin (same strict publisher) attaches quietly: no new record
@@ -357,8 +362,8 @@ func TestCaptureRouterOneSourceSearchCorroboratesAndIsLoopProof(t *testing.T) {
 		if !ok || len(ev.Outlets) < 2 || !ev.Corroborated || ev.SearchDiscoveredOrigins != 1 {
 			return false
 		}
-		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-		return err == nil && len(docs) == 1
+		reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+		return err == nil && len(reqs) == 1
 	})
 	waitPaperPipelineIdle(t, rt)
 
@@ -387,8 +392,12 @@ func TestCaptureRouterOneSourceSearchCorroboratesAndIsLoopProof(t *testing.T) {
 	if m.SearchLineageID == "" || !m.SearchDiscovered {
 		t.Fatalf("search capture membership = %+v; want search_lineage_id and search_discovered", m)
 	}
+	if reqs, _ := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0); len(reqs) != 1 {
+		t.Fatalf("research assignments after corroborating search = %d, want 1", len(reqs))
+	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	if docs, _ := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0); len(docs) != 1 {
-		t.Fatalf("stories after corroborating search = %d, want 1 opened", len(docs))
+		t.Fatalf("stories after corroborating search + research = %d, want 1 opened", len(docs))
 	}
 	learning := routerLearningRecords(t, rt, owner, computer)
 	sawSearchOutcome := false

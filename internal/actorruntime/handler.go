@@ -606,6 +606,10 @@ func (h *actorHandler) handleInboxRecord(ctx context.Context, u actor.Update, me
 		if _, err := h.rt.WakeRecordsInbox(ctx, ownerID, computerID, agentID); err != nil {
 			return nil, fmt.Errorf("%w: actorruntime: inbox wake for %s: %v", actor.ErrDeferUnprocessed, agentID, err)
 		}
+	case deskmanifest.IsResearchHostInbox(agentID):
+		if err := h.rt.HandleSubbeatResearchHostInbox(ctx, ownerID, computerID, agentID); err != nil {
+			return nil, fmt.Errorf("%w: actorruntime: subbeat research host inbox %s: %v", actor.ErrDeferUnprocessed, agentID, err)
+		}
 	}
 	return nil, nil
 }

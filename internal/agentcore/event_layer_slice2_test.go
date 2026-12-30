@@ -683,7 +683,7 @@ func TestEventLayerShadowRouterLogsDecisions(t *testing.T) {
 			}
 		})
 		evID := eventOf(t, rt, owner, computer, "o1")
-		want := "event layer shadow route: event=" + evID + " action=would_open total_origins=2 members=2"
+		want := "event layer shadow route: event=" + evID + " action=would_research story= new_origins=0 total_origins=2"
 		if !strings.Contains(out, want) {
 			t.Fatalf("shadow log lacks %q:\n%s", want, out)
 		}
@@ -712,7 +712,7 @@ func TestEventLayerShadowRouterLogsDecisions(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		wantFeed := "event layer shadow route: event=" + evID + " action=would_feed story=story-9 new_origins=1 total_origins=2"
+		wantFeed := "event layer shadow route: event=" + evID + " action=would_research story=story-9 new_origins=1 total_origins=2"
 		if !strings.Contains(out, wantFeed) {
 			t.Fatalf("shadow log lacks %q:\n%s", wantFeed, out)
 		}

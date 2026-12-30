@@ -316,6 +316,10 @@ func egressReadLabels(action yaegikernel.BrokerAction, payload, result json.RawM
 		// Bounded world-machine summaries carry the union of provenance labels
 		// of any active world-model lessons included in the answer.
 		return worldViewReadLabels(result), true
+	case yaegikernel.ActionReadDeskCast:
+		// Cross-desk 3-cast factor reads carry the target desk's provenance
+		// labels, floored with world_untrusted.
+		return deskCastReadLabels(result), true
 	case yaegikernel.ActionObjectGet, yaegikernel.ActionObjectList:
 		return objectReadLabels(result), true
 	case yaegikernel.ActionListEvidence:

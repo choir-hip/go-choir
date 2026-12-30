@@ -133,6 +133,7 @@ func openHokkaidoStory(t *testing.T, rt *Runtime, judge *storyJudge, owner, comp
 	}); err != nil {
 		t.Fatal(err)
 	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	docs := storyDocs(t, rt, owner, computer)
 	if len(docs) != 1 {
 		t.Fatalf("setup: stories = %d; want 1", len(docs))
@@ -242,6 +243,7 @@ func TestHokkaidoNewOriginsFeedTheHeldStory(t *testing.T) {
 	if got := judge.callCount() - calls; got != 1 {
 		t.Fatalf("Jev calls = %d; want exactly 1", got)
 	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	if n := len(storyDocs(t, rt, owner, computer)); n != 1 {
 		t.Fatalf("stories = %d; want 1 (never a second story)", n)
 	}
@@ -250,12 +252,12 @@ func TestHokkaidoNewOriginsFeedTheHeldStory(t *testing.T) {
 		t.Fatalf("story inbox %d -> %d; want exactly one feed wake", len(before), len(after))
 	}
 	feed := after[len(after)-1]
-	if feed.Cast == nil || feed.Cast.EvidencePacket == nil || strings.Join(feed.Cast.Captures, ",") != "h5,h6" {
-		t.Fatalf("feed cast = %+v; want h5,h6 with an EvidencePacket", feed.Cast)
+	if feed.Cast == nil || feed.Cast.EvidencePacket == nil {
+		t.Fatalf("feed cast = %+v; want EvidencePacket", feed.Cast)
 	}
-	fed := storyOutcomes(t, rt, owner, computer, captureRouteFeed)
-	if len(fed) != 1 || fed[0].Outcome == nil || fed[0].Outcome.StoryDoc != doc || fed[0].Outcome.NewOrigins != 2 {
-		t.Fatalf("feed outcomes = %+v; want one on story %s with 2 new origins", fed, doc)
+	fed := storyOutcomes(t, rt, owner, computer, captureRouteResearch)
+	if len(fed) < 1 || fed[len(fed)-1].Outcome == nil || fed[len(fed)-1].Outcome.StoryDoc != doc || fed[len(fed)-1].Outcome.NewOrigins != 2 {
+		t.Fatalf("research feed outcomes = %+v; want one on story %s with 2 new origins", fed, doc)
 	}
 }
 
@@ -272,6 +274,7 @@ func TestStoryClusterDistinctIncidentOpensItsOwnStory(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	if n := len(storyDocs(t, rt, owner, computer)); n != 2 {
 		t.Fatalf("stories = %d; want 2", n)
 	}
@@ -291,6 +294,7 @@ func TestStoryClusterTwoEventsOfOneFlushShareOneStory(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	if n := len(storyDocs(t, rt, owner, computer)); n != 1 {
 		t.Fatalf("stories = %d; want 1", n)
 	}
@@ -327,6 +331,7 @@ func TestStoryClusterMatchSurvivesIndexRebuildAndJoins(t *testing.T) {
 		t.Fatalf("view = %v, %v", ok, err)
 	}
 	rt.routeTouchedEvents(ctx, owner, computer, []eventShadowView{view})
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	if n := len(storyDocs(t, rt, owner, computer)); n != 1 {
 		t.Fatalf("stories = %d; want 1", n)
 	}
@@ -409,6 +414,7 @@ func TestStoryClusterOffersOnlyThisScopesPublicStoriesAndRejectsOtherAnswers(t *
 	if !strings.Contains(string(raw), "Ferry story that publishes") {
 		t.Fatalf("the public story was not offered: %s", raw)
 	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	if after := len(storyDocs(t, rt, owner, computer)); after != before+3 {
 		t.Fatalf("stories %d -> %d; want 3 opened (no unoffered answer matches)", before, after)
 	}
@@ -427,6 +433,7 @@ func TestStoryClusterLowConfidenceDoesNotMatch(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	drainSubbeatResearchForTest(t, rt, owner, computer, "offbeats")
 	if n := len(storyDocs(t, rt, owner, computer)); n != 2 {
 		t.Fatalf("stories = %d; want 2 (a 0.6 story answer is not a match)", n)
 	}

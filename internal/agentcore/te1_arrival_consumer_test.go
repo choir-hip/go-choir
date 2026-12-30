@@ -381,35 +381,33 @@ func TestTE1_ArrivalCrashAfterAcceptBeforeFlushReachesTerminalDisposition(t *tes
 
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		allOpen := true
-		for _, item := range items {
-			d, found, err := s.CaptureDispositionOf(ctx, owner, computer, item.CaptureID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !found || d.Kind != types.DispositionOpen {
-				allOpen = false
-				break
-			}
-		}
 		sawOutcome := false
 		for _, rec := range routerLearningRecords(t, rt2, owner, computer) {
-			if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteOpen && routerOutcomeTerminal(&rec) {
+			if rec.Stroke == types.LearningStrokeOutcome && rec.Action == captureRouteResearch && routerOutcomeTerminal(&rec) {
 				sawOutcome = true
 				break
 			}
 		}
-		if allOpen && sawOutcome {
+		if sawOutcome {
 			break
 		}
 		if time.Now().After(deadline) {
-			for _, item := range items {
-				d, found, _ := s.CaptureDispositionOf(ctx, owner, computer, item.CaptureID)
-				t.Logf("capture %s disposition found=%v %+v", item.CaptureID, found, d)
-			}
-			t.Fatalf("crash-restarted background sweep did not drive accepted captures to a terminal open disposition (outcome=%v)", sawOutcome)
+			t.Fatalf("crash-restarted background sweep did not route accepted captures to subbeat research (outcome=%v)", sawOutcome)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// Complete subbeat Research investigation and verify terminal open disposition.
+	if n := drainSubbeatResearchForTest(t, rt2, owner, computer); n != 1 {
+		t.Fatalf("drainSubbeatResearchForTest = %d, want 1", n)
+	}
+	for _, item := range items {
+		d, found, err := s.CaptureDispositionOf(ctx, owner, computer, item.CaptureID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !found || d.Kind != types.DispositionOpen {
+			t.Fatalf("capture %s disposition after research = found=%v %+v; want DispositionOpen", item.CaptureID, found, d)
+		}
 	}
 	docs, err := s.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
 	if err != nil || len(docs) != 1 {

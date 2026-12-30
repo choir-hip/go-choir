@@ -366,6 +366,9 @@ func (rt *Runtime) researchDeskDoc(ctx context.Context, agentID, owner, computer
 	if !ok || doc == "" {
 		return "", fmt.Errorf("choir.Relate: this research desk is bound to no story, so it has no own story to name; name the story's publication_id")
 	}
+	if deskmanifest.IsResearchSubbeatInbox(agentID) {
+		return "", fmt.Errorf("choir.Relate: this subbeat research desk is bound to no story, so it has no own story to name; name the story's publication_id")
+	}
 	if _, err := rt.store.GetLifecycleDocument(ctx, owner, computer, doc); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return "", fmt.Errorf("choir.Relate: this research desk is bound to no story on this computer (no document %q), so it has no own story to name; name the story's publication_id", doc)

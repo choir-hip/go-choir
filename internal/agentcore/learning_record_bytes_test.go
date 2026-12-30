@@ -113,11 +113,17 @@ func TestLearningRecordBytesPerRoutedCapture(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		expectedAction := action
+		if action == captureRouteOpen || action == captureRouteFeed {
+			// K27 Research-first routes corroborated opens and material story
+			// deltas through subbeat Research ("investigate") before Texture.
+			expectedAction = captureRouteResearch
+		}
 		var forecastBytes, outcomeBytes int
 		for i := range recs {
 			rec := recs[i]
-			if rec.Action != action {
-				t.Fatalf("%s: unexpected action %s record %+v", action, rec.Action, rec)
+			if rec.Action != expectedAction {
+				t.Fatalf("%s: unexpected action %s (want %s) record %+v", action, rec.Action, expectedAction, rec)
 			}
 			// CreatedAt is a wall-clock RFC3339Nano string; pin it to a
 			// 30-character timestamp so the measurement is exact and stable.

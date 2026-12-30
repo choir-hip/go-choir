@@ -75,6 +75,10 @@ type SourcePacket struct {
 	// stated before any settlement
 	// (docs/archive/reports/icrl-calibration-experiment-2026-10-14.md).
 	PComplete *float64 `json:"p_complete,omitempty"`
+	// Recommendation is the typed final recommendation of a pre-story
+	// subbeat Research reply (K27): new story, existing story or hold, matched
+	// to its exact host assignment.
+	Recommendation *ResearchSubbeatRecommendation `json:"recommendation,omitempty"`
 }
 
 type CoagentPacketClaim struct {

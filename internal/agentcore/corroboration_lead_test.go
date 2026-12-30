@@ -68,13 +68,14 @@ func TestAPostLeadsToAStoryOnlyThroughTwoOutlets(t *testing.T) {
 			}
 			waitPaperCondition(t, "the search's receipt", func() bool { return convoyCompletedReceipts(t, rt, owner, computer) == 1 })
 			if tc.open {
-				waitPaperCondition(t, "the story to open", func() bool {
-					return routerHasForecast(routerLearningRecords(t, rt, owner, computer), captureRouteOpen)
+				waitPaperCondition(t, "the event to route to research", func() bool {
+					return routerHasForecast(routerLearningRecords(t, rt, owner, computer), captureRouteResearch)
 				})
 			} else {
 				rt.flushEventQueueForTest(context.Background())
-				if routerHasForecast(routerLearningRecords(t, rt, owner, computer), captureRouteOpen) {
-					t.Fatal("a story opened on one outlet")
+				if routerHasForecast(routerLearningRecords(t, rt, owner, computer), captureRouteResearch) ||
+					routerHasForecast(routerLearningRecords(t, rt, owner, computer), captureRouteOpen) {
+					t.Fatal("a story opened or routed to research on one outlet")
 				}
 			}
 			sink.mu.Lock()
@@ -114,7 +115,7 @@ func TestLeadRouting(t *testing.T) {
 		{"L1 a post is searched", leadView(), pays, nil, captureRouteSearch1Source},
 		{"L1 once", leadView(), pays, []CorroborationAttempt{lead}, captureRoutePark},
 		{"L2 a post and one outlet do not open", leadView("reuters.com"), pays, nil, captureRoutePark},
-		{"L2 L3 two outlets its search found open", found, pays, nil, captureRouteOpen},
+		{"L2 L3 two outlets its search found open", found, pays, nil, captureRouteResearch},
 		{"L3 outlets no search of it found do not", leadView("reuters.com", "lemonde.fr"), pays, nil, captureRoutePark},
 		{"L3 research alone does not", researchOnly, pays, nil, captureRoutePark},
 		{"L5 a later report is still searched", report, pays, []CorroborationAttempt{lead}, captureRouteSearch1Source},

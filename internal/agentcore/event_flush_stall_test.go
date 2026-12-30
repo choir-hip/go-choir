@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/researchtools"
 	"github.com/yusefmosiah/go-choir/internal/search"
 	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
 // Failure list for docs/problems/
@@ -238,10 +240,10 @@ func TestEventFlushStallCorroboratedEventsRouteBeforeSearches(t *testing.T) {
 	logs := captureLog(t)
 	judge := &eventJudge{answers: map[string]eventAnswer{"Second report of the quake": {target: "First report of the quake"}}}
 	rt, owner, computer, client, _ := stallRuntime(t, judge)
-	var storiesAtFirstSearch int
+	var researchAssignmentsAtFirstSearch int
 	client.onFirst = func() {
-		docs, _ := rt.store.ListStoryDocuments(context.Background(), owner, computer, time.Time{}, "", 0)
-		storiesAtFirstSearch = len(docs)
+		recs, _ := rt.store.ListInboxRecords(context.Background(), owner, computer, deskmanifest.ResearchSubbeatInbox(worldmachine.NewsroomRoleOffbeats), 0, 0)
+		researchAssignmentsAtFirstSearch = len(recs)
 	}
 	inputs := append(singles(6),
 		capItem("o1", "First report of the quake", "https://www.bbc.co.uk/news/q", ""),
@@ -254,8 +256,8 @@ func TestEventFlushStallCorroboratedEventsRouteBeforeSearches(t *testing.T) {
 	if len(client.asked()) == 0 {
 		t.Fatal("no search ran")
 	}
-	if storiesAtFirstSearch != 1 {
-		t.Fatalf("stories when the first search started = %d; the corroborated event waited behind a search", storiesAtFirstSearch)
+	if researchAssignmentsAtFirstSearch != 1 {
+		t.Fatalf("subbeat research assignments when the first search started = %d; the corroborated event waited behind a search", researchAssignmentsAtFirstSearch)
 	}
 	line := eventFlushLine(report)
 	for _, want := range []string{" load_ms=", " vec_ms=", " jev_ms=", " route_ms="} {
@@ -263,7 +265,7 @@ func TestEventFlushStallCorroboratedEventsRouteBeforeSearches(t *testing.T) {
 			t.Fatalf("flush line lacks %q: %s", want, line)
 		}
 	}
-	if !strings.Contains(logs.String(), "capture router: pass events=7 open=1 feed=0 search=") {
+	if !strings.Contains(logs.String(), "capture router: pass events=7 investigate=1 open=0 feed=0 search=") {
 		t.Fatalf("no pass summary:\n%s", logs.String())
 	}
 	waitPaperPipelineIdle(t, rt)
@@ -289,7 +291,7 @@ func TestEventFlushStallSearchBacklogYieldsAndIsNotDropped(t *testing.T) {
 	if report.Deferred != 2 || retryCount(rt, owner, computer) != 2 {
 		t.Fatalf("deferred = %d, queued = %d; want 2", report.Deferred, retryCount(rt, owner, computer))
 	}
-	if !strings.Contains(logs.String(), "capture router: pass events=3 open=0 feed=0 search=1 park=0 deferred=2 dur=") {
+	if !strings.Contains(logs.String(), "capture router: pass events=3 investigate=0 open=0 feed=0 search=1 park=0 deferred=2 dur=") {
 		t.Fatalf("no pass summary:\n%s", logs.String())
 	}
 	guardFree(t, rt, owner, computer)

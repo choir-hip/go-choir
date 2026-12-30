@@ -512,6 +512,9 @@ type CommitmentCast struct {
 	// EvidencePacket carries the Capture Router's held corroborated evidence
 	// on an open/feed wake so Texture drafts corpus-first.
 	EvidencePacket *EvidencePacket `json:"evidence_packet,omitempty"`
+	// ResearchSubbeat is the host's explicit typed pre-story assignment to one
+	// persistent subbeat Research desk (K27). A host-written Cast only.
+	ResearchSubbeat *ResearchSubbeatAssignment `json:"research_subbeat,omitempty"`
 }
 
 // CastStory is a story's account of itself carried on a Texture's Cast to research.
@@ -581,6 +584,13 @@ type CommitmentReport struct {
 	Settled    []HypothesisSettlement `json:"settled,omitempty"`
 	Dropped    []HypothesisDrop       `json:"dropped,omitempty"`
 	StopReason string                 `json:"stop_reason,omitempty"`
+	// Recommendation is the typed final recommendation of a pre-story subbeat
+	// Research reply (K27). Present only on a report packet carrying one.
+	Recommendation *ResearchSubbeatRecommendation `json:"recommendation,omitempty"`
+	// Sources preserves the packet's sources on a typed subbeat recommendation
+	// report so the host receives the sourced recommendation, not just claim
+	// source ids. Other research reports keep their existing shape.
+	Sources []CoagentPacketSource `json:"sources,omitempty"`
 }
 
 // CommitmentEmitterKind names who emitted a record. An agent is a desk on a

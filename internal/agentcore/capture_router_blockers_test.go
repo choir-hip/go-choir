@@ -52,18 +52,22 @@ func TestCaptureRouterA6LabelsAndNoModelTextInObjective(t *testing.T) {
 		t.Fatal(err)
 	}
 	docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
-	if err != nil || len(docs) != 1 {
-		t.Fatalf("stories = %+v, %v; want 1", docs, err)
+	if err != nil || len(docs) != 0 {
+		t.Fatalf("stories before research = %+v, %v; want 0", docs, err)
 	}
-	cast := routerOpeningCast(t, rt, owner, computer, docs[0].DocID)
-	if cast == nil {
-		t.Fatal("no opening Cast with EvidencePacket")
+	reqs, err := rt.store.ListInboxRecords(ctx, owner, computer, deskmanifest.ResearchSubbeatInbox("offbeats"), 0, 0)
+	if err != nil || len(reqs) != 1 {
+		t.Fatalf("subbeat research requests = %+v, %v; want 1", reqs, err)
 	}
-	if strings.Contains(cast.Directive.Objective, "MODEL TITLE TOKEN 9941") || cast.Directive.Objective != captureRouterOpenObjective {
-		t.Fatalf("Objective = %q; want host constant with no model text", cast.Directive.Objective)
+	cast := &reqs[0]
+	if cast.Cast == nil || cast.Cast.EvidencePacket == nil {
+		t.Fatal("no research assignment Cast with EvidencePacket")
 	}
-	if strings.Contains(cast.Cast.MainPoint, "MODEL TITLE TOKEN 9941") || cast.Cast.MainPoint != captureRouterMainPoint {
-		t.Fatalf("MainPoint = %q; want host constant with no model text", cast.Cast.MainPoint)
+	if strings.Contains(cast.Directive.Objective, "MODEL TITLE TOKEN 9941") {
+		t.Fatalf("Objective = %q; must not contain untrusted model text", cast.Directive.Objective)
+	}
+	if strings.Contains(cast.Cast.MainPoint, "MODEL TITLE TOKEN 9941") {
+		t.Fatalf("MainPoint = %q; must not contain untrusted model text", cast.Cast.MainPoint)
 	}
 	labels := types.NewLabelSet(cast.Provenance.Labels...)
 	for _, want := range append(captureReadLabels.Strings(), types.PublisherLabel("bbc.com")) {

@@ -491,6 +491,7 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"RequestLease":     func() reflect.Value { return reflect.ValueOf(s.RequestLease) },
 		"ReadMail":         func() reflect.Value { return reflect.ValueOf(s.ReadMail) },
 		"WorldView":        func() reflect.Value { return reflect.ValueOf(s.WorldView) },
+		"ReadDeskCast":     func() reflect.Value { return reflect.ValueOf(s.ReadDeskCast) },
 		"Get":              func() reflect.Value { return reflect.ValueOf(s.Get) },
 		"List":             func() reflect.Value { return reflect.ValueOf(s.List) },
 		"StoryAnalysis":    func() reflect.Value { return reflect.ValueOf(s.StoryAnalysis) },
@@ -809,6 +810,33 @@ func (s *ChoirScope) WorldView(opts map[string]any) (JSON, error) {
 	var out JSON
 	err := s.call(ActionWorldView, payload, &out)
 	return out, err
+}
+
+// ReadDeskCast retrieves one individual factor ("pastcast", "nowcast", or
+// "forecast") from a permitted desk's unified 3-cast structure without pulling
+// that desk's full context. An optional third argument pins an exact
+// revision_ref or record_id.
+func (s *ChoirScope) ReadDeskCast(deskID, factor string, revisionRef ...string) (JSON, error) {
+	if !s.deskModule("ReadDeskCast") {
+		return nil, fmt.Errorf("choir: ReadDeskCast requires the desk.cast.read grant")
+	}
+	deskID = strings.TrimSpace(deskID)
+	if deskID == "" {
+		return nil, fmt.Errorf("choir: ReadDeskCast: deskID is required")
+	}
+	normFactor, err := types.ParseThreeCastFactor(factor)
+	if err != nil {
+		return nil, fmt.Errorf("choir: ReadDeskCast: %w", err)
+	}
+	payload := ReadDeskCastPayload{DeskID: deskID, Factor: string(normFactor)}
+	if len(revisionRef) > 0 {
+		payload.RevisionRef = strings.TrimSpace(revisionRef[0])
+	}
+	var out JSON
+	if err := s.call(ActionReadDeskCast, payload, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // Get reads one live object of your package's own kinds as the committed
