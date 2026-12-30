@@ -53,3 +53,48 @@ func TestReportPacketAcceptsMinimalPacketAndDefaultsSchemaVersion(t *testing.T) 
 		t.Fatalf("packet not carried through: %+v", p)
 	}
 }
+
+func TestNewsroomPacketExamples(t *testing.T) {
+	for key, schema := range map[string]string{"beat_decision": types.BeatDecisionSchemaV1, "front_decision": types.FrontDecisionSchemaV1, "capture_learning_update": types.CaptureLearningUpdateSchemaV1} {
+		t.Run(key, func(t *testing.T) {
+			hint := reportPacketHint(`{"summary":"recommendation","` + key + `": {"three_cast":{}}}`)
+			if strings.Contains(hint, `"recommendation":`) || !strings.Contains(hint, `"`+key+`":`) {
+				t.Fatal(hint)
+			}
+			example := hint[strings.Index(hint, "{"):]
+			if _, err := checkReportPacket(example); err != nil {
+				t.Fatal(err)
+			}
+			var packet map[string]any
+			if err := json.Unmarshal([]byte(example), &packet); err != nil {
+				t.Fatal(err)
+			}
+			decision := packet[key].(map[string]any)
+			cast := decision["three_cast"].(map[string]any)
+			for _, v := range []string{"", "  "} {
+				for _, obj := range []map[string]any{decision, cast} {
+					if v == "" {
+						delete(obj, "schema_version")
+					} else {
+						obj["schema_version"] = v
+					}
+				}
+				raw, _ := json.Marshal(packet)
+				got, err := checkReportPacket(string(raw))
+				if err != nil || !strings.Contains(got, schema) || !strings.Contains(got, types.ThreeCastSchemaV1) {
+					t.Fatal(got, err)
+				}
+			}
+			for _, obj := range []map[string]any{decision, cast} {
+				for _, field := range []string{"schema_version", "unknown"} {
+					obj[field] = "wrong"
+					raw, _ := json.Marshal(packet)
+					if _, err := checkReportPacket(string(raw)); err == nil || !strings.Contains(err.Error(), hint) {
+						t.Fatal(field, err)
+					}
+					delete(obj, field)
+				}
+			}
+		})
+	}
+}
