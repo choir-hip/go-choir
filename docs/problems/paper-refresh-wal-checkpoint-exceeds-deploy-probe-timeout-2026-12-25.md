@@ -159,3 +159,25 @@ could leave no time to join even an idle worker. Preserve the original
 budget start, test the default budget and distinguish worker timeout from
 a live statement on the write connection. A stalled checkpoint alone
 cannot identify which reader or writer caused the stall.
+
+## December 30 staging refresh on 5b6fc02617
+
+At 01:31 UTC on be11389edeeb, the guest reported 11,687,109,272 WAL
+bytes, zero explicit long-read checkpoints and 14,641,164,288 bytes
+available. Disk usage reached 89.3% before refresh. The health gate
+reported P0 at 01:44 during the planned refresh. Both health and process
+memory probes timed out. The boot console placed the first
+store-header-body-split phase at 01:44:24 through 01:47:05 (160.324 s)
+and runtime-store-open at 79 ms. Firecracker reads and writes advanced,
+with no console OOM or panic. A second boot at 01:47:45 took 24 ms in
+the split phase and 76 ms in store open.
+
+At 01:48:28 both deployment and guest reported 5b6fc026175a, HTTP 200,
+80.4% used and a health alert awaiting refresh. Observability then showed
+181,312 WAL bytes and 26,451,574,784 available, a gain of 11,810,410,496
+bytes from the 01:31 sample. No manual WAL manipulation or data retirement.
+The first layout probe opens and closes SQLite before runStoreSplitUnderGate
+binds its listener. Recovery on that path is plausible. These observations
+do not identify which checkpoint returned space, establish the cause of
+the second boot, prove maintenance under sustained readers, or measure host
+image discard. The service deployment step in Actions 52654488571 passed.
