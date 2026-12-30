@@ -2819,3 +2819,9 @@ and pressing system Back returned to the lead. A hidden display removes
 Paper's layout. Keep its viewport sized behind Reader and exclude the
 covered layer from input and accessibility. Keep audio outside the
 navigation container. Compare the scrolled front before and after Back.
+
+On both Apple simulators Reader acquired an empty 64-point band and
+pushed transport offscreen. Reproduced without playback on iPhone.
+Exact selects platform bar handling for keyed screens by default.
+Use its documented navigationBar="none" for the custom header and
+verify the header and transport stay in the same places through Back.

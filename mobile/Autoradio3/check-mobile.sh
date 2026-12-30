@@ -11,6 +11,7 @@ node -e 'const m=require("./app.json");for(const d of ["ipad","iphone"])if(!m.ho
 # Accessibility still sees covered text. Enforce the foreground stacking
 # used by the host reach example, then check actual pixels on devices.
 test "$(grep -Ec '(text \(ready|text selected\.|row gap=10).*z-index=1' app.contract)" = 4
+grep -q 'navigationKey=.*navigationBar="none"' app.contract
 exact check ios
 exact check android
 # Playback belongs to Exact. The two providers may only render speech.
