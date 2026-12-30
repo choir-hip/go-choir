@@ -2841,7 +2841,7 @@ Test two offscreen advances without losing session visibility, working
 system Pause and Play afterwards, no advance on pause, and retirement on
 Stop or failure. Only a natural end and a prepared successor belonging
 to that exact file should continue. Keep queue decisions in Exact.
-Device proof pending. Revert this Android change to restore per-file
+Revert this Android change to restore per-file
 transport retirement. The separate Apple host remains open.
 
 A JVM probe of the staged host with a controlled player reproduced
@@ -2851,5 +2851,7 @@ a mismatched successor and normal continuation. Carry the interruption
 to the linked file even when Android has taken the session away.
 All five sequences passed locally with a simulated player. The first
 APK advanced twice offscreen on the Moto and retained Pause and Play.
-Rerun on the final APK after landing. Physical focus loss at the exact
+On main dfb6ff36a9 the [Moto repeat](../evidence/k26-ui-perf-2026-12-29.md#android-programme-continuity-across-prepared-summaries)
+observed two advances, resumed within 2 ms of Pause on story three
+and released the session on Stop. Physical focus loss at the exact
 boundary and playback failure cleanup remain unproved.
