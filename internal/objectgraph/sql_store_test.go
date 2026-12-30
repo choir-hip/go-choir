@@ -688,7 +688,7 @@ func TestReadObjectSnapshotFilteredBatchesAcrossBoundaries(t *testing.T) {
 	if err := store.EnsureSchema(ctx); err != nil {
 		t.Fatal(err)
 	}
-	const total = snapshotFetchBatch*2 + 37
+	const total = snapshotBodyBatch*2 + 37
 	now := time.Now().UTC()
 	for i := 0; i < total; i++ {
 		obj := Object{

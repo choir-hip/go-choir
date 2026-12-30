@@ -17,7 +17,7 @@ package objectgraph
 //     iteration fails to report phase=header_iter, err_kind=canceled, and exact
 //     headers_scanned, headers_kept, headers_tombstone counts.
 //   - ST6 (Body fetch failure & partial batch progress): Failing in Phase 2
-//     (ErrMissingBody after a prior 256-row batch or mid-fetch cancel) fails to
+//     (ErrMissingBody after a prior full batch or mid-fetch cancel) fails to
 //     report phase=body_fetch, accurate body_batches/bodies_fetched/body_bytes,
 //     or leaks the missing canonical_id in the log line.
 //   - ST7 (Sensitive-input & SQL exclusion): Formatted failure log line leaks
@@ -236,7 +236,7 @@ func TestReadObjectSnapshotFilteredFailureTimings(t *testing.T) {
 		ctx := context.Background()
 		now := time.Now().UTC()
 		const (
-			liveRows      = 270 // > snapshotFetchBatch (256), so batch 1 completes and batch 2 hits missing body!
+			liveRows      = snapshotBodyBatch + 14
 			tombstoneRows = 5
 		)
 		var missingID string
@@ -267,7 +267,7 @@ func TestReadObjectSnapshotFilteredFailureTimings(t *testing.T) {
 		}
 
 		// Delete the body row of the last live object (in batch 2 of attachBodies)
-		// to trigger ErrMissingBody AFTER batch 1 (256 bodies) completes!
+		// to trigger ErrMissingBody AFTER batch 1 completes!
 		if err := writeDB.QueryRow(`SELECT obj_id FROM og_objects WHERE canonical_id = ?`, missingID).Scan(&missingObjID); err != nil {
 			t.Fatalf("lookup obj_id: %v", err)
 		}
@@ -279,7 +279,7 @@ func TestReadObjectSnapshotFilteredFailureTimings(t *testing.T) {
 		reader.ShareDerivedKeys(writer)
 		mu, got := captureSnapshotFailures(reader)
 
-		// Case A: Phase 2 ErrMissingBody after batch 1 (256 bodies) succeeds.
+		// Case A: Phase 2 ErrMissingBody after batch 1 succeeds.
 		_, err := reader.ReadObjectSnapshotFiltered(ctx, secretOwner, secretComp, []ObjectKind{"choir.run"}, func(_ ObjectKind, meta json.RawMessage) bool {
 			return true
 		})
@@ -316,8 +316,8 @@ func TestReadObjectSnapshotFilteredFailureTimings(t *testing.T) {
 		if evBody.HeadersScanned != liveRows+tombstoneRows || evBody.HeadersKept != liveRows+tombstoneRows || evBody.HeadersTombstone != tombstoneRows {
 			t.Fatalf("ST6: wrong header counts: %+v", evBody)
 		}
-		if evBody.BodyBatches < 2 || evBody.BodiesFetched < snapshotFetchBatch || evBody.BodyBytes < int64(snapshotFetchBatch*len(bodyPayload)) {
-			t.Fatalf("ST6: expected >=2 body batches and >=256 fetched bodies before missing body, got %+v", evBody)
+		if evBody.BodyBatches < 2 || evBody.BodiesFetched < snapshotBodyBatch || evBody.BodyBytes < int64(snapshotBodyBatch*len(bodyPayload)) {
+			t.Fatalf("ST6: expected >=2 body batches and a full batch of fetched bodies before missing body, got %+v", evBody)
 		}
 		if !evBody.Filtered || evBody.KindsCount != 1 || evBody.Kinds != "choir.run" {
 			t.Fatalf("ST6: wrong kind/filter metadata: %+v", evBody)

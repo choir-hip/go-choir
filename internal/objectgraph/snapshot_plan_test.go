@@ -74,3 +74,63 @@ func TestSnapshotHeaderPlansAndParity(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotBodyBatchPlansAndZstd(t *testing.T) {
+	db, s := openSplitStore(t)
+	const n = 2050
+	raw := strings.Repeat("abc", 512)
+	ids := make([]any, snapshotBodyBatch)
+	for i := range ids {
+		ids[i] = 2*i + 1
+	}
+	plans := func(analyzed bool) {
+		t.Helper()
+		sparsePlan := dbxplan.Plan(t, db, bodiesByIDSQL(len(ids)), ids...)
+		t.Logf("analyzed=%v sparse: %s", analyzed, sparsePlan)
+		if !strings.Contains(sparsePlan, "SEARCH og_bodies USING INTEGER PRIMARY KEY (rowid=?)") || strings.Contains(sparsePlan, "rowid>?") || strings.Contains(sparsePlan, "SCAN og_bodies") || strings.Contains(sparsePlan, "TEMP B-TREE") {
+			t.Fatalf("sparse plan walked a range or scanned: %s", sparsePlan)
+		}
+		densePlan := dbxplan.Plan(t, db, snapshotBodyRangeSQL, 1, snapshotBodyBatch)
+		t.Logf("analyzed=%v dense: %s", analyzed, densePlan)
+		if !strings.Contains(densePlan, "SEARCH og_bodies USING INTEGER PRIMARY KEY") || strings.Contains(densePlan, "SCAN ") || strings.Contains(densePlan, "TEMP B-TREE") {
+			t.Fatalf("dense plan did not use INTEGER PRIMARY KEY search: %s", densePlan)
+		}
+	}
+	plans(false)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := n; i > 0; i-- {
+		id := fmt.Sprintf("id-%04d", i)
+		writeObj(t, tx, splitObj(id, "choir.wm_event", "o", id+raw, fmt.Sprintf(`{"even":%t}`, i%2 == 0), time.Unix(123, 0).UTC()))
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	plans(true)
+	var stored []byte
+	if err := db.QueryRow("SELECT body FROM og_bodies LIMIT 1").Scan(&stored); err != nil || !IsZstdBody(stored) {
+		t.Fatalf("expected compressed fixture: %v", err)
+	}
+	for _, step := range []int{1, 2} {
+		var keep func(ObjectKind, json.RawMessage) bool
+		if step == 2 {
+			keep = func(_ ObjectKind, m json.RawMessage) bool { return strings.Contains(string(m), "true") }
+		}
+		got, err := s.ReadObjectSnapshotFiltered(t.Context(), "o", "c", []ObjectKind{"choir.wm_event"}, keep)
+		if err != nil || len(got) != n/step {
+			t.Fatalf("step=%d rows=%d err=%v", step, len(got), err)
+		}
+		for i, o := range got {
+			id := fmt.Sprintf("id-%04d", (i+1)*step)
+			if o.CanonicalID != id || string(o.Body) != id+raw {
+				t.Fatalf("step=%d bad row %d", step, i)
+			}
+		}
+	}
+}

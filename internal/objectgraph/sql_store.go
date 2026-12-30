@@ -894,8 +894,7 @@ func (s *SQLStore) ReadObjectSnapshot(ctx context.Context, ownerID, computerID s
 	return readableObjects(ctx, objects), nil
 }
 
-// snapshotFetchBatch bounds each phase-2 IN list (attachBodies,
-// snapshotFetchByID).
+// snapshotFetchBatch bounds header and derived-key IN lists.
 const snapshotFetchBatch = 256
 
 // Phase one streams one equality range per distinct kind. For a whole
@@ -1923,14 +1922,23 @@ func headersByKindOwnerSQL(kind, ownerID string, limit int) (string, []any) {
 	return query, args
 }
 
-// bodiesByIDSQL is a body-only fetch of n obj_ids: each one a rowid seek of
-// og_bodies.
+// bodiesByIDSQL fetches a sparse sorted batch of obj_ids via INTEGER PRIMARY
+// KEY point seeks without scanning or walking intervening rowids across wide
+// gaps. CROSS JOIN pins the VALUES list as the outer loop in SQLite's planner
+// so every key does one (rowid=?) lookup regardless of table size or ANALYZE
+// statistics, preserving the sorted VALUES order.
 func bodiesByIDSQL(n int) string {
-	return `SELECT obj_id, body FROM og_bodies WHERE obj_id IN (` + strings.TrimSuffix(strings.Repeat("?,", n), ",") + `) ORDER BY obj_id`
+	return `WITH k(id) AS (VALUES ` + strings.TrimSuffix(strings.Repeat("(?),", n), ",") + `) SELECT og_bodies.obj_id, og_bodies.body FROM k CROSS JOIN og_bodies ON og_bodies.obj_id = k.id`
 }
 
+// Keep sparse body queries within 999 SQLite variables. At Paper's
+// 1,352,540 rows this takes 1,354 batches instead of 5,284. Dense batches
+// can walk the same rowids in order with only two bound parameters.
+const snapshotBodyBatch = 999
+const snapshotBodyRangeSQL = `SELECT obj_id, body FROM og_bodies WHERE obj_id BETWEEN ? AND ? ORDER BY obj_id`
+
 // attachBodies fills each header's body from og_bodies inside tx, in
-// snapshotFetchBatch-sized batches. A header without a body row is
+// snapshotBodyBatch-sized batches. A header without a body row is
 // ErrMissingBody. The obj_ids are only meaningful inside tx: a deleted row's
 // obj_id can be reused by a later insert.
 func attachBodies(ctx context.Context, tx *sql.Tx, headers []HeaderRow) ([]Object, error) {
@@ -1941,7 +1949,7 @@ func attachBodiesWithStats(ctx context.Context, tx *sql.Tx, headers []HeaderRow,
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("objectgraph sql: fetch bodies: %w", err)
 	}
-	// Canonical IDs can scatter each IN batch across the entire body tree.
+	// Canonical IDs can scatter each batch across the entire body tree.
 	// Order small (rowid, destination) pairs once, without moving headers
 	// or changing the caller's order. The SQL order lets us verify each
 	// returned key before using its destination, including for NULL bodies.
@@ -1956,19 +1964,33 @@ func attachBodiesWithStats(ctx context.Context, tx *sql.Tx, headers []HeaderRow,
 		out[i] = headers[i].Object
 	}
 	slices.SortFunc(order, func(a, b lookup) int { return cmp.Compare(a.id, b.id) })
-	for start := 0; start < len(order); start += snapshotFetchBatch {
-		batch := order[start:min(start+snapshotFetchBatch, len(order))]
+	var args []any
+	for start := 0; start < len(order); start += snapshotBodyBatch {
+		batch := order[start:min(start+snapshotBodyBatch, len(order))]
 		if stats != nil {
 			stats.batches++
 		}
-		args := make([]any, len(batch))
 		for i, key := range batch {
 			if j := start + i; j > 0 && order[j-1].id == key.id {
 				return nil, fmt.Errorf("%w: %s", ErrMissingBody, out[order[j-1].dst].CanonicalID)
 			}
-			args[i] = key.id
 		}
-		rows, err := tx.QueryContext(ctx, bodiesByIDSQL(len(batch)), args...)
+		// Sorted, distinct keys with this span cover every rowid in the
+		// range. Never fetch intervening objects for a sparse selection.
+		first, last := batch[0].id, batch[len(batch)-1].id
+		var rows *sql.Rows
+		var err error
+		if last-first == int64(len(batch)-1) {
+			rows, err = tx.QueryContext(ctx, snapshotBodyRangeSQL, first, last)
+		} else {
+			if args == nil {
+				args = make([]any, len(batch))
+			}
+			for i, key := range batch {
+				args[i] = key.id
+			}
+			rows, err = tx.QueryContext(ctx, bodiesByIDSQL(len(batch)), args[:len(batch)]...)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("objectgraph sql: fetch bodies: %w", err)
 		}

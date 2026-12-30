@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
@@ -769,5 +770,55 @@ func TestTryAcquireSharedSnapshot(t *testing.T) {
 func TestSpeakerDependabilityNilSnapshot(t *testing.T) {
 	if _, ok := PublicAttribution(nil, "missing", time.Now()); ok || len(PublicSpeakerClaims(nil, "", time.Now())) != 0 {
 		t.Fatal("nil snapshot yielded public claims")
+	}
+}
+
+func TestAcquireSharedOutlivesCallerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewSnapshotCache()
+		scope := Scope{OwnerID: "o", ComputerID: "c"}
+		want := &Snapshot{}
+		var calls atomic.Int32
+		load := func(ctx context.Context) (*Snapshot, error) {
+			calls.Add(1)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Minute):
+				return want, nil
+			}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		start := time.Now()
+		_, release, err := cache.AcquireShared(ctx, scope, load)
+		release()
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 15*time.Second {
+			t.Fatalf("caller waited %v: %v", time.Since(start), err)
+		}
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		got, release, err := cache.AcquireShared(t.Context(), scope, load)
+		defer release()
+		if err != nil || got != want || calls.Load() != 1 {
+			t.Fatalf("warm acquisition: same=%v calls=%d err=%v", got == want, calls.Load(), err)
+		}
+	})
+}
+
+func BenchmarkAcquireSharedWarm(b *testing.B) {
+	cache := NewSnapshotCache()
+	scope := Scope{OwnerID: "o", ComputerID: "c"}
+	_, release, err := cache.AcquireShared(b.Context(), scope, func(context.Context) (*Snapshot, error) { return &Snapshot{}, nil })
+	if err != nil {
+		b.Fatal(err)
+	}
+	release()
+	for b.Loop() {
+		got, release, err := cache.AcquireShared(b.Context(), scope, nil)
+		if err != nil || got == nil {
+			b.Fatal("cache miss")
+		}
+		release()
 	}
 }

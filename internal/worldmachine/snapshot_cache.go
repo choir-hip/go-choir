@@ -13,10 +13,10 @@ import (
 var errSnapshotLoadPanicked = errors.New("worldmachine: snapshot load panicked")
 
 const (
-	// snapshotLoadTimeout bounds a shared load, which no single caller's
-	// deadline cancels. A full-scope load took about 27 s on the Paper VM
-	// (2026-12-22), longer than the 15 s capture-ingest deadline.
-	snapshotLoadTimeout = 90 * time.Second
+	// On Paper (2026-12-30), 1,352,540 headers took 53.366 s and only
+	// 368,890 bodies had arrived at the old 90 s cutoff. Give the shared
+	// load time to warm the cache. Each waiter still owns its deadline.
+	snapshotLoadTimeout = 5 * time.Minute
 	// maxPendingWrites bounds the writes held for replay onto an in-flight
 	// load; past it the load is dropped from the cache.
 	maxPendingWrites = 4096

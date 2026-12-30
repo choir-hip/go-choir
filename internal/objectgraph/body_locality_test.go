@@ -48,8 +48,8 @@ func TestBodyLocality(t *testing.T) {
 	}
 	dup := append([]HeaderRow(nil), h...)
 	for i := range dup {
-		if dup[i].ObjID == 257 {
-			dup[i].ObjID = 256
+		if dup[i].ObjID == snapshotBodyBatch+1 {
+			dup[i].ObjID = snapshotBodyBatch
 		}
 	}
 	if _, err := read(context.Background(), dup); !errors.Is(err, ErrMissingBody) {
@@ -100,7 +100,7 @@ func TestBodyLocalityRejectsMissingMiddleAndDuplicate(t *testing.T) {
 
 func TestBodyLocalityNoTemporarySort(t *testing.T) {
 	db, _ := openSplitStore(t)
-	for _, n := range []int{1, 3, snapshotFetchBatch - 1, snapshotFetchBatch} {
+	for _, n := range []int{1, 3, snapshotBodyBatch - 1, snapshotBodyBatch} {
 		ids := make([]any, n)
 		for i := range ids {
 			ids[i] = i + 1
@@ -114,7 +114,7 @@ func TestBodyLocalityNoTemporarySort(t *testing.T) {
 
 func TestBodyLocalityPinnedRowReuse(t *testing.T) {
 	write, read := openTestDBs(t)
-	const n = snapshotFetchBatch + 1
+	const n = snapshotBodyBatch + 1
 	if _, err := write.Exec("CREATE TABLE og_bodies(obj_id INTEGER PRIMARY KEY, body BLOB);"); err != nil {
 		t.Fatal(err)
 	}
