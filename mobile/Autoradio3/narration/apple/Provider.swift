@@ -18,8 +18,8 @@ final class SpeechSynthesisModule: ExactModule {
     let output = try SpeechOutput { [weak self] output, success in
       guard let self, self.file === output, let reply = self.reply else { return }
       self.reply = nil
-      self.voice = nil
       if success {
+        self.voice = nil
         reply.resume(returning: SpeechFile(url: "app:/tmp/autoradio/" + output.name))
       } else {
         self.stop()

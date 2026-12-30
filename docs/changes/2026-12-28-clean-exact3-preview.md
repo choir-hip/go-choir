@@ -2726,3 +2726,7 @@ player and the background probe saw 3,995 ms paused, 3,998 ms playing
 and 5,819 ms paused for the same story. Onscreen Pause, Resume and Stop
 also worked. See the [replay](../evidence/k26-ui-perf-2026-12-29.md#media-controls-on-a-physical-android-phone).
 The iOS completion correction still needs simulator proof.
+
+On a file write failure the Apple completion closure must keep the
+synthesizer until Stop detaches the delegate and cancels production.
+Only successful completion can release it directly.
