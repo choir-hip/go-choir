@@ -121,3 +121,21 @@ snapshot calculation. Cross-process clocks remain outside this proof.
 CI 52625655006 flagged the unbounded embedder release in the purge
 fixture. A failed purge could strand the worker. Bound both the worker
 and its completion wait using one cancellable test deadline.
+
+### December 30 — a write timestamp can precede visibility
+
+At 24c7023f25 the vector worker samples ready_at in a savepoint before
+committing the surrounding transaction. In TestCaptureReadinessVisibilityBoundary
+a second PostgreSQL reader queried the window ending at 10:00 while a
+09:59:59 readiness write was open. It saw zero rows. After the writer
+committed at the simulated time 10:00:01, the identical window returned
+one row. The disposable test exercised the readiness savepoint directly.
+It did not measure actual Paper transaction durations.
+
+A replay using ready_at alone could expose a capture to an earlier edition.
+Keep the observation for diagnostics. Require separate evidence of committed
+visibility for replay, including when an edition falls between the write and
+commit. Refuse missing evidence after a crash and preserve the first proof
+on re-embedding. No clock reconstructed from mutable object metadata can
+close this gap. A bound observed after commit can exclude some material that
+was already visible. It cannot establish the exact commit instant.
