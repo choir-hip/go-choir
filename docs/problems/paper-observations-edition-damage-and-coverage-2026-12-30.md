@@ -55,3 +55,9 @@ Classify integrity at the shared manifest boundary and before the parent
 state exclusion. Keep the public route predicate unchanged. Test typed
 refusals through the direct and scheduled paths alongside genuine private
 and merged stories. Other storage errors must remain distinguishable.
+
+The initial integrity check required visibility even though the publishing
+API accepts an empty object or route alone. That would turn valid nonpublic
+stories into a refusal. Validate the object and the types of supplied
+fields separately from eligibility. A null route cannot prove public
+access even though the public reader decodes it to a zero string.
