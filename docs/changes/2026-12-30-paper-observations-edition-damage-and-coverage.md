@@ -81,3 +81,9 @@ and a tombstoned first version edge made revision two appear first.
 The observation reader now refuses such chains and rejects repeated
 visibility or route fields while decoding the selected manifest.
 Revert the shared query and chain validation commit to undo this step.
+
+A version with a tombstoned manifest link or repeated outer access_policy
+now produces an unavailable observation. Both fixtures previously produced
+an observed edition. The tests include valid public and nonpublic objects,
+duplicate string fields and repeated embedding query parameters. The public
+reader stays unchanged. Revert this manifest validation commit to undo it.

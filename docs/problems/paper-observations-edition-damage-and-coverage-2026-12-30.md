@@ -73,3 +73,12 @@ can make a surviving second revision appear to be the first. A missing
 edge with no tombstone outside the interval remains unprovable from the
 surviving chain alone. The front checks the selected manifest and the
 interval checks its events, without certifying every historical artifact.
+
+### Manifest identity before decoding
+
+The writer emits one manifest edge per publication version. A read that
+discards a tombstoned link next to a live one cannot distinguish a
+replacement from an intact history. Likewise the JSON decoder could
+overwrite an entire access_policy before validating its fields. Check
+cardinality before applying visibility at both layers. The observer
+does not reconstruct a physically deleted link without surviving evidence.

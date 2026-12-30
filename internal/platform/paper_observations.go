@@ -1234,9 +1234,7 @@ func (r *paperObsTxReader) listEdgesByKind(ctx context.Context, fromID string, k
 		if err != nil {
 			return nil, err
 		}
-		if kind == "has_version" || !edge.Tombstone {
-			out = append(out, edge)
-		}
+		out = append(out, edge)
 	}
 	return out, rows.Err()
 }
@@ -1283,6 +1281,20 @@ func (f *observedPolicyField) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// Capture the outer field before RawMessage can overwrite a prior policy.
+type observedManifestPolicy struct {
+	raw      json.RawMessage
+	repeated bool
+}
+
+func (p *observedManifestPolicy) UnmarshalJSON(raw []byte) error {
+	if p.raw != nil {
+		p.repeated = true
+		return nil
+	}
+	return p.raw.UnmarshalJSON(raw)
+}
+
 func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID string) (frontManifestFields, string, error) {
 	var out frontManifestFields
 	edges, err := r.listEdgesByKind(ctx, versionCanonicalID, "has_manifest")
@@ -1291,6 +1303,11 @@ func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID
 	}
 	if len(edges) == 0 {
 		return out, "missing_manifest", nil
+	}
+	for _, edge := range edges {
+		if edge.Tombstone {
+			return out, "tombstoned_manifest_edge", nil
+		}
 	}
 	if len(edges) > 1 {
 		return out, "duplicate_manifest_edge", nil
@@ -1308,9 +1325,17 @@ func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID
 	if obj.Tombstone {
 		return out, "tombstoned_manifest", nil
 	}
-	if err := json.Unmarshal(obj.Body, &out); err != nil {
+	wire := struct {
+		*frontManifestFields
+		Policy observedManifestPolicy `json:"access_policy"`
+	}{frontManifestFields: &out}
+	if err := json.Unmarshal(obj.Body, &wire); err != nil {
 		return out, "corrupt_manifest", nil
 	}
+	if wire.Policy.repeated {
+		return out, "corrupt_manifest_policy", nil
+	}
+	out.AccessPolicy = wire.Policy.raw
 	// A route refusal only establishes exclusion for a readable policy.
 	// Keep the actual routing decision with the public front predicate.
 	var policy *struct {
