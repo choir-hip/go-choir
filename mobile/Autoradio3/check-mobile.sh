@@ -34,9 +34,15 @@ bun -e '
   if ("audio_session" in m) throw Error("native stage must omit audio_session so local/autoradio-deck owns it");
 ' "$work/ios/app.json"
 
-grep -q 'AVSpeechSynthesizer' "$work/ios/modules/autoradio-deck/apple/Provider.swift"
-grep -q 'synthesizeToFile(' "$work/android/modules/autoradio-deck/android/Deck.kt"
+grep -q 'MesmDeckSynthesizer' "$work/ios/modules/autoradio-deck/apple/Provider.swift"
+grep -q 'ClipLocator' "$work/ios/modules/autoradio-deck/apple/Provider.swift"
+grep -q 'MesmDeckSynthesizer' "$work/android/modules/autoradio-deck/android/Deck.kt"
+grep -q 'ClipLocator' "$work/android/modules/autoradio-deck/android/Deck.kt"
 grep -q 'DeckService' "$work/android/android/AndroidManifest.xml"
+test -f "$work/ios/assets/mesm/v3/models/v3.pdn"
+test -f "$work/ios/assets/mesm-glue/mesm.bundle.js"
+test -f "$work/android/assets/mesm/v3/models/v3.pdn"
+test -f "$work/android/assets/mesm-glue/mesm.bundle.js"
 grep -q 'Noto Serif' "$work/android/app.contract"
 if grep -q 'Noto Serif' "$work/ios/app.contract"; then
   echo "Unexpected Noto Serif reference in iOS app.contract" >&2

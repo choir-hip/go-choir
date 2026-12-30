@@ -1,0 +1,465 @@
+// On-device Mesm voice synthesis for local/autoradio-deck on iOS/iPadOS.
+// Runs the bundled publisher JS front end and import-free WebAssembly engines
+// (Heart v3 + compact Phonon cast: Heart, Miles, Maeve, Hadley) inside one
+// dedicated-thread JavaScriptCore context, writing 24 kHz 16-bit mono PCM WAV
+// files for AVPlayer background playback. Zero WKWebView and zero C++ libraries.
+import Foundation
+import JavaScriptCore
+
+enum MesmDeckError: Error, LocalizedError {
+  case resourcesMissing(String)
+  case voiceUnavailable(String)
+  case script(String)
+  case timedOut(String)
+  case noAudio(String)
+
+  var errorDescription: String? {
+    switch self {
+    case .resourcesMissing(let m): return "Mesm resources missing: \(m)"
+    case .voiceUnavailable(let v): return "Mesm voice unavailable: \(v)"
+    case .script(let m): return "Mesm script error: \(m)"
+    case .timedOut(let m): return "Mesm timed out: \(m)"
+    case .noAudio(let m): return "Mesm made no audio: \(m)"
+    }
+  }
+}
+
+enum MesmDeckCast {
+  static let compact = ["heart", "miles", "maeve", "hadley"]
+
+  static func normalized(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if trimmed.isEmpty || trimmed == "auto" { return "auto" }
+    return compact.contains(trimmed) ? trimmed : "heart"
+  }
+}
+
+private struct MesmDeckProfile: Sendable {
+  let gainDb: Double
+  let leadingSilenceMs: Double
+  let trailingGapScale: Double
+
+  private static let profiles: [String: MesmDeckProfile] = [
+    "heart": .init(gainDb: 2.4, leadingSilenceMs: 20, trailingGapScale: 1.0),
+    "miles": .init(gainDb: 2.8, leadingSilenceMs: 20, trailingGapScale: 0.597),
+    "maeve": .init(gainDb: 1.4, leadingSilenceMs: 20, trailingGapScale: 0.756),
+    "hadley": .init(gainDb: 2.2, leadingSilenceMs: 20, trailingGapScale: 0.496),
+  ]
+
+  static func forVoice(_ voice: String) -> MesmDeckProfile {
+    profiles[voice] ?? profiles["heart"]!
+  }
+}
+
+private enum MesmDeckText {
+  static let sampleRate = 24_000
+  static let frame = 240
+  static let silentPeak: Float = 0.005
+  private static let abbrev = try! NSRegularExpression(
+    pattern: #"(?:^|[\s"“(])(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Prof|Rev|Gen|Gov|Sen|Rep|Capt|Lt|Col|Sgt|Adm|Mt|Ft|No|Nos|vs|etc|Inc|Ltd|Co|Corp|Bros|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|[A-Z]|(?:[A-Za-z]\.)+[A-Za-z])\.$"#
+  )
+
+  static func hasWords(_ s: String) -> Bool {
+    s.unicodeScalars.contains { sc in
+      switch sc.properties.generalCategory {
+      case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+           .decimalNumber, .letterNumber, .otherNumber:
+        return true
+      default:
+        return false
+      }
+    }
+  }
+
+  static func firstLoud(_ y: [Float]) -> Int? {
+    for (i, s) in y.enumerated() {
+      let a = abs(s)
+      if a >= silentPeak && a.isFinite { return i }
+    }
+    return nil
+  }
+
+  static func splitSentences(_ text: String) -> [String] {
+    let normalized = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    guard !normalized.isEmpty else { return [] }
+    let chars = Array(normalized)
+    let punct: Set<Character> = [".", "!", "?", "…"]
+    let closers: Set<Character> = ["\"", "”", "’", "'", ")", "]"]
+    func starter(_ c: Character) -> Bool {
+      if c == "\"" || c == "“" || c == "(" { return true }
+      guard c.unicodeScalars.count == 1 else { return false }
+      let v = c.unicodeScalars.first!.value
+      return (v >= 65 && v <= 90) || (v >= 48 && v <= 57)
+    }
+    var pieces: [String] = []
+    var start = 0
+    var i = 0
+    while i < chars.count {
+      if punct.contains(chars[i]) {
+        var j = i + 1
+        while j < chars.count && closers.contains(chars[j]) { j += 1 }
+        var k = j
+        while k < chars.count && chars[k].isWhitespace { k += 1 }
+        if k > j && k < chars.count && starter(chars[k]) {
+          let part = String(chars[start..<j]).trimmingCharacters(in: .whitespacesAndNewlines)
+          if !part.isEmpty { pieces.append(part) }
+          start = k
+          i = k
+          continue
+        }
+      }
+      i += 1
+    }
+    if start < chars.count {
+      let part = String(chars[start...]).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !part.isEmpty { pieces.append(part) }
+    }
+    var out: [String] = []
+    for p in pieces {
+      if let last = out.last,
+         abbrev.firstMatch(in: last, options: [], range: NSRange(location: 0, length: (last as NSString).length)) != nil {
+        out[out.count - 1] = last + " " + p
+      } else {
+        out.append(p)
+      }
+    }
+    return out
+  }
+
+  private static func edges(_ y: [Float]) -> (Int, Int)? {
+    guard y.count >= frame else { return nil }
+    var db: [Double] = []
+    db.reserveCapacity(y.count / frame)
+    var o = 0
+    while o + frame <= y.count {
+      var sum = 0.0
+      for i in o..<(o + frame) {
+        let s = Double(y[i])
+        sum += s * s
+      }
+      db.append(10 * log10(sum / Double(frame) + 1e-12))
+      o += frame
+    }
+    guard let peak = db.max() else { return nil }
+    let floor = peak - 35
+    guard let first = db.firstIndex(where: { $0 > floor }),
+          let last = db.lastIndex(where: { $0 > floor }) else { return nil }
+    return (first * frame, (last + 1) * frame)
+  }
+
+  private static func fadeIn(_ i: Int) -> Float { Float(i) / Float(frame - 1) }
+
+  static func joinSentence(_ raw: [Float], index: Int, last: Bool, profile: MesmDeckProfile) -> [Float] {
+    var y = raw.map { $0.isFinite ? $0 : 0 }
+    if profile.trailingGapScale != 1, let e = edges(y) {
+      let lead = Int((profile.leadingSilenceMs / 1000.0 * Double(sampleRate)).rounded())
+      if index > 0 && e.0 > lead {
+        y = Array(y[(e.0 - lead)...])
+        for k in 0..<min(frame, y.count) { y[k] *= fadeIn(k) }
+      }
+      let end = edges(y)?.1 ?? y.count
+      let keep = Int(Double(y.count - end) * profile.trailingGapScale)
+      if !last && keep < y.count - end {
+        y = Array(y[0..<(end + keep)])
+        for k in 0..<min(frame, y.count) { y[y.count - 1 - k] *= fadeIn(k) }
+      }
+    }
+    let gain = pow(10.0, profile.gainDb / 20.0)
+    for i in 0..<y.count {
+      let s = Float(Double(y[i]) * gain)
+      let a = abs(s)
+      if a <= 0.9 {
+        y[i] = s
+      } else {
+        let sign: Double = s < 0 ? -1 : (s > 0 ? 1 : 0)
+        let lim = sign * (0.9 + 0.1 * tanh(Double(a - 0.9) / 0.1))
+        y[i] = Float(max(-1.0, min(1.0, lim)))
+      }
+    }
+    return y
+  }
+
+  static func encodeWav16(_ pcm: [Float]) -> Data {
+    let dataSize = pcm.count * 2
+    var data = Data(capacity: 44 + dataSize)
+    func put(_ s: String) { data.append(contentsOf: s.utf8) }
+    func putU32(_ v: UInt32) { var le = v.littleEndian; withUnsafeBytes(of: &le) { data.append(contentsOf: $0) } }
+    func putU16(_ v: UInt16) { var le = v.littleEndian; withUnsafeBytes(of: &le) { data.append(contentsOf: $0) } }
+    put("RIFF"); putU32(UInt32(36 + dataSize)); put("WAVE")
+    put("fmt "); putU32(16); putU16(1); putU16(1)
+    putU32(UInt32(sampleRate)); putU32(UInt32(sampleRate * 2)); putU16(2); putU16(16)
+    put("data"); putU32(UInt32(dataSize))
+    var sampleBytes = Data(count: dataSize)
+    sampleBytes.withUnsafeMutableBytes { raw in
+      let dst = raw.bindMemory(to: Int16.self)
+      for i in 0..<pcm.count {
+        let clamped = max(-1.0 as Float, min(1.0 as Float, pcm[i].isFinite ? pcm[i] : 0))
+        dst[i] = Int16(max(-32768.0, min(32767.0, Double(clamped) * 32767.0))).littleEndian
+      }
+    }
+    data.append(sampleBytes)
+    return data
+  }
+}
+
+private final class MesmCancelFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+  func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+  var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+}
+
+final class MesmDeckSynthesizer: @unchecked Sendable {
+  static let shared = MesmDeckSynthesizer()
+
+  private let lock = NSLock()
+  private let cond = NSCondition()
+  private var pending: [() -> Void] = []
+  private var threadStarted = false
+  private var ctx: JSContext?
+  private var lastError = ""
+  private var rotationIndex = 0
+  private var assignedVoice: [String: String] = [:]
+
+  private func locateBundle() -> (assets: URL, glue: URL)? {
+    let fm = FileManager.default
+    let candidates: [(URL, URL)] = [
+      (
+        Bundle.main.bundleURL.appendingPathComponent("assets/mesm", isDirectory: true),
+        Bundle.main.bundleURL.appendingPathComponent("assets/mesm-glue/mesm.bundle.js")
+      ),
+      (
+        (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("assets/mesm", isDirectory: true),
+        (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("assets/mesm-glue/mesm.bundle.js")
+      ),
+    ]
+    for (assets, glue) in candidates {
+      let model = assets.appendingPathComponent("v3/models/v3.pdn").path
+      let wasm = assets.appendingPathComponent("v3/engine/pdn.wasm").path
+      if fm.fileExists(atPath: model) && fm.fileExists(atPath: wasm) && fm.fileExists(atPath: glue.path) {
+        return (assets, glue)
+      }
+    }
+    return nil
+  }
+
+  func isAvailable() -> Bool {
+    locateBundle() != nil
+  }
+
+  func availableVoices() -> [String] {
+    guard let located = locateBundle() else { return [] }
+    let fm = FileManager.default
+    var out = ["heart"]
+    let pvWasm = located.assets.appendingPathComponent("pv/engine/pdn.wasm").path
+    if fm.fileExists(atPath: pvWasm) {
+      for v in MesmDeckCast.compact where v != "heart" {
+        if fm.fileExists(atPath: located.assets.appendingPathComponent("voices/\(v).pdn").path) {
+          out.append(v)
+        }
+      }
+    }
+    return out
+  }
+
+  func resolveVoice(itemId: String, requested: String) -> String {
+    let avail = availableVoices()
+    guard !avail.isEmpty else { return "heart" }
+    let norm = MesmDeckCast.normalized(requested)
+    if norm != "auto" {
+      return avail.contains(norm) ? norm : "heart"
+    }
+    lock.lock(); defer { lock.unlock() }
+    if !itemId.isEmpty, let kept = assignedVoice[itemId], avail.contains(kept) {
+      return kept
+    }
+    let chosen = avail[rotationIndex % avail.count]
+    rotationIndex += 1
+    if !itemId.isEmpty {
+      if assignedVoice.count >= 64 { assignedVoice.removeAll(keepingCapacity: true) }
+      assignedVoice[itemId] = chosen
+    }
+    return chosen
+  }
+
+  func resetRotation() {
+    lock.lock(); assignedVoice.removeAll(); rotationIndex = 0; lock.unlock()
+  }
+
+  private func ensureThread() {
+    lock.lock(); defer { lock.unlock() }
+    if threadStarted { return }
+    threadStarted = true
+    let t = Thread { [weak self] in
+      guard let self else { return }
+      while true {
+        self.cond.lock()
+        while self.pending.isEmpty { self.cond.wait() }
+        let job = self.pending.removeFirst()
+        self.cond.unlock()
+        job()
+      }
+    }
+    t.name = "choir.autoradio3.mesm"
+    t.qualityOfService = .userInitiated
+    t.start()
+  }
+
+  private func enqueue(_ task: @escaping () -> Void) {
+    cond.lock(); pending.append(task); cond.signal(); cond.unlock()
+  }
+
+  private func scriptString(_ text: String) -> String {
+    if let d = try? JSONSerialization.data(withJSONObject: [text], options: []),
+       let s = String(data: d, encoding: .utf8), s.count >= 2 {
+      return String(s.dropFirst().dropLast())
+    }
+    return "\"\""
+  }
+
+  private func createContext(assets: URL, glue: URL) throws {
+    let ctx = JSContext()!
+    ctx.exceptionHandler = { [weak self] _, e in self?.lastError = e?.toString() ?? "JS exception" }
+    let read: @convention(block) (String) -> String = { path in
+      var rel = path
+      while rel.hasPrefix("/") { rel.removeFirst() }
+      if rel.isEmpty || rel.contains("..") { return "" }
+      let file = assets.appendingPathComponent(rel)
+      guard let data = try? Data(contentsOf: file) else { return "" }
+      return data.base64EncodedString()
+    }
+    ctx.setObject(unsafeBitCast(read, to: JSValue.self), forKeyedSubscript: "__mesmReadBase64" as NSString)
+    let source = try String(contentsOf: glue, encoding: .utf8)
+    lastError = ""
+    ctx.evaluateScript(source)
+    if !lastError.isEmpty {
+      let e = lastError; lastError = ""
+      throw MesmDeckError.script(e)
+    }
+    self.ctx = ctx
+  }
+
+  private func resetContext() { ctx = nil; lastError = "" }
+
+  private func pump(_ ctx: JSContext, timeout: TimeInterval, cancelled: @escaping @Sendable () -> Bool) throws -> JSValue? {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+      if cancelled() { throw CancellationError() }
+      RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+      if cancelled() { throw CancellationError() }
+      if let busy = ctx.evaluateScript("globalThis.__mesmBusy"), busy.isBoolean, busy.toBool() == false {
+        if let e = ctx.evaluateScript("globalThis.__mesmErr"), !e.isNull, !e.isUndefined {
+          throw MesmDeckError.script(e.toString() ?? "unknown error")
+        }
+        return ctx.evaluateScript("globalThis.__mesmOut")
+      }
+      if let e = ctx.evaluateScript("globalThis.__mesmErr"), !e.isNull, !e.isUndefined, let s = e.toString(), !s.isEmpty {
+        throw MesmDeckError.script(s)
+      }
+    }
+    throw MesmDeckError.timedOut("synthesize")
+  }
+
+  private func synthSentenceOnThread(
+    _ sentence: String,
+    voice: String,
+    rate: Double,
+    assets: URL,
+    glue: URL,
+    cancelled: @escaping @Sendable () -> Bool
+  ) throws -> [Float] {
+    if cancelled() { throw CancellationError() }
+    if ctx == nil { try createContext(assets: assets, glue: glue) }
+    guard let ctx else { throw MesmDeckError.script("missing JSContext") }
+    let vJSON = scriptString(voice)
+    let tJSON = scriptString(sentence)
+    let speed = max(0.5, min(3.0, rate))
+    let evicted = ctx.evaluateScript("MesmNative.selectVoice(\(vJSON))")
+    if !lastError.isEmpty { let e = lastError; lastError = ""; resetContext(); throw MesmDeckError.script(e) }
+    if evicted?.isBoolean == true, evicted?.toBool() == true {
+      JSGarbageCollect(ctx.jsGlobalContextRef)
+    }
+    let script = """
+    globalThis.__mesmErr = null; globalThis.__mesmOut = null; globalThis.__mesmBusy = true;
+    MesmNative.synthBase64(\(vJSON), \(tJSON), \(speed)).then(
+      b64 => { globalThis.__mesmOut = b64; globalThis.__mesmBusy = false; },
+      e => { globalThis.__mesmErr = String(e && e.stack || e); globalThis.__mesmBusy = false; }
+    );
+    """
+    ctx.evaluateScript(script)
+    if !lastError.isEmpty { let e = lastError; lastError = ""; resetContext(); throw MesmDeckError.script(e) }
+    let out: JSValue?
+    do { out = try pump(ctx, timeout: 90, cancelled: cancelled) }
+    catch { resetContext(); throw error }
+    if cancelled() { throw CancellationError() }
+    guard let b64 = out?.toString() else { throw MesmDeckError.noAudio(String(sentence.prefix(60))) }
+    if b64.isEmpty { return [] }
+    guard let data = Data(base64Encoded: b64), data.count >= 4 else {
+      throw MesmDeckError.noAudio(String(sentence.prefix(60)))
+    }
+    let count = data.count / MemoryLayout<Float>.size
+    return data.withUnsafeBytes { raw in
+      Array(raw.bindMemory(to: Float.self).prefix(count))
+    }
+  }
+
+  func synthesizeToWav(itemId: String, text: String, voice: String, rate: Double = 1.0) async throws -> URL {
+    guard let located = locateBundle() else {
+      throw MesmDeckError.resourcesMissing("assets/mesm or assets/mesm-glue/mesm.bundle.js")
+    }
+    let voiceID = resolveVoice(itemId: itemId, requested: voice)
+    let profile = MesmDeckProfile.forVoice(voiceID)
+    let sentences = MesmDeckText.splitSentences(text)
+    guard !sentences.isEmpty else { throw MesmDeckError.noAudio("empty text") }
+    let hasWords = sentences.contains { MesmDeckText.hasWords($0) }
+    ensureThread()
+    let flag = MesmCancelFlag()
+
+    let pcm: [Float] = try await withTaskCancellationHandler(operation: {
+      if Task.isCancelled { throw CancellationError() }
+      return try await withCheckedThrowingContinuation { cont in
+        enqueue { [self] in
+          if flag.isCancelled { cont.resume(throwing: CancellationError()); return }
+          do {
+            var joined: [Float] = []
+            var sounded = false
+            var silentRun = 0
+            for (index, sentence) in sentences.enumerated() {
+              if flag.isCancelled { throw CancellationError() }
+              if !MesmDeckText.hasWords(sentence) { continue }
+              let raw = try synthSentenceOnThread(
+                sentence,
+                voice: voiceID,
+                rate: rate,
+                assets: located.assets,
+                glue: located.glue,
+                cancelled: { flag.isCancelled }
+              )
+              if flag.isCancelled { throw CancellationError() }
+              if MesmDeckText.firstLoud(raw) == nil {
+                silentRun += 1
+                if silentRun >= 3 { throw MesmDeckError.noAudio("three silent sentences") }
+                continue
+              }
+              silentRun = 0
+              sounded = true
+              let shaped = MesmDeckText.joinSentence(raw, index: index, last: index == sentences.count - 1, profile: profile)
+              joined.append(contentsOf: shaped)
+            }
+            if hasWords && !sounded { throw MesmDeckError.noAudio("silent output") }
+            cont.resume(returning: joined)
+          } catch {
+            cont.resume(throwing: error)
+          }
+        }
+      }
+    }, onCancel: { flag.cancel() })
+
+    guard !pcm.isEmpty else { throw MesmDeckError.noAudio("empty pcm") }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("autoradio-deck", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("mesm-\(UUID().uuidString).wav")
+    try MesmDeckText.encodeWav16(pcm).write(to: file, options: .atomic)
+    return file
+  }
+}

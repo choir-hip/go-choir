@@ -20,10 +20,14 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import exact.android.ExactModuleContext
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -82,6 +86,32 @@ suspend fun deckWipe(context: ExactModuleContext): DeckSnapshot {
     }
 }
 
+suspend fun deckSample(
+    context: ExactModuleContext,
+    text: String,
+    voice: String,
+    rate: Double,
+): DeckAck {
+    val engine = context.deck()
+    val app = context.androidContext?.applicationContext
+    return suspendCoroutine { reply ->
+        engine.main.post {
+            engine.playSample(app, text, voice, rate)
+            reply.resume(DeckAck(ok = true))
+        }
+    }
+}
+
+suspend fun deckStopSample(context: ExactModuleContext): DeckAck {
+    val engine = context.deck()
+    return suspendCoroutine { reply ->
+        engine.main.post {
+            engine.stopSample()
+            reply.resume(DeckAck(ok = true))
+        }
+    }
+}
+
 suspend fun deckObserve(
     context: ExactModuleContext,
     emit: suspend (DeckSnapshot) -> Unit,
@@ -104,9 +134,10 @@ private class DeckSubscription {
     var waiting: Continuation<DeckSnapshot?>? = null
 }
 
-private data class ReadySpeech(
+private data class ReadyMedia(
     val id: String,
-    val text: String,
+    val kind: String,
+    val key: String,
     val voice: String,
     val file: File,
 )
@@ -157,7 +188,20 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     private var activeSynth: SynthJob? = null
     private var queuedPrefetch: SynthJob? = null
     private var synthRunning: String? = null
-    private var prefetched: ReadySpeech? = null
+    private var prefetched: ReadyMedia? = null
+    private val workExecutor: ExecutorService = Executors.newCachedThreadPool { r ->
+        Thread(r, "choir-deck-work").apply { isDaemon = true }
+    }
+    private var activeWorkJob: Future<*>? = null
+    private var prefetchWorkJob: Future<*>? = null
+    private var prefetchTargetId: String? = null
+    private var prefetchGeneration: Long = 0L
+    private var sampleWorkJob: Future<*>? = null
+    private var samplePlayer: MediaPlayer? = null
+    private var sampleFile: File? = null
+    private var sampleGeneration: Long = 0L
+    private var mesmEngine: MesmDeckSynthesizer? = null
+    private var clipLocator: ClipLocator? = null
 
     private val subscribers = mutableSetOf<DeckSubscription>()
     private var lastSnapshot = buildSnapshot()
@@ -166,6 +210,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 main.post {
+                    stopSample()
                     if (state == "playing" || state == "starting") {
                         pauseByUser()
                     }
@@ -221,6 +266,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         nextTicket: Double,
     ): DeckSnapshot {
         if (app != null) appContext = app
+        stopSample()
         rate = clampRate(nextRate)
         ticket = nextTicket
         upcoming.clear()
@@ -237,7 +283,10 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         upcoming.clear()
         upcoming.addAll(queue)
         val firstId = upcoming.firstOrNull()?.id
-        if (prefetched != null && prefetched?.id != firstId) {
+        if ((prefetched != null && prefetched?.id != firstId) ||
+            (prefetchWorkJob != null && prefetchTargetId != firstId) ||
+            (queuedPrefetch != null && queuedPrefetch?.itemId != firstId)
+        ) {
             discardPrefetch()
         }
         if (state == "playing") {
@@ -263,6 +312,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
 
     fun wipe(): DeckSnapshot {
         stopAll()
+        runCatching { clipLocator?.wipe() }
         return lastSnapshot
     }
 
@@ -350,12 +400,14 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     private fun handleFocusChange(change: Int) {
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> {
+                stopSample()
                 abandonFocusOnly()
                 if (state == "playing" || state == "starting") {
                     pauseByUser()
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                stopSample()
                 if (state == "playing" || state == "starting") {
                     interrupted = true
                     pausePlayerOnly()
@@ -457,6 +509,8 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     }
 
     private fun startItem(item: DeckItem, preserveEnded: Boolean) {
+        stopSample()
+        cancelInflightPrefetch()
         generation += 1L
         val gen = generation
         stopTicker()
@@ -487,6 +541,52 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             return
         }
 
+        if (item.kind == "clip") {
+            val clip = PodcastClip.parseRecord(item.clipRecord)
+            if (clip == null || !clip.isRelocatable) {
+                failCurrent(gen, "No verifiable excerpt.")
+                return
+            }
+            val ready = prefetched
+            if (ready != null && ready.id == item.id && ready.kind == "clip" && ready.key == item.clipRecord && ready.file.isFile && ready.file.length() > 44) {
+                prefetched = null
+                preparePlayer(url = null, file = ready.file, startSec = 0.0, gen = gen)
+                return
+            }
+            val locator = ensureClipLocator()
+            if (locator == null) {
+                failCurrent(gen, "Unable to allocate clip cache.")
+                return
+            }
+            activeWorkJob = workExecutor.submit {
+                val loc = try {
+                    locator.locate(clip)
+                } catch (_: InterruptedException) {
+                    return@submit
+                } catch (_: Exception) {
+                    ClipLocation.Refused("Could not load this excerpt.")
+                }
+                main.post {
+                    if (generation != gen || closed) return@post
+                    activeWorkJob = null
+                    when (loc) {
+                        is ClipLocation.Located -> {
+                            val owned = copyToOwnedFile(loc.clip.file)
+                            if (owned != null) {
+                                preparePlayer(url = null, file = owned, startSec = 0.0, gen = gen)
+                            } else {
+                                failCurrent(gen, "Could not load this excerpt.")
+                            }
+                        }
+                        is ClipLocation.Refused -> {
+                            failCurrent(gen, "Could not verify this excerpt.")
+                        }
+                    }
+                }
+            }
+            return
+        }
+
         val spoken = item.text.trim()
         if (spoken.isEmpty()) {
             failCurrent(gen, "No spoken summary is available for this story.")
@@ -494,9 +594,43 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         }
 
         val ready = prefetched
-        if (ready != null && ready.id == item.id && ready.text == spoken && ready.voice == item.voice && ready.file.isFile && ready.file.length() > 44) {
+        if (ready != null && ready.id == item.id && ready.kind == "speech" && ready.key == spoken && ready.voice == item.voice && ready.file.isFile && ready.file.length() > 44) {
             prefetched = null
             preparePlayer(url = null, file = ready.file, startSec = item.start.coerceAtLeast(0.0), gen = gen)
+            return
+        }
+
+        val mesm = ensureMesm()
+        if (mesm != null && mesm.isAvailable()) {
+            val itemId = item.id
+            val voice = item.voice
+            val startSec = item.start.coerceAtLeast(0.0)
+            activeWorkJob = workExecutor.submit {
+                val file = try {
+                    val t0 = System.currentTimeMillis()
+                    val out = mesm.synthesizeToWav(itemId, spoken, voice, 1.0)
+                    Log.i("AutoradioDeck", "mesm ready voice=$voice bytes=${out.length()} ms=${System.currentTimeMillis() - t0}")
+                    out
+                } catch (_: InterruptedException) {
+                    return@submit
+                } catch (e: Exception) {
+                    Log.e("AutoradioDeck", "mesm synth failed voice=$voice", e)
+                    null
+                }
+                main.post {
+                    if (generation != gen || closed) {
+                        file?.delete()
+                        return@post
+                    }
+                    activeWorkJob = null
+                    if (file != null && file.isFile && file.length() > 44) {
+                        preparePlayer(url = null, file = file, startSec = startSec, gen = gen)
+                    } else {
+                        file?.delete()
+                        failCurrent(gen, "Could not read this summary.")
+                    }
+                }
+            }
             return
         }
 
@@ -667,6 +801,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     }
 
     private fun resumeByUser() {
+        stopSample()
         val item = current ?: return
         userPaused = false
         interrupted = false
@@ -714,14 +849,109 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         emit()
     }
 
+    private fun ensureMesm(): MesmDeckSynthesizer? {
+        val app = appContext ?: return null
+        return mesmEngine ?: MesmDeckSynthesizer(app).also { mesmEngine = it }
+    }
+
+    private fun ensureClipLocator(): ClipLocator? {
+        val app = appContext ?: return null
+        return clipLocator ?: run {
+            val dir = File(app.cacheDir, "autoradio-clips").apply { mkdirs() }
+            ClipLocator(
+                fetcher = HttpUrlClipFetcher(),
+                decoder = AndroidClipDecoder(),
+                container = Mp3Container,
+                directory = dir,
+            ).also { clipLocator = it }
+        }
+    }
+
+    private fun copyToOwnedFile(source: File): File? {
+        val dir = speechDir() ?: return null
+        val ext = source.extension.ifEmpty { "mp3" }
+        val dst = File(dir, "clip-${UUID.randomUUID()}.$ext")
+        return runCatching {
+            source.copyTo(dst, overwrite = true)
+            dst
+        }.getOrNull()
+    }
+
+    fun playSample(app: Context?, text: String, voice: String, rate: Double) {
+        if (app != null && appContext == null) appContext = app
+        stopSample()
+        val sGen = sampleGeneration
+        if (state == "playing" || state == "starting") {
+            pauseByUser()
+        }
+        val spoken = text.trim()
+        if (spoken.isEmpty()) return
+        val mesm = ensureMesm()
+        if (mesm == null || !mesm.isAvailable()) return
+        val speed = clampRate(rate)
+        sampleWorkJob = workExecutor.submit {
+            val file = try {
+                mesm.synthesizeToWav("", spoken, voice, speed)
+            } catch (_: InterruptedException) {
+                return@submit
+            } catch (_: Exception) {
+                null
+            }
+            main.post {
+                if (closed || sampleGeneration != sGen || file == null || !file.isFile || file.length() <= 44) {
+                    file?.delete()
+                    return@post
+                }
+                if (!ensureSessionAndFocus()) {
+                    file.delete()
+                    return@post
+                }
+                val mp = MediaPlayer()
+                samplePlayer = mp
+                sampleFile = file
+                runCatching {
+                    mp.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    mp.setDataSource(file.absolutePath)
+                    mp.setOnCompletionListener { main.post { if (sampleGeneration == sGen) stopSample() } }
+                    mp.setOnErrorListener { _, _, _ -> main.post { if (sampleGeneration == sGen) stopSample() }; true }
+                    mp.prepare()
+                    mp.start()
+                }.onFailure {
+                    stopSample()
+                }
+            }
+        }
+    }
+
+    fun stopSample() {
+        sampleGeneration += 1L
+        sampleWorkJob?.cancel(true)
+        sampleWorkJob = null
+        val p = samplePlayer
+        samplePlayer = null
+        if (p != null) {
+            runCatching { p.stop() }
+            runCatching { p.release() }
+        }
+        sampleFile?.delete()
+        sampleFile = null
+    }
+
     private fun stopAll() {
         generation += 1L
         userPaused = true
         interrupted = false
+        stopSample()
         stopTicker()
         teardownPlayerOnly()
         cancelActiveSynth()
         discardPrefetch()
+        mesmEngine?.resetRotation()
         current = null
         upcoming.clear()
         endedIds.clear()
@@ -892,7 +1122,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             queuedPrefetch = null
             if (ok && pref.file.isFile && pref.file.length() > 44 && upcoming.firstOrNull()?.id == pref.itemId) {
                 prefetched?.file?.delete()
-                prefetched = ReadySpeech(pref.itemId, pref.text, pref.voice, pref.file)
+                prefetched = ReadyMedia(pref.itemId, "speech", pref.text, pref.voice, pref.file)
             } else {
                 pref.file.delete()
             }
@@ -901,6 +1131,8 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     }
 
     private fun cancelActiveSynth() {
+        activeWorkJob?.cancel(true)
+        activeWorkJob = null
         val old = activeSynth
         activeSynth = null
         if (old != null) {
@@ -910,7 +1142,11 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         }
     }
 
-    private fun discardPrefetch() {
+    private fun cancelInflightPrefetch() {
+        prefetchGeneration += 1L
+        prefetchWorkJob?.cancel(true)
+        prefetchWorkJob = null
+        prefetchTargetId = null
         val oldJob = queuedPrefetch
         queuedPrefetch = null
         if (oldJob != null) {
@@ -920,6 +1156,10 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             }
             oldJob.file.delete()
         }
+    }
+
+    private fun discardPrefetch() {
+        cancelInflightPrefetch()
         prefetched?.file?.delete()
         prefetched = null
     }
@@ -927,12 +1167,85 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     private fun maybePrefetchNext() {
         val next = upcoming.firstOrNull() ?: return
         if (next.kind == "audio") return
+        if (next.kind == "clip") {
+            val clip = PodcastClip.parseRecord(next.clipRecord) ?: return
+            if (!clip.isRelocatable) return
+            val ready = prefetched
+            if (ready != null && ready.id == next.id && ready.kind == "clip" && ready.key == next.clipRecord) return
+            if (prefetchWorkJob != null && prefetchTargetId == next.id) return
+            discardPrefetch()
+            val locator = ensureClipLocator() ?: return
+            val targetId = next.id
+            val record = next.clipRecord
+            prefetchTargetId = targetId
+            prefetchGeneration += 1L
+            val pgen = prefetchGeneration
+            prefetchWorkJob = workExecutor.submit {
+                val loc = try {
+                    locator.locate(clip)
+                } catch (_: InterruptedException) {
+                    return@submit
+                } catch (_: Exception) {
+                    ClipLocation.Refused("prefetch failed")
+                }
+                main.post {
+                    if (closed || prefetchGeneration != pgen || prefetchTargetId != targetId) return@post
+                    prefetchWorkJob = null
+                    prefetchTargetId = null
+                    if (upcoming.firstOrNull()?.id != targetId) {
+                        if (state == "playing") maybePrefetchNext()
+                        return@post
+                    }
+                    if (loc is ClipLocation.Located) {
+                        val owned = copyToOwnedFile(loc.clip.file)
+                        if (owned != null) {
+                            prefetched?.file?.delete()
+                            prefetched = ReadyMedia(targetId, "clip", record, "", owned)
+                        }
+                    }
+                }
+            }
+            return
+        }
         val spoken = next.text.trim()
         if (spoken.isEmpty()) return
         val ready = prefetched
-        if (ready != null && ready.id == next.id && ready.text == spoken && ready.voice == next.voice) return
-        if (queuedPrefetch?.itemId == next.id) return
+        if (ready != null && ready.id == next.id && ready.kind == "speech" && ready.key == spoken && ready.voice == next.voice) return
+        if (queuedPrefetch?.itemId == next.id || (prefetchWorkJob != null && prefetchTargetId == next.id)) return
         discardPrefetch()
+        val mesm = ensureMesm()
+        if (mesm != null && mesm.isAvailable()) {
+            val targetId = next.id
+            val targetVoice = next.voice
+            prefetchTargetId = targetId
+            prefetchGeneration += 1L
+            val pgen = prefetchGeneration
+            prefetchWorkJob = workExecutor.submit {
+                val file = try {
+                    mesm.synthesizeToWav(targetId, spoken, targetVoice, 1.0)
+                } catch (_: InterruptedException) {
+                    return@submit
+                } catch (_: Exception) {
+                    null
+                }
+                main.post {
+                    if (closed || prefetchGeneration != pgen || prefetchTargetId != targetId) {
+                        file?.delete()
+                        return@post
+                    }
+                    prefetchWorkJob = null
+                    prefetchTargetId = null
+                    if (upcoming.firstOrNull()?.id != targetId || file == null || !file.isFile || file.length() <= 44) {
+                        file?.delete()
+                        if (state == "playing") maybePrefetchNext()
+                        return@post
+                    }
+                    prefetched?.file?.delete()
+                    prefetched = ReadyMedia(targetId, "speech", spoken, targetVoice, file)
+                }
+            }
+            return
+        }
         requestSpeech(itemId = next.id, text = spoken, voice = next.voice, isPrefetch = true, gen = generation)
     }
 
@@ -943,9 +1256,15 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         }
         closed = true
         stopAll()
+        workExecutor.shutdownNow()
         subscribers.toList().forEach(::removeSubscriber)
         runCatching { tts?.shutdown() }
         tts = null
+        mesmEngine?.destroy()
+        mesmEngine = null
+        runCatching { clipLocator?.wipe() }
+        runCatching { clipLocator?.close() }
+        clipLocator = null
         speechDir()?.deleteRecursively()
     }
 }

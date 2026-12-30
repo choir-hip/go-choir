@@ -21,11 +21,13 @@ test('a pending cut or narration failure surfaces while paused and retries on Pl
   expect(failure).not.toContain('if playing &&');
   const toggle = between('  action togglePlay:', '  action advance(');
   expect(toggle).toContain('elif status == "Failed" || cutFailed:');
-  expect(toggle.split('elif status == "Failed" || cutFailed:')[1]).toContain('elapsed = 0\n          duration = 0\n          sounded = false\n          cutVoice = narrator\n          playSeq = playSeq + 1');
+  expect(toggle.split('elif status == "Failed" || cutFailed:')[1]).toContain('elapsed = 0\n          duration = 0\n          sounded = false\n          cutVoice = narratorId\n          playSeq = playSeq + 1');
 });
 
-test('native hosts delegate playback to local/autoradio-deck while Web keeps audio elements', () => {
-  expect(contract).toContain('use deckPlay, deckSyncQueue, deckAct, deckWipe, deckObserve, DeckItem, DeckSnapshot from "local/autoradio-deck"');
+test('native hosts delegate playback, verified clips, and voice previews to local/autoradio-deck while Web keeps audio elements', () => {
+  expect(contract).toContain('use deckPlay, deckSyncQueue, deckAct, deckWipe, deckSample, deckStopSample, deckObserve, DeckItem, DeckSnapshot, DeckAck from "local/autoradio-deck"');
+  expect(contract).toContain('clipRecord=(isClip ? track.record : "")');
+  expect(contract).toContain('send nativeSampleCmd = deckSample(text=voiceSampleText(value, pickedLabel), voice=value, rate=speed)');
   expect(contract).toContain('resource deck = deckObserve() when page.platform != "web" as shape DeckSnapshot else empty()');
   expect(contract).toContain('task followDeck when page.platform != "web" && current(deck) key=deck.seq:');
   expect(contract).toContain('if page.platform == "web":\n        if takeVisible && takePlaying != "":');
