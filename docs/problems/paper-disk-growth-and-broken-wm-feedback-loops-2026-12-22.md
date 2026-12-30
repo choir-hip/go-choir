@@ -105,3 +105,26 @@ flight, zero last pin seconds and its newest snapshot at 2026-12-28
 14:03:10 UTC. Its 23:44:22 evaluation was floor limited at 207,127 tail
 events. These counters do not count automatic SQLite checkpoints. No
 active capture was observed to explain the high water mark.
+
+### 2026-12-30 02:03 UTC · Adjacent full graph reads
+
+After the refresh to 5b6fc026175a the Paper published again. Guest WAL
+bytes rose from 67,108,864 at 01:55 to 569,882,552 at 02:03. All 14
+maintenance runs reported incomplete backfills with zero errors and resets.
+The last copied 107031 of 129802 frames. Repeated scope load timeouts,
+growing WAL and incomplete checkpoints may share a cause. The checkpoint
+can advance yet fail to catch up if each read takes a new mark before the
+next tick. These samples cannot identify the holder or rule out writer load.
+
+The existing full-snapshot slot supplies a boundary between transactions.
+Give the existing worker one retry there after an incomplete periodic pass.
+Keep the same threshold and failure backoff. Failure list for the drill
+
+- A new filtered read begins before the worker can use a released mark.
+- Reads trigger maintenance on an idle store or spin against another pin.
+- Cancellation or shutdown strands a reader, or Reopen targets an old worker.
+- A checkpoint failure becomes a graph read failure.
+
+Live acceptance still requires repeated resets, continued publication and
+bounded guest WAL across ordinary traffic. No main database or host image
+shrink follows from this experiment.
