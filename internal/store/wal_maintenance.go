@@ -32,6 +32,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -141,7 +143,14 @@ func openWALMaintenanceDB(statePath string) (*sql.DB, error) {
 }
 
 func defaultOpenWALMaintenanceDB(statePath string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", dbx.SQLiteDSN(statePath, dbx.SQLiteOptions{}, false))
+	// Only the store opener may create the database or select WAL mode.
+	path, err := filepath.Abs(statePath)
+	if err != nil {
+		return nil, err
+	}
+	opts := url.Values{"mode": {"rw"}, "_pragma": {"busy_timeout(0)", "synchronous(FULL)"}}
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: opts.Encode()}
+	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
 		return nil, err
 	}
@@ -382,62 +391,69 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 		prevCheckpointed int64 = -1
 		caughtUp         bool
 	)
-	passiveLoop:
-		for round := 1; round <= walMaintenanceMaxPassiveRounds; round++ {
-			if err := cycleCtx.Err(); err != nil {
-				cyc.Error = err.Error()
-				break passiveLoop
-			}
-			if fn := getWALMaintenanceBeforePassiveHook(); fn != nil {
-				fn(round)
-			}
-			var busy, logFrames, checkpointed int64
-			if err := conn.QueryRowContext(cycleCtx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
-				cyc.Error = fmt.Sprintf("passive round %d: %v", round, err)
-				break passiveLoop
-			}
-			cyc.PassiveRounds = round
-			cyc.LogFrames = logFrames
-			cyc.Checkpointed = checkpointed
-			if firstLogFrames < 0 {
-				firstLogFrames = logFrames
-			} else if logFrames > firstLogFrames {
-				cyc.WriterFramesDelta = logFrames - firstLogFrames
-			}
-			if logFrames == 0 {
-				caughtUp = true
-				break passiveLoop
-			}
-			remaining := logFrames - checkpointed
-			if busy == 0 && remaining <= walMaintenanceCaughtUpFrames {
-				caughtUp = true
-				break passiveLoop
-			}
-			// If an active reader pins an older read mark (SQLite PASSIVE
-			// returns busy=0 with checkpointed stuck at the reader's mark) or
-			// another checkpointer holds WAL_CKPT_LOCK (busy!=0) with zero
-			// forward progress, stop immediately instead of spinning or trying
-			// TRUNCATE.
-			if checkpointed <= prevCheckpointed {
-				cyc.PinnedByReader = true
-				break passiveLoop
-			}
-			if round == walMaintenanceMaxPassiveRounds {
-				if busy != 0 || remaining > walMaintenanceCaughtUpFrames {
-					cyc.PinnedByReader = true
-				}
-				break passiveLoop
-			}
-			prevCheckpointed = checkpointed
-			timer := time.NewTimer(walMaintenanceRoundPause)
-			select {
-			case <-cycleCtx.Done():
-				timer.Stop()
-				cyc.Error = cycleCtx.Err().Error()
-				break passiveLoop
-			case <-timer.C:
-			}
+passiveLoop:
+	for round := 1; round <= walMaintenanceMaxPassiveRounds; round++ {
+		if err := cycleCtx.Err(); err != nil {
+			cyc.Error = err.Error()
+			break passiveLoop
 		}
+		if fn := getWALMaintenanceBeforePassiveHook(); fn != nil {
+			fn(round)
+		}
+		var busy, logFrames, checkpointed int64
+		if err := conn.QueryRowContext(cycleCtx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+			cyc.Error = fmt.Sprintf("passive round %d: %v", round, err)
+			break passiveLoop
+		}
+		cyc.PassiveRounds = round
+		cyc.LogFrames = logFrames
+		cyc.Checkpointed = checkpointed
+		if busy != 0 {
+			break passiveLoop
+		}
+		if checkpointed < 0 || logFrames < checkpointed {
+			cyc.Error = "invalid passive WAL frame counts"
+			break passiveLoop
+		}
+		if firstLogFrames < 0 {
+			firstLogFrames = logFrames
+		} else if logFrames > firstLogFrames {
+			cyc.WriterFramesDelta = logFrames - firstLogFrames
+		}
+		if logFrames == 0 {
+			caughtUp = true
+			break passiveLoop
+		}
+		remaining := logFrames - checkpointed
+		if busy == 0 && remaining <= walMaintenanceCaughtUpFrames {
+			caughtUp = true
+			break passiveLoop
+		}
+		// If an active reader pins an older read mark (SQLite PASSIVE
+		// returns busy=0 with checkpointed stuck at the reader's mark) or
+		// another checkpointer holds WAL_CKPT_LOCK (busy!=0) with zero
+		// forward progress, stop immediately instead of spinning or trying
+		// TRUNCATE.
+		if checkpointed <= prevCheckpointed {
+			cyc.PinnedByReader = true
+			break passiveLoop
+		}
+		if round == walMaintenanceMaxPassiveRounds {
+			if busy != 0 || remaining > walMaintenanceCaughtUpFrames {
+				cyc.PinnedByReader = true
+			}
+			break passiveLoop
+		}
+		prevCheckpointed = checkpointed
+		timer := time.NewTimer(walMaintenanceRoundPause)
+		select {
+		case <-cycleCtx.Done():
+			timer.Stop()
+			cyc.Error = cycleCtx.Err().Error()
+			break passiveLoop
+		case <-timer.C:
+		}
+	}
 
 	// Stage 2: ONLY once Stage 1 is caught up AND WAL still exceeds the 64 MiB
 	// journal_size_limit, attempt non-waiting (busy_timeout=0) SQLite TRUNCATE.
@@ -464,6 +480,10 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 					break resetLoop
 				}
 				cyc.LogFrames, cyc.Checkpointed = pLog, pCkpt
+				if pBusy == 0 && (pCkpt < 0 || pLog < pCkpt) {
+					cyc.Error = "invalid pre-reset WAL frame counts"
+					break resetLoop
+				}
 				if firstLogFrames >= 0 && pLog > firstLogFrames {
 					cyc.WriterFramesDelta = pLog - firstLogFrames
 				}
@@ -483,6 +503,10 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 			}
 			cyc.LogFrames, cyc.Checkpointed = tLog, tCkpt
 			if tBusy == 0 {
+				if tLog != 0 || tCkpt != 0 {
+					cyc.Error = "truncate did not return zero WAL frame counts"
+					break resetLoop
+				}
 				cyc.ResetSucceeded = true
 				cyc.ResetBusy = false
 				break resetLoop

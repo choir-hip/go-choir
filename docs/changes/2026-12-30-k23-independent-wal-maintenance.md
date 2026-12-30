@@ -53,3 +53,8 @@ Replaced: Nothing; augments existing `wal_bound.go` (`CheckpointAfterLongRead`
 and `SQLiteJournalSizeLimit`) without altering production writers or leases.
 
 Undo: Revert this commit (`git revert <sha>`).
+
+The isolated maintenance connection now opens existing files only, sets
+zero busy timeout from connection setup and leaves journal mode unchanged.
+The regression initially observed file creation, 30000 ms and WAL conversion.
+Invalid frame counts cannot establish catch-up or a successful reset.

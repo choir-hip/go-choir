@@ -85,3 +85,12 @@ the deploy script's `600s` wait.
 3. Expose the in-flight refresh VM URL in `vmctl` diagnostics (and align the
    deploy probe with `replaying` status) so a long replay is reported clearly
    instead of probing the dead VM's IP.
+
+### Independent maintenance connection, Dec 30
+
+The candidate inherits the ordinary writer DSN. A maintenance probe could
+create an absent database, wait on open with a 30 second busy timeout or
+convert a replacement database to WAL. SQLite also returns negative frame
+counts outside WAL mode. Test these paths before accepting any reset claim.
+An existing-file connection with no journal-mode assignment should avoid
+these effects. This does not establish the cause of Paper's long reads.
