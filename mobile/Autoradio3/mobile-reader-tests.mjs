@@ -101,7 +101,7 @@ test "Reject empty ${field}":
   expect enabled "mobile-play"
   expect no failures`)
 
-const paperFeed=JSON.stringify({stories:A.stories.map(row=>({...row,dek:'Summary'}))})
+const paperFeed=JSON.stringify({stories:A.stories.map(row=>({...row,revision_id:undefined,dek:'Summary'}))})
 console.log(`
 test "Browse the second headline without changing the first programme":
   answer fetch "${front}" with 200 ${paperFeed}
@@ -120,6 +120,7 @@ test "Browse the second headline without changing the first programme":
   expect state sourceURL == "app:/tmp/first.wav"
   expect tree has "mobile-audio"
   tap "mobile-back"
+  expect tree missing "mobile-body"
   expect enabled "paper-read-1"
   tap "mobile-programme"
   expect text "mobile-headline" == ${JSON.stringify(A.stories[0].title)}

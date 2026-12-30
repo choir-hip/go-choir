@@ -7,8 +7,8 @@ import {readFileSync,writeFileSync} from 'node:fs'
 const file=process.argv[2]
 const colors=theme.colors
 const tones=groundTones(colors,1)
-const text=readFileSync(file,'utf8').replace(/^( +)\/\/ ground (on-air|up-next)$/gm,(_,indent,name)=>{
-  const w=344,h=name==='on-air'?260:76
+const text=readFileSync(file,'utf8').replace(/^( +)\/\/ ground (on-air|paper-row|up-next)$/gm,(_,indent,name)=>{
+  const w=344,h=name==='on-air'?260:name==='paper-row'?188:76
   const g=groundPaint(`${name}|${w}x${h}`,1)
   const inset=g.bleed-8
   const svg=[`svg position="absolute" inset=0 width="100%" height="100%" viewBox="${inset} ${inset} ${w+16} ${h+16}" preserveAspectRatio="none" pointer-events="none" aria-hidden=true:`]

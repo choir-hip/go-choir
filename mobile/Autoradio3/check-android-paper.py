@@ -18,14 +18,22 @@ def label(node):
 
 
 assert any(label(n) == 'AUTOPAPER' for n in nodes)
-cards = [n for n in nodes if label(n).startswith('Read ') and n.get('clickable') == 'true']
-assert cards, 'missing readable story'
+density = int(subprocess.check_output(['adb', 'shell', 'wm', 'density'],
+                                      text=True).split()[-1]) / 160
+cards = [n for n in nodes if label(n).startswith('Read ') and n.get('class') == 'android.widget.Button']
+assert cards, 'missing story controls'
+viewport = next(bounds(n) for n in nodes if n.get('scrollable') == 'true')
 for i, card in enumerate(cards):
     x, y, right, bottom = bounds(card)
+    assert (x, right) == (viewport[0], viewport[2]), 'partial width'
     if i:
-        assert bounds(cards[i-1])[3] <= y, 'overlapping tap targets'
-    title = label(card)[5:]
-    headline = next(n for n in nodes if label(n) == title)
-    left, top, end, base = bounds(headline)
-    assert x <= left < end <= right and y <= top < base <= bottom, 'headline escapes tap target'
-print(len(cards), 'visible story targets contain their headlines')
+        assert bounds(cards[i - 1])[3] <= y, 'overlapping tap targets'
+    if bottom < viewport[3] or i == 0:
+        assert bottom - y >= int(48 * density), 'short tap target'
+    texts = [n for n in card.iter('node') if n is not card and label(n)]
+    if i == 0:
+        assert len(texts) >= 2, 'lead title and summary must both be visible'
+    for text in texts:
+        left, top, end, base = bounds(text)
+        assert x <= left < end <= right and y <= top < base <= bottom, 'text escapes tap target'
+print(len(cards), 'visible story targets contain their text')

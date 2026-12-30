@@ -7,6 +7,7 @@ export function readableRows(rows: {
   publication_id?: string | null, revision_id?: string | null
 }[]): boolean[] {
   return rows.map(row => {
+    if (!row?.route) return false
     const pin = verifiedRevision(row.route.bare, row.route.permalink, row.latest_revision)
     return pin > 0 && !!row.publication_id &&
       (row.revision_id == null || row.revision_id === row.publication_id + '-v' + pin)

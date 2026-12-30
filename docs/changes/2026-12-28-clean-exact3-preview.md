@@ -2802,3 +2802,9 @@ On the Moto the first Paper candidate gave every button its minimum
 162 pixels while the leading text extended over 1,200 pixels. The next
 field covered most of each story. Size each row from its text and
 stretch the tap target over it. Check the accessible bounds on device.
+
+The second candidate still collapsed each parent column to its minimum
+in the constrained scroll viewport. The bounds check caught it. Use
+non-shrinking story rows with intrinsic text height. State-only navigation
+also left Android Back without a history entry. Use Exact routes for
+Paper and Reader so system Back follows the same path as the header.
