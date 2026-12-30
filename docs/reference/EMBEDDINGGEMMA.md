@@ -469,7 +469,14 @@ pin (`fe13242`, 2026-10-15), the Hub's LFS listing and llama.cpp's tree on
   finite-snapshot NDJSON export at `GET /internal/platform/vectors/embedding-usage` exposing
   `X-Snapshot-Until`, `X-Usage-Write-Errors`, `X-Usage-Dropped-Records`, and `X-Usage-In-Flight`,
   withholding `X-Stream-Status: complete` whenever `ledger_loss`, `inflight_before_watermark`, or
-  `window_not_closed` applies).
+  `window_not_closed` or `before_writer_start` applies). JSON reports
+  `coverage_scope=writer_instance` and `coverage_since`. NDJSON carries
+  `X-Coverage-Scope` and `X-Coverage-Since`. Coverage applies only to the
+  current writer lifetime. Overlapping writers require separate evidence.
+  Supplied bounds must each be one nonzero RFC3339 instant with since
+  strictly before until. Invalid bounds return HTTP 400. A closed interval
+  empty after microsecond rounding stays incomplete (`window_not_closed`)
+  permanently for those exact bounds.
 - **pgvector.** `postgresql_17.pkgs.pgvector` 0.8.7 in the pin, with `halfvec` and HNSW on
   `halfvec_cosine_ops`. It is not a trusted extension, so `CREATE EXTENSION vector` is run as
   `postgres` by `go-choir-postgresql-roles` in the `graph` database; corpusd's code only checks

@@ -199,3 +199,12 @@ NDJSON headers and streaming trailers. A nonempty interval within the
 writer's lifetime still cannot prove continuity across a deployment
 overlap. Name the coverage scope in every format. Require independent
 writer exclusivity evidence before any live freeze.
+
+### Explicit bounds and omitted bounds
+
+Review identified a second representation for an absent end. An explicit
+RFC3339 year-one UTC instant decodes to the same zero value used for omitted
+Go bounds. An inverted HTTP request could therefore certify a different
+interval. Reject explicit zero, blank and repeated bounds before conversion
+to the internal query. Test both bounds across all formats, future pairs
+and the writer boundary. A rounded-empty interval cannot prove coverage.
