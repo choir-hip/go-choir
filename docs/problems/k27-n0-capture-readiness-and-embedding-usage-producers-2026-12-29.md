@@ -139,3 +139,10 @@ commit. Refuse missing evidence after a crash and preserve the first proof
 on re-embedding. No clock reconstructed from mutable object metadata can
 close this gap. A bound observed after commit can exclude some material that
 was already visible. It cannot establish the exact commit instant.
+
+The original page query joined all web captures and observations before
+filtering on a coalesced identity. A targeted lookup should be able to
+seek the requested keys in each source. Limit the observed and historic
+keys separately, omit the historic arm for time-bounded queries, then
+fetch metadata and vector presence only for the merged page. Keep the
+current-object privacy and scope checks before emitting each result.

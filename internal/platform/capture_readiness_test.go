@@ -1373,3 +1373,76 @@ func TestCaptureReadinessDeleteRollsBackTogether(t *testing.T) {
 		t.Fatalf("lost capture on failed delete: %d err=%v", n, err)
 	}
 }
+
+// R14. Targeted lookups must be indexable on both sources. A time-bounded
+// lookup cannot match an unobserved object, so omit that source entirely.
+func TestCaptureReadinessPageKeys(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	setTestClock(f.store, t0)
+	var ids []string
+	for i := 0; i < 7; i++ {
+		obj := f.capture(t, readyOwner, readyComputer, fmt.Sprintf("page-%d", i), "Page", "page body", t0, false)
+		ids = append(ids, obj.CanonicalID)
+		if i%2 == 0 {
+			if _, err := f.store.corpus().ExecContext(ctx, "DELETE FROM capture_readiness WHERE capture_id = ?", obj.CanonicalID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	req := CaptureReadinessQuery{OwnerID: readyOwner, ComputerID: readyComputer, Limit: 2}
+	var seen []string
+	for {
+		page, err := f.store.ListCaptureReadiness(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range page.Records {
+			if len(seen) > 0 && seen[len(seen)-1] >= r.CaptureID {
+				t.Fatal("repeated or unordered cursor")
+			}
+			seen = append(seen, r.CaptureID)
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		req.After = page.NextCursor
+	}
+	if len(seen) != len(ids) {
+		t.Fatalf("got %d captures", len(seen))
+	}
+	tx, err := f.store.corpus().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SET LOCAL enable_seqscan=off"); err != nil {
+		t.Fatal(err)
+	}
+	for _, window := range []bool{false, true} {
+		if window {
+			req.IngestedSince = t0
+		}
+		q, args := captureReadinessPageKeys(req, ids[:1], "", 3)
+		rows, err := tx.QueryContext(ctx, "EXPLAIN (COSTS OFF) "+q, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			plan += line + "\n"
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(plan, "Seq Scan") || !strings.Contains(plan, "Index Cond:") || strings.Contains(plan, "og_objects") == window {
+			t.Fatalf("window=%t plan %s", window, plan)
+		}
+	}
+}

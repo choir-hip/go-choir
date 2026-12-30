@@ -484,6 +484,67 @@ type CaptureReadinessPage struct {
 	NextCursor              string                   `json:"next_cursor,omitempty"`
 }
 
+// captureReadinessPageKeys limits each disjoint source before fetching
+// metadata or joining vectors. Historic objects lack both observation clocks.
+func captureReadinessPageKeys(req CaptureReadinessQuery, ids []string, after string, size int) (string, []any) {
+	var args []any
+	arm := func(historic bool) string {
+		id, table := "capture_id", "capture_readiness"
+		var where []string
+		if historic {
+			id, table = "canonical_id", "og_objects"
+			where = append(where, "object_kind = ?", "NOT tombstone", "COALESCE(superseded_by,'') = ''", "NOT EXISTS (SELECT 1 FROM capture_readiness cr WHERE cr.capture_id = og_objects.canonical_id)")
+			args = append(args, string(objectgraph.WebCaptureObjectKind))
+		} else {
+			if !req.IncludePrivate {
+				where = append(where, "NOT owner_private")
+			}
+			for _, bound := range []struct {
+				expr string
+				at   time.Time
+			}{
+				{"ingested_at >= ?", req.IngestedSince}, {"ingested_at < ?", req.IngestedUntil},
+				{"ready_at >= ?", req.ReadySince}, {"ready_at < ?", req.ReadyUntil},
+			} {
+				if !bound.at.IsZero() {
+					where = append(where, bound.expr)
+					args = append(args, ceilMicrosecond(bound.at))
+				}
+			}
+		}
+		if owner := strings.TrimSpace(req.OwnerID); owner != "" {
+			where = append(where, "owner_id = ?")
+			args = append(args, owner)
+		}
+		if comp := strings.TrimSpace(req.ComputerID); comp != "" {
+			where = append(where, "computer_id = ?")
+			args = append(args, comp)
+		}
+		if len(ids) > 0 {
+			where = append(where, id+" IN ("+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+")")
+			for _, v := range ids {
+				args = append(args, v)
+			}
+		}
+		if after != "" {
+			where = append(where, id+" > ?")
+			args = append(args, after)
+		}
+		q := "SELECT " + id + " AS capture_id FROM " + table
+		if len(where) > 0 {
+			q += " WHERE " + strings.Join(where, " AND ")
+		}
+		args = append(args, size)
+		return q + " ORDER BY " + id + " LIMIT ?"
+	}
+	q := arm(false)
+	if req.IngestedSince.IsZero() && req.IngestedUntil.IsZero() && req.ReadySince.IsZero() && req.ReadyUntil.IsZero() {
+		q = "(" + q + ") UNION ALL (" + arm(true) + ") ORDER BY capture_id LIMIT ?"
+		args = append(args, size)
+	}
+	return q, args
+}
+
 // ListCaptureReadiness reads web captures joined with capture_readiness (and
 // vec_captures presence when the vector table exists), honestly reporting
 // missing historic observations without fabricating timestamps and NEVER
@@ -544,10 +605,11 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 			args []any
 		)
 		if hasReadinessTable {
-			idExpr := `COALESCE(o.canonical_id COLLATE "C", cr.capture_id COLLATE "C")`
-			ownerExpr := `COALESCE(o.owner_id, cr.owner_id)`
-			compExpr := `COALESCE(o.computer_id, cr.computer_id, '')`
-			args = append(args, string(objectgraph.WebCaptureObjectKind))
+			keys, keyArgs := captureReadinessPageKeys(req, cleanIDs, afterCursor, batchSize)
+			args = append(keyArgs, string(objectgraph.WebCaptureObjectKind))
+			idExpr := "k.capture_id"
+			ownerExpr := "COALESCE(o.owner_id, cr.owner_id)"
+			compExpr := "COALESCE(o.computer_id, cr.computer_id, '')"
 			vecJoin := ""
 			vecCols := "FALSE AS has_vec"
 			if hasVecTable {
@@ -555,48 +617,7 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 				vecCols = `vc.capture_id IS NOT NULL AS has_vec`
 				args = append(args, embedder.ModelHash)
 			}
-			conds := []string{`(cr.capture_id IS NOT NULL OR (NOT o.tombstone AND COALESCE(o.superseded_by, '') = ''))`}
-			if owner := strings.TrimSpace(req.OwnerID); owner != "" {
-				conds = append(conds, ownerExpr+` = ?`)
-				args = append(args, owner)
-			}
-			if comp := strings.TrimSpace(req.ComputerID); comp != "" {
-				conds = append(conds, compExpr+` = ?`)
-				args = append(args, comp)
-			}
-			if !req.IncludePrivate {
-				conds = append(conds, `COALESCE(cr.owner_private, FALSE) = FALSE`)
-			}
-			if len(cleanIDs) > 0 {
-				ph := make([]string, len(cleanIDs))
-				for i, id := range cleanIDs {
-					ph[i] = "?"
-					args = append(args, id)
-				}
-				conds = append(conds, idExpr+` IN (`+strings.Join(ph, ",")+`)`)
-			}
-			if !req.IngestedSince.IsZero() {
-				conds = append(conds, `cr.ingested_at >= ?`)
-				args = append(args, ceilMicrosecond(req.IngestedSince))
-			}
-			if !req.IngestedUntil.IsZero() {
-				conds = append(conds, `cr.ingested_at < ?`)
-				args = append(args, ceilMicrosecond(req.IngestedUntil))
-			}
-			if !req.ReadySince.IsZero() {
-				conds = append(conds, `cr.ready_at >= ?`)
-				args = append(args, ceilMicrosecond(req.ReadySince))
-			}
-			if !req.ReadyUntil.IsZero() {
-				conds = append(conds, `cr.ready_at < ?`)
-				args = append(args, ceilMicrosecond(req.ReadyUntil))
-			}
-			if afterCursor != "" {
-				conds = append(conds, idExpr+` > ? COLLATE "C"`)
-				args = append(args, afterCursor)
-			}
-			args = append(args, batchSize)
-			q = `SELECT ` + idExpr + ` AS capture_id,
+			q = `WITH k AS MATERIALIZED (` + keys + `) SELECT ` + idExpr + ` AS capture_id,
 					` + ownerExpr + ` AS owner_id,
 					` + compExpr + ` AS computer_id,
 					cr.capture_id IS NOT NULL AS has_readiness,
@@ -612,15 +633,10 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 					cr.ready_at, COALESCE(cr.ready_reason, ''), COALESCE(cr.ready_source, ''),
 					COALESCE(cr.ready_model, ''), COALESCE(cr.ready_error_class, ''),
 					COALESCE(cr.redelivery_count, 0), cr.last_seen_at, ` + vecCols + `
-				FROM (
-					SELECT canonical_id, owner_id, computer_id, metadata, tombstone, superseded_by
-					FROM og_objects
-					WHERE object_kind = ?
-				) o
-				FULL OUTER JOIN capture_readiness cr ON cr.capture_id COLLATE "C" = o.canonical_id COLLATE "C"` + vecJoin + `
-				WHERE ` + strings.Join(conds, " AND ") + `
-				ORDER BY ` + idExpr + ` ASC
-				LIMIT ?`
+				FROM k
+                LEFT JOIN capture_readiness cr ON cr.capture_id=k.capture_id
+                LEFT JOIN og_objects o ON o.canonical_id=k.capture_id AND o.object_kind = ?` + vecJoin + `
+                ORDER BY k.capture_id`
 		} else {
 			vecJoin := ""
 			vecCols := "FALSE AS has_vec"
@@ -698,6 +714,13 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 				return page, fmt.Errorf("capture readiness: scan: %w", err)
 			}
 			lastID = r.CaptureID
+			// Recheck the current object's scope after joining historical keys.
+			if owner := strings.TrimSpace(req.OwnerID); owner != "" && owner != r.OwnerID {
+				continue
+			}
+			if comp := strings.TrimSpace(req.ComputerID); comp != "" && comp != r.ComputerID {
+				continue
+			}
 			// Canonical Go privacy check: catches JSON-escaped labels and keeps
 			// SQL + Go privacy semantics strictly identical (rawMeta is never returned).
 			r.OwnerPrivate = crPrivate || captureMetadataIsOwnerPrivate([]byte(rawMeta))
