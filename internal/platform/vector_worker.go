@@ -1562,7 +1562,7 @@ func (s *Service) embedCaptureBatchWithSource(ctx context.Context, rows []captur
 	}
 	liveItems := items[:0]
 	for _, it := range items {
-		if !liveIDs[it.obj.CanonicalID] {
+		if scope, ok := liveIDs[it.obj.CanonicalID]; !ok || scope.OwnerID != it.obj.OwnerID || scope.ComputerID != it.obj.ComputerID {
 			markSkipped(it.obj.CanonicalID)
 			continue
 		}
@@ -1659,10 +1659,10 @@ func (s *Store) writeCaptureVectorsWithSource(ctx context.Context, rows []captur
 		// historic uncatalogued captures with no capture_readiness row.
 		var rawMeta string
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(metadata, '') FROM og_objects
-			WHERE canonical_id = ? AND object_kind = ? AND owner_id = ?
+			WHERE canonical_id = ? AND object_kind = ? AND owner_id = ? AND computer_id = ?
 			  AND NOT tombstone AND COALESCE(superseded_by, '') = ''
 			FOR SHARE`,
-			r.ID, string(objectgraph.WebCaptureObjectKind), r.Owner).Scan(&rawMeta); err != nil {
+			r.ID, string(objectgraph.WebCaptureObjectKind), r.Owner, r.Computer).Scan(&rawMeta); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
@@ -1716,24 +1716,24 @@ func (s *Store) writeCaptureVectorsWithSource(ctx context.Context, rows []captur
 // non-private row in og_objects owned by the same owner_id. Used right after
 // registering a purge lifetime guard in embedCaptureBatchWithSource so captures
 // purged or privatized during preparation are dropped before embedding.
-func (s *Store) livePublicCaptureIDs(ctx context.Context, objs []objectgraph.Object) (map[string]bool, error) {
-	out := map[string]bool{}
+func (s *Store) livePublicCaptureIDs(ctx context.Context, objs []objectgraph.Object) (map[string]embedItemScope, error) {
+	out := map[string]embedItemScope{}
 	if len(objs) == 0 {
 		return out, nil
 	}
-	wantOwner := make(map[string]string, len(objs))
+	wanted := make(map[string]embedItemScope, len(objs))
 	args := make([]any, 0, len(objs)+1)
 	args = append(args, string(objectgraph.WebCaptureObjectKind))
 	ph := make([]string, 0, len(objs))
 	for _, obj := range objs {
-		if _, dup := wantOwner[obj.CanonicalID]; dup {
+		if _, dup := wanted[obj.CanonicalID]; dup {
 			continue
 		}
-		wantOwner[obj.CanonicalID] = obj.OwnerID
+		wanted[obj.CanonicalID] = embedItemScope{OwnerID: obj.OwnerID, ComputerID: obj.ComputerID}
 		args = append(args, obj.CanonicalID)
 		ph = append(ph, "?")
 	}
-	rows, err := s.corpus().QueryContext(ctx, `SELECT canonical_id, owner_id, COALESCE(metadata, '')
+	rows, err := s.corpus().QueryContext(ctx, `SELECT canonical_id, owner_id, computer_id, COALESCE(metadata, '')
 		FROM og_objects
 		WHERE object_kind = ? AND canonical_id IN (`+strings.Join(ph, ",")+`)
 		  AND NOT tombstone AND COALESCE(superseded_by, '') = ''`, args...)
@@ -1742,14 +1742,14 @@ func (s *Store) livePublicCaptureIDs(ctx context.Context, objs []objectgraph.Obj
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, owner, rawMeta string
-		if err := rows.Scan(&id, &owner, &rawMeta); err != nil {
+		var id, owner, computer, rawMeta string
+		if err := rows.Scan(&id, &owner, &computer, &rawMeta); err != nil {
 			return nil, err
 		}
-		if wantOwner[id] != owner || captureMetadataIsOwnerPrivate([]byte(rawMeta)) {
+		if wanted[id].OwnerID != owner || wanted[id].ComputerID != computer || captureMetadataIsOwnerPrivate([]byte(rawMeta)) {
 			continue
 		}
-		out[id] = true
+		out[id] = embedItemScope{OwnerID: owner, ComputerID: computer}
 	}
 	return out, rows.Err()
 }

@@ -80,3 +80,29 @@ still require visiting many keys. No production latency bound follows.
 Red change to host evidence and read isolation. No authority change.
 Revert the scope and query commit to restore previous behavior. Indexes
 can remain unused. Do not use pre-fix evidence across a scope change.
+
+### Writer lifetime and scoped attribution
+
+Before this change, a request without a lower bound or starting before
+the current writer returned complete on a fresh Store in JSON and both
+NDJSON modes. Expose coverage_since and X-Coverage-Since. Such exports
+still carry available records but report before_writer_start unless
+another loss or window error already applies. A consumer needs an
+explicit since within this instance's lifetime. This cannot certify a
+continuous multi-boot series or concurrent writers. A successful export
+does not prove that the provider reported every token count.
+
+Computer-only queries previously matched only direct records. Use
+per-record scope probes for mixed calls and return scoped input totals
+without disclosing combined tokens. Sparse scopes can still require
+walking many time-ordered records. Check owner and computer both before
+embedding and under the source lock before storing vectors. The old
+preparation check accepted a moved capture. Confirm visibility on the
+same host clock used by edition selection after the vector commit.
+Store a missing observation on loss of confirmation rather than infer
+an earlier time from a later scan. The front's owner setter normalizes
+empty configuration to unrestricted. The digest binds that same set.
+
+Red host usage, privacy and observation changes. No new grant, model
+call, or guest write. Revert this commit to undo them. Exclude data
+from affected windows from a verified freeze.

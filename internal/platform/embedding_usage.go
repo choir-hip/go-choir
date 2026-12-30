@@ -1054,7 +1054,7 @@ type EmbeddingUsageQuery struct {
 // EmbeddingUsagePage holds one keyset-ordered page of EmbeddingUsageRecords
 // bounded by a finite SnapshotUntil watermark. CoverageComplete is true ONLY
 // when WriteErrors == 0, DroppedRecords == 0, InFlightRecords == 0 before the
-// watermark, and the requested window is closed.
+// watermark, and the closed window starts within this writer lifetime.
 type EmbeddingUsagePage struct {
 	Records             []EmbeddingUsageRecord `json:"records"`
 	PartialTokenRecords int                    `json:"partial_token_records"`
@@ -1063,12 +1063,13 @@ type EmbeddingUsagePage struct {
 	DroppedRecords      int64                  `json:"dropped_records"`
 	InFlightRecords     int64                  `json:"in_flight_records"`
 	SnapshotUntil       *time.Time             `json:"snapshot_until,omitempty"`
+	CoverageSince       time.Time              `json:"coverage_since"`
 	CoverageComplete    bool                   `json:"coverage_complete"`
 	CoverageReason      string                 `json:"coverage_reason,omitempty"`
 	NextCursor          string                 `json:"next_cursor,omitempty"`
 }
 
-func usageCoverageState(writeErrors, dropped, inFlight int64, windowNotClosed bool) (complete bool, reason string) {
+func (s *Store) usageCoverageState(since time.Time, writeErrors, dropped, inFlight int64, windowNotClosed bool) (complete bool, reason string) {
 	switch {
 	case writeErrors > 0 || dropped > 0:
 		return false, "ledger_loss"
@@ -1076,6 +1077,8 @@ func usageCoverageState(writeErrors, dropped, inFlight int64, windowNotClosed bo
 		return false, "inflight_before_watermark"
 	case windowNotClosed:
 		return false, "window_not_closed"
+	case s.usageStartedAt.IsZero() || since.IsZero() || since.Before(s.usageStartedAt):
+		return false, "before_writer_start"
 	default:
 		return true, ""
 	}
@@ -1140,6 +1143,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	}
 	snapCopy := effectiveUntil
 	page.SnapshotUntil = &snapCopy
+	page.CoverageSince = s.usageStartedAt
 	page.WriteErrors = s.EmbeddingUsageWriteErrors()
 	page.DroppedRecords = s.EmbeddingUsageDropped()
 	page.InFlightRecords = inFlight
@@ -1171,21 +1175,23 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	var args []any
 
 	var query string
-	if owner != "" {
-		// Always join the attribution ledger. Missing scopes cannot be
-		// interpreted as proof that this owner had no shared batches.
-		subCond := `owner_id = ?`
-		args = append(args, owner)
-		if comp != "" {
-			subCond += ` AND computer_id = ?`
-			args = append(args, comp)
+	if owner != "" || comp != "" {
+		// Project the requested slice of each mixed batch. Probe the scope
+		// primary key per candidate instead of grouping the whole ledger.
+		scopeFilter := func(prefix string) string {
+			var parts []string
+			if owner != "" {
+				parts = append(parts, prefix+"owner_id = ?")
+				args = append(args, owner)
+			}
+			if comp != "" {
+				parts = append(parts, prefix+"computer_id = ?")
+				args = append(args, comp)
+			}
+			return strings.Join(parts, " AND ")
 		}
-		singleCond := `NOT r.mixed_scope AND r.owner_id = ?`
-		args = append(args, owner)
-		if comp != "" {
-			singleCond += ` AND r.computer_id = ?`
-			args = append(args, comp)
-		}
+		subCond := scopeFilter("")
+		singleCond := "NOT r.mixed_scope AND " + scopeFilter("r.")
 		conds = append(conds, `((`+singleCond+`) OR (r.mixed_scope AND s.record_id IS NOT NULL))`)
 		if !req.Since.IsZero() {
 			conds = append(conds, `r.occurred_at >= ?`)
@@ -1238,15 +1244,16 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 				CASE WHEN r.mixed_scope THEN s.computer_id ELSE r.computer_id END,
 				r.mixed_scope
 				FROM embedding_usage_records r
-				LEFT JOIN (
-					SELECT record_id, owner_id,
+				LEFT JOIN LATERAL (
+                    SELECT record_id,
+                        CASE WHEN COUNT(DISTINCT owner_id) = 1 THEN MIN(owner_id) ELSE '' END AS owner_id,
 						CASE WHEN COUNT(DISTINCT computer_id) = 1 THEN MIN(computer_id) ELSE '' END AS computer_id,
 						SUM(item_count)::integer AS item_count,
 						SUM(input_bytes)::bigint AS input_bytes,
 						SUM(input_runes)::bigint AS input_runes
 					FROM embedding_usage_scopes
-					WHERE ` + subCond + `
-					GROUP BY record_id, owner_id
+					WHERE r.mixed_scope AND record_id = r.record_id AND ` + subCond + `
+					GROUP BY record_id
 				) s ON s.record_id = r.record_id
 				WHERE ` + strings.Join(conds, " AND ") + `
 				ORDER BY r.occurred_at ASC, r.record_id ASC
@@ -1268,10 +1275,6 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 			}
 			conds = append(conds, `status = ?`)
 			args = append(args, st)
-		}
-		if owner == "" && comp != "" {
-			conds = append(conds, `computer_id = ?`)
-			args = append(args, comp)
 		}
 		if strings.TrimSpace(req.After) != "" {
 			afterAt, afterID, err := decodeUsageCursor(req.After)
@@ -1347,7 +1350,7 @@ func (s *Store) ListEmbeddingUsage(ctx context.Context, req EmbeddingUsageQuery)
 	if err := rows.Err(); err != nil {
 		return page, fmt.Errorf("embedding usage: rows: %w", err)
 	}
-	page.CoverageComplete, page.CoverageReason = usageCoverageState(
+	page.CoverageComplete, page.CoverageReason = s.usageCoverageState(req.Since,
 		page.WriteErrors, page.DroppedRecords, page.InFlightRecords, windowNotClosed,
 	)
 	return page, nil
@@ -1447,9 +1450,10 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 		}
 		inFlight := max(startInFlight, first.InFlightRecords)
 		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set("X-Coverage-Since", first.CoverageSince.Format(time.RFC3339Nano))
 		w.Header().Set("X-Snapshot-Until", snapshotUntil.Format(time.RFC3339Nano))
 		if bounded {
-			complete, reason := usageCoverageState(first.WriteErrors, first.DroppedRecords, inFlight, windowNotClosed)
+			complete, reason := h.service.store.usageCoverageState(req.Since, first.WriteErrors, first.DroppedRecords, inFlight, windowNotClosed)
 			w.Header().Set("X-Usage-Write-Errors", strconv.FormatInt(first.WriteErrors, 10))
 			w.Header().Set("X-Usage-Dropped-Records", strconv.FormatInt(first.DroppedRecords, 10))
 			w.Header().Set("X-Usage-In-Flight", strconv.FormatInt(inFlight, 10))
@@ -1510,7 +1514,7 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 			}
 			if page.NextCursor == "" {
 				we, dr, inf := setLossTrailers()
-				complete, reason := usageCoverageState(we, dr, inf, windowNotClosed)
+				complete, reason := h.service.store.usageCoverageState(req.Since, we, dr, inf, windowNotClosed)
 				if !complete {
 					w.Header().Set("X-Stream-Status", "incomplete")
 					w.Header().Set("X-Stream-Error", reason)
