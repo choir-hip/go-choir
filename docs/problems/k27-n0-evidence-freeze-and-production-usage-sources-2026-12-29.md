@@ -488,3 +488,20 @@ admitted unpinned holdout models. Require exact entries and exclude latest
 aliases. Check downstream times against claimed editions, including records
 referencing earlier decisions. Remove unused offline anchor options until a
 real verifier exists. These checks cannot establish production custody.
+
+## Capture clock reconciliation, December 30
+
+The intake verifier binds supplied clocks but cannot tell whether a guest
+fetch timestamp was substituted for host readiness. The host stores first
+ingestion and readiness per capture. Its redelivery count and mutable last
+seen clock cannot reconstruct ordered deliveries. Sourcegraph counts both
+repeated lookup and insert races. Keep the delivery tape independent.
+
+Before using any freeze, check a single public owner and computer against
+an exact, ordered copy of readiness responses for the requested IDs. Refuse
+a missing, extra, duplicate, private, moved, stale, waiting or clockless
+record, cursor damage, a write error, inconsistent counts, substituted
+availability, or an intake/manifest mismatch. Exercise both stored vectors
+and refusals, repeated deliveries and availability after the holdout.
+These checks cannot establish the completeness of the supplied delivery
+population, authenticity of the copy or continuity across process restarts.
