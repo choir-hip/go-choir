@@ -1,0 +1,47 @@
+test "Only natural completion advances the front, without another fetch":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "speak" with {"id":"one"}
+  answer events "voice" with [at 10 {"utterance":"one","phase":"speaking"}, at 20 {"utterance":"one","phase":"finished"}]
+  expect text "mobile-headline" == "First"
+  tap "mobile-play"
+  clock +10
+  answer call "speak" with {"id":"two"}
+  clock +12
+  expect text "mobile-headline" == "Second"
+  expect fetch "https://choir.news/api/platform/publications/front?limit=100" times == 1
+  expect no failures
+
+test "An interruption keeps the story available to play again":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "speak" with {"id":"one"}
+  answer events "voice" with [at 10 {"utterance":"one","phase":"interrupted"}]
+  tap "mobile-play"
+  clock +12
+  expect enabled "mobile-play"
+  expect text "mobile-headline" == "First"
+  expect no failures
+
+test "A late finish after Stop cannot restart the queue":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "speak" with {"id":"one"}
+  answer call "cancelSpeech" with null
+  answer events "voice" with [at 10 {"utterance":"one","phase":"finished"}]
+  tap "mobile-play"
+  tap "mobile-stop"
+  clock +12
+  expect enabled "mobile-play"
+  expect text "mobile-headline" == "First"
+  expect no failures
+
+test "Next starts the next story and its completion stops at the end":
+  answer fetch "https://choir.news/api/platform/publications/front?limit=100" with 200 {"stories":[{"title":"First","dek":"A","latest_revision":1,"route":{"bare":"/a","permalink":"/a/v1"}},{"title":"Second","dek":"B","latest_revision":2,"route":{"bare":"/b","permalink":"/b/v2"}}]}
+  answer call "speak" with {"id":"last"}
+  answer call "cancelSpeech" with null
+  answer events "voice" with [at 10 {"utterance":"last","phase":"finished"}]
+  tap "mobile-next"
+  expect text "mobile-headline" == "Second"
+  expect disabled "mobile-next"
+  clock +12
+  expect enabled "mobile-play"
+  expect text "mobile-headline" == "Second"
+  expect no failures

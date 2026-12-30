@@ -1,0 +1,39 @@
+#!/bin/bash
+# Lead Mac only. Use the same pinned Exact tree for the module generator,
+# standalone simulator host and Android hybrid renderer. No store signing.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+host=${1:?usage: build-mobile.sh simulator|android new-output-directory}
+case "$host" in simulator|android) ;; *) echo "expected simulator or android" >&2; exit 2;; esac
+out=${2:?supply a new output directory}
+case "$out" in /*) ;; *) out="$PWD/$out";; esac
+export EXACT3=${EXACT3:?point EXACT3 at the lead Exact 3 checkout}
+EXACT3=$(cd "$EXACT3" && pwd)
+test "$(git -C "$EXACT3" rev-parse HEAD)" = "$(cat "$here/../exact3-web.pin")" || {
+  echo "Wrong Exact 3 checkout" >&2; exit 1
+}
+export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home}
+export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export PATH="$EXACT3/target/release:$HOME/.cargo/bin:$JAVA_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$(command -v node)"):$(dirname "$(command -v bun)")"
+unset SDKROOT NIX_CFLAGS_COMPILE NIX_LDFLAGS CC CXX CFLAGS CXXFLAGS LDFLAGS
+test -x "$EXACT3/target/release/exact"
+mkdir "$out"
+/usr/bin/lockf -k -t 7200 "$HOME/.cache/autoradio-mac-build.lock" /bin/bash -s -- "$here" "$host" "$out" <<'BUILD'
+set -euo pipefail
+here=$1 host=$2 out=$3
+bash "$here/stage-mobile.sh" "$out/app"
+cd "$out/app"
+if [ "$host" = simulator ]; then
+  exact check ios --json >"$out/check.json"
+  cd "$EXACT3"
+  target/host-dev/exact-apple-tool build simulator core --manifest-id --app "$out/app/app.contract" >"$out/build.json"
+  bundle=$(node -p 'require(process.argv[1]).result.bundle' "$out/build.json")
+  ditto "$bundle" "$out/Autoradio.app"
+else
+  exact check android --json >"$out/check.json"
+  id=$(node -p 'require("./app.json").app.id')
+  cd "$EXACT3"
+  sh android/hybrid/build.sh "$out/app" --out "$out/Autoradio.apk" --pkg "$id" --name Autoradio --profile release --core --steps
+fi
+BUILD

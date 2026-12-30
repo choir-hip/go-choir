@@ -6,8 +6,16 @@ set -eu
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 NAME="${AR_SIM_NAME:-autoradio-lab}"
 SIMCTL="${AR_SIMCTL:-/usr/bin/xcrun simctl}"   # AR_SIMCTL: a stand-in for the tests (test-proof-helpers.sh), never a way to a stock simulator
-TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro
+TYPE=${AR_SIM_TYPE:-com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro}
 udid=$($SIMCTL list devices 2>/dev/null | grep -F "    $NAME (" | head -1 | sed -e 's/.*(\([0-9A-F-]\{36\}\)).*/\1/' || true)
+if [ -n "$udid" ] && [ -n "${AR_SIM_TYPE:-}" ]; then
+  # Never silently run a tablet proof on an existing phone with that name.
+  actual=$($SIMCTL list -j devices 2>/dev/null | /usr/bin/python3 -I -c '
+import json, sys
+print(next((d.get("deviceTypeIdentifier", "") for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["udid"] == sys.argv[1]), ""))
+' "$udid")
+  [ "$actual" = "$TYPE" ] || { echo "sim-device: $NAME has a different device type ($actual), expected $TYPE" >&2; exit 1; }
+fi
 if [ -z "$udid" ]; then
   # The newest runtime that can host the device type, read from simctl's JSON (the last line of the text list was iOS 27.1, which lists one device type and not
   # the iPhone 18 Pro: `create` failed, its error was hidden and the script died with no message). Versions compare as numbers. None fits: say so and stop.

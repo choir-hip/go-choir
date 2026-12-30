@@ -1341,6 +1341,37 @@ helpers private in app.ts unless declared as Contract operations.
 The native hosts still refuse the fingerprint FFT. The stage includes
 the real audio path and must never substitute the old diagnostic stub.
 
+### Exact 3 native public listening build
+
+The full-client admission check above remains a separate parity gate.
+For a runnable public queue use the lead Mac with the pinned Exact 3
+release CLI and host-dev Apple tool built, JDK 21, Android SDK, Bun,
+Node and Xcode. Set EXACT3 to the absolute path of that checkout.
+
+```sh
+export PATH="$EXACT3/target/release:$PATH"
+work=$(mktemp -d)
+/usr/bin/lockf -k -t 7200 ~/.cache/autoradio-mac-build.lock bash mobile/Autoradio3/check-mobile.sh
+bash mobile/Autoradio3/build-mobile.sh simulator "$work/apple"
+bash mobile/Autoradio3/build-mobile.sh android "$work/android"
+```
+
+Both builds acquire the lock internally. Install Autoradio.app on a slim
+iPhone or iPad simulator and Autoradio.apk on the test phone. To select
+the tablet use a separate AR_SIM_NAME and set AR_SIM_TYPE to the chosen
+iPad device type identifier when calling mobile/scripts/sim-device.sh.
+These preview builds use news.choir.autoradio.clean. No store signing.
+
+stage-mobile.sh shares the manifest and publicFront declarations with
+Web, binding the serving origin to choir.news. mobile.contract owns the
+queue for both native hosts. mobile-field.ts emits literal SVG paths from
+the shared paint model at build time because native admission rejects
+dynamic paths. The speech module patch reports terminal events by
+utterance ID and removes word progress. Keep queue policy in Exact.
+The standalone Apple tool includes the generated speech module.
+The iOS provider activates its own playback session for speech.
+Neither the manifest nor simulator checks prove background playback.
+
 Simplex on the pinned static Web compiler uses dynamic polygon points.
 A continuous fill-opacity or a fill taken from a projected row was refused
 by web.static-required. Custom properties directly on polygons are
