@@ -92,7 +92,7 @@ func TestAttemptStreamAndAttribution(t *testing.T) {
 	reg := NewIdentityRegistry(time.Hour)
 	h := NewMultiHandlerWithRateLimit(reg, mp, nil)
 	h.SetInferenceJournal(&JevTransport{receipts: newJevReceiptWriter(filepath.Join(t.TempDir(), "legacy"))})
-	cred, _ := reg.IssueCredential("computer")
+	cred, _ := reg.IssueCredentialForComputer("computer", "separate-product")
 	req := httptest.NewRequest("POST", "/provider/v1/inference", strings.NewReader(`{"provider":"river","model":"`+riverStreamModel+`","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"PRIVATE"}]}]}`))
 	req.Header.Set("Authorization", "Bearer "+cred.RawToken)
 	req.Header.Set("X-Choir-Run", "run-9")
@@ -256,7 +256,7 @@ func TestAttemptRelay(t *testing.T) {
 	}
 	for _, i := range []int{1, 3, 5} {
 		a := rows[i]
-		if !a.Dispatched || !a.Final || a.Stage != "anthropic_relay" || a.ComputerID != relayTestIdentity || a.SelectedModel != relayTestModel {
+		if !a.Dispatched || !a.Final || a.Stage != "anthropic_relay" || a.ComputerID != relayTestVM || a.SelectedModel != relayTestModel {
 			t.Fatal(a)
 		}
 	}

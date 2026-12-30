@@ -56,3 +56,19 @@ The private host journal stays local. Neither the identity of the caller
 nor the provenance and completeness of the process inventory can be
 established from this file. Live collection, pricing and model linkage
 remain unproved. Revert this follow-up to remove the host verifier.
+
+## VM-scoped receipt identity
+
+The relay previously journaled a product ID and the other guest routes
+journaled the authenticated VM ID. Schema v2 uses the VM for all guest
+attempts. The verifier rejects v1 even for an excluded caller. An authorized
+Window.Computer and any guest references must name the same VM or the
+separate host scoring label. A slice cannot prove cross-placement coverage.
+No relay policy, peer check, product budget, guest authority or charge changes.
+
+Red evidence change. The distinct-ID relay test and closed-host tests
+failed before the fix and passed under the local race detector after it.
+Coverage includes product charging, excluded-row loss, preselected bounds,
+the upper boundary, an idle writer with rows and foreign model omission.
+Live writer inventory, placement history and production proof remain open.
+Revert the VM identity commit as a unit and separate incompatible journals.
