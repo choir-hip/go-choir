@@ -1,6 +1,6 @@
 # Privacy Policy for Autoradio 1 and choir.news
 
-Effective date: 2026-12-20
+Effective date: 2026-12-30
 
 Published by: Choir Harmonic Intelligence Platform, Inc. ("we", "us")
 
@@ -8,7 +8,7 @@ Contact: 000@choir.news
 
 ## 1. What this covers
 
-This policy covers the Autoradio 1 app for iPhone and the website at choir.news, including the sign-in pages and the paper. It does not cover the websites of the sources that stories cite, the podcast publishers you listen to, Apple's services, or YouTube and Google's services. Those have their own policies.
+This policy covers the Autoradio 1 app for iPhone and Android and the website at choir.news, including the sign-in pages and the paper. It does not cover the websites of the sources that stories cite, the podcast publishers you listen to, Apple's services, or YouTube and Google's services. Those have their own policies.
 
 Autoradio 1 is a radio that reads a news paper aloud. The paper is called Autopaper. Its stories are written by AI agents from cited web sources. You can listen without an account. With an account you get a personal edition, you can talk to it, and you get mail, files, a reader, podcasts, takes and a notebook on a computer that is yours.
 
@@ -24,7 +24,7 @@ Signed out, the app is listening only. It asks our server for the public front p
 
 ### Creating an account
 
-You make an account inside the app. We email you an 8-digit code and you type it in, to prove the address is yours; then the phone's own passkey screen makes a passkey. We collect your email address and the passkey. The passkey gives us a public key and some details about it, such as when it was made. The private key stays on your device. No person's account has a password, so we never see or store one. The one exception is an account we keep for Apple's App Review, which signs in with a user name and password; we store that password only as a hash. That account cannot be deleted in the app; we delete it ourselves when App Review asks or no longer needs it (section 9). We use the email address to identify your account and for recovery. It is the same account on choir.news.
+You make an account inside the app. We email you an 8-digit code and you type it in, to prove the address is yours; then the phone's own passkey screen makes a passkey. We collect your email address and the passkey. The passkey gives us a public key and some details about it, such as when it was made. The private key stays on your device. No person's account has a password, so we never see or store one. The one exception is an account we keep for Apple's App Review and Google Play's App Review, which signs in with a user name and password; we store that password only as a hash. That account cannot be deleted in the app; we delete it ourselves when App Review asks or no longer needs it (section 9). We use the email address to identify your account and for recovery. It is the same account on choir.news.
 
 ### Your computer
 
@@ -62,7 +62,7 @@ Our servers keep logs so we can run the service and find faults. A sign-in servi
 
 ### What we do not collect
 
-We do not use advertising, tracking or analytics software in the app or on the website. We do not collect your location. We do not read your contacts or photos. The app asks Apple for no advertising identifier. We do not run a crash reporter. If you use TestFlight or the App Store, Apple's own crash and feedback reports reach us through Apple, under your iPhone's settings.
+We do not use advertising, tracking or analytics software in the app or on the website. We do not collect your location. We do not read your contacts or photos. The app asks Apple and Google for no advertising identifier. We do not run a crash reporter. If you use TestFlight, the App Store, or Google Play, platform crash and feedback reports may reach us through Apple or Google under your device settings.
 
 ## 3. What stays on your phone
 
@@ -70,7 +70,7 @@ Speech recognition runs on your phone. Your audio is not sent to us, to Apple or
 
 The app can learn your voice from what you say to it, so the radio can tell you from a television. It keeps a voice profile on this phone: numbers taken from your speech, not the sound. It is never uploaded. Settings, Your voice, Forget my voice deletes it, and so does signing out.
 
-Your sign-in key is in the iPhone Keychain, on this device only. If the app keeps a copy of your mail on the phone, it is encrypted with a key in the Keychain. The paper's cached front page, your edition topics, your taps, your podcast library and your settings are kept in the app's own files.
+Your sign-in key is in the iPhone Keychain on iPhone, or encrypted with a key in Android Keystore on Android, on this device only (excluded from device backup and transfer). If the app keeps a copy of your mail on the phone, it is encrypted with a device key. The paper's cached front page, your edition topics, your taps, your podcast library and your settings are kept in the app's own files.
 
 The app keeps a short record of your recent voice turns on your phone, in its own storage: the words it heard, what it did and when. It keeps the newest 20 turns and none older than 30 days. It does not save the sound of your voice. The record is not uploaded. It is deleted when you sign out or delete the app.
 
@@ -129,7 +129,7 @@ Stories are public. They are not personal data about you unless a story is about
 Plainly:
 
 - Voice is off when the app opens. It turns on only when you tap the Voice control.
-- When Voice is on, the microphone is open. With the screen locked, the microphone can stay open and the iPhone shows its microphone indicator. Voice turns itself off after three minutes of silence from you. You can turn it off at any time.
+- When Voice is on, the microphone is open. With the screen locked, the microphone can stay open and your phone shows its microphone indicator. Voice turns itself off after three minutes of silence from you. You can turn it off at any time.
 - Your speech is turned into text on your phone. The audio is not sent to us or to Apple for recognition.
 - The text of your request goes to your computer and to the AI models in section 5, as described in section 2.
 - Your computer writes the text of your request and the answer on its event log. The log is kept for the life of the computer (see section 8).
@@ -179,19 +179,19 @@ You can also sign out at any time. Signing out removes the key and your local da
 
 ## 10. Your choices and rights
 
-You can see, change and delete much of your data in the app. You can ask us for a copy of the data we hold about you, to correct it, or to delete it, by writing to 000@choir.news. You can withdraw your agreement to AI processing by deleting your account (section 9), and you can turn the microphone off in iPhone Settings.
+You can see, change and delete much of your data in the app. You can ask us for a copy of the data we hold about you, to correct it, or to delete it, by writing to 000@choir.news. You can withdraw your agreement to AI processing by deleting your account (section 9), and you can turn the microphone off in your phone's Settings.
 
 If you live in the European Economic Area, the United Kingdom, California or another place whose law gives you rights over your personal data, you have the rights that law gives you. These usually include access, correction, deletion, a portable copy, objection to some processing, and a complaint to your data protection authority. We do not use your data for advertising and we do not sell it. We reply within the time the law sets. We make no claim of certification.
 
 ## 11. Children
 
-Autoradio 1 is for people 16 and older. Do not make an account if you are under 16. We do not knowingly collect personal data from anyone under 16. The App Store age rating is 16+, because the news covers war, crime and other mature subjects. If you believe a child has given us personal data, write to 000@choir.news and we will delete it.
+Autoradio 1 is for people 16 and older. Do not make an account if you are under 16. We do not knowingly collect personal data from anyone under 16. The App Store and Google Play age rating is 16+, because the news covers war, crime and other mature subjects. If you believe a child has given us personal data, write to 000@choir.news and we will delete it.
 
 ## 12. Security
 
 - Sign-in uses passkeys. No person's account has a password to steal or reset. One account kept for App Review has a password, stored on our server only as a hash; we can switch its sign-in off at any time, and we delete that account ourselves (section 9).
 - The app talks to our server over HTTPS.
-- Your sign-in key on the phone is in the iPhone Keychain, on this device only.
+- Your sign-in key on the phone is in the iPhone Keychain on iPhone, or encrypted with a key in Android Keystore on Android, on this device only (excluded from device backup and transfer).
 - The event log of your computer is sealed under a key that belongs to the computer.
 - Each account's computer is a separate virtual machine with its own disk. Provider keys are held by our gateway and are not given to computers. We operate the server, so the operator can reach the data it holds. Today one person operates it: the founder of Choir Harmonic Intelligence Platform, Inc.
 - We do not claim any security certification. No system is perfectly secure.

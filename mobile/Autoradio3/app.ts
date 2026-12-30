@@ -483,9 +483,18 @@ export async function showEpisodes(feed:string):Promise<{rows:Track[],summary:st
   return {...shelf, rows:shelf.rows.map(row=>({...row,imageUrl:"",imageAlt:"",imageCredit:""}))}
 }
 
-import {browserOrigin,webAccount,selectedPassage} from './account-host.ts'
+import {authFetch,browserOrigin,webAccount,selectedPassage,nativePasskeyBegin,nativePasskeyFinish,nativeReviewerLogin} from './account-host.ts'
 export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string}>{
   return webAccount(op,address,owner)
+}
+export async function passkeyBegin(mode:string,code:string,nonce:number):Promise<{ok:boolean,options:string,message:string}>{
+  return nativePasskeyBegin(mode,code,nonce)
+}
+export async function passkeyFinish(mode:string,credential:string):Promise<{state:string,owner:string,message:string}>{
+  return nativePasskeyFinish(mode,credential)
+}
+export async function reviewerSignIn(username:string,password:string):Promise<{state:string,owner:string,message:string}>{
+  return nativeReviewerLogin(username,password)
 }
 
 import {ask,articleContext} from './ask.ts'
@@ -495,7 +504,7 @@ export async function submitAsk(owner:string,slug:string,computer:string,thread:
 
 import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
-  return openCopy(fetch,browserOrigin())(owner,computer,area,key)
+  return openCopy(authFetch,browserOrigin())(owner,computer,area,key)
 }
 type LibraryRow = {canCopy:boolean,key:string,title:string,detail:string,terms:string,attached:boolean,snippet:string,stamp:string,unread:boolean,bytes:number,modified:number,format:string}
 export function folderOrder(rows:LibraryRow[],order:string,descending:boolean,ticket:string):{ticket:string,rows:LibraryRow[]} {
@@ -507,39 +516,39 @@ export function folderOrder(rows:LibraryRow[],order:string,descending:boolean,ti
 export async function originalMail(owner:string,computer:string,key:string,ticket:string):Promise<{ticket:string,slot:string}>{
   if(!owner||!computer||!key.startsWith('message:'))throw Error('No message')
   let slot=''
-  await workspace(fetch,browserOrigin(),undefined,html=>{slot=presentOriginal(sanitized(html))})(owner,computer,'Mail',key)
+  await workspace(authFetch,browserOrigin(),undefined,html=>{slot=presentOriginal(sanitized(html))})(owner,computer,'Mail',key)
   if(!slot)throw Error('No formatted message')
   return {ticket,slot}
 }
 export async function openWorkspace(owner:string,computer:string,area:string,key:string,ticket:string):Promise<{hasOriginal:boolean,crumbs:{name:string,path:string}[],unreadCount:number,structured:boolean,panels:Panel[],slot:string,envelope:string,reply:string,subject:string,approval:string,thread:string,doc:string,base:string,preview:{slot:string,kind:string,text:string,level:number,href:string,runs:{text:string,href:string}[]}[],ticket:string,error:boolean,computer:string,title:string,body:string,more:string,rows:LibraryRow[]}>{
   try{
-    const view=await workspace(fetch,browserOrigin(),presentPlates)(owner,computer,area,key)
+    const view=await workspace(authFetch,browserOrigin(),presentPlates)(owner,computer,area,key)
     let slot=''
     if((area==='Files'||area==='Imported documents')&&key.startsWith('file:')&&/\.pdf$/i.test(key)&&browserOrigin()){
       try{
-        const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
+        const file=await downloadOriginal(authFetch,browserOrigin(),owner,computer,area,key)
         slot=presentPdf(file.name,pdfBytes(file))
         view.body=''
       }catch(error){
-        await workspace(fetch,browserOrigin())(owner,computer,'scope','')
+        await workspace(authFetch,browserOrigin())(owner,computer,'scope','')
         view.body=error instanceof RangeError?'This PDF exceeds the 32 MB browser limit.':'Could not open this PDF. Try downloading the original.'
       }
     }else if((area==='Files'||area==='Imported documents')&&key.startsWith('file:')&&mediaMime(view.title)&&browserOrigin()){
       try{
-        const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
+        const file=await downloadOriginal(authFetch,browserOrigin(),owner,computer,area,key)
         slot=presentMedia(file.name,file.bytes,mediaMime(file.name))
         view.body=''
       }catch(error){
-        await workspace(fetch,browserOrigin())(owner,computer,'scope','')
+        await workspace(authFetch,browserOrigin())(owner,computer,'scope','')
         view.body=error instanceof RangeError?'This recording exceeds the 32 MB browser limit.':'Could not open this recording. Try downloading the original.'
       }
     }else if((area==='Files'||area==='Imported documents')&&key.startsWith('file:')&&/\.(png|jpe?g|gif|webp)$/i.test(key)&&browserOrigin()){
       try{
-        const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
+        const file=await downloadOriginal(authFetch,browserOrigin(),owner,computer,area,key)
         slot=presentImage(file.name,file.bytes,pictureMime(file))
         view.body=''
       }catch{
-        await workspace(fetch,browserOrigin())(owner,computer,'scope','')
+        await workspace(authFetch,browserOrigin())(owner,computer,'scope','')
         view.body='Could not display this image. Try downloading the original.'
       }
     }
@@ -552,54 +561,54 @@ export async function openWorkspace(owner:string,computer:string,area:string,key
 
 import {writeDocument} from './write.ts'
 export async function commitDocument(owner:string,computer:string,doc:string,base:string,title:string,words:string):Promise<{state:string,revision:string,id:string,title:string}>{
-  return writeDocument(fetch,browserOrigin())(owner,computer,doc,base,title,words)
+  return writeDocument(authFetch,browserOrigin())(owner,computer,doc,base,title,words)
 }
 
 import {chooseFile,offerDownload,presentPdf,presentImage,presentMedia,presentPlates,presentOriginal} from './upload-host.ts'
 import {upload,downloadOriginal,pdfBytes,pictureMime,mediaMime} from './upload.ts'
 export async function addFile(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
   const folder=key===''?(area==='Files'?'/':'/Imported documents'):key.startsWith('folder:')?key.slice(7):''
-  return upload(fetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
+  return upload(authFetch,browserOrigin())(owner,computer,area,folder,await chooseFile())
 }
 
 import {mailWrite,type MailFile} from './mail-write.ts'
 export async function mailAction(attempt:number,owner:string,computer:string,id:string,version:string,to:string,subject:string,text:string,reply:string,files:MailFile[]):Promise<{attempt:number,owner:string,computer:string,state:string,id:string,version:string}>{
-  const result=await mailWrite(fetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply,files)
+  const result=await mailWrite(authFetch,browserOrigin())(owner,computer,id,version,to,subject,text,reply,files)
   return {attempt,owner,computer,...result}
 }
 
 import {computerAction} from './computer.ts'
 export async function controlComputer(owner:string,id:string,op:string):Promise<{state:string}>{
-  return computerAction(fetch,browserOrigin(),owner,id,op)
+  return computerAction(authFetch,browserOrigin(),owner,id,op)
 }
 
 import {evaluatePanel,readDesk,liveDesk,documentPanels,superLabel,type Panel} from './desk.ts'
 export async function deskReading(generation:number,live:boolean,owner:string):Promise<{rows:Panel[],stale:boolean,measured:string,generation:number}>{
-  return {...await (live?liveDesk(fetch,browserOrigin(),owner):readDesk()),generation}
+  return {...await (live?liveDesk(authFetch,browserOrigin(),owner):readDesk()),generation}
 }
 
 import {moderate} from './listener.ts'
 export async function listenerChoice(owner:string,key:string,op:string):Promise<{state:string}>{
-  return {state:await moderate(fetch,browserOrigin(),owner,key,op)}
+  return {state:await moderate(authFetch,browserOrigin(),owner,key,op)}
 }
 
 import {capture} from './record-host.ts'
 export async function takeCapture(key:string):Promise<{key:string,state:string,url:string}>{return capture(key)}
 import {packageChange} from './package-change.ts'
 export async function requestPackage(owner:string,computer:string,key:string,op:string):Promise<{state:string}>{
-  return {state:await packageChange(fetch,browserOrigin(),owner,computer,key,op)}
+  return {state:await packageChange(authFetch,browserOrigin(),owner,computer,key,op)}
 }
 
 import {members} from './session.ts'
 export async function signedMembers(owner:string,tick:number):Promise<{owner:string,tick:number,rows:{id:string,email:string,active:boolean}[]}>{
-  const rows=await members(browserOrigin(),fetch)
+  const rows=await members(browserOrigin(),authFetch)
   if(!owner||!rows.some(row=>row.active&&row.id===owner))throw Error('Account changed')
   return {owner,tick,rows}
 }
 
 export async function saveOriginal(owner:string,computer:string,area:string,key:string):Promise<{state:string}>{
   try{
-    const file=await downloadOriginal(fetch,browserOrigin(),owner,computer,area,key)
+    const file=await downloadOriginal(authFetch,browserOrigin(),owner,computer,area,key)
     offerDownload(file.name,file.bytes)
     return {state:'offered'}
   }catch(error){return {state:error instanceof RangeError?'large':'failed'}}
@@ -620,14 +629,14 @@ export async function archiveMatches(query:string):Promise<LauncherResult>{
 }
 
 export async function showTranscript(feed:string,key:string,owner:string):Promise<{key:string,owner:string,seconds:number,rows:{ordinal:number,start:number,text:string}[]}>{
-  return {key,owner,...await readTranscript(feed,key)}
+  return {key,owner,...await readTranscript(feed,key,authFetch)}
 }
 
 import {channelSession,videoShelf,videoInput} from './video.ts'
 import {embedUrl,watchUrl} from '../AutoradioLab/shows-youtube-model.ts'
 import {mountVideo} from './surface-host.ts'
 export async function listVideos(owner:string,tab:string,query:string,list:string,cursor:string,tick:number){
- return {...await videoShelf(browserOrigin(),owner,tab,query,list,cursor),tick}
+ return {...await videoShelf(browserOrigin(),owner,tab,query,list,cursor,authFetch),tick}
 }
 export function videoChoice(words:string){
  return videoInput(words)
@@ -641,7 +650,7 @@ export function presentVideo(id:string,start:number,playing:boolean,sequence:num
 import {feedKey} from '../AutoradioLab/podcast-model.ts'
 type PodcastChoice={feed:string,title:string,author:string}
 export async function computerPodcasts(owner:string,computer:string,ticket:string):Promise<{ticket:string,rows:PodcastChoice[]}>{
- const view=await workspace(fetch,browserOrigin())(owner,computer,'Podcasts','')
+ const view=await workspace(authFetch,browserOrigin())(owner,computer,'Podcasts','')
  return {ticket,rows:view.rows.map(item=>({feed:item.key,title:item.title,author:item.detail}))}
 }
 export function remainingPodcasts(available:PodcastChoice[],local:PodcastChoice[]):PodcastChoice[]{
@@ -690,7 +699,7 @@ export function projection(models:string[],values:{key:string,value:number}[]):{
   return {rows:models.map(model=>({model,...evaluatePanel(model,values)}))}
 }
 
-const channelAction=channelSession()
+const channelAction=channelSession(authFetch)
 export function changeChannel(owner:string,op:string,text:string,tick:number){
  return channelAction(browserOrigin(),owner,op,text,tick)
 }
@@ -712,7 +721,7 @@ export async function reopenDesktop(owner:string):Promise<Desktop>{
   const saved=unpackDesktop(takeDesktop(),owner)
   if(!saved.visits.length)return saved
   try{
-    const read=workspace(fetch,browserOrigin())
+    const read=workspace(authFetch,browserOrigin())
     // Resolve document titles from the scoped index, never the saved layout.
     const docs=saved.visits.some(v=>v.slot>0)
     const list=await read(owner,saved.computer,docs?'Textures':'scope','')

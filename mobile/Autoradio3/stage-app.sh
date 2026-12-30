@@ -48,6 +48,9 @@ if [[ $platform != web ]]; then
     cp -RL "$mesm_src/Mesm/." "$stage/assets/mesm/"
     cp -L "$mesm_src/glue/mesm.bundle.js" "$stage/assets/mesm-glue/mesm.bundle.js"
   fi
+  if [[ -f "$here/../AutoradioLab/assets/appicon/default.png" ]]; then
+    cp "$here/../AutoradioLab/assets/appicon/default.png" "$stage/assets/app-icon.png"
+  fi
   # Native hosts delegate playback, audio session and media service ownership
   # solely to local/autoradio-deck so Exact's stock audio host does not compete.
   bun -e '
@@ -57,9 +60,29 @@ if [[ $platform != web ]]; then
     const plat = process.argv[2];
     const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
     delete cfg.audio_session;
+    const appId = process.env.AUTORADIO_APP_ID || (process.env.AUTORADIO_RELEASE === "1" ? "news.choir.autoradio" : cfg.id);
+    const appVersion = process.env.AUTORADIO_VERSION || (process.env.AUTORADIO_RELEASE === "1" ? "1.3.0" : cfg.app.version);
+    const buildNum = Number(process.env.AUTORADIO_BUILD_NUMBER || (process.env.AUTORADIO_RELEASE === "1" ? "1" : "1"));
+    cfg.id = appId;
+    cfg.app = { ...(cfg.app || {}), id: appId, version: appVersion };
+    if (fs.existsSync(path.join(path.dirname(p), "assets/app-icon.png"))) {
+      cfg.icons = [{ src: "assets/app-icon.png", sizes: "1024x1024", type: "image/png" }];
+    }
     if (fs.existsSync(path.join(path.dirname(p), "assets/mesm/v3/models/v3.pdn"))) {
       cfg.assets = [...new Set([...(cfg.assets || []), "assets/mesm", "assets/mesm-glue"])];
     }
+    cfg.host = cfg.host || {};
+    cfg.host.ios = {
+      ...(cfg.host.ios || {}),
+      bundleId: appId,
+      buildNumber: String(buildNum),
+      associatedDomains: ["webcredentials:choir.news"],
+    };
+    cfg.host.android = {
+      ...(cfg.host.android || {}),
+      applicationId: appId,
+      buildNumber: String(buildNum),
+    };
     if (plat === "android") {
       cfg.android = {
         ...(cfg.android || {}),
@@ -87,6 +110,7 @@ for port in surface tray account upload record cut slow-host timeout; do
   stage_ts "$here/$port-$port_platform.ts" "$port-host.ts"
 done
 if [[ $platform == web ]]; then
+  stage_ts "$here/secrets-host.ts" "secrets-host.ts"
   for source in "$here"/{cut,briefing,commands-web}.ts "$here"/../AutoradioLab/{slow-host,clip-fingerprint,clip-locator,mesm-tts}.ts; do
     stage_ts "$source" "${source##*/}"
   done
@@ -95,6 +119,13 @@ if [[ $platform == web ]]; then
   # fails Exact's undeclared-export check. Stage them on Web only.
   echo "export {attachMail,takeCommand} from './commands-web'" >>"$stage/app.ts"
 else
+  if [[ $platform == ios || $platform == android ]]; then
+    stage_ts "$here/secrets-native.ts" "secrets-host.ts"
+    # Native hosts keep Choir session keys in Apple Keychain / Android Keystore.
+    perl -0777 -i -pe 'my $c = s/export const grants = "([^"]+)"/export const grants = "$1\\nsecret.keep choir.key\\nsecret.keep choir.key-id"/; die "expected grants line in app.ts\n" unless $c == 1' "$stage/app.ts"
+  else
+    stage_ts "$here/secrets-host.ts" "secrets-host.ts"
+  fi
   # The shared Exact 2 paint model imports this module by its original name.
   echo "export {isSlowHost,fieldTier} from './slow-host-host'" >"$stage/slow-host.ts"
   # Standalone native apps have no serving origin; point the four public API sources at choir.news.

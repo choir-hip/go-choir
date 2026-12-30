@@ -1,10 +1,17 @@
 use deckPlay, deckSyncQueue, deckAct, deckWipe, deckSample, deckStopSample, deckObserve, DeckItem, DeckSnapshot, DeckAck from "local/autoradio-deck"
+use get as passkeyGet, create as passkeyCreate, PasskeyResult from "@exact/passkeys"
 
 // Autoradio 3 — the clean Exact 3 first-journey client. The working spec is
 // docs/design/autoradio-1.md; this app is not the parked staged preview and
 // shares the renderer-independent clip locator. Public front stories and podcast
 // clips are joined by canonical route; the source article is the resolved
 // canonical Texture revision rendered through shared Exact layout.
+
+type PasskeyOptions = {
+  ok: bool,
+  options: string,
+  message: string,
+}
 
 type FrontRoute = {
   bare: string,
@@ -683,19 +690,65 @@ component App:
     settingsPane = "Settings"
     deletionOwner = ""
     addressInput = ""
+    reviewerPass = ""
+    nativeAuthNote = ""
+    nativeRegReady = ""
+    nativeDeleteReady = ""
 
   state settingsOpen = false
   resource lights = titleDabs(theme.paper, theme.muted) when desktop as shape TitleDab[] else empty()
   state addressInput = ""
+  state reviewerPass = ""
+  state nativeAuthNonce = 0
+  state nativeAuthMode = ""
+  state nativeAuthNote = ""
+  state nativeRegReady = ""
+  state nativeDeleteReady = ""
+  derive nameLogin = page.platform != "web" && addressInput.trim() != "" && !addressInput.includes("@")
+  resource nativeLoginOpts = passkeyBegin("login", "", nativeAuthNonce) when page.platform != "web" && settingsOpen && accountOpen && !pending(account) && (account?.state ?? "") != "signed" && (account?.state ?? "") != "code" as shape PasskeyOptions else empty()
+  mutation nativeRegPrep as shape PasskeyOptions then onNativeRegPrep
+    on failed(e):
+      nativeAuthNote = "Could not verify the code. Try again."
+  mutation nativeDeletePrep as shape PasskeyOptions then onNativeDeletePrep
+    on failed(e):
+      nativeAuthNote = "Could not start account deletion. Try again."
+  mutation nativePasskey as shape PasskeyResult then finishNativePasskey
+    on failed(e):
+      nativeAuthNote = "Could not open the passkey sheet. Try again."
+      nativeAuthNonce = nativeAuthNonce + 1
+      nativeRegReady = ""
+      nativeDeleteReady = ""
   mutation account as shape AccountResult
   derive accountBusy = pending(channelReply) || composing || outstanding.length > 0 || savingAddress != "" || draft != "" || uncertainAsk || pending(response) || pending(approvalReply) || pending(receipt) || pending(stagedMail) || pending(extracted) || pending(uploaded) || pending(commandResult) || pending(computerReceipt)
   resource roster = signedMembers(currentOwner, scopeGeneration) when settingsOpen && accountOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" as shape MemberList else empty()
   state deletionOwner = ""
   action cancelRemoval:
     deletionOwner = ""
+    nativeDeleteReady = ""
+    nativeAuthNote = ""
   action explainRemoval:
     if !accountBusy && !pending(account):
       deletionOwner = currentOwner
+      nativeDeleteReady = ""
+      nativeAuthNote = ""
+      if page.platform != "web":
+        send nativeDeletePrep = passkeyBegin("delete", "", nativeAuthNonce)
+  action onNativeDeletePrep:
+    let ok = match nativeDeletePrep { case some(r) => r.ok, case none => false }
+    let opts = match nativeDeletePrep { case some(r) => r.options, case none => "" }
+    let msg = match nativeDeletePrep { case some(r) => r.message, case none => "" }
+    if ok && opts != "":
+      nativeDeleteReady = opts
+      nativeAuthNote = ""
+    else:
+      nativeDeleteReady = ""
+      nativeAuthNote = msg != "" ? msg : "Could not start account deletion."
+  action confirmNativeDelete:
+    if page.platform != "web" && !accountBusy && !pending(account) && !pending(nativePasskey) && currentOwner != "" && currentOwner == deletionOwner && nativeDeleteReady != "":
+      nativeAuthNote = ""
+      nativeAuthMode = "delete"
+      send nativePasskey = passkeyGet(options=nativeDeleteReady)
+      nativeDeleteReady = ""
   action requestRemoval(address: string):
     if !accountBusy && !pending(account) && currentOwner != "" && currentOwner == deletionOwner && roster.owner == currentOwner && roster.tick == scopeGeneration && !pending(roster) && !failed(roster):
       send account = accountAction("delete", address, currentOwner)
@@ -708,10 +761,81 @@ component App:
       send account = accountAction("switch", id, currentOwner)
   action editAddress(value: string):
     addressInput = value
+    reviewerPass = ""
+    nativeAuthNote = ""
+    nativeRegReady = ""
+  action editReviewerPass(value: string):
+    reviewerPass = value
+    nativeAuthNote = ""
+  action submitReviewer:
+    if nameLogin && reviewerPass != "" && !pending(account):
+      scopeGeneration = scopeGeneration + 1
+      deletionOwner = ""
+      nativeAuthNote = ""
+      nativeRegReady = ""
+      nativeDeleteReady = ""
+      send account = reviewerSignIn(addressInput.trim(), reviewerPass)
+      reviewerPass = ""
+  action startNativeLogin:
+    if page.platform != "web" && !pending(account) && !pending(nativePasskey):
+      nativeAuthNote = ""
+      if !pending(nativeLoginOpts) && !failed(nativeLoginOpts) && nativeLoginOpts.ok && nativeLoginOpts.options != "":
+        nativeAuthMode = "login"
+        send nativePasskey = passkeyGet(options=nativeLoginOpts.options)
+      else:
+        nativeAuthNote = nativeLoginOpts.message != "" ? nativeLoginOpts.message : "Preparing passkey sign-in…"
+        nativeAuthNonce = nativeAuthNonce + 1
+  action verifyNativeCode:
+    if page.platform != "web" && !pending(account) && !pending(nativeRegPrep) && !pending(nativePasskey):
+      nativeAuthNote = ""
+      nativeRegReady = ""
+      send nativeRegPrep = passkeyBegin("register", addressInput.trim(), nativeAuthNonce)
+  action onNativeRegPrep:
+    let ok = match nativeRegPrep { case some(r) => r.ok, case none => false }
+    let opts = match nativeRegPrep { case some(r) => r.options, case none => "" }
+    let msg = match nativeRegPrep { case some(r) => r.message, case none => "" }
+    if ok && opts != "":
+      nativeRegReady = opts
+      nativeAuthNote = "Code verified. Continue to create your passkey."
+    else:
+      nativeRegReady = ""
+      nativeAuthNote = msg != "" ? msg : "Could not verify that code."
+  action startNativeRegister:
+    if page.platform != "web" && !pending(account) && !pending(nativePasskey) && nativeRegReady != "":
+      nativeAuthNote = ""
+      nativeAuthMode = "register"
+      send nativePasskey = passkeyCreate(options=nativeRegReady)
+      nativeRegReady = ""
+  action finishNativePasskey:
+    let st = match nativePasskey { case some(r) => r.status, case none => "" }
+    let cred = match nativePasskey { case some(r) => r.credential ?? "", case none => "" }
+    nativeAuthNonce = nativeAuthNonce + 1
+    if st == "completed" && cred != "":
+      scopeGeneration = scopeGeneration + 1
+      deletionOwner = ""
+      nativeAuthNote = ""
+      nativeRegReady = ""
+      nativeDeleteReady = ""
+      send account = passkeyFinish(nativeAuthMode, cred)
+      addressInput = ""
+    elif st == "cancelled":
+      nativeAuthNote = nativeAuthMode == "delete" ? "Passkey confirmation cancelled. No deletion was submitted." : "Passkey sign-in cancelled."
+    elif st == "missing":
+      nativeAuthNote = "No passkey found for choir.news on this device."
+    elif st == "refused":
+      nativeAuthNote = "Passkeys are not enabled for this build."
+    elif st == "unsupported":
+      nativeAuthNote = "Passkeys are not available on this device."
+    elif st != "":
+      nativeAuthNote = "Passkey request did not complete. Try again."
   action accountRequest(op: string):
     if !pending(account):
       scopeGeneration = scopeGeneration + 1
       deletionOwner = ""
+      nativeAuthNote = ""
+      nativeRegReady = ""
+      nativeDeleteReady = ""
+      reviewerPass = ""
       send account = accountAction(op, addressInput, op == "logout" ? (account?.owner ?? "") : "")
       addressInput = ""
   action checkBrowser:
@@ -727,7 +851,7 @@ component App:
         nav = push(nav, path("terms"))
       elif name == "support":
         nav = push(nav, path("support"))
-  task initialAccount when !policyOpen && page.platform == "web" && page.visibilityState != "hidden":
+  task initialAccount when !policyOpen && page.visibilityState != "hidden":
     after(1, checkBrowser)
   action finishLinkRoute:
     nav = reset(nav, path("home"))
@@ -1093,7 +1217,7 @@ component App:
   state error = ""
   state seeded = false
   state noticeEnabled = true
-  derive noticeOpen = noticeEnabled && (page.platform != "web" || (!pending(account) && (account?.state ?? "") == "out"))
+  derive noticeOpen = noticeEnabled && !pending(account) && (account?.state ?? "") == "out"
   state fromPaper = false
   state paperActionEntry = -1
   state paperOrigin = ""
@@ -3900,7 +4024,15 @@ component App:
                         row gap=24:
                           link "Privacy Policy" href="https://choir.news/privacy" target="_blank" rel="noopener noreferrer" testId="signup-privacy" color=theme.accent
                           link "Terms" href="https://choir.news/terms" target="_blank" rel="noopener noreferrer" testId="signup-terms" color=theme.accent
-                        button "Create account with passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) appearance="none" press=accountRequest("register") min-height=44 color=theme.accent
+                        if page.platform == "web":
+                          button "Create account with passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) appearance="none" press=accountRequest("register") min-height=44 color=theme.accent
+                        else:
+                          if nativeAuthNote != "":
+                            text nativeAuthNote role="status" color=theme.muted
+                          if nativeRegReady != "":
+                            button "Create account with passkey" testId="register-passkey" disabled=(pending(nativePasskey) || pending(account)) appearance="none" press=startNativeRegister min-height=44 color=theme.accent
+                          else:
+                            button "Verify code" testId="verify-code" disabled=(addressInput.trim().length != 8 || pending(nativeRegPrep) || pending(account)) appearance="none" press=verifyNativeCode min-height=44 color=theme.accent
                         button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
                       elif (account?.state ?? "") == "deleting":
                         text (account?.message ?? "") color=theme.fg role="status"
@@ -3927,15 +4059,30 @@ component App:
                                 text "Published stories remain without your name. Other people keep their mail. A deletion receipt and limited server logs remain." class=theme.read font-size=17 line-height=1.45 color=theme.fg
                                 text "Removal waits at least 72 hours. Until it starts, sign in with your passkey and choose Cancel deletion. After removal starts, it cannot be undone." class=theme.read font-size=17 line-height=1.45 color=theme.fg
                                 button "Keep account" press=cancelRemoval testId="keep-account" appearance="none" color=theme.accent min-height=44
-                                button "Confirm deletion with passkey" disabled=accountBusy press=requestRemoval(member.email) testId="confirm-delete" appearance="none" color=theme.fg min-height=44
+                                if page.platform == "web":
+                                  button "Confirm deletion with passkey" disabled=accountBusy press=requestRemoval(member.email) testId="confirm-delete" appearance="none" color=theme.fg min-height=44
+                                else:
+                                  if nativeAuthNote != "":
+                                    text nativeAuthNote role="status" color=theme.muted
+                                  if nativeDeleteReady != "":
+                                    button "Confirm deletion with passkey" disabled=(accountBusy || pending(nativePasskey) || pending(account)) press=confirmNativeDelete testId="confirm-delete" appearance="none" color=theme.fg min-height=44
+                                  elif pending(nativeDeletePrep):
+                                    text "Preparing passkey confirmation…" role="status" color=theme.muted
                             else:
                               button "Delete account" disabled=accountBusy press=explainRemoval testId="account-delete" appearance="none" color=theme.muted min-height=44
                       else:
-                        text (account?.message ?? "") role="status" color=theme.fg
+                        text (nativeAuthNote != "" ? nativeAuthNote : (account?.message ?? "")) role="status" color=theme.fg
                         input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
-                        button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent
-                        button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=44 color=theme.accent
-                        button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=44 color=theme.accent
+                        if nameLogin:
+                          input type="password" value=reviewerPass input=editReviewerPass submit=submitReviewer aria-label="Password" testId="reviewer-password" placeholder="Password" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
+                          button "Sign in" testId="reviewer-login" disabled=(reviewerPass == "" || pending(account)) appearance="none" press=submitReviewer min-height=44 color=theme.accent
+                        else:
+                          if page.platform == "web":
+                            button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent
+                          else:
+                            button "Sign in with a passkey" testId="account-login" disabled=(pending(nativePasskey) || pending(account)) appearance="none" press=startNativeLogin min-height=44 color=theme.accent
+                          button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=44 color=theme.accent
+                          button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=44 color=theme.accent
                 elif voicesOpen:
                   column width="100%" flex-shrink=0:
                     column testId="voices-field" gap=0 width="100%" padding=16 box-sizing="border-box":
@@ -3969,8 +4116,7 @@ component App:
                             text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg
                 else:
                   column width="100%" gap=0 padding="14px 16px" box-sizing="border-box":
-                    if page.platform == "web":
-                      button "Account" press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%"
+                    button "Account" press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%"
                     button press=showAppearance testId="settings-appearance" appearance="none" min-height=50 width="100%":
                       row width="100%" align-items="center":
                         text "Appearance" flex=1 text-align="left" color=theme.fg
