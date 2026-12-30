@@ -345,6 +345,10 @@ type SQLStore struct {
 	// point reads.
 	snapshotSem    chan struct{}
 	beforeSnapshot func(context.Context)
+	// snapshotFailureSink is a per-store test seam for capturing failure-only
+	// ReadObjectSnapshotFiltered aggregate timings without global hooks or
+	// normal-path logging. Nil in production (logs via log.Print on failure).
+	snapshotFailureSink atomic.Pointer[func(SnapshotFilteredFailureTiming)]
 	// storySourceGen and storyIndexGen count committed mutations of the
 	// story-index inputs (document, revision, library head) and its rows
 	// (choir.story_index). The store's story-index cache compares them to
@@ -905,17 +909,40 @@ func (s *SQLStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, comp
 	// One full-scope snapshot materialized at a time per SQLStore, so
 	// concurrent callers queue instead of each holding a whole decoded scope
 	// in memory and starving the read pool.
-	release, err := s.acquireSnapshotSlot(ctx)
-	if err != nil {
+	started := time.Now()
+	timing := SnapshotFilteredFailureTiming{
+		KindsCount: len(kinds),
+		Filtered:   keep != nil,
+	}
+	fail := func(phase string, err error) ([]Object, error) {
+		timing.Kinds = safeRegisteredKindSummary(kinds)
+		timing.Phase = phase
+		timing.ErrKind = classifySnapshotFailureErr(ctx, err)
+		timing.Total = time.Since(started)
+		s.emitSnapshotFailure(timing)
 		return nil, err
+	}
+
+	slotStart := time.Now()
+	release, err := s.acquireSnapshotSlot(ctx)
+	timing.SlotWait = time.Since(slotStart)
+	if err != nil {
+		return fail("slot", err)
 	}
 	defer release()
 	if s.beforeSnapshot != nil {
+		gapStart := time.Now()
 		s.beforeSnapshot(ctx)
+		timing.SnapshotGap = time.Since(gapStart)
+		if err := ctx.Err(); err != nil {
+			return fail("snapshot_gap", fmt.Errorf("objectgraph sql: before snapshot tx: %w", err))
+		}
 	}
+	beginStart := time.Now()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	timing.BeginTx = time.Since(beginStart)
 	if err != nil {
-		return nil, fmt.Errorf("objectgraph sql: begin snapshot tx: %w", err)
+		return fail("begin_tx", fmt.Errorf("objectgraph sql: begin snapshot tx: %w", err))
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -924,40 +951,61 @@ func (s *SQLStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, comp
 	for _, k := range kinds {
 		args = append(args, string(k))
 	}
+	hdrQueryStart := time.Now()
 	rows, err := tx.QueryContext(ctx, snapshotHeadersSQL(len(kinds)), args...)
+	timing.HeaderQuery = time.Since(hdrQueryStart)
 	if err != nil {
-		return nil, fmt.Errorf("objectgraph sql: snapshot headers: %w", err)
+		return fail("header_query", fmt.Errorf("objectgraph sql: snapshot headers: %w", err))
 	}
+	hdrIterStart := time.Now()
 	var kept []HeaderRow
 	for rows.Next() {
 		h, err := scanHeader(rows)
 		if err != nil {
 			rows.Close()
-			return nil, err
+			timing.HeaderIter = time.Since(hdrIterStart)
+			return fail("header_iter", err)
+		}
+		timing.HeadersScanned++
+		if h.Tombstone {
+			timing.HeadersTombstone++
 		}
 		if keep == nil || keep(h.ObjectKind, h.Metadata) {
 			kept = append(kept, h)
+			timing.HeadersKept++
 		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, fmt.Errorf("objectgraph sql: iterate snapshot headers: %w", err)
+		timing.HeaderIter = time.Since(hdrIterStart)
+		return fail("header_iter", fmt.Errorf("objectgraph sql: iterate snapshot headers: %w", err))
 	}
 	rows.Close()
+	timing.HeaderIter = time.Since(hdrIterStart)
 	if len(kept) == 0 {
+		commitStart := time.Now()
 		if err := tx.Commit(); err != nil {
-			return nil, fmt.Errorf("objectgraph sql: snapshot commit: %w", err)
+			timing.Commit = time.Since(commitStart)
+			return fail("commit", fmt.Errorf("objectgraph sql: snapshot commit: %w", err))
 		}
 		return nil, nil
 	}
 
 	// Phase 2: the survivors' bodies by obj_id, in phase 1's order.
-	objects, err := attachBodies(ctx, tx, kept)
+	bodyStart := time.Now()
+	var bodyStats snapshotBodyStats
+	objects, err := attachBodiesWithStats(ctx, tx, kept, &bodyStats)
+	timing.BodyFetch = time.Since(bodyStart)
+	timing.BodyBatches = bodyStats.batches
+	timing.BodiesFetched = bodyStats.fetched
+	timing.BodyBytes = bodyStats.bytes
 	if err != nil {
-		return nil, err
+		return fail("body_fetch", err)
 	}
+	commitStart := time.Now()
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("objectgraph sql: snapshot commit: %w", err)
+		timing.Commit = time.Since(commitStart)
+		return fail("commit", fmt.Errorf("objectgraph sql: snapshot commit: %w", err))
 	}
 	if len(kinds) == 0 {
 		return readableObjects(ctx, objects), nil
@@ -1859,6 +1907,10 @@ func bodiesByIDSQL(n int) string {
 // ErrMissingBody. The obj_ids are only meaningful inside tx: a deleted row's
 // obj_id can be reused by a later insert.
 func attachBodies(ctx context.Context, tx *sql.Tx, headers []HeaderRow) ([]Object, error) {
+	return attachBodiesWithStats(ctx, tx, headers, nil)
+}
+
+func attachBodiesWithStats(ctx context.Context, tx *sql.Tx, headers []HeaderRow, stats *snapshotBodyStats) ([]Object, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("objectgraph sql: fetch bodies: %w", err)
 	}
@@ -1879,6 +1931,9 @@ func attachBodies(ctx context.Context, tx *sql.Tx, headers []HeaderRow) ([]Objec
 	slices.SortFunc(order, func(a, b lookup) int { return cmp.Compare(a.id, b.id) })
 	for start := 0; start < len(order); start += snapshotFetchBatch {
 		batch := order[start:min(start+snapshotFetchBatch, len(order))]
+		if stats != nil {
+			stats.batches++
+		}
 		args := make([]any, len(batch))
 		for i, key := range batch {
 			if j := start + i; j > 0 && order[j-1].id == key.id {
@@ -1907,6 +1962,10 @@ func attachBodies(ctx context.Context, tx *sql.Tx, headers []HeaderRow) ([]Objec
 				return nil, fmt.Errorf("%w: %s", ErrMissingBody, out[batch[n].dst].CanonicalID)
 			}
 			out[batch[n].dst].Body = body
+			if stats != nil {
+				stats.fetched++
+				stats.bytes += int64(len(body))
+			}
 			n++
 		}
 		if err := rows.Err(); err != nil {

@@ -1,0 +1,47 @@
+---
+date: 2026-12-30
+title: Failure-only aggregate timings on ReadObjectSnapshotFiltered
+class: orange
+---
+Standing: built | kind: happened | settled-by: local Go 1.26.10 -race suite on internal/objectgraph; live Paper 90s timeout attribution requires deploy
+
+What: Added privacy-safe, failure-only aggregate timing attribution to
+`SQLStore.ReadObjectSnapshotFiltered` (`internal/objectgraph/snapshot_timing.go`,
+`internal/objectgraph/sql_store.go`, `internal/objectgraph/snapshot_timing_test.go`)
+on a clean branch from `5b6fc02617`. On failure (from `acquireSnapshotSlot`
+onward), emits one structured log line reporting `phase` (`slot`, `begin_tx`,
+`header_query`, `header_iter`, `body_fetch`, `commit`), safe `err_kind`
+(`deadline_exceeded`, `canceled`, `missing_body`, `sql_error`), `total`,
+`slot_wait`, `begin_tx`, `header_query`, `header_iter`, `headers_scanned`,
+`headers_kept`, `headers_tombstone`, `body_fetch`, `body_batches`,
+`bodies_fetched`, `body_bytes`, `commit`, `kinds_count`, static registered
+`kinds` summary (`unregistered` for unknown kinds), and `filtered`. Zero
+normal-path logging, zero SQL text, zero sensitive inputs (`owner_id`,
+`computer_id`, `canonical_id`, `metadata`, `body`), and zero changes to locks,
+retention, timeouts, or SQL queries.
+
+Why: Live Paper on `5b6fc02617` continued hitting 90s timeouts in
+`ReadObjectSnapshotFiltered` across both header and body phases alongside 6
+consecutive partial `PASSIVE` WAL checkpoints advancing around each 90s
+window. Separating `slot_wait`, `begin_tx`, `header_query` (temp B-tree sort),
+`header_iter`, header/tombstone counts, and `body_fetch` batch progress on
+failure gives immediate live attribution without adding runtime overhead or
+normal-path log noise.
+
+Proof: Local uncached Go 1.26.10 `-race` proof (claim
+`20261230T0205Z-k23-snapshot-filtered-failure-timings`, settled `true`): full
+`./internal/objectgraph` suite (`150.870s`), `TestReadObjectSnapshotFilteredFailureTimings`
+(`ST1`–`ST7`, `2.96s`), `go vet ./internal/objectgraph ./internal/worldmachine ./internal/store`,
+`lockscope` (`0 new`), `check-test-hang-guards.sh`, and `check-guest-floor-paths`.
+Live Paper attribution remains unproved until deployed.
+
+Replaced: Nothing; instruments existing `ReadObjectSnapshotFiltered` and
+`attachBodies` without changing queries, locks, retention, or timeouts.
+
+Undo: Revert this commit (`git revert <sha>`).
+
+In the combined build, snapshot_gap measures the optional worker handoff
+after acquiring the graph slot. Cancellation there precedes BeginTx and
+has its own phase. Kind summaries are constructed only on failure. The
+worker still owns checkpoint work and its lifecycle. No change to the
+header query or to the graph read deadline is included.
