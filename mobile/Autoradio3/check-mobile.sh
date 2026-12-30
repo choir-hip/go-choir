@@ -15,6 +15,9 @@ exact check ios
 exact check android
 # Playback belongs to Exact. The two providers may only render speech.
 grep -q 'voice.write(' modules/speech-synthesis/apple/Provider.swift
+# A failed writer still needs the live synthesizer to cancel production.
+awk '/self.reply = nil/{reply=1} /if success/{success=1}
+  /self.voice = nil/ && reply && !success {exit 1}' modules/speech-synthesis/apple/Provider.swift
 grep -q 'synthesizeToFile(' modules/speech-synthesis/android/Speech.kt
 grep -q 'audio .*ended=finish' app.contract
 exact test
