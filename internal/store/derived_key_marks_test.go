@@ -148,6 +148,7 @@ var allFamilies = []string{
 	objectgraph.KeyCommitmentAddressee,
 	objectgraph.KeySourceRefDocID,
 	objectgraph.KeySourceRefRevisionID,
+	objectgraph.KeySourceRefPin, objectgraph.KeyTextureRevisionDependency,
 }
 
 func (h *marksHarness) validated() map[string]bool {
@@ -517,8 +518,8 @@ func TestReplayOntoAnUnvalidatedStoreFillsTheTable(t *testing.T) {
 		t.Fatalf("an unvalidated replay stamped %d marks", got)
 	}
 	var n int
-	if err := h.s.db.QueryRow(`SELECT COUNT(*) FROM og_key_index WHERE canonical_id <> ''`).Scan(&n); err != nil || n != 5 {
-		t.Fatalf("the replay left %d key rows (%v), want 5 (4 kinds; choir.source_ref maintains doc_id and texture_revision_id)", n, err)
+	if err := h.s.db.QueryRow(`SELECT COUNT(*) FROM og_key_index WHERE canonical_id <> ''`).Scan(&n); err != nil || n != 6 {
+		t.Fatalf("the replay left %d key rows (%v), want 6 (4 kinds, including three source_ref keys)", n, err)
 	}
 	h.wantCurrent("after a replay onto an unvalidated store")
 }

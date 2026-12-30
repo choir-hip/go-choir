@@ -117,6 +117,8 @@ func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, p
 	case computerevent.ProjectionOpActorWakeRetire:
 		_, err := projectActorWakeRetire(ctx, tx, op.Body, derived, recordedAt)
 		return err
+	case computerevent.ProjectionOpTextureSourceEntityRetire:
+		return projectTextureSourceEntityRetire(ctx, tx, op.Body, derived)
 	case computerevent.ProjectionOpTextureSourceSetRetire:
 		_, err := projectTextureSourceSetRetire(ctx, tx, op.Body, derived)
 		return err

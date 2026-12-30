@@ -887,15 +887,13 @@ func (s *SQLStore) ReadObjectSnapshot(ctx context.Context, ownerID, computerID s
 // snapshotFetchByID).
 const snapshotFetchBatch = 256
 
-// snapshotHeadersSQL is ReadObjectSnapshotFiltered's phase 1: the headers of
-// the scope's objects of the given kinds (all kinds when nKinds is 0), in
-// canonical_id order, with no body.
+// Phase one streams one equality range per distinct kind. For a whole
+// scope the index groups by kind, so only Go orders the survivors.
 func snapshotHeadersSQL(nKinds int) string {
-	query := `SELECT ` + headerColumnsSQL + ` FROM og_objects WHERE owner_id = ? AND computer_id = ?`
-	if nKinds > 0 {
-		query += ` AND object_kind IN (` + strings.TrimSuffix(strings.Repeat("?,", nKinds), ",") + `)`
+	if nKinds == 0 {
+		return `SELECT ` + headerColumnsSQL + ` FROM og_objects INDEXED BY idx_og_objects_owner_computer_kind WHERE owner_id = ? AND computer_id = ?`
 	}
-	return query + ` ORDER BY canonical_id`
+	return `SELECT ` + headerColumnsSQL + ` FROM og_objects INDEXED BY idx_og_objects_kind_owner_computer WHERE object_kind = ? AND owner_id = ? AND computer_id = ? ORDER BY canonical_id`
 }
 
 // ReadObjectSnapshotFiltered is the scoped variant of ReadObjectSnapshot for
@@ -958,42 +956,52 @@ func (s *SQLStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, comp
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Phase 1: headers only for the requested kinds.
-	args := []any{ownerID, computerID}
-	for _, k := range kinds {
-		args = append(args, string(k))
-	}
-	hdrQueryStart := time.Now()
-	rows, err := tx.QueryContext(ctx, snapshotHeadersSQL(len(kinds)), args...)
-	timing.HeaderQuery = time.Since(hdrQueryStart)
-	if err != nil {
-		return fail("header_query", fmt.Errorf("objectgraph sql: snapshot headers: %w", err))
-	}
-	hdrIterStart := time.Now()
+	// Clone before sorting so callers can reuse their kind list.
+	unique := slices.Clone(kinds)
+	slices.Sort(unique)
+	unique = slices.Compact(unique)
 	var kept []HeaderRow
-	for rows.Next() {
-		h, err := scanHeader(rows)
+	for i := 0; i < max(1, len(unique)); i++ {
+		args := []any{ownerID, computerID}
+		if len(unique) > 0 {
+			args = []any{string(unique[i]), ownerID, computerID}
+		}
+		hdrQueryStart := time.Now()
+		rows, err := tx.QueryContext(ctx, snapshotHeadersSQL(len(unique)), args...)
+		timing.HeaderQuery += time.Since(hdrQueryStart)
 		if err != nil {
+			return fail("header_query", fmt.Errorf("objectgraph sql: snapshot headers: %w", err))
+		}
+		hdrIterStart := time.Now()
+		for rows.Next() {
+			h, err := scanHeader(rows)
+			if err != nil {
+				rows.Close()
+				timing.HeaderIter += time.Since(hdrIterStart)
+				return fail("header_iter", err)
+			}
+			timing.HeadersScanned++
+			if h.Tombstone {
+				timing.HeadersTombstone++
+			}
+			if keep == nil || keep(h.ObjectKind, h.Metadata) {
+				kept = append(kept, h)
+				timing.HeadersKept++
+			}
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
-			timing.HeaderIter = time.Since(hdrIterStart)
-			return fail("header_iter", err)
+			timing.HeaderIter += time.Since(hdrIterStart)
+			return fail("header_iter", fmt.Errorf("objectgraph sql: iterate snapshot headers: %w", err))
 		}
-		timing.HeadersScanned++
-		if h.Tombstone {
-			timing.HeadersTombstone++
-		}
-		if keep == nil || keep(h.ObjectKind, h.Metadata) {
-			kept = append(kept, h)
-			timing.HeadersKept++
-		}
-	}
-	if err := rows.Err(); err != nil {
 		rows.Close()
-		timing.HeaderIter = time.Since(hdrIterStart)
-		return fail("header_iter", fmt.Errorf("objectgraph sql: iterate snapshot headers: %w", err))
+		timing.HeaderIter += time.Since(hdrIterStart)
 	}
-	rows.Close()
-	timing.HeaderIter = time.Since(hdrIterStart)
+	if len(unique) != 1 {
+		start := time.Now()
+		slices.SortFunc(kept, func(a, b HeaderRow) int { return cmp.Compare(a.CanonicalID, b.CanonicalID) })
+		timing.HeaderIter += time.Since(start)
+	}
 	if len(kept) == 0 {
 		commitStart := time.Now()
 		if err := tx.Commit(); err != nil {

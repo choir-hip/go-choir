@@ -460,6 +460,9 @@ func (s *Store) StartTelemetryRetirement(ctx context.Context, ready, forceCompac
 			} else {
 				log.Printf("store: texture source set retirement: %d ops in %d passes in %s", tsOps, tsPasses, time.Since(tsStart).Round(time.Millisecond))
 			}
+			if err := s.retireTextureSourceEntityBacklog(ctx, ready); err != nil {
+				log.Printf("store: texture source entity retirement: %v", err)
+			}
 			memStart := time.Now()
 			// A backlog beyond one pass's cap runs back to back, not a pass a day.
 			memOps, memPasses, memErr := retireRunMemoryBacklogFn(s, ctx, ready)

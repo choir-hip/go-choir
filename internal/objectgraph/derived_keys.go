@@ -270,6 +270,13 @@ func DerivedKeyFamilies() []DerivedKeyFamily {
 	for _, f := range derivedFamilies {
 		out = append(out, DerivedKeyFamily{Name: f.Name, Kind: f.Kind})
 	}
+	// Offline lifecycle tooling does not link the store's SQLite functions.
+	// Its catalogue must still describe all guest families.
+	if derivedFamilyByName(KeySourceRefPin) == nil {
+		for _, f := range textureRetirementFamilies {
+			out = append(out, DerivedKeyFamily{Name: f.Name, Kind: f.Kind})
+		}
+	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Kind != out[j].Kind {
 			return out[i].Kind < out[j].Kind
@@ -399,11 +406,14 @@ func deriveSQL(fam *derivedFamily, where string, ok bool) string {
 		value, flag = `NULL`, `0`
 	}
 	from := `og_objects`
-	if fam.needsBody {
+	if fam.Name == KeySourceRefPin || fam.Name == KeyTextureRevisionDependency {
+		// Missing bodies are unsafe dependencies, never absent index entries.
+		from = `og_objects LEFT JOIN og_bodies USING (obj_id)`
+	} else if fam.needsBody {
 		from = `og_objects JOIN og_bodies USING (obj_id)`
 	}
 	return `INSERT INTO ` + DerivedKeysTable + ` (canonical_id, key_name, key_value, owner_id, updated_at, content_hash, derive_ok)
-		SELECT canonical_id, ?, ` + value + `, owner_id, updated_at, content_hash, ` + flag + `
+		SELECT canonical_id, ?, ` + value + `, owner_id, updated_at, ` + fam.validationHashSQL() + `, ` + flag + `
 		FROM ` + from + ` WHERE object_kind = ? AND ` + where + `
 		ON CONFLICT (canonical_id, key_name) DO UPDATE SET
 			key_value = excluded.key_value,
@@ -725,21 +735,34 @@ func derivedKeyRange(kind ObjectKind) (lo, hi string) {
 // sorts the whole kind for every page (the plan-shape test EXPLAINs this
 // text). The caller drops a row of another kind.
 //
-// ordered adds updated_at; only a family whose reads are ordered by
+// An ordered family adds updated_at; only a family whose reads are ordered by
 // updated_at needs it (derivedFamily.ordered). Every column is a header
 // column.
-func ogHeadPageSQL(after, before string, limit int, ordered bool) (string, []any) {
-	return `SELECT ` + headColumns(ordered) + ` FROM og_objects
+func ogHeadPageSQL(after, before string, limit int, fam *derivedFamily) (string, []any) {
+	return `SELECT ` + headColumns(fam) + ` FROM og_objects
 		WHERE canonical_id > ? AND canonical_id < ?
 		ORDER BY canonical_id ASC LIMIT ?`, []any{after, before, limit}
 }
 
 // headColumns are the og_objects columns a validation reads for a family.
-func headColumns(ordered bool) string {
-	if ordered {
-		return `canonical_id, owner_id, content_hash, object_kind, updated_at`
+func headColumns(fam *derivedFamily) string {
+	columns := `canonical_id, owner_id, ` + fam.validationHashSQL() + `, object_kind`
+	if fam.ordered {
+		columns += `, updated_at`
 	}
-	return `canonical_id, owner_id, content_hash, object_kind`
+	return columns
+}
+
+// TextureDependencyHashSQL binds the header fields that can change without
+// changing the body hash. Use the same tuple for maintenance, both validation
+// reads and the transaction's origin check. Other families keep the raw hash.
+const TextureDependencyHashSQL = `json_array(og_objects.content_hash,og_objects.computer_id,og_objects.tombstone)`
+
+func (fam *derivedFamily) validationHashSQL() string {
+	if fam.Name == KeySourceRefPin || fam.Name == KeyTextureRevisionDependency {
+		return TextureDependencyHashSQL
+	}
+	return "content_hash"
 }
 
 type derivedSideRow struct {
@@ -1138,7 +1161,7 @@ func (s *SQLStore) validatePageOnReadPool(ctx context.Context, readDB *sql.DB, f
 // and the family's key rows over the same ids, inside tx: raw is every header
 // read, heads only the family's kind.
 func readValidationPage(ctx context.Context, tx *sql.Tx, fam *derivedFamily, cursor, before string, pageSize int) (raw, heads []derivedSideRow, side map[string]derivedSideRow, sideOrder []string, err error) {
-	headQuery, headArgs := ogHeadPageSQL(cursor, before, pageSize, fam.ordered)
+	headQuery, headArgs := ogHeadPageSQL(cursor, before, pageSize, fam)
 	rows, err := tx.QueryContext(ctx, headQuery, headArgs...)
 	if err != nil {
 		return nil, nil, nil, nil, err
@@ -1324,7 +1347,7 @@ func readValidationIDs(ctx context.Context, tx *sql.Tx, fam *derivedFamily, ids 
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+headColumns(fam.ordered)+` FROM og_objects
+	rows, err := tx.QueryContext(ctx, `SELECT `+headColumns(fam)+` FROM og_objects
 		WHERE object_kind = '`+string(fam.Kind)+`' AND canonical_id IN (`+marks+`) ORDER BY canonical_id ASC`, args...)
 	if err != nil {
 		return nil, nil, nil, err
@@ -1369,3 +1392,26 @@ func (s *SQLStore) rederive(ctx context.Context, tx *sql.Tx, fam *derivedFamily,
 	}
 	return bad, nil
 }
+
+// RegisterTextureRetirementKeys is called once at store package initialization,
+// alongside the SQLite function that knows the frozen Texture record formats.
+// A plain graph without the store has neither the function nor these readers.
+// Version the SQL function name whenever its interpretation changes: the
+// expression participates in the durable validation mark.
+func RegisterTextureRetirementKeys() {
+	if derivedFamilyByName(KeySourceRefPin) == nil {
+		derivedFamilies = append(derivedFamilies, textureRetirementFamilies...)
+	}
+}
+
+const textureDependencyExpr = "choir_texture_dependency_v2(object_kind, canonical_id, owner_id, computer_id, tombstone, metadata, body)"
+
+var textureRetirementFamilies = []derivedFamily{
+	{Name: KeySourceRefPin, Kind: "choir.source_ref", expr: textureDependencyExpr, needsBody: true},
+	{Name: KeyTextureRevisionDependency, Kind: "choir.texture_revision", expr: textureDependencyExpr, needsBody: true},
+}
+
+const (
+	KeySourceRefPin              = "source_ref.entity_pin.v1"
+	KeyTextureRevisionDependency = "texture_revision.dependency.v1"
+)

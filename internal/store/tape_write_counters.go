@@ -95,7 +95,7 @@ func opFamily(op computerevent.ProjectionOp) string {
 		return "edge"
 	case computerevent.ProjectionOpObject:
 		return "object:" + objectKindOf(op.CanonicalID)
-	case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpRunMemoryRetire, computerevent.ProjectionOpActorWakeRetire, computerevent.ProjectionOpTextureSourceSetRetire:
+	case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpRunMemoryRetire, computerevent.ProjectionOpActorWakeRetire, computerevent.ProjectionOpTextureSourceSetRetire, computerevent.ProjectionOpTextureSourceEntityRetire:
 		return op.Kind
 	}
 	return op.Kind

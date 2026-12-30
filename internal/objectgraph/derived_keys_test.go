@@ -812,7 +812,7 @@ func TestDerivedKeyPlansUseTheirIndexes(t *testing.T) {
 	// The validator's page of og_objects headers is a primary-key range, not
 	// a sort of the whole kind per page.
 	lo, hi := derivedKeyRange(commitmentRecordKind)
-	headQuery, headArgs := ogHeadPageSQL(lo, hi, 200, true)
+	headQuery, headArgs := ogHeadPageSQL(lo, hi, 200, &derivedFamily{ordered: true})
 	plan = explainPlan(t, db, headQuery, headArgs...)
 	if strings.Contains(plan, "TEMP B-TREE") || strings.Contains(plan, "SCAN og_objects") && !strings.Contains(plan, "USING") {
 		t.Fatalf("the validator's head page sorts or scans the kind on every page:\n%s", plan)

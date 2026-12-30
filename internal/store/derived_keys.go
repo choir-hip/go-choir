@@ -199,6 +199,8 @@ var derivedKeyFamilies = []string{
 	objectgraph.KeyCommitmentAddressee,
 	objectgraph.KeySourceRefDocID,
 	objectgraph.KeySourceRefRevisionID,
+	objectgraph.KeySourceRefPin,
+	objectgraph.KeyTextureRevisionDependency,
 }
 
 func allFamiliesValidated(d *objectgraph.DerivedKeys) bool {

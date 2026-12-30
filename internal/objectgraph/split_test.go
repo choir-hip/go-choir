@@ -61,13 +61,13 @@ func TestHeaderReadsReadNoBody(t *testing.T) {
 	db, _ := openSplitStore(t)
 	lo, hi := KindIDRange("choir.run")
 	fam := derivedFamilyByName(KeyCommitmentAddressee)
-	readIDs := `SELECT ` + headColumns(fam.ordered) + ` FROM og_objects
+	readIDs := `SELECT ` + headColumns(fam) + ` FROM og_objects
 		WHERE object_kind = '` + string(fam.Kind) + `' AND canonical_id IN (?,?) ORDER BY canonical_id ASC`
 	trajQ, trajArgs := trajectoryRefsSQL("choir.run", "t1")
 	headQ, headArgs := headersByKindOwnerSQL("choir.run", "o", 50)
 	allQ, allArgs := headersByKindOwnerSQL("choir.run", "o", -1)
-	pageQ, pageArgs := ogHeadPageSQL(lo, hi, 50, false)
-	pageOQ, pageOArgs := ogHeadPageSQL(lo, hi, 50, true)
+	pageQ, pageArgs := ogHeadPageSQL(lo, hi, 50, &derivedFamily{ordered: false})
+	pageOQ, pageOArgs := ogHeadPageSQL(lo, hi, 50, &derivedFamily{ordered: true})
 	cases := []struct {
 		name, index, query string
 		args               []any
@@ -79,7 +79,7 @@ func TestHeaderReadsReadNoBody(t *testing.T) {
 		{"kind outside range", "", KindOutsideRangeSQL, []any{"choir.run", lo, hi}},
 		{"trajectory refs", "", trajQ, trajArgs},
 		{"snapshot phase 1, all kinds", "idx_og_objects_owner_computer_kind", snapshotHeadersSQL(0), []any{"o", "c"}},
-		{"snapshot phase 1, kinds", "", snapshotHeadersSQL(2), []any{"o", "c", "a", "b"}},
+		{"snapshot phase 1, kinds", "", snapshotHeadersSQL(1), []any{"a", "o", "c"}},
 		{"kind owner where phase 1", "idx_og_objects_kind_owner_updated", headQ, headArgs},
 		{"kind owner where phase 1, all", "idx_og_objects_kind_owner_updated", allQ, allArgs},
 		{"conditions", "", `SELECT version_id, content_hash FROM og_objects WHERE canonical_id = ?`, []any{"x"}},

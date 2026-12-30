@@ -262,7 +262,7 @@ func (s *Store) DryRunProjectionBatchAt(ctx context.Context, computerID string, 
 	dry.Ops = make([]computerevent.ProjectionOp, 0, len(batch.Ops))
 	for _, op := range batch.Ops {
 		switch kind := strings.TrimSpace(op.Kind); kind {
-		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpRunMemoryRetire, computerevent.ProjectionOpActorWakeRetire, computerevent.ProjectionOpTextureSourceSetRetire:
+		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpRunMemoryRetire, computerevent.ProjectionOpActorWakeRetire, computerevent.ProjectionOpTextureSourceSetRetire, computerevent.ProjectionOpTextureSourceEntityRetire:
 		default:
 			dry.Ops = append(dry.Ops, op)
 		}
@@ -325,6 +325,22 @@ func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest strin
 		return err
 	}
 	receiptDigest := computerevent.DigestBytes(receiptJSON)
+	// Rebuild an unvalidated projection (including recovery after CAS) before
+	// taking the writer. Never silently skip a recorded deletion on replay.
+	if batch != nil && !entityKeysReady(s.derivedKeys()) {
+		for _, op := range batch.Ops {
+			if strings.TrimSpace(op.Kind) == computerevent.ProjectionOpTextureSourceEntityRetire {
+				pageSize := derivedKeyPageSize
+				if allowLegacyTextureBootstrap {
+					pageSize = replayDerivedKeyPageSize
+				}
+				if err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{OnlyNeeded: true, PageSize: pageSize}); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
 	s.eventMu.Lock()
 	defer s.eventMu.Unlock()
 	// Prepared before the transaction: the write pool's one connection is the

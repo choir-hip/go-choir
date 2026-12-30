@@ -68,11 +68,13 @@ const (
 	ProjectionOpActorWakeRetire = "actor_wake_outbox_retire_recorded"
 	// ProjectionOpTextureSourceSetRetire stamps the authoritative version 2
 	// source_set marker on verified computer-scoped choir.texture_revision
-	// objects and removes their verified choir.source_ref and unreferenced
-	// choir.source_entity rows from the working store; the rows stay on the
+	// objects and removes their verified choir.source_ref
+	// rows from the working store; the rows stay on the
 	// sealed tape in the batches that recorded them.
 	ProjectionOpTextureSourceSetRetire = "texture_source_set_retire_recorded"
-	ProjectionBatchMediaType           = "application/vnd.choir.projection-batch+json"
+	// ProjectionOpTextureSourceEntityRetire removes verified orphan versions.
+	ProjectionOpTextureSourceEntityRetire = "texture_source_entity_retire_recorded"
+	ProjectionBatchMediaType              = "application/vnd.choir.projection-batch+json"
 )
 
 var (
@@ -105,12 +107,13 @@ var projectionOpKinds = map[string]struct{}{
 	ProjectionOpRunMemoryRetire:            {},
 	ProjectionOpActorWakeRetire:            {},
 	ProjectionOpTextureSourceSetRetire:     {},
+	ProjectionOpTextureSourceEntityRetire:  {},
 }
 
 func isProjectionV2OnlyKind(kind string) bool {
 	switch kind {
 	case ProjectionOpRunMemoryEntry, ProjectionOpRunMemoryEntries, ProjectionOpSelfDevelopmentStartIntent, ProjectionOpSelfDevelopmentOperation, ProjectionOpTextureAgentMutation, ProjectionOpTextureDocumentAlias, ProjectionOpTextureDocumentAliasDelete,
-		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire, ProjectionOpActorWakeRetire, ProjectionOpTextureSourceSetRetire:
+		ProjectionOpMediaProgress, ProjectionOpMediaRecent, ProjectionOpMediaRecentDelete, ProjectionOpUserPreference, ProjectionOpObjectRetire, ProjectionOpRunMemoryRetire, ProjectionOpActorWakeRetire, ProjectionOpTextureSourceSetRetire, ProjectionOpTextureSourceEntityRetire:
 		return true
 	default:
 		return false
@@ -693,6 +696,42 @@ func isValidTextureRevisionCanonicalID(id string) bool {
 	return err == nil && strings.TrimSpace(string(rawOwner)) != ""
 }
 
+const TextureSourceEntityRetireMaxIDs = 256
+
+// ProofVersion fixes the interpretation of dependencies for replay.
+type TextureSourceEntityRetireProjection struct {
+	OwnerID      string   `json:"owner_id"`
+	ComputerID   string   `json:"computer_id"`
+	ProofVersion int      `json:"proof_version"`
+	CanonicalIDs []string `json:"canonical_ids"`
+}
+
+func (p TextureSourceEntityRetireProjection) Validate() error {
+	if p.ProofVersion != 1 || p.OwnerID == "" || p.ComputerID == "" ||
+		strings.TrimSpace(p.OwnerID) != p.OwnerID || strings.TrimSpace(p.ComputerID) != p.ComputerID ||
+		len(p.CanonicalIDs) == 0 || len(p.CanonicalIDs) > TextureSourceEntityRetireMaxIDs {
+		return fmt.Errorf("texture entity retirement: invalid proof, scope or count")
+	}
+	prefix := "obj:choir.source_entity:" + base64.RawURLEncoding.EncodeToString([]byte(p.OwnerID)) + ":key-"
+	prev := ""
+	for _, id := range p.CanonicalIDs {
+		suffix, ok := strings.CutPrefix(id, prefix)
+		if !ok || len(suffix) != 64 || strings.Trim(suffix, "0123456789abcdef") != "" || id <= prev {
+			return fmt.Errorf("texture entity retirement: invalid or unordered entity id")
+		}
+		prev = id
+	}
+	return nil
+}
+
+func DecodeTextureSourceEntityRetire(body json.RawMessage) (TextureSourceEntityRetireProjection, error) {
+	var p TextureSourceEntityRetireProjection
+	if err := json.Unmarshal(body, &p); err != nil {
+		return p, err
+	}
+	return p, p.Validate()
+}
+
 func (b ProjectionBatch) Validate() error {
 	validVersion := (b.Version == ProjectionBatchV1 && b.ProjectorVersion == ProjectorVersionV1) ||
 		(b.Version == ProjectionBatchV2 && b.ProjectorVersion == ProjectorVersionV2) ||
@@ -744,6 +783,15 @@ func (b ProjectionBatch) Validate() error {
 		}
 		if kind == ProjectionOpActorWakeRetire {
 			if _, err := DecodeActorWakeRetire(op.Body); err != nil {
+				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
+			}
+		}
+		if kind == ProjectionOpTextureSourceEntityRetire {
+			p, err := DecodeTextureSourceEntityRetire(op.Body)
+			if err == nil && p.ComputerID != b.ComputerID {
+				return fmt.Errorf("%w: op %d: entity retirement computer mismatch", ErrProjectionBatchInvalid, i)
+			}
+			if err != nil {
 				return fmt.Errorf("%w: op %d: %v", ErrProjectionBatchInvalid, i, err)
 			}
 		}

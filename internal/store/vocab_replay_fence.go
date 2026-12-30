@@ -132,7 +132,7 @@ func (s *Store) noteVocabReplayDeposit(batch *computerevent.ProjectionBatch, seq
 			} else {
 				t.objects[ids.CanonicalID] = struct{}{}
 			}
-		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpActorWakeRetire:
+		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpActorWakeRetire, computerevent.ProjectionOpTextureSourceEntityRetire:
 			t.retired = true
 		case computerevent.ProjectionOpTextureSourceSetRetire:
 			p, err := computerevent.DecodeTextureSourceSetRetire(op.Body)
