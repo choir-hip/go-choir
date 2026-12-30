@@ -2,7 +2,9 @@
 // edition or Autoradio queue) and Related Stories selection (ported from
 // Exact 2's radio-related.ts and axis.contract).
 import { storyImage } from '../AutoradioLab/artwork.ts';
-import { clean, cleanExcerpt } from '../AutoradioLab/reader-source-text.ts';
+import { episodeKey } from '../AutoradioLab/podcast-model.ts';
+import { clean, cleanExcerpt, hostKey } from '../AutoradioLab/reader-source-text.ts';
+import { playableClip } from './playable-clip.ts';
 import { publicationRoute, verifiedRevision } from './publication-route.ts';
 
 export type NavStoryItem = {
@@ -32,16 +34,95 @@ type NavFrontFeed = {
 };
 
 type NavClip = {
+  fingerprint?: unknown;
   clip_id: string;
   story: { route: string; version: number; title: string };
   show: string;
+  episode_title?: string;
   audio_url: string;
+  feed_url?: string | null;
+  episode_guid?: string | null;
+  duration_seconds?: number;
   start: number;
   end: number;
+  quote?: string;
 };
 
 type NavClipFeed = {
   clips: NavClip[];
+};
+
+export type HearItTrack = {
+  imageUrl: string;
+  imageAlt: string;
+  imageCredit: string;
+  id: string;
+  title: string;
+  dek: string;
+  route: string;
+  clipVersion: number;
+  articleRevision: number;
+  show: string;
+  episodeTitle: string;
+  quote: string;
+  record: string;
+  start: number;
+  end: number;
+  durationSeconds: number;
+};
+
+export type HearItClip = {
+  clipID: string;
+  quote: string;
+  show: string;
+  episode: string;
+  length: string;
+  audioUrl: string;
+  feedUrl: string;
+  episodeGuid: string;
+  episodeKey: string;
+  start: number;
+  end: number;
+  durationSeconds: number;
+  record: string;
+  track: HearItTrack;
+};
+
+export type SourceInput = {
+  excerpt: string;
+  numbers: string;
+  url: string;
+  host: string;
+  title: string;
+};
+
+export type UnifiedRef = {
+  key: string;
+  kind: string;
+  eyebrow: string;
+  title: string;
+  excerpt: string;
+  url: string;
+  route: string;
+  page: string;
+  imageUrl: string;
+  imageAlt: string;
+  imageCredit: string;
+};
+
+export type VersionStepInput = {
+  route: string;
+  label: string;
+  number: number;
+  source: string;
+};
+
+export type StoryVersionRow = {
+  number: number;
+  route: string;
+  label: string;
+  subline: string;
+  current: boolean;
 };
 
 type NavReference = {
@@ -430,4 +511,263 @@ export function relatedStories(
   }
 
   return out;
+}
+
+function safeHttpsUrl(raw: string | null | undefined): string {
+  const s = (raw ?? '').trim();
+  if (!s) return '';
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' && !u.username && !u.password ? u.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function trimQuoteMarks(raw: string): string {
+  let s = clean(raw ?? '');
+  while (s.length >= 2) {
+    const first = s.charAt(0);
+    const last = s.charAt(s.length - 1);
+    const paired =
+      (first === '"' && last === '"') ||
+      (first === '“' && last === '”') ||
+      (first === '“' && last === '"') ||
+      (first === '"' && last === '”') ||
+      (first === "'" && last === "'") ||
+      (first === '‘' && last === '’');
+    if (!paired) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+/** Playable "Hear it" podcast clips matching the current story's canonical bare route, best-first, deduped, capped at limit. */
+export function storyHearIt(bareRoute: string, clips?: NavClipFeed | null, limit = 3): HearItClip[] {
+  const target = canonicalStoryRoute(bareRoute);
+  const cap = Math.max(0, Math.min(10, limit));
+  if (!target || cap === 0) return [];
+
+  const seen = new Set<string>();
+  const out: HearItClip[] = [];
+
+  for (const clip of clips?.clips ?? []) {
+    if (out.length >= cap) break;
+    const clipID = (clip.clip_id ?? '').trim();
+    if (!clipID || seen.has(clipID)) continue;
+    const audioUrl = safeHttpsUrl(clip.audio_url);
+    if (!audioUrl) continue;
+    const start = clip.start;
+    const end = clip.end;
+    if (
+      typeof start !== 'number' ||
+      typeof end !== 'number' ||
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start < 0 ||
+      end <= start
+    ) {
+      continue;
+    }
+    const route = canonicalStoryRoute(clip.story?.route ?? '');
+    if (route !== target) continue;
+
+    seen.add(clipID);
+    const show = clean(clip.show ?? '');
+    const episode = clean(clip.episode_title ?? '');
+    const quote = trimQuoteMarks(clip.quote ?? '');
+    const length = formatClipDuration(start, end) || '0:01';
+    const feedUrl = safeHttpsUrl(clip.feed_url);
+    const episodeGuid = (clip.episode_guid ?? '').trim();
+    const epKey = feedUrl ? episodeKey(feedUrl, episodeGuid || audioUrl) : '';
+    const durationSeconds =
+      typeof clip.duration_seconds === 'number' && Number.isFinite(clip.duration_seconds) && clip.duration_seconds > 0
+        ? clip.duration_seconds
+        : Math.round(end - start);
+    const raw = JSON.stringify(clip);
+    const record = playableClip(raw) !== null ? raw : `episode:${audioUrl}`;
+    const storyTitle = clean(clip.story?.title ?? '');
+    const track: HearItTrack = {
+      imageUrl: '',
+      imageAlt: '',
+      imageCredit: '',
+      id: clipID,
+      title: storyTitle || episode || show || 'Podcast clip',
+      dek: quote,
+      route: target,
+      clipVersion: typeof clip.story?.version === 'number' && Number.isFinite(clip.story.version) ? clip.story.version : 0,
+      articleRevision: 0,
+      show,
+      episodeTitle: episode,
+      quote,
+      record,
+      start,
+      end,
+      durationSeconds,
+    };
+
+    out.push({
+      clipID,
+      quote,
+      show,
+      episode,
+      length,
+      audioUrl,
+      feedUrl,
+      episodeGuid,
+      episodeKey: epKey,
+      start,
+      end,
+      durationSeconds,
+      record,
+      track,
+    });
+  }
+
+  return out;
+}
+
+const COLLAPSED_REFS = 6;
+const CITED_FIRST = 4;
+
+function choirStoryRouteOfUrl(rawUrl: string): string {
+  const m = /^https:\/\/(?:www\.)?choir\.news(\/pub\/texture\/[^?#]*)/i.exec((rawUrl ?? '').trim());
+  if (!m) return '';
+  try {
+    return canonicalStoryRoute(decodeURIComponent(m[1]));
+  } catch {
+    return '';
+  }
+}
+
+function relatedEyebrow(metaLabel: string): string {
+  const cleanMeta = clean(metaLabel ?? '').toUpperCase();
+  if (!cleanMeta) return 'RELATED STORY';
+  if (cleanMeta.startsWith('RELATED STORY')) return cleanMeta;
+  if (cleanMeta.startsWith('PODCAST · ')) return `RELATED STORY · ${cleanMeta.slice('PODCAST · '.length)}`;
+  return `RELATED STORY · ${cleanMeta}`;
+}
+
+/** Merges cited sources and related stories into one deduplicated, balanced list (first 6 rows show up to 4 cited + at least 2 related). */
+export function storyRefs(sources: SourceInput[] | null, related: RelatedStory[] | null): UnifiedRef[] {
+  const relByRoute = new Map<string, RelatedStory>();
+  for (const r of related ?? []) {
+    const bare = canonicalStoryRoute(r.route);
+    if (bare && !relByRoute.has(bare)) relByRoute.set(bare, r);
+  }
+
+  const cited: UnifiedRef[] = [];
+  const seenRoutes = new Set<string>();
+  const seenUrls = new Set<string>();
+
+  for (const s of sources ?? []) {
+    const url = safeHttpsUrl(s.url);
+    if (!url) continue;
+    const nums = clean(s.numbers ?? '');
+    const prefix = nums ? `${nums} · ` : '';
+    const storyRoute = choirStoryRouteOfUrl(url);
+
+    if (storyRoute) {
+      if (seenRoutes.has(storyRoute)) continue;
+      seenRoutes.add(storyRoute);
+      const overlap = relByRoute.get(storyRoute);
+      const eyebrow = overlap ? `${prefix}CITED STORY · RELATED` : `${prefix}CITED STORY`;
+      cited.push({
+        key: `story:${storyRoute}`,
+        kind: 'story',
+        eyebrow,
+        title: clean(s.title ?? '') || overlap?.title || storyRoute,
+        excerpt: cleanExcerpt(s.excerpt ?? '') || overlap?.dek || '',
+        url: '',
+        route: storyRoute,
+        page: overlap?.page || storyRoute,
+        imageUrl: overlap?.imageUrl ?? '',
+        imageAlt: overlap?.imageAlt ?? '',
+        imageCredit: overlap?.imageCredit ?? '',
+      });
+      continue;
+    }
+
+    const urlNorm = url.toLowerCase();
+    if (seenUrls.has(urlNorm)) continue;
+    seenUrls.add(urlNorm);
+    const bareHost = hostKey(s.host || '').toUpperCase();
+    const eyebrow = bareHost ? `${prefix}SOURCE · ${bareHost}` : `${prefix}SOURCE`;
+    cited.push({
+      key: `ext:${url}`,
+      kind: 'external',
+      eyebrow,
+      title: clean(s.title ?? '') || bareHost || url,
+      excerpt: cleanExcerpt(s.excerpt ?? ''),
+      url,
+      route: '',
+      page: '',
+      imageUrl: '',
+      imageAlt: '',
+      imageCredit: '',
+    });
+  }
+
+  const relOnly: UnifiedRef[] = [];
+  for (const r of related ?? []) {
+    const bare = canonicalStoryRoute(r.route);
+    if (!bare || seenRoutes.has(bare)) continue;
+    seenRoutes.add(bare);
+    relOnly.push({
+      key: `story:${bare}`,
+      kind: 'story',
+      eyebrow: relatedEyebrow(r.metaLabel),
+      title: clean(r.title ?? ''),
+      excerpt: cleanExcerpt(r.dek ?? ''),
+      url: '',
+      route: bare,
+      page: r.page || bare,
+      imageUrl: r.imageUrl ?? '',
+      imageAlt: r.imageAlt ?? '',
+      imageCredit: r.imageCredit ?? '',
+    });
+  }
+
+  let c = Math.min(cited.length, CITED_FIRST);
+  const relCount = Math.min(relOnly.length, COLLAPSED_REFS - c);
+  c = Math.min(cited.length, COLLAPSED_REFS - relCount);
+
+  return [
+    ...cited.slice(0, c),
+    ...relOnly.slice(0, relCount),
+    ...cited.slice(c),
+    ...relOnly.slice(relCount),
+  ];
+}
+
+/** Builds latest-first verified version rows (never fabricating missing gap revisions). */
+export function storyVersions(
+  currentRevision: number,
+  latestRevision: number,
+  publishedLabel: string,
+  steps: VersionStepInput[] | null,
+): StoryVersionRow[] {
+  if (!Number.isSafeInteger(currentRevision) || currentRevision < 1) return [];
+
+  let latest = Math.max(currentRevision, Number.isSafeInteger(latestRevision) ? latestRevision : 0);
+  const byNumber = new Map<number, { route: string; subline: string; current: boolean }>();
+  byNumber.set(currentRevision, { route: '', subline: clean(publishedLabel ?? ''), current: true });
+
+  for (const step of steps ?? []) {
+    const num = step?.number;
+    const route = (step?.route ?? '').trim();
+    if (!Number.isSafeInteger(num) || num < 1 || !route || byNumber.has(num)) continue;
+    if (num > latest) latest = num;
+    byNumber.set(num, { route, subline: '', current: false });
+  }
+
+  return Array.from(byNumber.entries())
+    .sort((a, b) => b[0] - a[0])
+    .map(([num, info]) => ({
+      number: num,
+      route: info.route,
+      label: num === latest ? `Version ${num} · Latest` : `Version ${num}`,
+      subline: info.subline,
+      current: info.current,
+    }));
 }

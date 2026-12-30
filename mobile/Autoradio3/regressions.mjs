@@ -1324,9 +1324,26 @@ try {
       ],
       citations: [],
     };
+    const earlierResolved = {
+      route: { path: '/pub/texture/earlier', state: 'active', bare: '/pub/texture/earlier', permalink: '/pub/texture/earlier/v1' },
+      publication: { id: 'pub-earlier', title: 'Earlier coverage', slug: 'earlier', state: 'published', kind: 'story' },
+      nav: { revision: 1, prev: 0, next: 0, latest: 1 },
+      version: { id: 'pub-earlier-v1', revision: 1, content_hash: 'e1', source_revision_hash: 'e2', projection_hash: 'e3', manifest_hash: 'e4', published_at: '2026-12-26T12:00:00Z' },
+      artifact: {
+        manifest_id: 'artman-earlier', media_type: 'text/plain; charset=utf-8', content: 'An earlier dispatch body.',
+        body_doc: { schema: 'choir.texture_doc.v1' },
+        render_model: [{ id: 'earlier-body', kind: 'paragraph', text: 'An earlier dispatch body.', start: 0, end: 25, span_id: 's-e', text_hash: 'h-e' }],
+      },
+      references: [],
+      citations: [],
+    };
     await page.route('**/api/platform/publications/front**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(frontFixture) }));
     await page.route('**/api/platform/podcast-clips**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(clipFixture) }));
-    await page.route('**/api/platform/publications/resolve**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(resolvedFixture) }));
+    await page.route('**/api/platform/publications/resolve**', (r) => {
+      const reqRoute = new URL(r.request().url()).searchParams.get('route') || '';
+      const payload = reqRoute.startsWith('/pub/texture/earlier') ? earlierResolved : resolvedFixture;
+      return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
+    });
     await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 15000 });
     check((await page.getByTestId('radio-onair-title').getAttribute('id')).endsWith('track-3-4'), 'version: clip v3 and front v4 stay separate on home');
@@ -1335,12 +1352,15 @@ try {
     check(await page.locator('[data-testid="reader-newer"]').count() === 1, 'version: newer-than-clip note is explicit');
     check(await page.getByTestId('reader-newer').innerText() === 'This story has been updated since the clip aired.', 'version: plain update notice');
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.publicLink=text}}}))
-    await page.getByTestId('reader-share').click()
+    await page.getByTestId('reader-menu').click()
+    await page.getByTestId('reader-menu-share').click()
+    await page.getByTestId('reader-share-sheet').waitFor()
     await page.getByTestId('reader-copy-link').click()
     check(await page.evaluate(()=>window.publicLink==='https://choir.news/pub/texture/fixture-version/v4'),'Copy link pins the resolved revision')
     await page.getByTestId('reader-versions').click()
+    await page.getByTestId('reader-versions-sheet').waitFor()
     check(await page.getByTestId('reader-step-2').count()===1 && await page.getByTestId('reader-step-3').count()===0,'previous version skips the missing revision')
-    await page.getByTestId('reader-versions').click()
+    await page.getByTestId('reader-versions-close').click()
 
     check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
     if (prefix) {
@@ -1433,17 +1453,10 @@ try {
       (await page.getByTestId('reader-reference-1').innerText()).includes('4 ·') &&
       await page.getByTestId('reader-reference-3').count() === 0,
       'reader exposes a cited HTTPS link with the destination host and rejects unsafe links');
-    const own = page.getByTestId('reader-reference-2');
-    const ownUrl = 'https://choir.news/pub/texture/earlier';
+    const own = page.getByTestId('reader-related-2');
     const ownText = await own.innerText();
-    check(await own.getAttribute('href') === ownUrl && ['5 ·','Earlier coverage','An earlier dispatch.'].every(t => ownText.includes(t)),
-      'cited Autopaper story follows external sources in citation order');
-    await context.route(ownUrl, r => r.fulfill({contentType:'text/html',body:'<title>Earlier coverage</title>'}));
-    const [publication] = await Promise.all([page.waitForEvent('popup',{timeout:5000}), own.click()]);
-    await publication.waitForLoadState('domcontentloaded');
-    check(publication.url() === ownUrl && await publication.evaluate(() => window.opener === null && document.referrer === '') &&
-      await page.getByTestId('reader-title').isVisible(), 'cited Autopaper story opens separately without opener or referrer');
-    await publication.close();
+    check(['5 · CITED STORY','Earlier coverage','An earlier dispatch.'].every(t => ownText.includes(t)),
+      'cited Autopaper story renders as an in-app unified story row in citation order');
     await context.route('https://news.example/report', r => r.fulfill({contentType:'text/html',body:'<title>Source report</title>'}));
     const opened = context.waitForEvent('page', {timeout:5000});
     await source.click();
@@ -1451,6 +1464,13 @@ try {
     await tab.waitForLoadState('domcontentloaded');
     check(tab.url() === 'https://news.example/report' && await tab.evaluate(() => window.opener === null && document.referrer === '') &&
       await page.getByTestId('reader-title').isVisible(), 'source opens in an isolated tab and leaves the article in place');
+    await tab.close();
+    let unexpectedPopups = 0;
+    context.on('page', () => { unexpectedPopups++; });
+    await own.click();
+    await page.getByTestId('reader-title').filter({ hasText: 'Earlier coverage' }).waitFor({ timeout: 5000 });
+    check(unexpectedPopups === 0 && (await page.getByTestId('reader-title').innerText()).trim() === 'Earlier coverage',
+      'cited Autopaper story navigates in-app without opening a popup tab');
     await context.close();
   }
 
@@ -1564,14 +1584,215 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-testid="reader-title"]')?.textContent?.includes('Harbour bridge'), null, { timeout: 5000 });
     check(true, 'keyboard ArrowRight/ArrowLeft navigate between adjacent stories');
 
-    // Related stories render at bottom (excluding current story) and tapping opens that story.
-    await page.getByTestId('reader-related').waitFor({ timeout: 5000 });
+    // Unified "Sources & related stories" renders at bottom (excluding current story) and tapping opens that story.
+    await page.getByTestId('reader-sources').waitFor({ timeout: 5000 });
     const relText = await page.getByTestId('reader-related-0').innerText();
     check(relText.includes('Commuter ferry') && !relText.includes('Harbour bridge reconstruction'),
       'Related stories lists topically related stories at bottom and excludes current story');
     await page.getByTestId('reader-related-0').click();
     await page.waitForFunction(() => document.querySelector('[data-testid="reader-title"]')?.textContent?.includes('Commuter ferry'), null, { timeout: 5000 });
     check(true, 'tapping a related story opens it in the Story Viewer');
+    await context.close();
+  }
+
+  // 5. Wave 8: Full Exact 2 Story Viewer parity (Header Listen + ..., Version/Date + Versions sheet, Story Action Sheet + In-App Share Sheet, Hear It clips, AI disclosure, Unified Sources & related stories with 6-row toggle).
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await fixturePage(context);
+    const bare = '/pub/texture/wave8-story';
+    const frontStories = [
+      {
+        title: 'Wave 8 main report',
+        dek: 'Clean summary of the wave eight story.',
+        section: '',
+        entities: [{ id: 'e1', label: 'Grid' }],
+        latest_revision: 4,
+        route: { bare, permalink: `${bare}/v4` },
+      },
+      {
+        title: 'Wave 8 related one',
+        dek: 'First related grid report.',
+        section: 'energy',
+        entities: [{ id: 'e1', label: 'Grid' }],
+        latest_revision: 2,
+        route: { bare: '/pub/texture/wave8-rel-1', permalink: '/pub/texture/wave8-rel-1/v2' },
+      },
+      {
+        title: 'Wave 8 related two',
+        dek: 'Second related grid report.',
+        section: 'energy',
+        entities: [{ id: 'e1', label: 'Grid' }],
+        latest_revision: 1,
+        route: { bare: '/pub/texture/wave8-rel-2', permalink: '/pub/texture/wave8-rel-2/v1' },
+      },
+      {
+        title: 'Wave 8 related three',
+        dek: 'Third related grid report.',
+        section: 'energy',
+        entities: [{ id: 'e1', label: 'Grid' }],
+        latest_revision: 1,
+        route: { bare: '/pub/texture/wave8-rel-3', permalink: '/pub/texture/wave8-rel-3/v1' },
+      },
+    ];
+    const wave8Clips = [
+      {
+        clip_id: 'w8-clip-1',
+        story: { route: bare, version: 4, title: 'Wave 8 main report' },
+        show: 'Grid Weekly',
+        episode_title: 'Storage Deep Dive',
+        feed_url: 'https://feeds.example/grid.xml',
+        episode_guid: 'ep-grid-42',
+        audio_url: 'https://media.example/grid42.mp3',
+        duration_seconds: 1800,
+        start: 10,
+        end: 88,
+        quote: '“Battery storage cut evening peaks in half.”',
+        fingerprint,
+      },
+      {
+        clip_id: 'w8-clip-2',
+        story: { route: bare, version: 4, title: 'Wave 8 main report' },
+        show: 'Power Hour',
+        episode_title: 'Transmission Notes',
+        feed_url: 'https://feeds.example/power.xml',
+        episode_guid: 'ep-power-7',
+        audio_url: 'https://media.example/power7.mp3',
+        duration_seconds: 900,
+        start: 30,
+        end: 75,
+        quote: 'New lines connect coastal wind.',
+        fingerprint,
+      },
+    ];
+    let resolveCount = 0;
+    await page.route('**/api/platform/publications/front**', (r) => r.fulfill({ json: { sections: [{ id: 'energy', label: 'Energy' }], stories: frontStories } }));
+    await page.route('**/api/platform/podcast-clips**', (r) => r.fulfill({ json: { generated_at: '2026-12-30T00:00:00Z', clips: wave8Clips } }));
+    await page.route('https://feeds.example/grid.xml', (r) => r.fulfill({
+      contentType: 'application/xml',
+      body: `<rss version="2.0"><channel><title>Grid Weekly</title><item><guid>ep-grid-42</guid><title>Storage Deep Dive</title><enclosure url="https://media.example/grid42.mp3" type="audio/mpeg" length="12345"/></item></channel></rss>`,
+    }));
+    await page.route('**/api/platform/publications/resolve**', (r) => {
+      resolveCount++;
+      const reqRoute = new URL(r.request().url()).searchParams.get('route') || '';
+      const rev = reqRoute.endsWith('/v2') ? 2 : 4;
+      const isMain = reqRoute.startsWith(bare);
+      return r.fulfill({
+        json: {
+          route: { path: isMain ? bare : reqRoute, state: 'active', bare: isMain ? bare : reqRoute, permalink: isMain ? `${bare}/v${rev}` : `${reqRoute}/v1` },
+          publication: { id: 'pub-w8', title: isMain ? (rev === 2 ? 'Wave 8 main report (v2)' : 'Wave 8 main report') : 'Wave 8 related', slug: 'wave8-story', state: 'published', kind: 'story' },
+          version: { id: `v-${rev}`, revision: rev, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-30T14:00:00Z' },
+          nav: isMain ? { revision: rev, prev: rev === 4 ? 2 : 0, next: rev === 2 ? 4 : 0, latest: 4 } : { revision: 1, prev: 0, next: 0, latest: 1 },
+          artifact: {
+            manifest_id: 'm-w8', media_type: 'text/plain', content: 'Wave 8 full story content for copy check.',
+            body_doc: { schema: 'choir.texture_doc.v1' },
+            render_model: Array.from({ length: 12 }, (_, i) => ({
+              id: `w8-p-${i}`, kind: 'paragraph',
+              text: `Paragraph ${i + 1} explains how grid-scale storage shifted winter load balancing across regional substations.`,
+              start: i * 100, end: (i + 1) * 100, span_id: `s-${i}`, text_hash: `h-${i}`,
+            })),
+          },
+          references: isMain ? [
+            { kind: 'cited', target_kind: 'external', title: 'Federal Register', excerpt: 'Official rule.', url: 'https://in.gov.br/rule-1', citation_numbers: [1] },
+            { kind: 'cited', target_kind: 'external', title: 'Agency Report', excerpt: 'Data summary.', url: 'https://agenciabrasil.ebc.com.br/rep-2', citation_numbers: [2] },
+            { kind: 'cited', target_kind: 'external', title: 'Energy Bulletin', excerpt: 'Grid update.', url: 'https://energy.example/b3', citation_numbers: [3] },
+            { kind: 'cited', target_kind: 'external', title: 'Climate Desk', excerpt: 'Seasonal outlook.', url: 'https://climate.example/c4', citation_numbers: [4] },
+            { kind: 'cited', target_kind: 'external', title: 'Fifth Source Outside Initial Six', excerpt: 'Revealed on expand.', url: 'https://fifth.example/f5', citation_numbers: [5] },
+          ] : [],
+          citations: [],
+        },
+      });
+    });
+
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { window.w8Copied = t; } } });
+      Object.defineProperty(navigator, 'share', { configurable: true, value: async (d) => { window.w8Shared = d; } });
+    });
+
+    await page.goto(base + prefix + '/read?page=' + encodeURIComponent(`${bare}/v2`), { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('reader-title').filter({ hasText: 'Wave 8 main report (v2)' }).waitFor({ timeout: 10000 });
+
+    // 1. Default AUTOPAPER kicker + Listen + ... menu on mobile AND desktop.
+    check((await page.getByTestId('reader-section').innerText()).trim().toUpperCase() === 'AUTOPAPER', 'Wave 8: default AUTOPAPER kicker appears when story has no section');
+    check(await page.getByTestId('reader-listen').isVisible() && await page.getByTestId('reader-menu').isVisible(), 'Wave 8: Listen and ... menu visible in mobile article header');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    check(await page.getByTestId('reader-section').isVisible() && await page.getByTestId('reader-listen').isVisible() && await page.getByTestId('reader-menu').isVisible(), 'Wave 8: header kicker, Listen and ... menu visible on desktop too');
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    // 2. Version & Date row + Versions sheet (ordered latest-first, no fabricated v3).
+    const verLine = await page.getByTestId('reader-versions').innerText();
+    check(verLine.includes('Version 2 of 4') && verLine.includes('Dec 30, 2026'), 'Wave 8: version & date line in heading: ' + verLine);
+    await page.getByTestId('reader-versions').click();
+    await page.getByTestId('reader-versions-sheet').waitFor();
+    const versionOrder = await page.locator('[data-testid="reader-versions-sheet"] [data-testid^="reader-version-"]').evaluateAll((els) => els.map((e) => e.dataset.testid).filter((t) => /^reader-version-\d+$/.test(t)));
+    check(JSON.stringify(versionOrder) === JSON.stringify(['reader-version-4', 'reader-version-2']), 'Wave 8: Versions sheet lists verified revisions latest-first without fabricating v3: ' + JSON.stringify(versionOrder));
+    check(await page.getByTestId('reader-version-current').innerText() === 'Viewing', 'Wave 8: current revision marked Viewing');
+    await page.getByTestId('reader-step-4').click();
+    await page.getByTestId('reader-title').filter({ hasText: /^Wave 8 main report$/ }).waitFor();
+
+    // 3. Story Action Sheet (...) + In-App Share Sheet (Copy link + Copy content + Share...).
+    await page.getByTestId('reader-menu').click();
+    await page.getByTestId('reader-menu-sheet').waitFor();
+    for (const tid of ['reader-menu-play', 'reader-menu-queue', 'reader-menu-versions', 'reader-menu-sources', 'reader-menu-ask', 'reader-menu-share', 'reader-menu-web', 'reader-menu-reload']) {
+      check(await page.getByTestId(tid).isVisible(), 'Wave 8: menu sheet shows ' + tid);
+    }
+    check(await page.getByTestId('reader-menu-web').getAttribute('href') === `https://choir.news${bare}/v4`, 'Wave 8: Open on the web links to pinned revision');
+
+    // Share ALWAYS opens our in-app share sheet (never jumps straight to OS share) with Copy link + Copy content + Share...
+    await page.getByTestId('reader-menu-share').click();
+    await page.getByTestId('reader-share-sheet').waitFor();
+    check(await page.evaluate(() => !window.w8Shared), 'Wave 8: Share opens in-app share sheet before calling navigator.share');
+    check(await page.getByTestId('reader-copy-link').innerText() === 'Copy link' && await page.getByTestId('reader-copy-text').innerText() === 'Copy content' && await page.getByTestId('reader-share-system').isVisible(), 'Wave 8: in-app share sheet exposes Copy link, Copy content and Share…');
+    await page.getByTestId('reader-copy-text').click();
+    check(await page.evaluate(() => window.w8Copied === 'Wave 8 full story content for copy check.'), 'Wave 8: Copy content copies article text');
+
+    // Menu -> Sources scrolls down toward Sources & related stories.
+    await page.getByTestId('reader-page').evaluate((el) => { el.scrollTop = 0; });
+    await page.getByTestId('reader-menu').click();
+    await page.getByTestId('reader-menu-sources').click();
+    await page.waitForFunction(() => (document.querySelector('[data-testid="reader-page"]')?.scrollTop ?? 0) > 100, null, { timeout: 3000 });
+    check(true, 'Wave 8: Sources menu action scrolls reader to Sources & related stories');
+
+    // Menu -> Reload triggers a fresh resolve request.
+    const beforeReloadCount = resolveCount;
+    await page.getByTestId('reader-menu').evaluate((e) => e.click());
+    await page.getByTestId('reader-menu-reload').click();
+    const reloadDeadline = Date.now() + 3000;
+    while (resolveCount <= beforeReloadCount && Date.now() < reloadDeadline) await page.waitForTimeout(25);
+    check(resolveCount > beforeReloadCount, 'Wave 8: Reload re-fetches story resolution');
+
+    // Menu -> Ask about this document opens Ask panel.
+    await page.getByTestId('reader-menu').evaluate((e) => e.click());
+    await page.getByTestId('reader-menu-ask').click();
+    await page.getByTestId('ask-panel').waitFor({ timeout: 3000 });
+    check(true, 'Wave 8: Ask about this document opens Ask panel');
+    await page.getByTestId('ask-close').click();
+
+    // 5. Hear It section renders matching clips with Play / Queue / Open episode.
+    await page.getByTestId('reader-hear-it').waitFor();
+    const clipCardText = await page.getByTestId('clip-w8-clip-1').innerText();
+    check(clipCardText.includes('Battery storage cut evening peaks in half.') && clipCardText.includes('Grid Weekly · Storage Deep Dive · 1:18'), 'Wave 8: Hear it clip card renders cleaned quote and Show · Episode · m:ss attribution');
+    await page.getByTestId('clip-queue-w8-clip-2').click();
+    check((await page.getByTestId('radio-next-0').innerText()).includes('Wave 8 main report'), 'Wave 8: Hear it Queue inserts clip into Up next');
+
+    // 6. AI disclosure + Unified Sources & related stories (balanced 6-row preview + Show all / Show fewer toggle).
+    check((await page.getByTestId('reader-disclosure').innerText()).includes('Written by AI.'), 'Wave 8: AI disclosure renders above sources');
+    const sourcesEl = page.getByTestId('reader-sources');
+    check((await sourcesEl.innerText()).includes('Sources & related stories'), 'Wave 8: unified Sources & related stories heading');
+    check((await page.getByTestId('reader-reference-0').innerText()).includes('1 · SOURCE · IN.GOV.BR'), 'Wave 8: external source uses N · SOURCE · HOST eyebrow');
+    check(await page.getByTestId('reader-reference-3').count() === 1 && await page.getByTestId('reader-related-4').count() === 1 && await page.getByTestId('reader-related-5').count() === 1, 'Wave 8: collapsed 6 rows balance 4 cited sources + 2 related stories');
+    check(await page.getByTestId('reader-reference-6').count() === 0, 'Wave 8: 7th row hidden while collapsed');
+    const toggleBtn = page.getByTestId('reader-refs-toggle');
+    check((await toggleBtn.innerText()).includes('Show all 8 sources & related stories'), 'Wave 8: toggle advertises full unified count');
+    await toggleBtn.click();
+    check(await page.getByTestId('reader-reference-6').isVisible() && await page.getByTestId('reader-related-7').isVisible() && (await toggleBtn.innerText()) === 'Show fewer', 'Wave 8: toggle reveals all 8 rows and flips to Show fewer');
+    await toggleBtn.click();
+    check(await page.getByTestId('reader-reference-6').count() === 0, 'Wave 8: Show fewer collapses back to 6 rows');
+
+    // 5b. Hear It "Open episode" opens Shows on that show & episode.
+    await page.getByTestId('clip-open-w8-clip-1').click();
+    await page.getByTestId('shows-page').waitFor({ timeout: 5000 });
+    await page.getByTestId('play-episode').waitFor({ timeout: 5000 });
+    check((await page.getByTestId('shows-page').innerText()).includes('Storage Deep Dive'), 'Wave 8: Hear it Open episode navigates to Shows on the matching episode');
     await context.close();
   }
 } finally {

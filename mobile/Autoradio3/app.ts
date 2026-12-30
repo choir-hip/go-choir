@@ -60,6 +60,8 @@ type Clip = {
   show: string;
   episode_title: string;
   audio_url: string;
+  feed_url?: string | null;
+  episode_guid?: string | null;
   duration_seconds: number;
   start: number;
   end: number;
@@ -326,7 +328,7 @@ type ReaderSource = { excerpt: string; numbers: string; url: string; host: strin
 
 import {publicationRoute,verifiedRevision,previousRevision,revisionLink} from './publication-route.ts'
 export {revisionLink} from './publication-route.ts'
-export {storyNavigation,relatedStories} from './reader-nav.ts'
+export {storyNavigation,relatedStories,storyHearIt,storyRefs,storyVersions} from './reader-nav.ts'
 
 export function presentSources(refs: ArticleReference[] | null, readerPage = ""): ReaderSource[] {
   const pages = new Map<string, { url: string; host: string; title: string; excerpt: string; marks: Set<number> }>();

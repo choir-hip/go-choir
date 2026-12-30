@@ -105,6 +105,8 @@ type Clip = {
   show: string,
   episode_title: string,
   audio_url: string,
+  feed_url: string?,
+  episode_guid: string?,
   duration_seconds: number,
   start: number,
   end: number,
@@ -267,6 +269,45 @@ type RelatedStory = {
   imageUrl: string,
   imageAlt: string,
   imageCredit: string,
+}
+
+type HearItClip = {
+  clipID: string,
+  quote: string,
+  show: string,
+  episode: string,
+  length: string,
+  audioUrl: string,
+  feedUrl: string,
+  episodeGuid: string,
+  episodeKey: string,
+  start: number,
+  end: number,
+  durationSeconds: number,
+  record: string,
+  track: Track,
+}
+
+type UnifiedRef = {
+  key: string,
+  kind: string,
+  eyebrow: string,
+  title: string,
+  excerpt: string,
+  url: string,
+  route: string,
+  page: string,
+  imageUrl: string,
+  imageAlt: string,
+  imageCredit: string,
+}
+
+type StoryVersionRow = {
+  number: number,
+  route: string,
+  label: string,
+  subline: string,
+  current: bool,
 }
 
 type VersionNavigation = { revision: number, prev: number, next: number?, latest: number? }
@@ -2156,7 +2197,19 @@ component App:
   resource revisionUrl = revisionLink(resolved.route.bare, resolved.route.permalink, resolved.version.revision) when identityOk && !pending(resolved) && !failed(resolved) as shape string else empty()
   resource sources = presentSources(resolved.references, resolved.route.bare) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
   resource readerNav = storyNavigation(readerPage, listings, tracks, displayedFront, category, (identityOk && !pending(resolved) && !failed(resolved) ? resolved.version.published_at : "")) when readerPage != "" as shape StoryNav else empty()
-  resource related = relatedStories(resolved.route.bare, articleTitle, resolved.references, displayedFront, category, clips, 4) when identityOk && !pending(resolved) && !failed(resolved) as shape RelatedStory[] else empty()
+  resource related = relatedStories(resolved.route.bare, articleTitle, resolved.references, displayedFront, category, clips, 8) when identityOk && !pending(resolved) && !failed(resolved) as shape RelatedStory[] else empty()
+  derive safeSources = !pending(sources) && !failed(sources) ? sources : []
+  derive safeRelated = !pending(related) && !failed(related) ? related : []
+  resource unifiedRefs = storyRefs(safeSources, safeRelated) when identityOk && !pending(resolved) && !failed(resolved) as shape UnifiedRef[] else empty()
+  resource hearClips = storyHearIt(resolved.route.bare, clips, 3) when identityOk && !pending(resolved) && !failed(resolved) && !pending(clips) && !failed(clips) as shape HearItClip[] else empty()
+  state refsExpandedFor = ""
+  derive refsExpanded = refsExpandedFor != "" && refsExpandedFor == resolved.route.permalink
+  derive visibleRefs = refsExpanded ? unifiedRefs : unifiedRefs.slice(0, 6)
+  state readerLeadH = 0
+  action sizeReaderLead(width: number, height: number):
+    if readerLeadH != height:
+      readerLeadH = height
+  derive latestRevision = max(resolved.version.revision, resolved.nav?.latest ?? resolved.version.revision)
   state readerAxisDx = 0
   state readerAxisRawX = 0
   state readerAxisRawY = 0
@@ -2856,6 +2909,8 @@ component App:
   action openReader(page: string, clipVersion: number):
     if page != "":
       resetReaderAxis()
+      closeReaderSheets()
+      refsExpandedFor = ""
       restoreWindow("reader")
       order = recency.filter(name => name != "reader").concat(["reader"])
       routeReader(page, clipVersion)
@@ -2894,23 +2949,48 @@ component App:
   derive shareReady = identityOk && !pending(resolved) && !failed(resolved) && !pending(revisionUrl) && !failed(revisionUrl) && revisionUrl != "" && revisionUrl == `https://choir.news${resolved.route.permalink}`
   resource versionSteps = publicationSteps(resolved.route.bare, resolved.route.permalink, resolved.version.revision, resolved.nav) when shareReady as shape VersionStep[] else empty()
   derive steps = pending(versionSteps) || failed(versionSteps) || !shareReady ? [] : versionSteps.filter(item => item.source == resolved.route.permalink)
+  resource versionRows = storyVersions(resolved.version.revision, latestRevision, readerNav.publishedLabel, steps) when shareReady as shape StoryVersionRow[] else empty()
+  state readerMenuEntry = 0
+  derive readerMenuOpen = shareReady && readerMenuEntry == readerEntryId
   state sharing = ""
   derive sharingNow = shareReady && sharing == `${readerEntryId}|${revisionUrl}`
-  action showShare:
+  state versionMenu = 0
+  derive versionsShown = shareReady && versionMenu == readerEntryId
+  derive readerSheetOpen = readerMenuOpen || versionsShown || sharingNow
+  action closeReaderSheets:
+    readerMenuEntry = 0
     versionMenu = 0
-    sharing = `${readerEntryId}|${revisionUrl}`
-    focus("copy-link")
+    sharing = ""
+  action openReaderMenu:
+    if shareReady:
+      versionMenu = 0
+      sharing = ""
+      readerMenuEntry = readerEntryId
+  action openVersionsFromMenu:
+    if shareReady:
+      readerMenuEntry = 0
+      sharing = ""
+      versionMenu = readerEntryId
+  action showShare:
+    if shareReady:
+      readerMenuEntry = 0
+      versionMenu = 0
+      sharing = `${readerEntryId}|${revisionUrl}`
+      focus("copy-link")
   action hideShare:
     sharing = ""
-    focus("share-button")
-
-  state versionMenu = 0
-  derive versionsShown = steps.length > 0 && versionMenu == readerEntryId
+    focus("reader-menu")
   action toggleVersions:
-    versionMenu = versionsShown ? 0 : readerEntryId
+    if shareReady:
+      readerMenuEntry = 0
+      sharing = ""
+      versionMenu = versionsShown ? 0 : readerEntryId
+  action toggleRefs:
+    refsExpandedFor = refsExpanded ? "" : resolved.route.permalink
   action visitVersion(route:string):
     if versionsShown && steps.filter(item => item.route == route).length == 1:
-      versionMenu = 0
+      closeReaderSheets()
+      refsExpandedFor = ""
       openReader(route, readerClipVersion)
 
   action shareRevision:
@@ -2926,14 +3006,80 @@ component App:
       copyText(resolved.artifact.content)
       hideShare()
 
+  action menuPlayNow:
+    closeReaderSheets()
+    listenReaderStory()
+  action menuAddToQueue:
+    closeReaderSheets()
+    queueReaderLater()
+  action menuJumpSources:
+    closeReaderSheets()
+    if readerLeadH > 0:
+      scrollBy("reader-scroll", 0, readerLeadH - readerScrollTop)
+  action menuAskDocument:
+    closeReaderSheets()
+    if page.platform == "web":
+      exitThreads()
+      if !asking:
+        accountRequest("check")
+      if frontWindow == "Settings":
+        if desktop:
+          minimizeWindow("Settings")
+          focusRequested = false
+        else:
+          settingsHome()
+          settingsOpen = false
+      let targetAddress = revisionUrl != "" ? revisionUrl : `pub:${readerPage}`
+      if !pending(response):
+        if sourceAddress != targetAddress && (question != "" || ownsReply || resumedThread != ""):
+          forgetAsk()
+        sourceVisit = sourceVisit + 1
+        sourceAddress = targetAddress
+        sourceTitle = articleTitle
+        sourceContent = resolved.artifact.content
+      asking = true
+      focus("ask-draft")
+  action menuReloadStory:
+    closeReaderSheets()
+    retryReader()
+  action playHearItClip(clip: HearItClip, now: bool):
+    if clip.track.record != "":
+      if now:
+        stopSample()
+        if hasTrack && current.id == clip.track.id:
+          if status == "Finished" || status == "Failed":
+            retryTrack()
+          elif !playing:
+            togglePlay()
+        else:
+          addEpisode(clip.track, true)
+      else:
+        addEpisode(clip.track, false)
+  action openHearItEpisode(clip: HearItClip):
+    closeReaderSheets()
+    if clip.feedUrl != "":
+      selectShow(clip.feedUrl, clip.show)
+      selectEpisode(clip.episodeKey != "" ? clip.episodeKey : (clip.episodeGuid != "" ? clip.episodeGuid : clip.audioUrl))
+      launchShows()
+    elif clip.show != "":
+      selectShow("", "")
+      selectShelf("Podcasts")
+      showText = clip.show
+      showQuery = clip.show
+      launchShows()
+
   action closeReader:
     resetReaderAxis()
+    closeReaderSheets()
+    refsExpandedFor = ""
     if desktop:
       dismissWindow("reader")
     else:
       leaveReader()
   action leaveReader:
     resetReaderAxis()
+    closeReaderSheets()
+    refsExpandedFor = ""
     // Retire all desktop visits for this window, including on Forward.
     closedReaders = stack(nav).filter(e => e.name == "reader" && (desktop || e.id != top(nav).id)).map(e => e.id)
     if !readerOpen:
@@ -2981,8 +3127,8 @@ component App:
         paperOrigin = originRoute
       citation = ""
       linked = ""
-      sharing = ""
-      versionMenu = 0
+      closeReaderSheets()
+      refsExpandedFor = ""
       if savedTop(readerPlaces, page) == 0 && readerScrollTop > 0:
         scrollBy("reader-scroll", 0, 0 - readerScrollTop)
       openReader(page, 0)
@@ -3030,12 +3176,26 @@ component App:
   action readerAxisCancel:
     resetReaderAxis()
 
+  action queueReaderLater:
+    let bare = resolved.route.bare != "" ? resolved.route.bare : readerPage
+    if bare != "":
+      let inQueue = tracks.map(t => t.route).indexOf(bare)
+      if inQueue >= 0:
+        if inQueue > index:
+          let item = trackAt(tracks, inQueue)
+          tracks = tracks.slice(0, index + 1).concat([item]).concat(upcoming.filter(t => t.id != item.id))
+      else:
+        let story = match listings.filter(row => row.route == bare).at(0) { case some(row) => row, case none => Track(imageUrl="", imageAlt="", imageCredit="", id=`summary:${bare}`, title=articleTitle, dek=readerNav.dek, route=bare, clipVersion=0, articleRevision=resolved.version.revision, show="Autopaper", episodeTitle=(readerNav.dek == "" ? "Headline" : "Story summary"), quote=readerNav.dek, record="", start=0, end=0, durationSeconds=0) }
+        removedRoutes = removedRoutes.filter(r => r != bare)
+        tracks = hasTrack ? tracks.slice(0, index + 1).concat([story]).concat(upcoming.filter(t => t.route != bare)) : [story]
+        seeded = true
+
   action listenReaderStory:
     let bare = resolved.route.bare != "" ? resolved.route.bare : readerPage
     let inQueue = tracks.map(t => t.route).indexOf(bare)
     if inQueue >= 0:
       if inQueue == index:
-        if status == "Finished":
+        if status == "Finished" || status == "Failed":
           retryTrack()
         elif !playing:
           togglePlay()
@@ -3047,12 +3207,27 @@ component App:
             replayHeard(item)
           none:
             togglePlay()
-    else:
-      match listings.filter(row => row.route == bare).at(0):
-        some(story):
-          queueFromPaper(story, "reader-listen", true)
-        none:
-          togglePlay()
+    elif bare != "":
+      let story = match listings.filter(row => row.route == bare).at(0) { case some(row) => row, case none => Track(imageUrl="", imageAlt="", imageCredit="", id=`summary:${bare}`, title=articleTitle, dek=readerNav.dek, route=bare, clipVersion=0, articleRevision=resolved.version.revision, show="Autopaper", episodeTitle=(readerNav.dek == "" ? "Headline" : "Story summary"), quote=readerNav.dek, record="", start=0, end=0, durationSeconds=0) }
+      stopSample()
+      removedRoutes = removedRoutes.filter(r => r != bare)
+      if hasTrack:
+        let rest = upcoming.filter(t => t.route != bare)
+        let reordered = tracks.slice(0, index + 1).concat([story]).concat(rest)
+        startAt(index + 1, rest.length, story.id)
+        tracks = reordered
+      else:
+        tracks = [story]
+        index = 0
+        seeded = true
+        elapsed = 0
+        duration = 0
+        error = ""
+        sounded = false
+        playing = true
+        status = "Starting"
+        cutVoice = narratorId
+        playSeq = playSeq + 1
 
   action releasePaperFocus:
     paperActionEntry = -1
@@ -3667,16 +3842,12 @@ component App:
                         button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
 
               if e.name == "reader":
-                ReaderSwipeHost(swipeable=(!desktop), onPan=readerAxisPan, onRelease=readerAxisRelease, onCancel=readerAxisCancel, onResize=sizeReaderPane):
-                  scroll navigationKey=`${e.id}` id="reader-scroll" tabindex=-1 position="absolute" inset=0 width="100%" height="100%" overflow-x="hidden" scroll=readerScrolled testId="reader-page":
+                ReaderSwipeHost(swipeable=(!desktop && !readerSheetOpen), onPan=readerAxisPan, onRelease=readerAxisRelease, onCancel=readerAxisCancel, onResize=sizeReaderPane):
+                  scroll navigationKey=`${e.id}` id="reader-scroll" inert=readerSheetOpen tabindex=-1 position="absolute" inset=0 width="100%" height="100%" overflow-x="hidden" scroll=readerScrolled testId="reader-page":
                     column width="100%" align-items="center" padding-top=(desktop ? "54px" : wide ? "calc(env(safe-area-inset-top) + 12px)" : "calc(env(safe-area-inset-top) + 4px)") padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                       column width="100%" max-width=(wide ? 700 : 680) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") translate=`${readerAxisDx}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn) overflow-wrap="anywhere" testId="reader-window":
                         if !desktop:
-                          row width="100%" align-items="center" justify-content="space-between" padding="4px 10px 0 20px" box-sizing="border-box":
-                            if readerNav.sectionLabel != "":
-                              text readerNav.sectionLabel testId="reader-section" font-family="system-ui" font-size=12 font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=theme.muted flex=1 min-width=0 line-clamp=1
-                            else:
-                              box flex=1
+                          row width="100%" align-items="center" justify-content="flex-end" padding="4px 10px 0 20px" box-sizing="border-box":
                             button focus=claimWindowControl press=closeReader testId="reader-close" id="reader-close" aria-label="Close reader" appearance="none" width=44 height=44:
                               text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
                         if readerPage == "":
@@ -3693,200 +3864,274 @@ component App:
                             text "Loading the story…" font-family="system-ui" font-size=20 color=theme.muted
                         else:
                           column width="100%" padding=(wide ? "26px 44px 44px" : "10px 20px 36px") gap=14 box-sizing="border-box":
-                            column width="100%" gap=10:
-                              if desktop && readerNav.sectionLabel != "":
-                                text readerNav.sectionLabel testId="reader-section" font-family="system-ui" font-size=12 font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=theme.muted
-                              text articleTitle class=theme.read font-size=((wide ? 36 : 30)) font-weight=700 line-height=1.12 letter-spacing=-0.3 text-wrap="balance" text-align="justify" width="100%" color=theme.fg testId="reader-title" role="heading" aria-level=1
-                              if readerNav.dek != "":
-                                text readerNav.dek class=theme.read font-size=(wide ? 20 : 18) line-height=1.42 color=theme.muted text-align="justify" width="100%" testId="reader-dek"
-                              if readerNav.publishedLabel != "" || readerCanListen:
-                                row width="100%" align-items="center" justify-content="space-between" gap=10 testId="reader-meta":
-                                  if readerNav.publishedLabel != "":
-                                    text readerNav.publishedLabel font-family="system-ui" font-size=13 color=theme.muted flex=1 min-width=0
-                                  else:
-                                    box flex=1
-                                  if readerCanListen:
-                                    button press=listenReaderStory id="reader-listen" testId="reader-listen" aria-label=`Listen to ${articleTitle}` focus=claimWindowControl appearance="none" min-height=44:
-                                      row align-items="center" gap=5:
-                                        image "symbol:play-fill" alt="" width=13 height=13 color=theme.accent
-                                        text "Listen" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent
-                            if artReady && illustration.url != "":
-                              column width="100%" gap=6 margin-top=2:
-                                image illustration.url testId="reader-art" width="100%" height=(viewport.height < 620 ? 150 : wide ? 320 : 228) object-fit="contain" aria-label=(illustration.alt == "" ? articleTitle : illustration.alt)
-                                if illustration.credit != "":
-                                  text illustration.credit font-family="system-ui" font-size=13 line-height=1.35 color=theme.muted testId="reader-art-credit"
-                            if readerNav.count > 1:
-                              row width="100%" height=44 align-items="center" gap=8 role="group" aria-label="Adjacent stories" testId="reader-axis":
-                                button press=goReaderPrev testId="reader-axis-prev" disabled=(readerNav.prevPage == "") aria-label=(readerNav.prevTitle != "" ? `Previous story: ${readerNav.prevTitle}` : "No previous story") focus=claimWindowControl flex=1 min-width=0 height=44 appearance="none":
-                                  row width="100%" height=44 align-items="center" justify-content="flex-end":
-                                    if readerNav.prevLabel != "":
-                                      text readerNav.prevLabel font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.7 text-transform="uppercase" color=theme.muted line-clamp=1 text-align="right"
-                                box testId="reader-axis-ornament" position="relative" overflow="clip" width=(viewport.width < 370 ? 44 : 68) height=20 pointer-events="none" aria-hidden=true:
-                                  box position="absolute" inset=0 scale=(1 + 0.08 * readerSwipeProgress) transition=(reduced || readerAxisLocked ? "none" : theme.diamondReturn):
-                                    svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                      path d="M36 4 L40.5 10 L36 16 L31.5 10 Z" fill=theme.accent fill-opacity=0.82
-                                  box position="absolute" inset=0:
-                                    svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                      path d="M36 3 C37.8 5.2 37.8 6.8 36 8.4 C34.2 6.8 34.2 5.2 36 3 Z" fill=theme.accent
-                                      path d="M36 17 C37.8 14.8 37.8 13.2 36 11.6 C34.2 13.2 34.2 14.8 36 17 Z" fill=theme.accent
-                                      path d="M30.5 10 C33.2 8 34.8 8 36.4 10 C34.8 12 33.2 12 30.5 10 Z" fill=theme.accent2 fill-opacity=0.78
-                                      path d="M41.5 10 C38.8 8 37.2 8 35.6 10 C37.2 12 38.8 12 41.5 10 Z" fill=theme.accent2 fill-opacity=0.78
-                                      circle cx=36 cy=10 r=1.2 fill=theme.accent2
-                                  box position="absolute" inset=0 opacity=(readerNav.prevPage != "" ? 0.68 : 0.22) translate=`${readerWingLeft}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn):
-                                    svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                      path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=theme.accent2
-                                  box position="absolute" inset=0 opacity=(readerNav.prevPage != "" ? 1 : 0.25) translate=`${readerWingLeft}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn):
-                                    svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                      circle cx=5 cy=10 r=1.6 fill=(readerNav.prevPage != "" ? theme.accent : theme.accent2)
-                                  box position="absolute" inset=0 opacity=(readerNav.nextPage != "" ? 0.68 : 0.22) translate=`${readerWingRight}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn):
-                                    svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                      path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=theme.accent2
-                                  box position="absolute" inset=0 opacity=(readerNav.nextPage != "" ? 1 : 0.25) translate=`${readerWingRight}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn):
-                                    svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                      circle cx=67 cy=10 r=1.6 fill=(readerNav.nextPage != "" ? theme.accent : theme.accent2)
-                                button press=goReaderNext testId="reader-axis-next" disabled=(readerNav.nextPage == "") aria-label=(readerNav.nextTitle != "" ? `Next story: ${readerNav.nextTitle}` : "No next story") focus=claimWindowControl flex=1 min-width=0 height=44 appearance="none":
-                                  row width="100%" height=44 align-items="center" justify-content="flex-start":
-                                    if readerNav.nextLabel != "":
-                                      text readerNav.nextLabel font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.7 text-transform="uppercase" color=theme.muted line-clamp=1 text-align="left"
-                            if typedStory:
-                              DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=diagrams, scope=resolved.route.permalink, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read, web=(page.platform == "web"))
-                              if failed(diagrams):
-                                button "Retry document" appearance="none" press=reloadDiagrams color=theme.accent min-height=44 testId="retry-document"
-                              elif !pending(diagrams) && diagrams.length == 0:
-                                text "No public blocks to display." color=theme.muted
-                            elif resolved.artifact.render_model.length == 0:
-                              text (resolved.artifact.content == "" ? "This revision has no display blocks." : resolved.artifact.content) class=theme.read font-size=(18) line-height=1.64 text-align="justify" width="100%" color=theme.fg testId="reader-content"
-                            for block in blocks key=`${block.spanId}|${block.id}`:
-                              if block.kind == "rule" || block.kind == "horizontal_rule":
-                                text "·    ·    ·" aria-hidden=true width="100%" text-align="center" class=theme.read font-size=18 color=theme.muted margin="8px 0"
-                              elif block.kind == "quote":
-                                row width="100%" gap=14 padding="10px 16px" margin="4px 0" box-sizing="border-box" align-items="stretch":
-                                  box width=3 background-color=theme.accent opacity=0.75 pointer-events="none" aria-hidden=true
-                                  text flex=1 min-width=0 class=theme.read font-size=(wide ? 19 : 18) font-style="italic" line-height=1.62 text-align="justify" overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}`:
-                                    for run, i in block.runs key=i:
-                                      if run.url == "":
-                                        text run.text
-                                      else:
-                                        text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
-                              elif block.kind == "list_item":
-                                row width="100%" align-items="flex-start" gap=10:
-                                  text "•" font-size=18 line-height=1.64 color=theme.accent flex-shrink=0 aria-hidden=true
-                                  text flex=1 min-width=0 class=theme.read font-size=(wide ? 19 : 18) font-weight=400 line-height=1.64 text-align="justify" overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}`:
-                                    for run, i in block.runs key=i:
-                                      if run.url == "":
-                                        text run.text
-                                      else:
-                                        text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
-                              elif block.kind == "heading":
-                                text width="100%" class=theme.read font-size=(block.level <= 2 ? 23 : 20) font-weight=700 line-height=1.24 text-wrap="balance" text-align="left" margin-top=14 margin-bottom=2 overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}` role="heading" aria-level=2:
-                                  for run, i in block.runs key=i:
-                                    if run.url == "":
-                                      text run.text
-                                    else:
-                                      text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
-                              else:
-                                text width="100%" class=theme.read font-size=(wide ? 19 : 18) font-weight=400 line-height=1.64 text-align="justify" overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}`:
-                                  for run, i in block.runs key=i:
-                                    if run.url == "":
-                                      text run.text
-                                    else:
-                                      text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
-                              for run, i in block.runs key=i:
-                                if run.url != "" && citation == `${resolved.route.permalink}|${block.id}|${i}`:
-                                  column testId="reader-field-expanded" width="100%" position="relative" z-index=0 margin="12px 0" padding=18 gap=8 box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2):
-                                    if colorField:
-                                      PaintedField(tag="source-paint", layers=sourceLayers, measure=sourceSize, body="transparent")
-                                    text run.title class=theme.read font-weight=700 font-size=20 color=theme.fg
-                                    if run.excerpt != "":
-                                      text run.excerpt class=theme.read font-size=17 line-height=1.48 text-align="justify" width="100%" color=theme.fg
-                                    if run.route != "":
-                                      if pending(included):
-                                        text "Loading…" color=theme.muted
-                                      elif failed(included) || included.route.bare != run.route:
-                                        text "Story unavailable." color=theme.muted
-                                      else:
-                                        for part in included.artifact.render_model.filter(p => p.kind != "heading").slice(0, 3) key=part.id:
-                                          text part.text class=theme.read font-size=17 line-height=1.48 text-align="justify" width="100%" color=theme.fg
-                                        button "Open" press=goReaderStory(run.route, run.route) appearance="none" min-height=44 color=theme.accent
-                                    else:
-                                      link "Open source ↗" href=run.url target="_blank" rel="noopener noreferrer" color=theme.accent
-                            if newerThanClip:
-                              text "This story has been updated since the clip aired." font-family="system-ui" font-size=13 font-weight=600 color=theme.accent2 testId="reader-newer"
-                            column width="100%" gap=6 margin-top=14 padding-top=12:
-                              if artReady && illustration.pictures.length > 0:
-                                for plate in illustration.pictures key=plate.url:
-                                  column width="100%" gap=5 margin-bottom=16:
-                                    image plate.url width="100%" height=200 object-fit="contain" aria-label=plate.alt
-                                    if plate.caption != "":
-                                      text plate.caption class=theme.read font-size=16 text-align="justify" width="100%" color=theme.fg
-                                    if plate.credit != "":
-                                      text plate.credit font-family="system-ui" font-size=13 color=theme.muted
-                                    if plate.sourceUrl != "":
-                                      link href=plate.sourceUrl target="_blank" rel="noopener noreferrer" color=theme.accent:
-                                        text `${plate.host} ↗` font-size=14
-                              if sources.length > 0 && !pending(sources) && !failed(sources):
-                                column width="100%" gap=4 margin-top=4:
-                                  text "Sources" class=theme.read font-size=21 font-weight=700 color=theme.fg testId="reader-sources" role="heading" aria-level=2
-                                  for source, n in sources key=source.url:
-                                    link href=source.url target="_blank" rel="noopener noreferrer" testId=`reader-reference-${n}` aria-label=`${source.numbers} ${source.title}, ${source.host}. ${source.excerpt} Opens in a new tab`:
-                                      column width="100%" gap=4 padding="10px 0" min-height=44:
-                                        text `${source.numbers != "" ? source.numbers + " · " : ""}${source.host} ↗` font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=theme.accent
-                                        text source.title class=theme.read font-size=18 font-weight=600 line-height=1.28 color=theme.fg text-align="justify" width="100%"
-                                        if source.excerpt != "":
-                                          text source.excerpt class=theme.read font-size=15 line-height=1.45 color=theme.muted text-align="justify" width="100%"
-                              if related.length > 0 && !pending(related) && !failed(related):
-                                column width="100%" gap=4 margin-top=16 testId="reader-related-section":
-                                  text "Related stories" class=theme.read font-size=21 font-weight=700 color=theme.fg testId="reader-related" role="heading" aria-level=2
-                                  for rel, rn in related key=rel.route:
-                                    button press=goReaderStory(rel.route, rel.page) testId=`reader-related-${rn}` aria-label=`Read related story: ${rel.title}` focus=claimWindowControl appearance="none" width="100%":
-                                      row width="100%" align-items="center" gap=12 padding="10px 0" min-height=52:
-                                        if rel.imageUrl != "":
-                                          image rel.imageUrl width=76 height=56 object-fit="contain" flex-shrink=0 aria-label=(rel.imageAlt != "" ? rel.imageAlt : rel.title)
-                                        column flex=1 min-width=0 gap=3 align-items="flex-start":
-                                          text rel.metaLabel font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=theme.muted line-clamp=1 text-align="left"
-                                          text rel.title class=theme.read font-size=18 font-weight=600 line-height=1.26 color=theme.fg text-align="justify" width="100%" line-clamp=3
-                                          if rel.dek != "":
-                                            text rel.dek class=theme.read font-size=15 line-height=1.42 color=theme.muted text-align="justify" width="100%" line-clamp=2
-                                        text "›" font-size=22 color=theme.muted flex-shrink=0 aria-hidden=true
+                            column width="100%" gap=14 resize=sizeReaderLead:
+                              column width="100%" gap=10:
+                                row width="100%" align-items="center" gap=8:
+                                  text (readerNav.sectionLabel != "" ? readerNav.sectionLabel : "AUTOPAPER") testId="reader-section" font-family="system-ui" font-size=12 font-weight=600 letter-spacing=0.9 text-transform="uppercase" color=theme.muted flex=1 min-width=0 line-clamp=1
+                                  button press=listenReaderStory id="reader-listen" testId="reader-listen" aria-label=`Listen to ${articleTitle}` focus=claimWindowControl appearance="none" min-height=44 min-width=44 padding="0 6px":
+                                    text "Listen" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent
+                                  if shareReady:
+                                    button press=openReaderMenu id="reader-menu" testId="reader-menu" aria-label="Story menu" aria-expanded=readerMenuOpen focus=claimWindowControl appearance="none" width=44 height=44:
+                                      text "···" font-family="system-ui" font-size=22 font-weight=700 letter-spacing=1 color=theme.muted aria-hidden=true
+                                text articleTitle class=theme.read font-size=((wide ? 36 : 30)) font-weight=700 line-height=1.12 letter-spacing=-0.3 text-wrap="balance" text-align="justify" width="100%" color=theme.fg testId="reader-title" role="heading" aria-level=1
+                                if readerNav.dek != "":
+                                  text readerNav.dek class=theme.read font-size=(wide ? 20 : 18) line-height=1.42 color=theme.muted text-align="justify" width="100%" testId="reader-dek"
+                                if shareReady:
+                                  button press=toggleVersions id="reader-versions" testId="reader-versions" aria-label=`Published versions, viewing version ${resolved.version.revision}` aria-expanded=versionsShown focus=claimWindowControl appearance="none" width="100%" min-height=44:
+                                    row width="100%" align-items="center" gap=6 padding="4px 0":
+                                      text (readerNav.publishedLabel != "" ? `Version ${resolved.version.revision} of ${latestRevision} · ${readerNav.publishedLabel}` : `Version ${resolved.version.revision} of ${latestRevision}`) font-family="system-ui" font-size=13 color=theme.muted text-align="left"
+                                      text "›" font-size=18 color=theme.muted aria-hidden=true
                               if readerNav.count > 1:
-                                row width="100%" align-items="center" justify-content="space-between" gap=12 margin-top=14 padding="8px 0" testId="reader-pager":
-                                  if readerNav.prevPage != "":
-                                    button press=goReaderPrev testId="reader-pager-prev" aria-label=`Previous story: ${readerNav.prevTitle}` focus=claimWindowControl appearance="none" flex=1 min-width=0 min-height=44:
-                                      column width="100%" align-items="flex-start" gap=2:
-                                        text "← Previous" font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=theme.muted
-                                        text readerNav.prevLabel class=theme.read font-size=15 font-weight=600 color=theme.accent line-clamp=1 text-align="left"
+                                row width="100%" height=44 align-items="center" gap=8 role="group" aria-label="Adjacent stories" testId="reader-axis":
+                                  button press=goReaderPrev testId="reader-axis-prev" disabled=(readerNav.prevPage == "") aria-label=(readerNav.prevTitle != "" ? `Previous story: ${readerNav.prevTitle}` : "No previous story") focus=claimWindowControl flex=1 min-width=0 height=44 appearance="none":
+                                    row width="100%" height=44 align-items="center" justify-content="flex-end":
+                                      if readerNav.prevLabel != "":
+                                        text readerNav.prevLabel font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.7 text-transform="uppercase" color=theme.muted line-clamp=1 text-align="right"
+                                  box testId="reader-axis-ornament" position="relative" overflow="clip" width=(viewport.width < 370 ? 44 : 68) height=20 pointer-events="none" aria-hidden=true:
+                                    box position="absolute" inset=0 scale=(1 + 0.08 * readerSwipeProgress) transition=(reduced || readerAxisLocked ? "none" : theme.diamondReturn):
+                                      svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                        path d="M36 4 L40.5 10 L36 16 L31.5 10 Z" fill=theme.accent fill-opacity=0.82
+                                    box position="absolute" inset=0:
+                                      svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                        path d="M36 3 C37.8 5.2 37.8 6.8 36 8.4 C34.2 6.8 34.2 5.2 36 3 Z" fill=theme.accent
+                                        path d="M36 17 C37.8 14.8 37.8 13.2 36 11.6 C34.2 13.2 34.2 14.8 36 17 Z" fill=theme.accent
+                                        path d="M30.5 10 C33.2 8 34.8 8 36.4 10 C34.8 12 33.2 12 30.5 10 Z" fill=theme.accent2 fill-opacity=0.78
+                                        path d="M41.5 10 C38.8 8 37.2 8 35.6 10 C37.2 12 38.8 12 41.5 10 Z" fill=theme.accent2 fill-opacity=0.78
+                                        circle cx=36 cy=10 r=1.2 fill=theme.accent2
+                                    box position="absolute" inset=0 opacity=(readerNav.prevPage != "" ? 0.68 : 0.22) translate=`${readerWingLeft}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn):
+                                      svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                        path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=theme.accent2
+                                    box position="absolute" inset=0 opacity=(readerNav.prevPage != "" ? 1 : 0.25) translate=`${readerWingLeft}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn):
+                                      svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                        circle cx=5 cy=10 r=1.6 fill=(readerNav.prevPage != "" ? theme.accent : theme.accent2)
+                                    box position="absolute" inset=0 opacity=(readerNav.nextPage != "" ? 0.68 : 0.22) translate=`${readerWingRight}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn):
+                                      svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                        path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=theme.accent2
+                                    box position="absolute" inset=0 opacity=(readerNav.nextPage != "" ? 1 : 0.25) translate=`${readerWingRight}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn):
+                                      svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                        circle cx=67 cy=10 r=1.6 fill=(readerNav.nextPage != "" ? theme.accent : theme.accent2)
+                                  button press=goReaderNext testId="reader-axis-next" disabled=(readerNav.nextPage == "") aria-label=(readerNav.nextTitle != "" ? `Next story: ${readerNav.nextTitle}` : "No next story") focus=claimWindowControl flex=1 min-width=0 height=44 appearance="none":
+                                    row width="100%" height=44 align-items="center" justify-content="flex-start":
+                                      if readerNav.nextLabel != "":
+                                        text readerNav.nextLabel font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.7 text-transform="uppercase" color=theme.muted line-clamp=1 text-align="left"
+                              if artReady && illustration.url != "":
+                                column width="100%" gap=6 margin-top=2:
+                                  image illustration.url testId="reader-art" width="100%" height=(viewport.height < 620 ? 150 : wide ? 320 : 228) object-fit="contain" aria-label=(illustration.alt == "" ? articleTitle : illustration.alt)
+                                  if illustration.credit != "":
+                                    text illustration.credit font-family="system-ui" font-size=13 line-height=1.35 color=theme.muted testId="reader-art-credit"
+                              if typedStory:
+                                DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=diagrams, scope=resolved.route.permalink, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read, web=(page.platform == "web"))
+                                if failed(diagrams):
+                                  button "Retry document" appearance="none" press=reloadDiagrams color=theme.accent min-height=44 testId="retry-document"
+                                elif !pending(diagrams) && diagrams.length == 0:
+                                  text "No public blocks to display." color=theme.muted
+                              elif resolved.artifact.render_model.length == 0:
+                                text (resolved.artifact.content == "" ? "This revision has no display blocks." : resolved.artifact.content) class=theme.read font-size=(18) line-height=1.64 text-align="justify" width="100%" color=theme.fg testId="reader-content"
+                              for block in blocks key=`${block.spanId}|${block.id}`:
+                                if block.kind == "rule" || block.kind == "horizontal_rule":
+                                  text "·    ·    ·" aria-hidden=true width="100%" text-align="center" class=theme.read font-size=18 color=theme.muted margin="8px 0"
+                                elif block.kind == "quote":
+                                  row width="100%" gap=14 padding="10px 16px" margin="4px 0" box-sizing="border-box" align-items="stretch":
+                                    box width=3 background-color=theme.accent opacity=0.75 pointer-events="none" aria-hidden=true
+                                    text flex=1 min-width=0 class=theme.read font-size=(wide ? 19 : 18) font-style="italic" line-height=1.62 text-align="justify" overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}`:
+                                      for run, i in block.runs key=i:
+                                        if run.url == "":
+                                          text run.text
+                                        else:
+                                          text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
+                                elif block.kind == "list_item":
+                                  row width="100%" align-items="flex-start" gap=10:
+                                    text "•" font-size=18 line-height=1.64 color=theme.accent flex-shrink=0 aria-hidden=true
+                                    text flex=1 min-width=0 class=theme.read font-size=(wide ? 19 : 18) font-weight=400 line-height=1.64 text-align="justify" overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}`:
+                                      for run, i in block.runs key=i:
+                                        if run.url == "":
+                                          text run.text
+                                        else:
+                                          text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
+                                elif block.kind == "heading":
+                                  text width="100%" class=theme.read font-size=(block.level <= 2 ? 23 : 20) font-weight=700 line-height=1.24 text-wrap="balance" text-align="left" margin-top=14 margin-bottom=2 overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}` role="heading" aria-level=2:
+                                    for run, i in block.runs key=i:
+                                      if run.url == "":
+                                        text run.text
+                                      else:
+                                        text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
+                                else:
+                                  text width="100%" class=theme.read font-size=(wide ? 19 : 18) font-weight=400 line-height=1.64 text-align="justify" overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}`:
+                                    for run, i in block.runs key=i:
+                                      if run.url == "":
+                                        text run.text
+                                      else:
+                                        text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
+                                for run, i in block.runs key=i:
+                                  if run.url != "" && citation == `${resolved.route.permalink}|${block.id}|${i}`:
+                                    column testId="reader-field-expanded" width="100%" position="relative" z-index=0 margin="12px 0" padding=18 gap=8 box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2):
+                                      if colorField:
+                                        PaintedField(tag="source-paint", layers=sourceLayers, measure=sourceSize, body="transparent")
+                                      text run.title class=theme.read font-weight=700 font-size=20 color=theme.fg
+                                      if run.excerpt != "":
+                                        text run.excerpt class=theme.read font-size=17 line-height=1.48 text-align="justify" width="100%" color=theme.fg
+                                      if run.route != "":
+                                        if pending(included):
+                                          text "Loading…" color=theme.muted
+                                        elif failed(included) || included.route.bare != run.route:
+                                          text "Story unavailable." color=theme.muted
+                                        else:
+                                          for part in included.artifact.render_model.filter(p => p.kind != "heading").slice(0, 3) key=part.id:
+                                            text part.text class=theme.read font-size=17 line-height=1.48 text-align="justify" width="100%" color=theme.fg
+                                          button "Open" press=goReaderStory(run.route, run.route) appearance="none" min-height=44 color=theme.accent
+                                      else:
+                                        link "Open source ↗" href=run.url target="_blank" rel="noopener noreferrer" color=theme.accent
+                              if newerThanClip:
+                                text "This story has been updated since the clip aired." font-family="system-ui" font-size=13 font-weight=600 color=theme.accent2 testId="reader-newer"
+                              if artReady && illustration.pictures.length > 0:
+                                column width="100%" gap=6 margin-top=8:
+                                  for plate in illustration.pictures key=plate.url:
+                                    column width="100%" gap=5 margin-bottom=16:
+                                      image plate.url width="100%" height=200 object-fit="contain" aria-label=plate.alt
+                                      if plate.caption != "":
+                                        text plate.caption class=theme.read font-size=16 text-align="justify" width="100%" color=theme.fg
+                                      if plate.credit != "":
+                                        text plate.credit font-family="system-ui" font-size=13 color=theme.muted
+                                      if plate.sourceUrl != "":
+                                        link href=plate.sourceUrl target="_blank" rel="noopener noreferrer" color=theme.accent:
+                                          text `${plate.host} ↗` font-size=14
+                              if hearClips.length > 0 && !pending(hearClips) && !failed(hearClips):
+                                column testId="reader-hear-it" width="100%" margin-top=14 gap=6:
+                                  text "Hear it" role="heading" aria-level=2 class=theme.read font-size=21 font-weight=700 color=theme.fg
+                                  for clip in hearClips key=clip.clipID:
+                                    column width="100%" gap=4 padding="10px 0 8px 18px" box-sizing="border-box" position="relative" testId=`clip-${clip.clipID}`:
+                                      box position="absolute" left=0 top=4 pointer-events="none" aria-hidden=true:
+                                        text "“" class=theme.read font-size=32 line-height=1 font-weight=700 color=theme.muted
+                                      text `${clip.quote}”` class=theme.read font-size=17 line-height=1.45 color=theme.fg line-clamp=3 text-align="left"
+                                      text (clip.episode != "" && clip.length != "" ? `${clip.show} · ${clip.episode} · ${clip.length}` : clip.episode != "" ? `${clip.show} · ${clip.episode}` : clip.length != "" ? `${clip.show} · ${clip.length}` : clip.show) font-family="system-ui" font-size=13 color=theme.muted line-clamp=1 text-align="left"
+                                      row gap=20 align-items="center":
+                                        button press=playHearItClip(clip, true) testId=`clip-play-${clip.clipID}` aria-label=`Play ${clip.show}: ${clip.quote}` focus=claimWindowControl appearance="none" min-height=44:
+                                          text "Play" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent
+                                        button press=playHearItClip(clip, false) testId=`clip-queue-${clip.clipID}` aria-label=`Add ${clip.show} to the queue` focus=claimWindowControl appearance="none" min-height=44:
+                                          text "Queue" font-family="system-ui" font-size=14 font-weight=600 color=theme.muted
+                                        if clip.feedUrl != "" || clip.show != "":
+                                          button press=openHearItEpisode(clip) testId=`clip-open-${clip.clipID}` aria-label=`Open the episode of ${clip.show}` focus=claimWindowControl appearance="none" min-height=44:
+                                            text "Open episode" font-family="system-ui" font-size=14 font-weight=600 color=theme.muted
+                              text "Written by AI. Autopaper's agent desks wrote this story from the sources it links; no human editor reviews it before publication." testId="reader-disclosure" font-family="system-ui" font-size=13 line-height=1.45 color=theme.muted margin-top=12
+                            if unifiedRefs.length > 0 && !pending(unifiedRefs) && !failed(unifiedRefs):
+                              column id="reader-sources" testId="reader-sources" width="100%" gap=4 margin-top=8:
+                                text "Sources & related stories" class=theme.read font-size=21 font-weight=700 color=theme.fg role="heading" aria-level=2 margin-bottom=4
+                                for ref, n in visibleRefs key=ref.key:
+                                  if ref.kind == "external":
+                                    link href=ref.url target="_blank" rel="noopener noreferrer" testId=`reader-reference-${n}` aria-label=`${ref.eyebrow}. ${ref.title}. ${ref.excerpt} Opens in a new tab` width="100%":
+                                      row width="100%" align-items="center" gap=10 padding="10px 0" min-height=48:
+                                        column flex=1 min-width=0 gap=3 align-items="flex-start":
+                                          text ref.eyebrow font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=theme.muted line-clamp=1 text-align="left"
+                                          text ref.title class=theme.read font-size=18 font-weight=600 line-height=1.26 color=theme.fg text-align="justify" width="100%" line-clamp=3
+                                          if ref.excerpt != "":
+                                            text ref.excerpt class=theme.read font-size=15 line-height=1.42 color=theme.muted text-align="justify" width="100%" line-clamp=2
+                                        text "›" font-size=22 color=theme.muted flex-shrink=0 aria-hidden=true
                                   else:
-                                    box flex=1
-                                  if readerNav.nextPage != "":
-                                    button press=goReaderNext testId="reader-pager-next" aria-label=`Next story: ${readerNav.nextTitle}` focus=claimWindowControl appearance="none" flex=1 min-width=0 min-height=44:
-                                      column width="100%" align-items="flex-end" gap=2:
-                                        text "Next →" font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=theme.muted
-                                        text readerNav.nextLabel class=theme.read font-size=15 font-weight=600 color=theme.accent line-clamp=1 text-align="right"
-                                  else:
-                                    box flex=1
-                              if shareReady:
-                                row width="100%" height=44 align-items="center" justify-content="space-between" margin-top=8 testId="reader-footer":
-                                  if sharingNow:
-                                    button "Copy link" id="copy-link" press=copyRevisionLink testId="reader-copy-link" appearance="none" height=44 min-width=44 font-family="system-ui" font-size=14 color=theme.accent
-                                    if resolved.artifact.content != "":
-                                      button "Copy text" press=copyRevisionText testId="reader-copy-text" appearance="none" height=44 min-width=44 font-family="system-ui" font-size=14 color=theme.accent
-                                    if page.canShare:
-                                      button "Share…" press=shareRevision aria-label="Open system share sheet" testId="reader-share-system" appearance="none" height=44 min-width=44 font-family="system-ui" font-size=14 color=theme.accent
-                                    button "×" press=hideShare aria-label="Close share menu" testId="reader-share-close" appearance="none" width=44 height=44 font-size=22 color=theme.accent
-                                  else:
-                                    button "Share" id="share-button" aria-label=`Share version ${resolved.version.revision}` focus=claimWindowControl press=showShare testId="reader-share" appearance="none" min-width=44 height=44 color=theme.accent font-family="system-ui" font-size=16
-                                    if steps.length > 0:
-                                      button `Version ${resolved.version.revision} ▾` aria-label=`Published versions, viewing version ${resolved.version.revision}` aria-expanded=versionsShown focus=claimWindowControl press=toggleVersions testId="reader-versions" appearance="none" min-width=44 height=44 color=theme.accent font-family="system-ui" font-size=15
-                                if versionsShown:
-                                  row width="100%" gap=4 flex-wrap="wrap":
-                                    for item in steps key=item.route:
-                                      button `${item.label} · v${item.number}` press=visitVersion(item.route) aria-label=`${item.label} published version ${item.number}` testId=`reader-step-${item.number}` appearance="none" flex=1 min-width=74 min-height=44 color=theme.accent font-size=14
+                                    button press=goReaderStory(ref.route, ref.page) testId=`reader-related-${n}` aria-label=`Read story: ${ref.title}` focus=claimWindowControl appearance="none" width="100%":
+                                      row width="100%" align-items="center" gap=12 padding="10px 0" min-height=52:
+                                        if ref.imageUrl != "":
+                                          image ref.imageUrl width=76 height=56 object-fit="contain" flex-shrink=0 aria-label=(ref.imageAlt != "" ? ref.imageAlt : ref.title)
+                                        column flex=1 min-width=0 gap=3 align-items="flex-start":
+                                          text ref.eyebrow font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=theme.muted line-clamp=1 text-align="left"
+                                          text ref.title class=theme.read font-size=18 font-weight=600 line-height=1.26 color=theme.fg text-align="justify" width="100%" line-clamp=3
+                                          if ref.excerpt != "":
+                                            text ref.excerpt class=theme.read font-size=15 line-height=1.42 color=theme.muted text-align="justify" width="100%" line-clamp=2
+                                        text "›" font-size=22 color=theme.muted flex-shrink=0 aria-hidden=true
+                                if unifiedRefs.length > 6:
+                                  button (refsExpanded ? "Show fewer" : `Show all ${unifiedRefs.length} sources & related stories`) press=toggleRefs testId="reader-refs-toggle" focus=claimWindowControl appearance="none" min-height=44 font-family="system-ui" font-size=14 font-weight=600 color=theme.accent text-align="left"
+                            if readerNav.count > 1:
+                              row width="100%" align-items="center" justify-content="space-between" gap=12 margin-top=14 padding="8px 0" testId="reader-pager":
+                                if readerNav.prevPage != "":
+                                  button press=goReaderPrev testId="reader-pager-prev" aria-label=`Previous story: ${readerNav.prevTitle}` focus=claimWindowControl appearance="none" flex=1 min-width=0 min-height=44:
+                                    column width="100%" align-items="flex-start" gap=2:
+                                      text "← Previous" font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=theme.muted
+                                      text readerNav.prevLabel class=theme.read font-size=15 font-weight=600 color=theme.accent line-clamp=1 text-align="left"
+                                else:
+                                  box flex=1
+                                if readerNav.nextPage != "":
+                                  button press=goReaderNext testId="reader-pager-next" aria-label=`Next story: ${readerNav.nextTitle}` focus=claimWindowControl appearance="none" flex=1 min-width=0 min-height=44:
+                                    column width="100%" align-items="flex-end" gap=2:
+                                      text "Next →" font-family="system-ui" font-size=11 font-weight=600 letter-spacing=0.6 text-transform="uppercase" color=theme.muted
+                                      text readerNav.nextLabel class=theme.read font-size=15 font-weight=600 color=theme.accent line-clamp=1 text-align="right"
+                                else:
+                                  box flex=1
                   if readerAxisLocked && readerAxisDx > 24 && readerNav.prevLabel != "":
                     box position="absolute" left=14 top="46%" padding="8px 12px" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=18 pointer-events="none" aria-hidden=true testId="reader-swipe-prev-cue":
                       text `← ${readerNav.prevLabel}` font-family="system-ui" font-size=12 font-weight=600 color=theme.accent
                   if readerAxisLocked && readerAxisDx < -24 && readerNav.nextLabel != "":
                     box position="absolute" right=14 top="46%" padding="8px 12px" background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=18 pointer-events="none" aria-hidden=true testId="reader-swipe-next-cue":
                       text `${readerNav.nextLabel} →` font-family="system-ui" font-size=12 font-weight=600 color=theme.accent
+                if readerMenuOpen:
+                  button press=closeReaderSheets tabindex=-1 aria-keyshortcuts="Escape" aria-label="Close story menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.34)" appearance="none" z-index=10
+                  column position="absolute" left=10 right=10 bottom=(desktop ? 14 : max(112, barFieldH + 24)) align-items="center" z-index=11 pointer-events="none":
+                    column testId="reader-menu-sheet" role="group" aria-label="Story actions" width="100%" max-width=440 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=16 box-shadow=theme.shadow padding="14px 16px" box-sizing="border-box" gap=2 pointer-events="auto":
+                      text articleTitle font-family="system-ui" font-size=13 color=theme.muted line-clamp=1 margin-bottom=4
+                      scroll width="100%" max-height=(desktop ? 460 : max(200, viewport.height - 170)) flex-shrink=1 min-height=0:
+                        column width="100%" gap=0:
+                          button press=menuPlayNow testId="reader-menu-play" appearance="none" width="100%" min-height=44:
+                            row width="100%" min-height=44 align-items="center" justify-content="space-between":
+                              text "Play now" font-family="system-ui" font-size=16 font-weight=600 color=theme.fg text-align="left"
+                          button press=menuAddToQueue testId="reader-menu-queue" appearance="none" width="100%" min-height=44:
+                            row width="100%" min-height=44 align-items="center" justify-content="space-between":
+                              text "Add to queue" font-family="system-ui" font-size=16 font-weight=600 color=theme.fg text-align="left"
+                          button press=openVersionsFromMenu testId="reader-menu-versions" appearance="none" width="100%" min-height=44:
+                            row width="100%" min-height=44 align-items="center" justify-content="space-between":
+                              text "Versions" font-family="system-ui" font-size=16 font-weight=600 color=theme.fg text-align="left"
+                              text "›" font-size=20 color=theme.muted aria-hidden=true
+                          button press=menuJumpSources testId="reader-menu-sources" appearance="none" width="100%" min-height=44:
+                            row width="100%" min-height=44 align-items="center" justify-content="space-between":
+                              text "Sources" font-family="system-ui" font-size=16 font-weight=600 color=theme.fg text-align="left"
+                              text "›" font-size=20 color=theme.muted aria-hidden=true
+                          if page.platform == "web":
+                            button press=menuAskDocument testId="reader-menu-ask" appearance="none" width="100%" min-height=44:
+                              row width="100%" min-height=44 align-items="center" justify-content="space-between":
+                                text "Ask about this document" font-family="system-ui" font-size=16 font-weight=600 color=theme.fg text-align="left"
+                                text "›" font-size=20 color=theme.muted aria-hidden=true
+                          button press=showShare testId="reader-menu-share" appearance="none" width="100%" min-height=44:
+                            row width="100%" min-height=44 align-items="center" justify-content="space-between":
+                              text "Share" font-family="system-ui" font-size=16 font-weight=600 color=theme.fg text-align="left"
+                              text "↗" font-size=18 color=theme.muted aria-hidden=true
+                          if shareReady && revisionUrl != "":
+                            link href=revisionUrl target="_blank" rel="noopener noreferrer" testId="reader-menu-web" width="100%":
+                              row width="100%" min-height=44 align-items="center" justify-content="space-between":
+                                text "Open on the web" font-family="system-ui" font-size=16 font-weight=600 color=theme.fg text-align="left"
+                                text "›" font-size=20 color=theme.muted aria-hidden=true
+                          button press=menuReloadStory testId="reader-menu-reload" appearance="none" width="100%" min-height=44:
+                            row width="100%" min-height=44 align-items="center" justify-content="space-between":
+                              text "Reload" font-family="system-ui" font-size=16 font-weight=600 color=theme.fg text-align="left"
+                              text "›" font-size=20 color=theme.muted aria-hidden=true
+                if versionsShown:
+                  button press=closeReaderSheets tabindex=-1 aria-keyshortcuts="Escape" aria-label="Close versions" position="absolute" inset=0 background-color="rgba(0,0,0,0.34)" appearance="none" z-index=10
+                  column position="absolute" left=10 right=10 bottom=(desktop ? 14 : max(112, barFieldH + 24)) align-items="center" z-index=11 pointer-events="none":
+                    column testId="reader-versions-sheet" role="group" aria-label="Versions" width="100%" max-width=440 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=16 box-shadow=theme.shadow padding="14px 16px" box-sizing="border-box" gap=6 pointer-events="auto":
+                      row width="100%" align-items="center" gap=8:
+                        text "Versions" role="heading" aria-level=2 font-family="system-ui" font-size=17 font-weight=700 color=theme.fg flex=1
+                        button "×" press=closeReaderSheets aria-label="Close versions" testId="reader-versions-close" appearance="none" width=44 height=44 font-size=22 color=theme.muted
+                      scroll width="100%" max-height=(desktop ? 420 : max(180, viewport.height - 200)) flex-shrink=1 min-height=0:
+                        column width="100%" gap=2:
+                          for v in versionRows key=v.number:
+                            row width="100%" align-items="center" gap=10 padding="8px 0" min-height=48 testId=`reader-version-${v.number}`:
+                              column flex=1 min-width=0 gap=2:
+                                text v.label font-family="system-ui" font-size=15 font-weight=600 color=theme.fg
+                                if v.subline != "":
+                                  text v.subline font-family="system-ui" font-size=13 color=theme.muted
+                              if v.current:
+                                text "Viewing" testId="reader-version-current" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent
+                              else:
+                                button "Open" press=visitVersion(v.route) testId=`reader-step-${v.number}` aria-label=`Open published version ${v.number}` appearance="none" min-width=44 min-height=44 font-family="system-ui" font-size=14 font-weight=600 color=theme.accent
+                if sharingNow:
+                  button press=hideShare tabindex=-1 aria-keyshortcuts="Escape" aria-label="Close share menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.34)" appearance="none" z-index=10
+                  column position="absolute" left=10 right=10 bottom=(desktop ? 14 : max(112, barFieldH + 24)) align-items="center" z-index=11 pointer-events="none":
+                    column testId="reader-share-sheet" role="group" aria-label=`Share version ${resolved.version.revision}` width="100%" max-width=440 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=16 box-shadow=theme.shadow padding="14px 16px" box-sizing="border-box" gap=4 pointer-events="auto":
+                      row width="100%" align-items="center" gap=8:
+                        text "Share" role="heading" aria-level=2 font-family="system-ui" font-size=17 font-weight=700 color=theme.fg flex=1
+                        button "×" press=hideShare aria-label="Close share menu" testId="reader-share-close" appearance="none" width=44 height=44 font-size=22 color=theme.muted
+                      text articleTitle font-family="system-ui" font-size=13 color=theme.muted line-clamp=1 margin-bottom=4
+                      button "Copy link" id="copy-link" press=copyRevisionLink testId="reader-copy-link" appearance="none" width="100%" height=44 text-align="left" font-family="system-ui" font-size=16 font-weight=600 color=theme.accent
+                      if resolved.artifact.content != "":
+                        button "Copy content" press=copyRevisionText testId="reader-copy-text" appearance="none" width="100%" height=44 text-align="left" font-family="system-ui" font-size=16 font-weight=600 color=theme.accent
+                      if page.canShare:
+                        button "Share…" press=shareRevision aria-label="Open system share sheet" testId="reader-share-system" appearance="none" width="100%" height=44 text-align="left" font-family="system-ui" font-size=16 font-weight=600 color=theme.accent
 
         if deskOpen:
           DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):

@@ -119,7 +119,7 @@ async function narrowJourney(browser) {
   const clipLabel = await page.getByTestId('radio-onair-title').getAttribute('id');
   const clipMatch = /track-(\d+)-(\d+)/.exec(clipLabel);
   check(!!clipMatch, `phone: clip and front revisions are separate (${clipLabel})`);
-  const readerVersion = await page.getByTestId('reader-share').getAttribute('aria-label')
+  const readerVersion = await page.getByTestId('reader-versions').getAttribute('aria-label')
   const articleMatch = /version (\d+)$/.exec(readerVersion)
   check(!!articleMatch && Number(articleMatch[1]) >= Number(clipMatch[1]), `phone: resolved article version is real (${readerVersion})`);
   check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'phone: resolved identity matches the requested source route');

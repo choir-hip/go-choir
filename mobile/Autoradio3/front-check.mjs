@@ -138,13 +138,13 @@ export async function frontCheck(browser,base,intercept){
       current=B
       await id('paper-read-1').click()
       await id('reader-failed').waitFor()
-      assert.equal(await id('reader-title').count()+await id('reader-share').count(),0)
+      assert.equal(await id('reader-title').count()+await id('reader-menu').count()+await id('reader-versions').count(),0)
     }
     mode='inconsistent'
     await page.goto(base+'read?page='+encodeURIComponent(b.route.bare))
     await id('reader-title').waitFor()
     await id('reader-page').getByText(b.body,{exact:true}).waitFor()
-    assert.equal(await id('reader-share').count(),0)
+    assert.equal(await id('reader-menu').count()+await id('reader-versions').count()+await id('reader-share-sheet').count(),0)
     assert.deepEqual(reads,[...[lead,a,a,a,a,a,b,a,a,a].map(s=>s.route.permalink),b.route.bare])
     await show({...A,stories:A.stories.map(s=>s===a?{...a,route:b.route}:s)})
     assert.ok(await id('paper-read-1').isDisabled())
