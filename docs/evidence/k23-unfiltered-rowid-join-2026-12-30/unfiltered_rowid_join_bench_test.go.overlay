@@ -328,6 +328,7 @@ func runCandidateTimed(t *testing.T, ctx context.Context, s *SQLStore, owner, co
 
 func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
 	writeDB, readDB := openTestDBs(t)
+	readDB.SetMaxOpenConns(1) // cache_size is connection-local.
 	ctx := context.Background()
 	writer := NewSQLStore(writeDB)
 	if err := writer.EnsureSchema(ctx); err != nil {
@@ -338,7 +339,7 @@ func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
 		owner     = "owner-bench100k"
 		comp      = "comp-bench100k"
 		wmRows    = 60000 // 235 batches of 256 across 6 WM kinds
-		noiseRows = 40000 // interleaved noise rows -> 100,000 total rows (~217 MiB DB)
+		noiseRows = 40000 // interleaved noise rows -> 100,000 total rows (~222 MiB DB)
 	)
 	baseTime := time.Date(2026, 12, 30, 4, 45, 0, 0, time.UTC)
 	metaPad := strings.Repeat("m", 320)
@@ -415,7 +416,7 @@ func TestK23UnfilteredRowidJoinBenchDisposable(t *testing.T) {
 	_ = readDB.QueryRowContext(ctx, `PRAGMA page_count`).Scan(&pageCount)
 	_ = readDB.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize)
 	dbBytes := pageCount * pageSize
-	// Constrain SQLite cache to 2.00 MiB (<< ~217 MiB DB) so SQLite page eviction is real.
+	// Constrain SQLite cache to 2.00 MiB (<< ~222 MiB DB) so SQLite page eviction is real.
 	if _, err := readDB.ExecContext(ctx, `PRAGMA cache_size = -2048`); err != nil {
 		t.Fatalf("set cache_size: %v", err)
 	}

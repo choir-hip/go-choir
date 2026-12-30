@@ -12,7 +12,7 @@ path in `SQLStore.ReadObjectSnapshotFiltered` (`internal/objectgraph/sql_store.g
 **all** kind-scoped unfiltered production callers — currently
 `ScopedBackend.LoadScope` (`internal/objectgraph/wm_backend.go`, called by
 `worldmachine.Store.loadSnapshot` for 6 `choir.wm_*` kinds) and
-`ListLifecycleTrajectories` (`internal/store/lifecycle.go`, for 1 kind
+`ListLifecycleTrajectoriesByOwner` (`internal/store/lifecycle.go`, for 1 kind
 `choir.trajectory`). Filtered reads (`keep != nil`) and all-kinds reads
 (`len(kinds) == 0`) are unchanged.
 
@@ -65,7 +65,7 @@ still required):
   - `internal/worldmachine` (`TestSnapshotCache`): `PASS` (`5.214s`)
   - `internal/store` (`TestWALMaintenanceSnapshotGap`): `PASS` (`11.039s`)
   - `go vet ./internal/objectgraph ./internal/worldmachine ./internal/store`: `PASS`
-- Disposable non-race balanced ABBA benchmark on final runtime code `03d426dda0` (`100,000` rows / `60,000` WM / `222.09 MiB` DB / `2.00 MiB` SQLite cache, symmetric per-run heap reset, [README](../evidence/k23-unfiltered-rowid-join-2026-12-30/README.md)): `PASS` (`49.527s`), exact full-output SHA-256 parity (`17ceb68249ee5154...`):
+- Disposable non-race balanced ABBA benchmark on final runtime code `03d426dda0` (`100,000` rows / `60,000` WM / `222.09 MiB` DB / `2.00 MiB` SQLite cache requested on one pooled connection, symmetric per-run heap reset, [README](../evidence/k23-unfiltered-rowid-join-2026-12-30/README.md)): `PASS` (`49.527s`), matching fixture digests (SupersededBy omitted) (`17ceb68249ee5154...`):
   - Full elapsed mean: Baseline `2.321s` (`p1_headers=1.943s` + `p2_bodies_only=378ms`) vs Candidate `1.727s` (`step1_obj_ids=123ms` + `step2_joined_batches=1.477s` + `step3_canon_sort=125ms`) (**`-25.6%`**); note `step2_joined_batches` is `3.9x` slower than `p2_bodies_only` because it reads both tables per batch.
   - In-flight peak memory: `peak_heap_alloc` `139.55 MiB` -> `134.01 MiB` (`-4.0%`, noisy under `GOGC=100` with `B1=141.24 > A1=135.92`); `peak_heap_inuse` `156.52 MiB` -> `141.74 MiB` (`-9.4%`).
   - Cumulative allocation vs retained heap: `total_alloc` `314.60 MiB` -> `254.91 MiB` (`-19.0%`, `9` vs `15.5` GCs); **`mallocs` increased `+4.0%`** (`3,064,324` -> `3,186,833`); **`post_gc_retained` is identical** (`91.41 MiB` vs `91.41 MiB`).
@@ -74,4 +74,4 @@ still required):
 
 Replaced: `snapshotHeadersSQL(len(kinds))` + `attachBodiesWithStats` execution specifically for `len(kinds) > 0 && keep == nil` inside `ReadObjectSnapshotFiltered`.
 
-Undo: Revert both runtime commits in reverse order (`git revert 03d426dda03c001aeb8d12c3db4af2ab7266e956 302fd7ede06bb5700ba9f1c11af7a4815c1e9c15`), plus any subsequent docs-only evidence commit on this branch if rolling back the branch as a whole.
+Undo: Revert both runtime commits in reverse order (`git revert b524101d56 2b7fae0cc1`), plus any subsequent docs-only evidence commit on this branch if rolling back the branch as a whole.

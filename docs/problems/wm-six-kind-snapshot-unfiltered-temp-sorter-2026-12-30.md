@@ -48,7 +48,7 @@ Machine):
    `internal/worldmachine/store.go` `Store.loadSnapshot`): passes 6
    `choir.wm_*` kinds (`entity`, `source`, `event`, `backing`, `citation`,
    `settlement`) with `keep == nil`.
-2. `internal/store/lifecycle.go` (`ListLifecycleTrajectories`): passes 1 kind
+2. `internal/store/lifecycle.go` (`ListLifecycleTrajectoriesByOwner`): passes 1 kind
    (`choir.trajectory`) with `keep == nil`, then re-sorts in Go by
    `UpdatedAt DESC, TrajectoryID ASC` and truncates to `limit`.
 
@@ -104,12 +104,12 @@ this branch):
    indexed queries (or bounded active-horizon projections with archival) bounds
    both load time and steady-state RSS.
 4. **Avoid full-cache invalidation storms (`worldmachine/snapshot_cache.go`):**
-   `SnapshotCache.NotifyWrite` (`snapshot_cache.go:135`) calls
+   `SnapshotCache.ApplyObjects` (`snapshot_cache.go:149`) calls
    `c.Invalidate(scope)` on any single tombstoned WM write (forcing a full
    cold reload of all `1.30M` rows), and drops an in-flight reload if pending
    writes exceed `maxPendingWrites` (`4096`). Applying tombstone removals
    in-place to the cached snapshot avoids unnecessary full reloads.
-5. **Bound `ListLifecycleTrajectories` (`internal/store/lifecycle.go:1851`):**
+5. **Bound `ListLifecycleTrajectoriesByOwner` (`internal/store/lifecycle.go:1851`):**
    Because this caller immediately re-sorts by `UpdatedAt DESC, TrajectoryID
    ASC` and slices to `limit`, an indexed `ORDER BY updated_at DESC LIMIT ?`
    read would avoid scanning all historical `choir.trajectory` rows as

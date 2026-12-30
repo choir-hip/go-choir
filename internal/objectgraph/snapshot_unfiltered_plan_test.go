@@ -269,9 +269,6 @@ func TestReadObjectSnapshotUnfilteredPlanNoTempSorter(t *testing.T) {
 		if err := writer.PutBatch(WithWriter(ctx, WriterKernel), Batch{Objects: extraNoise}); err != nil {
 			t.Fatalf("PutBatch extra noise: %v", err)
 		}
-		if _, err := writeDB.ExecContext(ctx, `ANALYZE`); err != nil {
-			t.Fatalf("ANALYZE: %v", err)
-		}
 		ids256 := make([]any, 0, snapshotFetchBatch)
 		rows, err := readDB.QueryContext(ctx, `SELECT obj_id FROM og_objects WHERE owner_id = 'owner-pop' AND computer_id = 'comp-pop' ORDER BY obj_id LIMIT ?`, snapshotFetchBatch)
 		if err != nil {
@@ -288,6 +285,11 @@ func TestReadObjectSnapshotUnfilteredPlanNoTempSorter(t *testing.T) {
 		rows.Close()
 		if len(ids256) != snapshotFetchBatch {
 			t.Fatalf("got %d obj_ids, want %d", len(ids256), snapshotFetchBatch)
+		}
+		// Guests normally have populated tables without planner statistics.
+		checkPlans(t, readDB, "owner-pop", "comp-pop", ids256)
+		if _, err := writeDB.ExecContext(ctx, `ANALYZE`); err != nil {
+			t.Fatalf("ANALYZE: %v", err)
 		}
 		checkPlans(t, readDB, "owner-pop", "comp-pop", ids256)
 	})

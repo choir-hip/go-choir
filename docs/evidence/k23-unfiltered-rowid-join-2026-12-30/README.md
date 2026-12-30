@@ -4,7 +4,7 @@ Standing: built | kind: happened | settled-by: local Go 1.26.10 non-race ABBA be
 
 ## Exact Reproduction Command
 
-Run from repository root on a checkout whose runtime code matches `03d426dda03c001aeb8d12c3db4af2ab7266e956` (`git diff --exit-code 03d426dda03c001aeb8d12c3db4af2ab7266e956 -- internal/ cmd/ nix/`), using Go `1.26.10` **without** `-race`:
+Use the repository root at `7a7f0c8070c2aba04f6579721eb0d670bd102e40` for the original 100,000-row overlay and Go 1.26.10 without the race detector. The runtime at `03d426dda0` is identical but that checkout contains the older, smaller overlay. The original cache setting applied to one pooled connection. The revised recipe pins the pool to one connection for repeatability. The published measurements predate that change.
 
 ```sh
 export GOTOOLCHAIN=go1.26.10 GOFLAGS="-trimpath -gcflags=github.com/yusefmosiah/go-choir/...=-dwarf=false"
@@ -16,11 +16,11 @@ go test -count=1 -v -overlay="$OVERLAY" -run '^TestK23UnfilteredRowidJoinBenchDi
 
 ## Fixture & Measurement Hygiene (`03d426dda0`)
 
-- **Rows:** `100,000` total (`60,000` WM rows across all 6 `choir.wm_*` kinds with SHA-256 hash suffixes + `40,000` interleaved `choir.event` noise rows, 5% tombstones, ~320 B metadata pad, ~760 B body matching live Paper `759 B` mean).
+- **Rows:** `100,000` total (`60,000` WM rows across all 6 `choir.wm_*` kinds with SHA-256 hash suffixes + `40,000` interleaved `choir.event` noise rows, 5% tombstones among WM rows, ~320 B metadata pad, ~760 B body matching live Paper `759 B` mean).
 - **Database file:** `232,873,984 B` (`222.09 MiB`), `ANALYZE` run, WAL checkpointed (`TRUNCATE`), SQLite page cache constrained to `PRAGMA cache_size = -2048` (`2.00 MiB` << `222.09 MiB` DB).
 - **Go struct sizes (`unsafe.Sizeof`):** `Object = 216 B`, `HeaderRow = 224 B`.
-- **Symmetric starting heap & peak sampling:** Before each run (`A1`, `B1`, `B2`, `A2`), the previous run's `[]Object` slice is released after hashing all fields, and `runtime.GC(); debug.FreeOSMemory(); runtime.GC()` resets every run to an identical `~2.46 MiB` `HeapAlloc` / `~4.10 MiB` `HeapInuse` baseline (preventing prior-run retention from distorting `GOGC=100` pacing). A `1ms` background `runtime.ReadMemStats` sampler plus phase-boundary probes records absolute in-flight `peak_heap_alloc` and `peak_heap_inuse` separately from cumulative `total_alloc`, `mallocs`, and `post_gc_retained`. Note that `1ms` `ReadMemStats` sampling introduces symmetric STW overhead to both paths (`877–1,460` samples/run).
-- **Full-output parity:** Exact byte-for-byte SHA-256 parity (`17ceb68249ee5154...`) verified across all fields of all `60,000` returned `Object`s (`44,748,890 B` = `42.68 MiB` body bytes) for `A1 == B1 == B2 == A2 == public ReadObjectSnapshotFiltered`.
+- **Symmetric starting heap & peak sampling:** Before each run (`A1`, `B1`, `B2`, `A2`), the previous run's `[]Object` slice is released after hashing the fixture fields except SupersededBy, and `runtime.GC(); debug.FreeOSMemory(); runtime.GC()` resets every run to an identical `~2.46 MiB` `HeapAlloc` / `~4.10 MiB` `HeapInuse` baseline (preventing prior-run retention from distorting `GOGC=100` pacing). A `1ms` background `runtime.ReadMemStats` sampler plus phase-boundary probes records absolute in-flight `peak_heap_alloc` and `peak_heap_inuse` separately from cumulative `total_alloc`, `mallocs`, and `post_gc_retained`. Note that `1ms` `ReadMemStats` sampling introduces symmetric STW overhead to both paths (`877–1,460` samples/run).
+- **Full-output parity:** Exact byte-for-byte SHA-256 parity (`17ceb68249ee5154...`) verified across the hashed fields (excluding the empty SupersededBy) of all `60,000` returned `Object`s (`44,748,890 B` = `42.68 MiB` body bytes) for `A1 == B1 == B2 == A2 == public ReadObjectSnapshotFiltered`.
 
 ## Balanced ABBA Non-Race Results on `03d426dda0` (Warm Local OS Cache — NOT Live Paper)
 
@@ -70,10 +70,10 @@ Baseline and candidate phases do **different work** and are listed separately:
 
 ## Durable Working-Set Reduction Options (Caller-Needs Summary)
 
-Because `post_gc_retained` is identical and `1.30M` full objects remain a large payload regardless of SQLite query plan, durable relief requires reducing what callers materialize. Grounded in the two production kind-scoped unfiltered callers (`internal/objectgraph/wm_backend.go` `ScopedBackend.LoadScope` -> `internal/worldmachine/store.go` `Store.loadSnapshot`, and `internal/store/lifecycle.go` `ListLifecycleTrajectories`):
+Because `post_gc_retained` is identical and `1.30M` full objects remain a large payload regardless of SQLite query plan, durable relief requires reducing what callers materialize. Grounded in the two production kind-scoped unfiltered callers (`internal/objectgraph/wm_backend.go` `ScopedBackend.LoadScope` -> `internal/worldmachine/store.go` `Store.loadSnapshot`, and `internal/store/lifecycle.go` `ListLifecycleTrajectoriesByOwner`):
 
 1. **Stream-decode WM batches directly into `*worldmachine.Snapshot` maps:** Avoids retaining `[]objectgraph.Object` simultaneously with decoded maps (`Store.loadSnapshot` discards tombstones, ignores `obj.Metadata`, and stores results in unordered maps).
 2. **Filter `h.tombstone = 0` before `og_bodies` lookup:** Both `ScopedBackend.LoadScope` and `Store.loadSnapshot` drop tombstones immediately after decoding; measure live tombstone share before relying on this for sizing.
 3. **Measure per-kind `choir.wm_*` row/byte counts and split cold vs hot kinds:** Move monotonically growing historical/audit kinds (`KindBacking`, `KindCitation`, settled `KindEvent`/`KindSettlement`) off the monolithic eager snapshot load to indexed/on-demand queries or bounded active-horizon projections.
-4. **In-place tombstone application in `worldmachine.SnapshotCache.NotifyWrite`:** Prevents any single tombstoned write from triggering `c.Invalidate(scope)` and forcing a full `1.30M`-row reload.
-5. **Indexed `ORDER BY updated_at DESC LIMIT ?` for `ListLifecycleTrajectories`:** Avoids loading all historical `choir.trajectory` rows before Go-side sort and truncation.
+4. **In-place tombstone application in `worldmachine.SnapshotCache.ApplyObjects`:** Prevents any single tombstoned write from triggering `c.Invalidate(scope)` and forcing a full `1.30M`-row reload.
+5. **Indexed `ORDER BY updated_at DESC LIMIT ?` for `ListLifecycleTrajectoriesByOwner`:** Avoids loading all historical `choir.trajectory` rows before Go-side sort and truncation.
