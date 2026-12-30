@@ -153,12 +153,13 @@ A commit subject ends with its class and rollback, for example
   blocking finding.
 - The author may not be a seat. Review seats (owner, 2026-12-16: "i see we used
   hydrogen for review. lets not do that anymore. instead, deepseek from opencode
-  and sonnet from claude as review seats"):
+  and sonnet from claude as review seats"; updated 2026-12-30: "use agy sonnet
+  5.5 as a second review seat from now"):
   - **Seat 1:** DeepSeek v4.1 Flash via OpenCode (`providerInstanceId: "opencode"`,
     `model: "opencode-go/deepseek-v4.1-flash"`; not OMP, which is not built into
     T3).
-  - **Seat 2:** Claude Sonnet 5.6 via Claude (`providerInstanceId: "claudeAgent"`,
-    `model: "claude-sonnet-5-6"`).
+  - **Seat 2:** Claude Sonnet 5.5 via Antigravity (`providerInstanceId: "antigravity"`,
+    `model: "claude-sonnet-5-5"`).
   Each seat is given the code and not the author's conclusion, and is never the
   agent that wrote the change. Tier 2 (red) uses seat 1 and seat 2 together.
   Tier 1 (orange) and re-review after a blocking finding use a non-author seat.

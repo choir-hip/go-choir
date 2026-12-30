@@ -490,9 +490,14 @@ OpenCode, Claude Sonnet 5.5 via Claude) are unchanged.
 should use 5.6 now"): active Claude defaults are Sonnet 5.6
 (`claudeAgent`/`claude-sonnet-5-6`, or `antigravity`/`claude-sonnet-5-6` while
 Antigravity quota allows) and Opus 5.6 (`claudeAgent`/`claude-opus-5-6`; still
-not a default for design). Review Seat 2 is Claude Sonnet 5.6 via Claude, and
+not a default for design). Review Seat 2 was Claude Sonnet 5.6 via Claude, and
 the delegate and gateway relay default to `claude-sonnet-5-6`. The 2026-12-18
 paragraph above is the record of that date.
+
+**Review Seat 2, 2026-12-30** (owner: "use agy sonnet 5.5 as a second review
+seat from now"): Seat 2 moves from Claude (`claudeAgent`/`claude-sonnet-5-6`)
+to Antigravity (`antigravity`/`claude-sonnet-5-5`). Seat 1 remains DeepSeek
+v4.1 Flash via OpenCode (`opencode`/`opencode-go/deepseek-v4.1-flash`).
 
 **Hard problems: change the frame before the patch** (owner, 2026-10-31:
 "when having a recurring problem, ask foundational questions, redefine it, go
