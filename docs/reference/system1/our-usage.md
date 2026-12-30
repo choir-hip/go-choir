@@ -467,3 +467,12 @@ certify a window. Required Jev distribution writes remain synchronous.
   temporary Mac storage (100 calls, 2026-12-29), excluding asynchronous disk
   work and final drain. The earlier synchronous path took 17.9 ms per pair.
   Production throughput and tail latency remain unmeasured.
+
+### Offline v2 catalog equality
+
+The offline exporter compares name fingerprints against the lowercase
+hex SHA-256 of the original, untrimmed model or provider name bytes.
+An opaque label already has this digest on the wire after the `sha256:`
+prefix. Missing labels stay empty. The optional Jev cost literal may use
+up to 128 bytes of receipt storage. A longer literal leaves cost unknown.
+Do not interpret absent cost or absent whole-input tokens as zero.

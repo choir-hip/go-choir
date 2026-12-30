@@ -250,6 +250,10 @@ func (h *Handler) SetInferenceJournal(t *JevTransport) {
 	t.attempts = h.attempts
 }
 
+// MaxAttemptCostBytes bounds the retained decimal in each queued receipt.
+// An oversized literal leaves cost unknown without discarding token counts.
+const MaxAttemptCostBytes = 128
+
 func (c *attemptCall) jevUsage(body []byte) {
 	var meta struct {
 		Model    string `json:"model"`
@@ -282,7 +286,7 @@ func (c *attemptCall) jevUsage(body []byte) {
 	if u.Output != nil && *u.Output >= 0 {
 		r.OutputTokens = u.Output
 	}
-	if len(u.Cost) > 0 && u.Cost[0] >= '0' && u.Cost[0] <= '9' {
+	if len(u.Cost) > 0 && len(u.Cost) <= MaxAttemptCostBytes && u.Cost[0] >= '0' && u.Cost[0] <= '9' {
 		n := json.Number(u.Cost)
 		if _, err := n.Float64(); err == nil {
 			r.CostUSD = n
