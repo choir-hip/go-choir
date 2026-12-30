@@ -181,3 +181,13 @@ binds its listener. Recovery on that path is plausible. These observations
 do not identify which checkpoint returned space, establish the cause of
 the second boot, prove maintenance under sustained readers, or measure host
 image discard. The service deployment step in Actions 52654488571 passed.
+
+The health alert cleared by 01:51 UTC. At 01:55:41 UTC, eight minutes
+into the second boot, scripts/check-live-paper-health passed on
+5b6fc026175a with 51 routing progress lines, 11 intake polls, 80.5%
+used and zero alerts. The guest had 26,270,461,952 bytes available
+(+11,629,297,664 since 01:31), a 67,108,864 byte WAL and no reported
+maintenance cycle. The newest front article still predated the restart.
+Scope loads timed out on snapshot headers at 01:53:35 and 01:55:05.
+The ordering change only affects the body phase. Keep the timeout and
+sustained WAL behavior open separately from the confirmed space recovery.
