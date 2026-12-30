@@ -128,11 +128,10 @@ func (b *ScopedBackend) LoadScope(ctx context.Context, ownerID, computerID strin
 }
 
 // LoadScopeProjected reads live objects matching (ownerID, computerID) and
-// kinds into narrow ProjectedScopeObject records. When the underlying read
-// store implements ProjectedSnapshotStore (e.g. SQLStore) and kinds is
-// non-empty, it avoids fetching unused header columns, avoids copying a second
-// []Object slice, and closes the SQLite read transaction before restoring
-// canonical_id order. Otherwise it falls back cleanly to LoadScope.
+// kinds into narrow ProjectedScopeObject records. Empty kinds are refused.
+// SQLStore skips unused columns and a second []Object slice, then closes
+// its read transaction before restoring canonical_id order. Stores without
+// ProjectedSnapshotStore use LoadScope and copy the projected fields.
 func (b *ScopedBackend) LoadScopeProjected(ctx context.Context, ownerID, computerID string, kinds []ObjectKind) ([]ProjectedScopeObject, error) {
 	if b == nil || b.readStore == nil {
 		return nil, fmt.Errorf("objectgraph: nil scoped backend")
@@ -141,8 +140,11 @@ func (b *ScopedBackend) LoadScopeProjected(ctx context.Context, ownerID, compute
 	if ownerID == "" || computerID == "" {
 		return nil, fmt.Errorf("objectgraph: LoadScopeProjected requires non-empty owner_id and computer_id")
 	}
+	if len(kinds) == 0 {
+		return nil, fmt.Errorf("objectgraph: LoadScopeProjected requires at least one object kind")
+	}
 	ctx = ensureReader(ctx)
-	if ps, ok := b.readStore.(ProjectedSnapshotStore); ok && len(kinds) > 0 {
+	if ps, ok := b.readStore.(ProjectedSnapshotStore); ok {
 		return ps.ReadObjectSnapshotProjected(ctx, ownerID, computerID, kinds)
 	}
 	objs, err := b.LoadScope(ctx, ownerID, computerID, kinds)

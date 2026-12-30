@@ -112,6 +112,16 @@ func makeRawWMObj(t *testing.T, scope Scope, kind objectgraph.ObjectKind, suffix
 	}
 }
 
+type projectedSQLSpy struct {
+	*objectgraph.SQLStore
+	calls int
+}
+
+func (s *projectedSQLSpy) ReadObjectSnapshotProjected(ctx context.Context, owner, computer string, kinds []objectgraph.ObjectKind) ([]objectgraph.ProjectedScopeObject, error) {
+	s.calls++
+	return s.SQLStore.ReadObjectSnapshotProjected(ctx, owner, computer, kinds)
+}
+
 func TestWMProjectedLoadCollisionsErrorsTombstonesAndFallback(t *testing.T) {
 	ctx := context.Background()
 	writeCtx := objectgraph.WithWriter(ctx, objectgraph.WriterKernel)
@@ -127,7 +137,8 @@ func TestWMProjectedLoadCollisionsErrorsTombstonesAndFallback(t *testing.T) {
 		ogR := objectgraph.NewSQLStore(dbs.Read)
 		ogR.ShareDerivedKeys(ogW)
 		scope := Scope{OwnerID: "owner-wmp1", ComputerID: "comp-wmp1"}
-		wm := NewStoreReadWrite(ogR, ogW, scope, nil)
+		spy := &projectedSQLSpy{SQLStore: ogR}
+		wm := NewStoreReadWrite(spy, ogW, scope, nil)
 
 		// Insert HIGHER CanonicalID ("zzz") FIRST (lower obj_id), LOWER ("aaa") SECOND.
 		batch1 := []objectgraph.Object{
@@ -173,6 +184,9 @@ func TestWMProjectedLoadCollisionsErrorsTombstonesAndFallback(t *testing.T) {
 			t.Fatalf("loadSnapshot: %v", err)
 		}
 		assertWMSnapshotEqual(t, "WMP1/WMP3", got, want)
+		if spy.calls != 1 {
+			t.Fatalf("got %d projected SQL loads, want one", spy.calls)
+		}
 		if got.Supersessions["fc-col"] != "ev-win-sup" || got.Settlements["fc-col"].Verdict != VerdictMet || got.Backings["src-col"].EventID != "ev-win" {
 			t.Fatalf("WMP1: canonical collision winners wrong: %+v", got)
 		}

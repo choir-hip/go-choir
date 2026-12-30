@@ -83,6 +83,12 @@ func TestReadObjectSnapshotProjectedCustodyAndScope(t *testing.T) {
 		t.Fatal("SP1: empty kinds succeeded")
 	}
 
+	for _, backend := range []*ScopedBackend{NewScopedBackend(reader), NewScopedBackend(NewMemoryStore())} {
+		if _, err := backend.LoadScopeProjected(ctx, "o", "c", nil); err == nil {
+			t.Fatal("empty projected kinds widened to all objects")
+		}
+	}
+
 	// Custody check: a private package-owned kind must refuse another desk,
 	// kernel, and undeclared reader, while admitting the owning desk and owner.
 	const pkg = "projcustody"
@@ -213,7 +219,7 @@ func TestReadObjectSnapshotProjectedMultiBatchParityAndFallback(t *testing.T) {
 		objs = append(objs, Object{
 			CanonicalID: id, ObjectKind: k, OwnerID: owner, ComputerID: comp,
 			VersionID: "v1", ContentHash: SHA256(body), Body: body,
-			Metadata: json.RawMessage(fmt.Sprintf(`{"i":%d}`, i)),
+			Metadata:  json.RawMessage(fmt.Sprintf(`{"i":%d}`, i)),
 			CreatedAt: baseTime, UpdatedAt: baseTime, Tombstone: i%19 == 0,
 		})
 	}
@@ -431,7 +437,7 @@ func TestReadObjectSnapshotProjectedFailureTimingsRedactionAndCancel(t *testing.
 			objs = append(objs, Object{
 				CanonicalID: id, ObjectKind: k, OwnerID: secretOwner, ComputerID: secretComp,
 				VersionID: "v1", ContentHash: SHA256(body), Body: body,
-				Metadata: json.RawMessage(`{"secret":"meta-proj-secret-777"}`),
+				Metadata:  json.RawMessage(`{"secret":"meta-proj-secret-777"}`),
 				CreatedAt: baseTime, UpdatedAt: baseTime, Tombstone: i == tombstoneIdx,
 			})
 		}
@@ -470,6 +476,10 @@ func TestReadObjectSnapshotProjectedFailureTimingsRedactionAndCancel(t *testing.
 			rec := (*got)[0]
 			if rec.Phase != "body_fetch" || rec.ErrKind != "missing_body" || rec.IDsSelected != 600 || rec.BodyBatches != 2 || rec.CanonSort != 0 {
 				t.Fatalf("unexpected failure timing: %+v", rec)
+			}
+			if rec.HeadersScanned != 301 || rec.HeadersKept != 300 || rec.BodiesFetched != 300 ||
+				!strings.Contains(rec.LogLine(), "ReadObjectSnapshotProjected failed") {
+				t.Errorf("projected row accounting: %s", rec.LogLine())
 			}
 			if tomb && rec.HeadersTombstone != 1 {
 				t.Fatalf("expected HeadersTombstone=1 for tombstoned victim, got %+v", rec)

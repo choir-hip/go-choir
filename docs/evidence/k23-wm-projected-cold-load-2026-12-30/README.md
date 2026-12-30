@@ -2,6 +2,12 @@
 
 Standing: built | kind: happened | settled-by: local Go 1.26.10 non-race separated unsampled timing (n=10+10) and sampled heap (n=4+4) overlay runs on production ReadObjectSnapshotProjected / LoadScopeProjected; claim 20261230T0522Z-k23-wm-projected-cold-load remains open awaiting independent review and lane CI
 
+The measured projection and overlay are in `4e8cc5be16be76c397763b5c61ece49f157b837a`.
+The rebased `c4315ab153` has identical internal, command and benchmark files.
+The parent `dac5f315e7` lacks the projection. Both arms ran in the candidate
+tree using different read methods. No benchmark result here measures later
+changes to failure reporting.
+
 ## Exact Reproduction Command
 
 Run from repository root (`GOMAXPROCS=2 -p=1`, Go `1.26.10`, **without** `-race`):

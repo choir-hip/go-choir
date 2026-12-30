@@ -3,7 +3,7 @@ date: 2026-12-30
 title: Narrow typed objectgraph projection for World Machine SQLStore cold snapshot loads
 class: red
 ---
-Standing: built | kind: happened | settled-by: local -race unit/contract suites (objectgraph, worldmachine, store) and separated unsampled timing + sampled heap non-race overlay runs on dac5f315e7; independent two-seat review, lane CI, and deployed proof still required
+Standing: built | kind: happened | settled-by: local -race unit/contract suites (objectgraph, worldmachine, store) and separated unsampled timing + sampled heap non-race overlay runs on the projection in 4e8cc5be16be76c397763b5c61ece49f157b837a; independent two-seat review, lane CI, and deployed proof still required
 
 What: Added a narrow optional live-only projection in `internal/objectgraph`
 (`ProjectedScopeObject`, `ProjectedSnapshotStore`,
@@ -84,4 +84,24 @@ Proof: Precommitment claim `20261230T0522Z-k23-wm-projected-cold-load`
 
 Replaced: Direct `ScopedBackend.LoadScope` call inside `worldmachine.Store.loadSnapshot` (generic `LoadScope` and `ReadObjectSnapshotFiltered` remain intact for all other callers).
 
-Undo: Revert this commit (`git revert <sha>`) back to `dac5f315e77e7e9c0e39e33948938017b815a3ea`; zero schema or persisted-state changes.
+## Review follow-up
+
+Projected reads require explicit kinds, including on fallback stores. The
+fallback still allocates a projected slice after reading full objects.
+Both SQL paths contribute to the existing slot-avoidance test counter.
+Projected failure logs identify ReadObjectSnapshotProjected. Their kept
+count includes only verified live rows appended to the projection. An
+absent body counts as scanned but never kept, even on a tombstone.
+Generic reads retain their prior counters. The dispatch test observes
+the SQL method during a cold load independently of the shared counter.
+The two batch loops remain separate, so future body representation
+changes need parity tests on both.
+
+Undo by reverting the follow-up and then the projection commit
+`c4315ab153` on the verification lane. The joined reader remains at
+`b38e4a328e`. No schema or stored values change.
+
+Local verification on the follow-up reproduced failures in the custody
+and timing tests before the fix. Afterward the focused uncached race run
+passed in objectgraph (49.568s) and worldmachine (2.038s), including the
+dispatch witness. CI and live effect remain unproved.

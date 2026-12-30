@@ -439,12 +439,12 @@ func (s *SQLStore) StoryIndexGenerations() (sourceGen, indexGen uint64) {
 	return s.storySourceGen.Load(), s.storyIndexGen.Load()
 }
 
-// readObjectSnapshotFilteredCalls counts calls to ReadObjectSnapshotFiltered
+// readObjectSnapshotFilteredCalls counts both filtered and projected SQL reads
 // so tests can prove a read path stays off the full-scope snapshot slot.
 var readObjectSnapshotFilteredCalls atomic.Uint64
 
-// ReadObjectSnapshotFilteredCalls reports how many ReadObjectSnapshotFiltered
-// calls this process has entered.
+// ReadObjectSnapshotFilteredCalls reports the combined count of filtered and
+// projected calls, both of which contend for the same snapshot slot.
 func ReadObjectSnapshotFilteredCalls() uint64 {
 	return readObjectSnapshotFilteredCalls.Load()
 }
@@ -1243,6 +1243,7 @@ func (s *SQLStore) ReadObjectSnapshotProjected(ctx context.Context, ownerID, com
 	}
 	started := time.Now()
 	timing := SnapshotFilteredFailureTiming{
+		Projected:  true,
 		KindsCount: len(kinds),
 		Filtered:   false,
 	}

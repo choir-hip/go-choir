@@ -11,10 +11,12 @@ import (
 )
 
 // SnapshotFilteredFailureTiming holds privacy-safe aggregate timings and row
-// counts captured ONLY when SQLStore.ReadObjectSnapshotFiltered fails after
+// counts captured only when a filtered or projected SQL snapshot fails after
 // input validation. It never logs owner, computer, or canonical IDs, metadata,
 // bodies, unregistered kind strings, or SQL text.
 type SnapshotFilteredFailureTiming struct {
+	// Projected reads count only verified live rows in HeadersKept.
+	Projected        bool
 	Phase            string
 	ErrKind          string
 	KindsCount       int
@@ -47,8 +49,13 @@ type snapshotBodyStats struct {
 // LogLine formats the failure timing as a single structured aggregate log line
 // with all sensitive inputs and SQL text excluded.
 func (t SnapshotFilteredFailureTiming) LogLine() string {
+	method := "ReadObjectSnapshotFiltered"
+	if t.Projected {
+		method = "ReadObjectSnapshotProjected"
+	}
 	return fmt.Sprintf(
-		"objectgraph sql: ReadObjectSnapshotFiltered failed phase=%s err_kind=%s total=%s slot_wait=%s snapshot_gap=%s begin_tx=%s header_query=%s header_iter=%s ids_selected=%d headers_scanned=%d headers_kept=%d headers_tombstone=%d body_fetch=%s body_batches=%d bodies_fetched=%d body_bytes=%d canon_sort=%s commit=%s kinds_count=%d kinds=%s filtered=%t",
+		"objectgraph sql: %s failed phase=%s err_kind=%s total=%s slot_wait=%s snapshot_gap=%s begin_tx=%s header_query=%s header_iter=%s ids_selected=%d headers_scanned=%d headers_kept=%d headers_tombstone=%d body_fetch=%s body_batches=%d bodies_fetched=%d body_bytes=%d canon_sort=%s commit=%s kinds_count=%d kinds=%s filtered=%t",
+		method,
 		t.Phase,
 		t.ErrKind,
 		t.Total.Round(time.Millisecond),

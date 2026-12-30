@@ -5,7 +5,7 @@ who: agent
 kind: experiment
 p: 0.75
 settle_by: 2026-12-31T05:22Z
-evidence_source: independent review and lane CI execution of objectgraph/worldmachine/store -race suites and separated unsampled timing + sampled heap non-race benchmarks on dac5f315e7; never settled on author-run output
+evidence_source: independent review and lane CI execution of objectgraph/worldmachine/store -race suites and separated unsampled timing + sampled heap non-race benchmarks on the projection in 4e8cc5be16be76c397763b5c61ece49f157b837a; never settled on author-run output
 status: open
 ---
 

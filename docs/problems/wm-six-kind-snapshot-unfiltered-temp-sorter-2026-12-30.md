@@ -155,3 +155,13 @@ this branch):
   mutating generic `ReadObjectSnapshotFiltered` semantics or streaming inside
   an open SQLite read transaction (which would extend WAL snapshot pinning
   across CPU-bound JSON decoding and break canonical collision/error order).
+
+### Projection review, 2026-12-30
+
+At c4315ab153 the common slot counter can pass even if the WM load takes
+the generic path. A projected failure is logged as a filtered read despite
+counting only live, body-verified rows as kept. An empty list of kinds at
+the backend can also widen a projected request to the whole scope. Require
+a direct SQL dispatch witness, refusal before any fallback for empty kinds,
+and a distinct projected failure label with exact partial counters. Keep
+generic all-kind semantics and aggregate slot-avoidance tests unchanged.
