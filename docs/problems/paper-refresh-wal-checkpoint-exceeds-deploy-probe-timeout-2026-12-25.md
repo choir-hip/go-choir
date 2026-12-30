@@ -111,3 +111,25 @@ file length after the next commit, and allocated bytes with one reader,
 overlapping readers, and a gap after release. Require writer progress and
 surviving data after reopen. Do not assume that PASSIVE alone shrinks
 the log or that another deploy will safely clear it.
+
+## World Machine scope deadlines, December 30 UTC
+
+At 00:10, staging and Paper be11389edeeb were ready, disk 87.9% used,
+WAL 10,081,499,952 bytes, available 16,294,043,648 bytes. Filtering
+the health probe's five retained console files by the literal
+`load worldmachine scope:` gave 574 deadline lines in 19,057 lines,
+188 distinct timestamp seconds from Dec 29 19:30:35 to Dec 30 00:11:07.
+The last four groups were at 00:06:37, 00:08:07, 00:09:37 and 00:11:07.
+There were 467 scan-body, 44 fetch-bodies and 12 iterate-bodies errors,
+27 header errors and 24 other errors. Waiters can share a single error.
+These are log counts, not independent loads or time spent per phase.
+
+The shared load lasts at most 90 seconds. On timeout the cache drops
+the failed entry and the next request starts over. During each read,
+headers in canonical order cause 256-key body batches to revisit distant
+integer primary key ranges inside one SQLite snapshot. Try grouping by
+rowid while restoring each body's original header position. Check a
+scrambled order spanning multiple batches, NULL vs missing rows, cancelled
+contexts and the indexed plan. Compare before and after on the same
+disposable data. A repeated scan is a plausible WAL reader, but neither
+the traces nor a synthetic test establish the cause of live disk growth.
