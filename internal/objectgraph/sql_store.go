@@ -343,7 +343,8 @@ type SQLStore struct {
 	// docs/problems/paper-oom-and-premature-capture-desk-cutover-2026-12-21.md).
 	// One at a time still leaves the rest of the read pool for /health and
 	// point reads.
-	snapshotSem chan struct{}
+	snapshotSem    chan struct{}
+	beforeSnapshot func(context.Context)
 	// storySourceGen and storyIndexGen count committed mutations of the
 	// story-index inputs (document, revision, library head) and its rows
 	// (choir.story_index). The store's story-index cache compares them to
@@ -532,6 +533,11 @@ func stringsToAny(in []string) []any {
 func NewSQLStore(db *sql.DB) *SQLStore {
 	return &SQLStore{db: db, derived: newDerivedKeys(), snapshotSem: make(chan struct{}, 1)}
 }
+
+// SetBeforeSnapshot installs a callback before sharing the store. It runs
+// after acquiring the full-snapshot slot and before opening any transaction.
+// The callback must respect ctx and must not reenter snapshot acquisition.
+func (s *SQLStore) SetBeforeSnapshot(fn func(context.Context)) { s.beforeSnapshot = fn }
 
 // SetReadDB routes the read-only checks that precede the mutation interceptor
 // (batch conditions, the object DeleteObject tombstones) to db, a WAL read pool
@@ -904,6 +910,9 @@ func (s *SQLStore) ReadObjectSnapshotFiltered(ctx context.Context, ownerID, comp
 		return nil, err
 	}
 	defer release()
+	if s.beforeSnapshot != nil {
+		s.beforeSnapshot(ctx)
+	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, fmt.Errorf("objectgraph sql: begin snapshot tx: %w", err)
