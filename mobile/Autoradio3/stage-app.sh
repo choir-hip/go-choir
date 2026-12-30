@@ -32,7 +32,7 @@ fi
 if [[ $platform != web ]]; then
   # Native hosts delegate playback, audio session and media service ownership
   # solely to local/autoradio-deck so Exact's stock audio host does not compete.
-  node -e '
+  bun -e '
     const fs = require("node:fs");
     const p = process.argv[1];
     const plat = process.argv[2];

@@ -255,6 +255,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             "seek" -> seek(value)
             "rate" -> setRate(value)
             "next" -> advanceToNext(recordCurrentEnded = state == "playing" || elapsed > 0.25)
+            "finish" -> finishCurrent()
             "stop" -> stopAll()
         }
         return lastSnapshot
@@ -365,7 +366,11 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (interrupted && !userPaused) {
                     interrupted = false
-                    resumeByUser()
+                    if (player != null && prepared) {
+                        resumeByUser()
+                    }
+                } else {
+                    interrupted = false
                 }
             }
         }
@@ -474,7 +479,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
 
         if (item.kind == "audio") {
             val url = item.url.trim()
-            if (!url.startsWith("https://") && !url.startsWith("http://")) {
+            if (!url.startsWith("https://")) {
                 failCurrent(gen, "Audio is unavailable for this story.")
                 return
             }
@@ -530,7 +535,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                     if (pendingSeekMs > 0) {
                         runCatching { readyPlayer.seekTo(pendingSeekMs) }
                     }
-                    if (userPaused) {
+                    if (userPaused || interrupted) {
                         state = "paused"
                         emit()
                     } else {
@@ -591,11 +596,25 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             startItem(next, preserveEnded = true)
         } else {
             teardownPlayerOnly()
-            abandonFocusOnly()
+            releaseSessionAndFocus()
             state = "finished"
             if (duration > 0) elapsed = duration
             emit()
         }
+    }
+
+    private fun finishCurrent() {
+        generation += 1L
+        userPaused = true
+        interrupted = false
+        stopTicker()
+        teardownPlayerOnly()
+        cancelActiveSynth()
+        discardPrefetch()
+        releaseSessionAndFocus()
+        state = "finished"
+        if (duration > 0) elapsed = duration
+        emit()
     }
 
     private fun advanceToNext(recordCurrentEnded: Boolean) {
@@ -605,7 +624,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             teardownPlayerOnly()
             cancelActiveSynth()
             userPaused = true
-            abandonFocusOnly()
+            releaseSessionAndFocus()
             state = "finished"
             if (duration > 0) elapsed = duration
             emit()
@@ -619,9 +638,10 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     }
 
     private fun appendEnded(id: String) {
-        if (id.isEmpty() || endedIds.contains(id)) return
-        endedIds.addLast(id)
-        while (endedIds.size > 32) endedIds.removeFirst()
+        if (id.isEmpty()) return
+        endedIds.remove(id)
+        endedIds.addFirst(id)
+        while (endedIds.size > 32) endedIds.removeLast()
     }
 
     private fun pausePlayerOnly() {
@@ -718,6 +738,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         stopTicker()
         teardownPlayerOnly()
         cancelActiveSynth()
+        releaseSessionAndFocus()
         state = "failed"
         error = message
         emit()

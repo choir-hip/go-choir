@@ -79,7 +79,6 @@ class DeckService : Service() {
             NotificationChannel(CHANNEL_ID, "Autoradio Playback", NotificationManager.IMPORTANCE_LOW)
         )
         show(next, starting = true)
-        if (next.playbackState == null) stopSelf(startId)
         return START_NOT_STICKY
     }
 

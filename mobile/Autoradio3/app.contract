@@ -365,13 +365,17 @@ fn summaryOf(item: Track) -> Track:
   Track(imageUrl="", imageAlt="", imageCredit="", id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
 
 fn deckItemOf(track: Track, voice: string, startOverride: number) -> DeckItem:
-  let isEp = track.record.startsWith("episode:https://")
-  let mediaUrl = isEp ? track.record.slice(8) : ""
+  let isEp = track.record.startsWith("episode:")
+  let mediaUrl = track.record.startsWith("episode:https://") ? track.record.slice(8) : ""
   let spoken = track.dek != "" ? `${track.title}. ${track.dek}` : track.title
   DeckItem(id=track.id, kind=(isEp ? "audio" : "speech"), title=(track.title != "" ? track.title : (isEp ? "Episode" : "Autoradio")), artist=(track.show != "" ? track.show : (isEp ? "Shows" : "Autoradio")), text=(isEp ? "" : spoken.trim()), url=mediaUrl, start=(isEp ? (startOverride > 0 ? startOverride : max(0, track.start)) : 0), end=(isEp ? max(0, track.end) : 0), voice=(isEp ? "" : (voice != "" ? voice : "heart")))
 
-fn deckQueueOf(rows: Track[], voice: string) -> DeckItem[]:
-  rows.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8).map(r => deckItemOf(r, voice, 0))
+fn deckQueueOf(rows: Track[], voice: string, places: ReaderPlace[]) -> DeckItem[]:
+  rows.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8).map(r => deckItemOf(r, voice, savedTop(places, r.id)))
+
+fn tracksByIds(ids: string[], all: Track[]) -> Track[]:
+  let allIds = all.map(t => t.id)
+  ids.filter(id => allIds.indexOf(id) >= 0).map(id => trackAt(all, allIds.indexOf(id))).filter(t => t.id != "")
 
 // A matching archive excerpt may come from a different revision.
 fn editionHit(hit: SearchHit, rows: Track[]) -> SearchHit:
@@ -1740,6 +1744,10 @@ component App:
         elapsed = 0
         duration = 0
         playSeq = 0
+        if page.platform != "web":
+          deckPlayedSeq = 0
+          deckSyncedSig = ""
+          send deckCmd = deckWipe()
       index = min(before.length, max(0, remainingTracks.length - 1))
       tracks = remainingTracks
       heard = heard.filter(t => !t.record.startsWith("youtube:"))
@@ -1802,8 +1810,6 @@ component App:
       let item = Track(imageUrl="", imageAlt="", imageCredit="", id=key, title=title, dek="", route="", clipVersion=0, articleRevision=0, show="YouTube", episodeTitle="", quote="", record=key, start=start, end=0, durationSeconds=0)
       if now:
         stopSample()
-        if page.platform != "web" && deckPlayedSeq > 0:
-          send deckCmd = deckAct(op="pause", value=0)
         if current.id == key:
           retryTrack()
           tracks = tracks.slice(0, index).concat([item]).concat(upcoming)
@@ -2268,7 +2274,7 @@ component App:
       if playing:
         playing = false
         status = "Paused"
-        if page.platform != "web" && deckPlayedSeq > 0:
+        if page.platform != "web" && !isVideo && deckPlayedSeq > 0:
           send deckCmd = deckAct(op="pause", value=0)
       else:
         error = ""
@@ -2289,7 +2295,7 @@ component App:
         elif playSeq == 0:
           cutVoice = narrator
           playSeq = 1
-        elif page.platform != "web" && deckPlayedSeq == playSeq:
+        elif page.platform != "web" && !isVideo && deckPlayedSeq == playSeq:
           send deckCmd = deckAct(op="resume", value=0)
         playing = true
         status = "Starting"
@@ -2297,7 +2303,7 @@ component App:
   action startNativeDeck:
     if page.platform != "web" && hasTrack && !isVideo && playing && playSeq > deckPlayedSeq:
       let startSec = fullEpisode ? (requestedItem == current.id && requestedLine >= 0 ? requestedLine : savedTop(listening, current.id)) : 0
-      let nextQueue = deckQueueOf(upcoming, cutVoice)
+      let nextQueue = deckQueueOf(upcoming, cutVoice, listening)
       deckPlayedSeq = playSeq
       deckSyncedSig = upcoming.slice(0, 8).map(t => t.id).join("|")
       if fullEpisode:
@@ -2308,10 +2314,19 @@ component App:
   task dispatchNativePlay when page.platform != "web" && hasTrack && !isVideo && playing && playSeq > deckPlayedSeq:
     after(1, startNativeDeck)
 
+  action stopDeckForVideo:
+    if page.platform != "web" && isVideo && deckPlayedSeq > 0:
+      deckPlayedSeq = 0
+      deckSyncedSig = ""
+      send deckCmd = deckWipe()
+
+  task pauseDeckForVideo when page.platform != "web" && isVideo && deckPlayedSeq > 0:
+    after(1, stopDeckForVideo)
+
   action pushNativeQueue:
     if page.platform != "web" && deckPlayedSeq > 0 && nativeQueueSig != deckSyncedSig:
       deckSyncedSig = nativeQueueSig
-      send deckQueueSync = deckSyncQueue(queue=deckQueueOf(upcoming, cutVoice))
+      send deckQueueSync = deckSyncQueue(queue=deckQueueOf(upcoming, cutVoice, listening))
 
   task syncNativeQueue when page.platform != "web" && deckPlayedSeq > 0 && nativeQueueSig != deckSyncedSig:
     after(1, pushNativeQueue)
@@ -2320,7 +2335,7 @@ component App:
     if page.platform != "web" && current(deck) && deck.seq > deckSeenSeq:
       deckSeenSeq = deck.seq
       if deck.ticket == playSeq:
-        let finishedRows = deck.endedIds.length > 0 ? tracks.filter(t => deck.endedIds.indexOf(t.id) >= 0) : []
+        let finishedRows = deck.endedIds.length > 0 ? tracksByIds(deck.endedIds, tracks) : []
         let nextListening0 = finishedRows.length > 0 ? listening.filter(place => deck.endedIds.indexOf(place.page) < 0) : listening
         if finishedRows.length > 0:
           heard = finishedRows.concat(heard.filter(old => deck.endedIds.indexOf(old.id) < 0)).slice(0, 8)
@@ -2328,16 +2343,18 @@ component App:
         let nextIndex = matchedPos >= 0 ? matchedPos : index
         let activeTrack = trackAt(tracks, nextIndex)
         let activeIsEpisode = activeTrack.record.startsWith("episode:")
+        let activeEnded = deck.state == "finished" || deck.endedIds.indexOf(activeTrack.id) >= 0
         if matchedPos >= 0:
           index = matchedPos
+          duration = deck.duration > 0 ? deck.duration : 0
           if tracks.length - matchedPos - 2 < 7 && !pending(front) && !pending(clips):
             retrySources()
+        elif deck.duration > 0:
+          duration = deck.duration
         if deck.rate >= 0.5 && deck.rate <= 3:
           speed = deck.rate
-        if deck.duration > 0:
-          duration = deck.duration
         if deck.elapsed >= 0:
-          if activeIsEpisode && deck.elapsed > 0 && floor(deck.elapsed) != floor(savedTop(nextListening0, activeTrack.id)):
+          if activeIsEpisode && !activeEnded && deck.elapsed > 0 && floor(deck.elapsed) != floor(savedTop(nextListening0, activeTrack.id)):
             let savedEpisodes = nextListening0.filter(place => place.page != activeTrack.id).concat([ReaderPlace(page=activeTrack.id, top=deck.elapsed)])
             listening = savedEpisodes.length > 12 ? savedEpisodes.slice(savedEpisodes.length - 12) : savedEpisodes
           elif finishedRows.length > 0:
@@ -2352,6 +2369,7 @@ component App:
           status = "On air"
         elif deck.state == "starting":
           playing = true
+          sounded = false
           error = ""
           status = "Starting"
         elif deck.state == "paused":
@@ -2406,7 +2424,7 @@ component App:
       status = "Finished"
       elapsed = duration
       if page.platform != "web" && deckPlayedSeq > 0:
-        send deckCmd = deckAct(op="stop", value=0)
+        send deckCmd = deckAct(op="finish", value=0)
 
   action nextTrack:
     advance(true)

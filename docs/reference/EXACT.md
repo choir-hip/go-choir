@@ -1599,10 +1599,11 @@ Android without patching the Exact 3 host:
   staged `app.json` and guard `<audio>` under `page.platform == "web"`, so
   `local/autoradio-deck` has sole ownership of audio focus, `AVAudioSession`,
   `MPNowPlayingInfoCenter`/`MPRemoteCommandCenter` (iOS) and `MediaSession` +
-  foreground `mediaPlayback` `DeckService` (Android, approved in both
-  `modules/autoradio-deck/android/AndroidManifest.xml` and app root
-  `android/AndroidManifest.xml` with `FOREGROUND_SERVICE`,
-  `FOREGROUND_SERVICE_MEDIA_PLAYBACK` and `POST_NOTIFICATIONS` in `app.json`).
+  foreground `mediaPlayback` `DeckService` (Android: `stage-app.sh` approves
+  `<service>` in app root `android/AndroidManifest.xml`, while
+  `deck/android/AndroidManifest.xml` declares `FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_MEDIA_PLAYBACK` and `POST_NOTIFICATIONS` approved in
+  `app.json`'s `android.permissions`).
 - Both native providers play validated HTTPS podcast enclosures directly and
   synthesize spoken story summaries to local files (`.caf` on iOS via
   `AVSpeechSynthesizer.write`, `.wav` on Android via

@@ -106,6 +106,7 @@ private final class DeckController {
   private var activeSynthesizer: AVSpeechSynthesizer?
   private var prefetchWriter: SpeechWriter?
   private var prefetchSynthesizer: AVSpeechSynthesizer?
+  private var prefetchTargetId: String?
   private var prefetched: ReadySpeech?
 
   private var subscribers: [UUID: AsyncStream<DeckSnapshot>.Continuation] = [:]
@@ -136,7 +137,10 @@ private final class DeckController {
 
   func syncQueue(_ queue: [DeckItem]) -> DeckSnapshot {
     upcoming = queue
-    if let ready = prefetched, ready.id != upcoming.first?.id {
+    let firstId = upcoming.first?.id
+    if let ready = prefetched, ready.id != firstId {
+      discardPrefetch()
+    } else if prefetchWriter != nil && prefetchTargetId != firstId {
       discardPrefetch()
     }
     if state == "playing" {
@@ -158,6 +162,8 @@ private final class DeckController {
       setRate(value)
     case "next":
       advanceToNext(recordCurrentEnded: state == "playing" || elapsed > 0.25)
+    case "finish":
+      finishCurrent()
     case "stop":
       stopAll()
     default:
@@ -268,11 +274,10 @@ private final class DeckController {
         }
       case .ended:
         let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
-        if interrupted && !userPaused && options.contains(.shouldResume) {
-          interrupted = false
+        let shouldResume = interrupted && !userPaused && options.contains(.shouldResume)
+        interrupted = false
+        if shouldResume && player != nil {
           resumeByUser()
-        } else {
-          interrupted = false
         }
       @unknown default:
         break
@@ -320,6 +325,10 @@ private final class DeckController {
       }
       return .success
     }
+    let stopTarget = center.stopCommand.addTarget { [weak self] _ in
+      Task { @MainActor in self?.stopAll() }
+      return .success
+    }
     let seekTarget = center.changePlaybackPositionCommand.addTarget { [weak self] event in
       guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
         return .commandFailed
@@ -333,6 +342,7 @@ private final class DeckController {
       (center.pauseCommand, pauseTarget),
       (center.togglePlayPauseCommand, toggleTarget),
       (center.nextTrackCommand, nextTarget),
+      (center.stopCommand, stopTarget),
       (center.changePlaybackPositionCommand, seekTarget),
     ]
     center.previousTrackCommand.isEnabled = false
@@ -347,6 +357,7 @@ private final class DeckController {
     center.pauseCommand.isEnabled = active
     center.togglePlayPauseCommand.isEnabled = active
     center.nextTrackCommand.isEnabled = active && !upcoming.isEmpty
+    center.stopCommand.isEnabled = active
     center.changePlaybackPositionCommand.isEnabled = active && duration > 0
   }
 
@@ -398,7 +409,7 @@ private final class DeckController {
     if item.kind == "audio" {
       guard let url = URL(string: item.url),
         let scheme = url.scheme?.lowercased(),
-        scheme == "https" || scheme == "http"
+        scheme == "https"
       else {
         failCurrent(gen: gen, message: "Audio is unavailable for this story.")
         return
@@ -506,7 +517,7 @@ private final class DeckController {
 
   private func beginPlayback(gen: UInt64) {
     guard generation == gen, let p = player else { return }
-    if userPaused {
+    if userPaused || interrupted {
       p.pause()
       state = "paused"
       emit()
@@ -529,10 +540,24 @@ private final class DeckController {
       startItem(next, preserveEnded: true)
     } else {
       teardownPlayerOnly()
+      deactivateSession()
       state = "finished"
       if duration > 0 { elapsed = duration }
       emit()
     }
+  }
+
+  private func finishCurrent() {
+    generation &+= 1
+    userPaused = true
+    interrupted = false
+    teardownPlayerOnly()
+    cancelActiveSynthesis()
+    discardPrefetch()
+    deactivateSession()
+    state = "finished"
+    if duration > 0 { elapsed = duration }
+    emit()
   }
 
   private func advanceToNext(recordCurrentEnded: Bool) {
@@ -542,6 +567,7 @@ private final class DeckController {
       }
       teardownPlayerOnly()
       cancelActiveSynthesis()
+      deactivateSession()
       userPaused = true
       state = "finished"
       if duration > 0 { elapsed = duration }
@@ -559,11 +585,10 @@ private final class DeckController {
 
   private func appendEnded(_ id: String) {
     guard !id.isEmpty else { return }
-    if !endedIds.contains(id) {
-      endedIds.append(id)
-      if endedIds.count > 32 {
-        endedIds.removeFirst(endedIds.count - 32)
-      }
+    endedIds.removeAll { $0 == id }
+    endedIds.insert(id, at: 0)
+    if endedIds.count > 32 {
+      endedIds.removeLast(endedIds.count - 32)
     }
   }
 
@@ -612,6 +637,15 @@ private final class DeckController {
     emit()
   }
 
+  private func deactivateSession() {
+    #if os(iOS)
+      if sessionConfigured {
+        try? AVAudioSession.sharedInstance().setActive(
+          false, options: .notifyOthersOnDeactivation)
+      }
+    #endif
+  }
+
   private func stopAll() {
     generation &+= 1
     userPaused = true
@@ -626,12 +660,7 @@ private final class DeckController {
     duration = 0
     error = ""
     state = "idle"
-    #if os(iOS)
-      if sessionConfigured {
-        try? AVAudioSession.sharedInstance().setActive(
-          false, options: .notifyOthersOnDeactivation)
-      }
-    #endif
+    deactivateSession()
     emit()
   }
 
@@ -639,6 +668,7 @@ private final class DeckController {
     guard generation == gen else { return }
     teardownPlayerOnly()
     cancelActiveSynthesis()
+    deactivateSession()
     state = "failed"
     error = message
     emit()
@@ -678,6 +708,7 @@ private final class DeckController {
     prefetchSynthesizer = nil
     prefetchWriter?.discard()
     prefetchWriter = nil
+    prefetchTargetId = nil
     if let ready = prefetched {
       try? FileManager.default.removeItem(at: ready.url)
       prefetched = nil
@@ -691,14 +722,23 @@ private final class DeckController {
     if let ready = prefetched, ready.id == next.id, ready.text == spoken, ready.voice == next.voice {
       return
     }
-    if prefetchWriter != nil { return }
+    if prefetchWriter != nil && prefetchTargetId == next.id { return }
     discardPrefetch()
     let targetId = next.id
     let targetVoice = next.voice
+    prefetchTargetId = targetId
     synthesize(text: spoken, voice: targetVoice, isPrefetch: true) { [weak self] url in
-      guard let self, let url else { return }
+      guard let self else {
+        if let url { try? FileManager.default.removeItem(at: url) }
+        return
+      }
+      self.prefetchTargetId = nil
+      guard let url else { return }
       guard self.upcoming.first?.id == targetId else {
         try? FileManager.default.removeItem(at: url)
+        if self.state == "playing" {
+          self.maybePrefetchNext()
+        }
         return
       }
       self.prefetched = ReadySpeech(id: targetId, text: spoken, voice: targetVoice, url: url)
