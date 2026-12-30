@@ -3,13 +3,29 @@
 import { test, expect } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { scopedHTML } from './package-web.mjs'
-const minimal = `<meta charset="utf-8"><img src="/assets/a.png"><script>import("/exact-modules.a.mjs");import("/exact-app-modules/f/index.mjs");const routeAddress=()=>location.pathname+location.search;history[push?'pushState':'replaceState'](null,'',published?url:url+location.hash)</script>`
+const minimal = `<meta charset="utf-8"><img src="/assets/a.png"><script>import("/exact-modules.a.mjs");import("/exact-app-modules/f/index.mjs");pinned("/exact-pkg/local/autoradio-deck/0123456789ab.mjs");const routeAddress=()=>location.pathname+location.search;history[push?'pushState':'replaceState'](null,'',published?url:url+location.hash)</script>`
 test('site assets and history are scoped exactly once',()=>{
  const html=scopedHTML(minimal)
  expect(html).toContain('/exact3/assets/a.png')
  expect(html).toContain('/exact3/exact-app-modules/f/index.mjs')
+ expect(html).toContain('/exact3/exact-pkg/local/autoradio-deck/0123456789ab.mjs')
  expect(()=>scopedHTML(html)).toThrow()
  expect(()=>scopedHTML(minimal.replace('location.pathname','changed'))).toThrow()
+})
+test('exact-pkg URLs are rewritten to /exact3/exact-pkg/ and unscoped /exact-pkg/ fails closed',()=>{
+ const html=scopedHTML(minimal)
+ expect(html).toContain('pinned("/exact3/exact-pkg/local/autoradio-deck/0123456789ab.mjs")')
+ expect(html).not.toContain('"/exact-pkg/')
+ expect(()=>scopedHTML(minimal.replace('"/exact-pkg/','"/other/'))).toThrow()
+ expect(()=>scopedHTML(minimal+"'/exact-pkg/local/autoradio-deck/a.mjs'")).toThrow()
+ expect(()=>scopedHTML(minimal+'`/exact-pkg/local/autoradio-deck/a.mjs`')).toThrow()
+})
+test('minimized desktop frames release GPU layers and Ask heights are non-negative',()=>{
+ const html=scopedHTML(minimal)
+ expect(html).toContain('@media (min-width:840px){[data-testid^="frame-"][inert]{visibility:hidden!important;content-visibility:hidden!important}[data-testid="frame-paper"]:not([inert]) [data-testid="paper-page"]{transform:translateZ(0)}}')
+ const contract=readFileSync(new URL('./app.contract',import.meta.url),'utf8')
+ expect(contract).toContain('height=(max(0, min(560, (viewport.height - viewport.keyboardHeight) * 0.55)))')
+ expect(contract).toContain('max-height=(max(0, expandedAsk ? min(640, (viewport.height - viewport.keyboardHeight) * 0.66) : min(320, (viewport.height - viewport.keyboardHeight) * 0.34)))')
 })
 test('release builds clean client only',()=>{
  const build=readFileSync(new URL('../../scripts/build-exact3-web',import.meta.url),'utf8')

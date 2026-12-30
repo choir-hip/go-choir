@@ -42,7 +42,7 @@ try {
  const checkExit=async()=>check(await page.evaluate(()=>window.exitCompleted && !window.exitCancelled),'tray reaches zero opacity before retirement')
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message.slice(0,100)))
- page.on('request',r=>{if(/^\/(assets\/|exact-(app-)?modules[./])/.test(new URL(r.url()).pathname)) errors.push('escaped asset')})
+ page.on('request',r=>{if(/^\/(assets\/|exact-(?:app-)?modules[./]|exact-pkg\/)/.test(new URL(r.url()).pathname)) errors.push('escaped asset')})
  page.on('response',r=>{if(new URL(r.url()).pathname.startsWith(prefix) && r.status()>=400)errors.push('missing preview resource')})
  const intercept=r=>{
    const p=new URL(r.request().url()).pathname
