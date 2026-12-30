@@ -52,7 +52,8 @@ func ReadOfflinePaperWindow(root string, start time.Time, scope PaperObservation
 		}
 		if r.Kind == PaperObservationKindBacklogSample {
 			b := r.Backlog
-			if b == nil || r.Edition != nil || b.Status != PaperBacklogObserved || b.MissingReason != "" ||
+			if b == nil || r.Edition != nil || r.EditionID != "" || r.WindowStart != "" ||
+				b.Status != PaperBacklogObserved || b.MissingReason != "" ||
 				b.ComputerID != scope.ComputerID || b.ObservedAt != r.SampleClock || !sample.Before(slot.Add(DefaultPaperBacklogInterval)) ||
 				!b.QueueWaitExact || b.QueueWaitMS == nil || *b.QueueWaitMS < 0 || b.QueueDepth == nil || *b.QueueDepth < 0 {
 				return nil, invalid
@@ -61,8 +62,11 @@ func ReadOfflinePaperWindow(root string, start time.Time, scope PaperObservation
 		}
 		e := r.Edition
 		window, err := parsePaperTimestamp(r.WindowStart)
-		if err != nil || !window.Before(sample) || window.Before(slot.Add(-DefaultPaperEditionInterval)) ||
-			!window.Before(slot) || !previous.IsZero() && !window.Equal(previous) ||
+		// The first predecessor may be outside the copy. Its sample must
+		// still lie within the same drift limit as an observed edition.
+		priorSlot := slot.Add(-DefaultPaperEditionInterval)
+		if err != nil || window.Before(priorSlot) || window.After(priorSlot.Add(paperObsLiveWindow)) ||
+			!previous.IsZero() && !window.Equal(previous) ||
 			e == nil || e.Status != PaperEditionObserved || e.UnavailableReason != "" || e.SampleClock != r.SampleClock ||
 			sample.Sub(slot) > paperObsLiveWindow || r.EditionID != "edition-"+slot.Format("20060102T1504Z") ||
 			e.CanonicalStoryCount != len(e.Stories) || e.CanonicalDigest != paperCanonicalDigest(e.Stories) {
