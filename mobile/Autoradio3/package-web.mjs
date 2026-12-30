@@ -7,7 +7,7 @@ import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
 function verifyScope(text) {
-  if (/url\(\s*\/assets\/|["'\x60]\\?\/(?:assets\/|exact-(?:app-)?modules[./])|["']\/["']\s*\+\s*\$\w+Assets|\.webmanifest\b|rel=["']manifest["']/i.test(text))
+  if (/url\(\s*\/assets\/|["'\x60]\\?\/(?:assets\/|exact-(?:app-)?modules[./]|exact-pkg\/)|["']\/["']\s*\+\s*\$\w+Assets|\.webmanifest\b|rel=["']manifest["']/i.test(text))
     throw Error('Unscoped static asset or unsupported manifest')
   return text
 }
@@ -138,7 +138,7 @@ export function scopedHTML(input) {
   const navigation="navigation.addEventListener('navigate',event=>{"
   if(html.includes(navigation))html=once(html,navigation,navigation+
     "if(event.navigationType==='replace'&&location.hash&&['/exact3/recover','/exact3/signin/email'].includes(location.pathname.replace(/\\/$/,''))&&event.destination.url===location.origin+location.pathname)return;")
-  for(const prefix of ['assets/','exact-modules.','exact-app-modules/']) {
+  for(const prefix of ['assets/','exact-modules.','exact-app-modules/','exact-pkg/']) {
     if(!html.includes('"/'+prefix)) throw Error('Missing '+prefix)
     html=html.replaceAll('"/'+prefix,'"/exact3/'+prefix)
   }
@@ -228,8 +228,9 @@ export function scopedHTML(input) {
  width:calc(100% + var(--field-extra))!important;
  height:calc(100% + var(--field-extra))!important;
 }
-/* Composite desktop Paper contours and strokes into fixed-bounds layers across overlay dismissal. */
-@media (min-width:840px){[data-testid^="paper-field-"] [data-testid="field-contour"],[data-testid^="paper-field-"] [data-testid="field-strokes"]{contain:paint;transform:translateZ(0)}}
+/* Release GPU layers for minimized desktop frames while preserving DOM and scroll state,
+   and composite the visible desktop Paper scroller once instead of every story field layer. */
+@media (min-width:840px){[data-testid^="frame-"][inert]{visibility:hidden!important;content-visibility:hidden!important}[data-testid="frame-paper"]:not([inert]) [data-testid="paper-page"]{transform:translateZ(0)}}
 /* Keep brushTiles' excess and seeded origins until measurement catches up. */
 [data-testid="field-contour"]~[data-testid="field-strokes"]>svg:first-child{
  min-width:calc(100% + var(--pigment-x));min-height:calc(100% + var(--pigment-y))

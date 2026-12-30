@@ -404,6 +404,85 @@ describe('the browser loader', () => {
     await pe.synth('Hi.', 9);
     expect(p.speeds).toEqual([2.5, 3]);
   });
+  test('M13 concurrent voice loads deduplicate in-flight shared/phonon fetches and aborting skips/drops Phonon WASM heaps', async () => {
+    let releaseShared!: () => void;
+    const sharedGate = new Promise<void>((r) => { releaseShared = r; });
+    let verifyCount = 0;
+    const d = deploy();
+    const loader = createWebMesmLoader({
+      ...d.env,
+      fetch: async (url, init) => {
+        if (url.includes('/v3/') || url.includes('/pv/')) await sharedGate;
+        return d.env.fetch(url, init);
+      },
+      verify: async (a, bytes) => { verifyCount += 1; return d.env.verify!(a, bytes); },
+    });
+    const p1 = loader(resolveVoice('maeve'));
+    const p2 = loader(resolveVoice('miles'));
+    releaseShared();
+    const [e1, e2] = await Promise.all([p1, p2]);
+    expect((await e1.synth('Hi.')).length).toBe(2 * F);
+    expect((await e2.synth('Hi.')).length).toBe(2 * F);
+    expect(d.asked.filter((u) => u.endsWith('v3/models/v3.pdn')).length).toBe(1);
+    expect(d.asked.filter((u) => u.endsWith('pv/engine/pdn.wasm')).length).toBe(1);
+    expect(d.asked.filter((u) => u.endsWith('voices/maeve.pdn')).length).toBe(1);
+    expect(d.asked.filter((u) => u.endsWith('voices/miles.pdn')).length).toBe(1);
+    // Shared + phonon assets verified once, plus 2 voice weights
+    expect(verifyCount).toBe(d.asked.length);
+
+    // Abort while heartRuntime is pending: never invokes pv.createEngine
+    let releaseParadee!: () => void;
+    const paradeeGate = new Promise<void>((r) => { releaseParadee = r; });
+    let phononCreates = 0;
+    const d2 = deploy();
+    const loader2 = createWebMesmLoader({
+      ...d2.env,
+      importModule: async (url) => {
+        const mod = (await d2.env.importModule(url)) as Record<string, unknown>;
+        if (url.endsWith('paradee.mjs')) {
+          const orig = mod.loadParadee as (...a: unknown[]) => Promise<unknown>;
+          return { ...mod, loadParadee: async (...a: unknown[]) => { await paradeeGate; return orig(...a); } };
+        }
+        if (url.endsWith('pv/engine/pdn.mjs')) {
+          const orig = mod.createEngine as (...a: unknown[]) => Promise<unknown>;
+          return { ...mod, createEngine: async (...a: unknown[]) => { phononCreates += 1; return orig(...a); } };
+        }
+        return mod;
+      },
+    });
+    const ac1 = new AbortController();
+    const cancelledDuringHeart = loader2(resolveVoice('maeve'), ac1.signal);
+    await tick(); await tick();
+    ac1.abort();
+    await expect(cancelledDuringHeart).rejects.toBeInstanceOf(MesmUnavailable);
+    releaseParadee();
+    await tick(); await tick();
+    expect(phononCreates).toBe(0);
+
+    // Abort while pv.createEngine is pending: rejects with MesmUnavailable instead of returning an orphaned engine
+    let releaseCreate!: () => void;
+    const createGate = new Promise<void>((r) => { releaseCreate = r; });
+    let enteredCreate!: () => void;
+    const inCreate = new Promise<void>((r) => { enteredCreate = r; });
+    const d3 = deploy();
+    const loader3 = createWebMesmLoader({
+      ...d3.env,
+      importModule: async (url) => {
+        const mod = (await d3.env.importModule(url)) as Record<string, unknown>;
+        if (url.endsWith('pv/engine/pdn.mjs')) {
+          const orig = mod.createEngine as (...a: unknown[]) => Promise<unknown>;
+          return { ...mod, createEngine: async (...a: unknown[]) => { enteredCreate(); await createGate; return orig(...a); } };
+        }
+        return mod;
+      },
+    });
+    const ac2 = new AbortController();
+    const cancelledDuringCreate = loader3(resolveVoice('maeve'), ac2.signal);
+    await inCreate;
+    ac2.abort();
+    releaseCreate();
+    await expect(cancelledDuringCreate).rejects.toBeInstanceOf(MesmUnavailable);
+  });
 });
 
 /** A WebAudio stand-in that records where each buffer was scheduled and which context was constructed. */
