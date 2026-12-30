@@ -332,18 +332,6 @@ func (s *Store) observeCaptureRedelivery(ctx context.Context, captureID string) 
 	}
 }
 
-func (s *Store) deleteCaptureReadiness(ctx context.Context, captureID string) {
-	if s == nil || !s.retrievalState.captureReadinessReady.Load() || strings.TrimSpace(captureID) == "" {
-		return
-	}
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), captureReadinessWriteTimeout)
-	defer cancel()
-	if _, err := s.corpus().ExecContext(writeCtx, `DELETE FROM capture_readiness WHERE capture_id = ?`, captureID); err != nil {
-		s.vec.readinessWriteErrors.Add(1)
-		log.Printf("corpusd capture_readiness delete capture=%s err=%v", captureID, err)
-	}
-}
-
 func sanitizeCaptureRefusalClass(refused string) string {
 	r := strings.ToLower(strings.TrimSpace(refused))
 	switch {
@@ -368,8 +356,8 @@ type captureVectorReadyEvent struct {
 	Model      string
 }
 
-// recordCaptureVectorReadyTxSavepoint persists host-observed first vector
-// readiness inside the vec_captures transaction using a SAVEPOINT. Callers pass
+// recordCaptureVectorReadyTxSavepoint records the first vector outcome, leaving
+// ready_at NULL until the committed result is visible. It runs inside the vec_captures transaction using a SAVEPOINT. Callers pass
 // ONLY captures whose vec_captures row was newly inserted (xmax = 0), so
 // overwriting a pre-existing historic vector row never fabricates a
 // first-readiness timestamp. On normal paths vec_captures and capture_readiness
@@ -387,26 +375,55 @@ func (s *Store) recordCaptureVectorReadyTxSavepoint(ctx context.Context, tx *sql
 			}
 			if _, err := exec.ExecContext(ctx, `INSERT INTO capture_readiness
 				(capture_id, owner_id, computer_id, ingested_at, ingested_source, ready_at, ready_reason, ready_source, ready_model, ready_error_class, redelivery_count, last_seen_at, owner_private)
-				SELECT ?, ?, ?, NULL, '', ?, ?, ?, ?, ?, 0, ?, FALSE
+				SELECT ?, ?, ?, NULL, '', NULL, ?, ?, ?, ?, 0, ?, FALSE
 				WHERE EXISTS (
 					SELECT 1 FROM og_objects o
 					WHERE o.canonical_id = ? AND o.object_kind = ? AND o.owner_id = ?
 					  AND NOT o.tombstone AND COALESCE(o.superseded_by, '') = ''
 				)
 				ON CONFLICT (capture_id) DO UPDATE SET
-					ready_at = CASE WHEN capture_readiness.ready_at IS NULL THEN GREATEST(EXCLUDED.ready_at, COALESCE(capture_readiness.ingested_at, EXCLUDED.ready_at)) ELSE capture_readiness.ready_at END,
 					ready_reason = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_reason ELSE capture_readiness.ready_reason END,
 					ready_source = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_source ELSE capture_readiness.ready_source END,
 					ready_model = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_model ELSE capture_readiness.ready_model END,
 					ready_error_class = CASE WHEN capture_readiness.ready_at IS NULL THEN EXCLUDED.ready_error_class ELSE capture_readiness.ready_error_class END,
 					last_seen_at = GREATEST(capture_readiness.last_seen_at, EXCLUDED.last_seen_at)`,
-				ev.CaptureID, ev.OwnerID, ev.ComputerID, now, ev.Reason, ev.Source, ev.Model, ev.ErrorClass, now,
+				ev.CaptureID, ev.OwnerID, ev.ComputerID, ev.Reason, ev.Source, ev.Model, ev.ErrorClass, now,
 				ev.CaptureID, string(objectgraph.WebCaptureObjectKind), ev.OwnerID); err != nil {
 				return fmt.Errorf("capture=%s: %w", ev.CaptureID, err)
 			}
 		}
 		return nil
 	})
+}
+
+// confirmCaptureVisibility samples an upper bound on first visibility only
+// after the vector transaction commits. A crash or error leaves the reason
+// without a timestamp, which the export treats as missing evidence. An UPDATE
+// cannot restore deleted observations. Re-embedding does not call this helper.
+func (s *Store) confirmCaptureVisibility(ctx context.Context, events []captureVectorReadyEvent) {
+	if len(events) == 0 || !s.retrievalState.captureReadinessReady.Load() {
+		return
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), captureReadinessWriteTimeout)
+	defer cancel()
+	// Sample on the database after the statement snapshot has been acquired.
+	// Deterministic fixtures supply the same clock as the other host events.
+	var fixtureClock any
+	if s.nowFn != nil {
+		fixtureClock = ceilMicrosecond(s.clockNow())
+	}
+	args := []any{fixtureClock, CaptureReadyReasonVectorStored, CaptureReadyReasonVectorRefused}
+	for _, ev := range events {
+		args = append(args, ev.CaptureID)
+	}
+	ids := strings.TrimSuffix(strings.Repeat("?,", len(events)), ",")
+	if _, err := s.corpus().ExecContext(writeCtx, `UPDATE capture_readiness SET
+ ready_at=GREATEST(COALESCE(?::timestamptz,clock_timestamp()),ingested_at,last_seen_at)
+ WHERE ready_at IS NULL AND NOT owner_private AND ready_reason IN (?,?)
+ AND capture_id IN (`+ids+`)`, args...); err != nil {
+		s.vec.readinessWriteErrors.Add(1)
+		log.Printf("corpusd capture_readiness visibility confirmation failed: %v", err)
+	}
 }
 
 // CaptureReadinessRecord is the host-authoritative arrival and first-eligibility
@@ -708,7 +725,7 @@ func (s *Store) ListCaptureReadiness(ctx context.Context, req CaptureReadinessQu
 				t := readyAt.Time.UTC()
 				r.ReadyAt = &t
 				r.ReadyStatus = ObservationStatusObserved
-			case !hasReadiness || hasVec || r.OwnerPrivate || r.ObjectState != CaptureObjectStateLive:
+			case !hasReadiness || hasVec || r.ReadyReason != "" || r.OwnerPrivate || r.ObjectState != CaptureObjectStateLive:
 				// Absent capture_readiness row (historic unembedded capture
 				// predating this seam), already vectorized, private, or no
 				// longer live without a host readiness observation: report

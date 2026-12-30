@@ -1322,8 +1322,54 @@ func TestCaptureReadinessVisibilityBoundary(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if n := read(); n != 1 {
-		t.Fatalf("after commit got %d records", n)
+	if n := read(); n != 0 {
+		t.Fatalf("pre-commit window gained %d records after commit", n)
 	}
-	t.Log("same ready window before commit 0, after commit 1")
+	page, err := f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{CaptureIDs: []string{cap.CanonicalID}})
+	if err != nil || len(page.Records) != 1 || page.Records[0].ReadyAt != nil || page.Records[0].AvailabilityStatus != CaptureAvailabilityMissingObservation {
+		t.Fatalf("unconfirmed write must withhold readiness: %+v err=%v", page, err)
+	}
+	events := []captureVectorReadyEvent{{CaptureID: cap.CanonicalID}}
+	f.store.confirmCaptureVisibility(ctx, events)
+	if n := read(); n != 0 {
+		t.Fatalf("post-commit proof leaked into prior edition: %d", n)
+	}
+	confirmed := *clock
+	*clock = clock.Add(time.Minute)
+	f.store.confirmCaptureVisibility(ctx, events)
+	page, err = f.store.ListCaptureReadiness(ctx, CaptureReadinessQuery{CaptureIDs: []string{cap.CanonicalID}})
+	if err != nil || len(page.Records) != 1 || page.Records[0].ReadyAt == nil || !page.Records[0].ReadyAt.Equal(confirmed) {
+		t.Fatalf("first confirmation lost: %+v err=%v", page, err)
+	}
+}
+
+// R13. Readiness is independent of the optional text index.
+func TestCaptureReadinessDeleteBeforeTextIndex(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	cap := f.capture(t, readyOwner, readyComputer, "early-delete", "Early delete", "early delete body", time.Now(), false)
+	f.store.retrievalState.captureIndexReady.Store(false)
+	if err := f.og.DeleteObject(ctx, cap.CanonicalID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := f.store.corpus().QueryRowContext(ctx, "SELECT count(*) FROM capture_readiness WHERE capture_id = ?", cap.CanonicalID).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("orphan readiness rows %d, err=%v", n, err)
+	}
+}
+
+func TestCaptureReadinessDeleteRollsBackTogether(t *testing.T) {
+	f := newVecFixture(t)
+	ctx := context.Background()
+	cap := f.capture(t, readyOwner, readyComputer, "atomic-delete", "Atomic delete", "atomic delete body", time.Now(), false)
+	if _, err := f.store.corpus().ExecContext(ctx, "ALTER TABLE capture_readiness RENAME TO unavailable_readiness"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.og.DeleteObject(ctx, cap.CanonicalID); err == nil {
+		t.Fatal("delete reported success after readiness cleanup failed")
+	}
+	var n int
+	if err := f.store.corpus().QueryRowContext(ctx, "SELECT count(*) FROM og_objects WHERE canonical_id = ?", cap.CanonicalID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("lost capture on failed delete: %d err=%v", n, err)
+	}
 }

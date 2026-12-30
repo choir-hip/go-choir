@@ -23,3 +23,23 @@ bounds change alone to restore the prior behavior without touching data.
 The purge test now cancels its blocked embedder on early failure and
 bounds the completion wait. The fixture hang guard and focused purge
 race test passed locally. Yellow test change only, revert to undo.
+
+### Committed visibility and single-object deletion
+
+A host write clock could put a vector in an edition that could not see
+it. The savepoint now stores the first outcome with a null ready_at.
+After commit a single bounded update per batch confirms visibility.
+Public vector ready_at is a conservative upper bound, sampled after the
+commit. An unconfirmed outcome (including a crash between statements)
+counts as missing. The private exclusion timestamp is diagnostic only.
+Ingested_at remains the host ingestion observation. Neither that clock
+alone nor a null confirmation admits a capture to an earlier edition.
+
+A second fixture reproduced an orphan when the text index was offline.
+DeleteObject now removes capture readiness in the object transaction,
+independently of text indexing. A cleanup error rolls the deletion back.
+The cutoff, early-delete and rollback controls failed before their
+respective changes and passed locally with the readiness tests.
+Red host evidence and deletion boundary. No new authority. Revert this
+change to undo the writer and reader behavior. Exclude any observations
+made under the earlier write-clock semantics from a prospective freeze.
