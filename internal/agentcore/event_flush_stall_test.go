@@ -235,6 +235,60 @@ func TestEventFlushStallLearningColdLoadIsBoundedAndNotCached(t *testing.T) {
 	}
 }
 
+func TestRouterLearningColdLoadBoundsTailWindowAndPages(t *testing.T) {
+	rt, owner, computer := eventRuntime(t, &eventJudge{answers: map[string]eventAnswer{}})
+	ctx := context.Background()
+	// Seed 12 learning records and 8 corroboration attempts, then shrink the
+	// cold-load window via listLearningInboxWindow directly to verify bounded
+	// tail selection and chunked pagination preserve the newest records in order.
+	for i := 1; i <= 12; i++ {
+		rec := LearningRecord{
+			DecisionID: fmt.Sprintf("dec-%02d", i),
+			Stroke:     types.LearningStrokeOutcome,
+			Action:     captureRouteAttachQuiet,
+			SubjectRef: fmt.Sprintf("ev-%02d", i),
+			Outcome:    &LearningOutcome{Success: true},
+		}
+		if err := rt.appendLearningRecord(ctx, owner, computer, rec); err != nil {
+			t.Fatalf("append learning %d: %v", i, err)
+		}
+	}
+	for i := 1; i <= 8; i++ {
+		att := CorroborationAttempt{
+			AttemptID: fmt.Sprintf("att-%02d", i),
+			Lineage:   fmt.Sprintf("lin-%02d", i),
+			State:     "receipt",
+		}
+		if err := rt.appendCorroborationAttempt(ctx, owner, computer, att, "receipt"); err != nil {
+			t.Fatalf("append attempt %d: %v", i, err)
+		}
+	}
+	// Window of 5 over 12 records paged 2 seqs at a time must return strictly seqs 8..12 in order.
+	oldPage := routerLearningColdPageSize
+	routerLearningColdPageSize = 2
+	t.Cleanup(func() { routerLearningColdPageSize = oldPage })
+	win, err := rt.listLearningInboxWindow(ctx, owner, computer, "learning", learningInbox(owner), 5)
+	if err != nil {
+		t.Fatalf("listLearningInboxWindow: %v", err)
+	}
+	if len(win) != 5 {
+		t.Fatalf("window len = %d, want 5", len(win))
+	}
+	if win[0].InboxSeq != 8 || win[4].InboxSeq != 12 {
+		t.Fatalf("window seqs = %d..%d, want 8..12", win[0].InboxSeq, win[4].InboxSeq)
+	}
+	// Reset cache and verify cold load through routerLearningSnapshot succeeds
+	// cleanly with full counts when total records <= window.
+	rt.resetRouterLearningCacheForTest()
+	snap, err := rt.routerLearningSnapshot(ctx, owner, computer)
+	if err != nil {
+		t.Fatalf("routerLearningSnapshot: %v", err)
+	}
+	if snap.counts.Quiet != 12 || len(snap.records) != 12 || len(snap.attempts) != 8 {
+		t.Fatalf("cold snapshot = quiet:%d recs:%d attempts:%d, want 12/12/8", snap.counts.Quiet, len(snap.records), len(snap.attempts))
+	}
+}
+
 // F5 and F11.
 func TestEventFlushStallCorroboratedEventsRouteBeforeSearches(t *testing.T) {
 	logs := captureLog(t)

@@ -47,7 +47,17 @@ const (
 	routerLearningRecentLimit  = 256
 	routerLearningPendingLimit = 256
 	routerAttemptCacheLimit    = 256
+	// P0 cold-boot bound (2026-12-30): reading all-time learning:<owner> and
+	// corroboration:<owner> rows from seq 0 in one query exceeded the 30s load
+	// deadline on live Paper and wedged Capture Router across every flush.
+	// Bounding cold load to the newest seq window in small pages keeps boot
+	// O(window) while preserving 16x recent/pending history for Beta posteriors
+	// and 2x the 256-item corroboration attempt cache.
+	routerLearningColdWindow int64 = 4096
+	routerAttemptColdWindow  int64 = 512
 )
+
+var routerLearningColdPageSize int64 = 500
 
 type routerLearningCache struct {
 	mu        sync.Mutex
@@ -255,7 +265,7 @@ func (rt *Runtime) routerLearningSnapshot(ctx context.Context, ownerID, computer
 		entry = newRouterLearningFold()
 		ctx, cancel := context.WithTimeout(ctx, routerLearningLoadTimeout)
 		defer cancel()
-		recs, err := rt.listLearningInboxRecords(ctx, ownerID, computerID, "learning", learningInbox(ownerID))
+		recs, err := rt.listLearningInboxWindow(ctx, ownerID, computerID, "learning", learningInbox(ownerID), routerLearningColdWindow)
 		if err != nil {
 			return routerLearningSnapshot{}, err
 		}
@@ -264,7 +274,7 @@ func (rt *Runtime) routerLearningSnapshot(ctx context.Context, ownerID, computer
 				entry.noteRecord(rec.RecordID, *rec.Learning)
 			}
 		}
-		attemptRecs, err := rt.listLearningInboxRecords(ctx, ownerID, computerID, "corroboration", corroborationInbox(ownerID))
+		attemptRecs, err := rt.listLearningInboxWindow(ctx, ownerID, computerID, "corroboration", corroborationInbox(ownerID), routerAttemptColdWindow)
 		if err != nil {
 			return routerLearningSnapshot{}, err
 		}
@@ -456,7 +466,57 @@ func (rt *Runtime) listLearningInboxRecords(ctx context.Context, ownerID, comput
 			return nil, err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return rt.store.ListInboxRecords(ctx, ownerID, computerID, inbox, 0, 0)
+}
+
+// listLearningInboxWindow reads at most the newest maxSeqSpan sequence numbers
+// of an append-only system learning inbox in bounded routerLearningColdPageSize
+// slices so cold boots never scan weeks of historical commitment records in one
+// query.
+func (rt *Runtime) listLearningInboxWindow(ctx context.Context, ownerID, computerID, kind, inbox string, maxSeqSpan int64) ([]types.CommitmentRecord, error) {
+	if rt.routerLearningListHook != nil {
+		rt.routerLearningListHook(kind)
+	}
+	if rt.routerLearningListFail != nil {
+		if err := rt.routerLearningListFail(kind); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	head, err := rt.store.InboxHead(ctx, ownerID, computerID, inbox)
+	if err != nil {
+		return nil, err
+	}
+	if head <= 0 {
+		return nil, nil
+	}
+	after := int64(0)
+	if maxSeqSpan > 0 && head > maxSeqSpan {
+		after = head - maxSeqSpan
+	}
+	pageSize := routerLearningColdPageSize
+	if pageSize <= 0 {
+		pageSize = 500
+	}
+	var out []types.CommitmentRecord
+	for cur := after; cur < head; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		through := min(cur+pageSize, head)
+		page, err := rt.store.ListInboxRecords(ctx, ownerID, computerID, inbox, cur, through)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page...)
+		cur = through
+	}
+	return out, nil
 }
 
 // LearningRecords returns the append-only learning records in commit order.
