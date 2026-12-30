@@ -146,3 +146,12 @@ seek the requested keys in each source. Limit the observed and historic
 keys separately, omit the historic arm for time-bounded queries, then
 fetch metadata and vector presence only for the merged page. Keep the
 current-object privacy and scope checks before emitting each result.
+
+A missing embedding_usage_scopes table returned a complete owner export
+with no shared attempts. The missing-table test reproduced this with a
+renamed table. Repeating an idle export at a frozen host clock also moved
+the returned boundary by one microsecond per read. Requesting that same
+boundary then reported an unclosed window. Tests must retain new attempts
+registered at the previous boundary, including co-batched work and retries.
+The in-memory watermark and loss counters still do not attest continuity
+through process restart.
