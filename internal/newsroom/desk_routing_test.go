@@ -268,7 +268,10 @@ func TestReplayIdentityBoundaries(t *testing.T) {
 	follow.DeliveryID = "follow"
 	follow.SourceID = "metro"
 	follow.Questions = []string{"new-question"}
-	sc.Batches[1].Deliveries = append(ds, follow)
+	duplicate := follow
+	duplicate.DeliveryID, duplicate.CaptureID = "syndicated", "another-capture"
+	duplicate.Questions = []string{"syndicated-question"}
+	sc.Batches[1].Deliveries = append(ds, follow, duplicate)
 	e, err := Open(ctx, sc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "db")})
 	if err != nil {
 		t.Fatal(err)
@@ -280,6 +283,10 @@ func TestReplayIdentityBoundaries(t *testing.T) {
 		}
 	}
 	t.Run("feed provenance", func(t *testing.T) {
+		dr := e.research["syndicated-question"]
+		if dr == nil || len(dr.Requests) != 1 || dr.Requests[0].CaptureID != follow.CaptureID || dr.Requests[0].DeliveryID != "syndicated" || dr.Casts[0].SubjectRefs["delivery_id"] != "syndicated" {
+			t.Fatal("duplicate source lost its own delivery or original capture")
+		}
 		r := e.research["new-question"]
 		if len(e.conflicts) > 0 || r == nil || r.Requests[0].SourceID != "metro" || r.Casts[0].SubjectRefs["delivery_id"] != "follow" || e.captures[follow.CaptureID].delivery.SourceID != "wire" {
 			t.Fatal("feed redelivery lost provenance or changed content")
@@ -293,15 +300,20 @@ func TestReplayIdentityBoundaries(t *testing.T) {
 	})
 	t.Run("legacy archive", func(t *testing.T) {
 		arc := e.Archive()
-		arc.Schema = "choir.newsroom-offline-replay-archive.v2"
-		arc.Digest = ""
-		arc.Digest = shaHex(mustJSON(arc))
-		fresh, err := Resume(ctx, arc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "resumed")})
-		if fresh != nil {
-			fresh.Close()
+		if arc.Schema != "choir.newsroom-offline-replay-archive.v5" {
+			t.Fatal(arc.Schema)
 		}
-		if err == nil || !strings.Contains(err.Error(), "archive schema") {
-			t.Fatalf("legacy resume: %v", err)
+		for _, schema := range []string{"choir.newsroom-offline-replay-archive.v2", "choir.newsroom-offline-replay-archive.v3", "choir.newsroom-offline-replay-archive.v4"} {
+			arc.Schema = schema
+			arc.Digest = ""
+			arc.Digest = shaHex(mustJSON(arc))
+			fresh, err := Resume(ctx, arc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "resumed")})
+			if fresh != nil {
+				fresh.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "archive schema") {
+				t.Fatalf("legacy resume %s: %v", schema, err)
+			}
 		}
 	})
 	t.Run("missing history", func(t *testing.T) {
