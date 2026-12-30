@@ -271,3 +271,9 @@ Check archive v5 and refuse v2 through v4. Missing parents must fail before
 a projection file appears. The local newsroom and CLI suites and focused
 race tests passed, with the expanded legacy archive case rerun separately.
 These are offline tests only. Revert the test commit to undo.
+
+A duplicate feed's question previously stopped at a pending request in the
+test. The completed control must keep the original capture, the new feed
+and delivery, the requesting desk and its exact result together. A refused
+archive must produce neither an engine nor a projection. These are yellow
+test changes only. Revert them to remove the controls.
