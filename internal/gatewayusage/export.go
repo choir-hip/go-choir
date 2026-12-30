@@ -83,16 +83,25 @@ func digest(s string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(s)))
 }
 
+// validRow verifies opaque tags before projection. Public labels still
+// require one digest to match the same raw-name catalog convention.
+func catalogFingerprint(name string) string {
+	if sum, tagged := strings.CutPrefix(name, "sha256:"); tagged {
+		return sum
+	}
+	return digest(name)
+}
+
 func project(r gateway.AttemptReceipt, matched bool) Outcome {
 	return Outcome{
-		RecordID:           digest(fmt.Sprintf("gateway/v1/%s/%d", r.CallID, r.Attempt)),
+		RecordID:           digest(fmt.Sprintf("gateway/v2/%s/%d", r.CallID, r.Attempt)),
 		OccurredAt:         r.OccurredAt,
 		Route:              r.Stage,
-		Provider:           digest(r.Provider),
-		Requested:          digest(r.RequestedModel),
-		Selected:           digest(r.SelectedModel),
-		Served:             digest(r.ServedModel),
-		ServedProvider:     digest(r.ServedProvider),
+		Provider:           catalogFingerprint(r.Provider),
+		Requested:          catalogFingerprint(r.RequestedModel),
+		Selected:           catalogFingerprint(r.SelectedModel),
+		Served:             catalogFingerprint(r.ServedModel),
+		ServedProvider:     catalogFingerprint(r.ServedProvider),
 		RunMatched:         matched,
 		Attempt:            r.Attempt,
 		Dispatched:         r.Dispatched,
@@ -279,6 +288,19 @@ func follows(p, r gateway.AttemptReceipt) bool {
 }
 
 func validRow(r gateway.AttemptReceipt) bool {
+	for _, name := range []string{r.Provider, r.RequestedModel, r.SelectedModel, r.ServedModel, r.ServedProvider} {
+		if sum, tagged := strings.CutPrefix(name, "sha256:"); tagged {
+			if len(sum) != sha256.Size*2 || strings.ToLower(sum) != sum {
+				return false
+			}
+			if _, err := hex.DecodeString(sum); err != nil {
+				return false
+			}
+		}
+	}
+	if r.Stage != "jev" && (r.QueuedMS != nil || r.ErrorClass == "receipt" || r.ErrorClass == "held" || r.ErrorClass == "limited") {
+		return false
+	}
 	if r.Schema != "choir.gateway_attempt.v2" || !validID(r.CallID) ||
 		r.OccurredAt.Location() != time.UTC || strings.TrimSpace(r.Provider) == "" ||
 		r.LatencyMS < 0 || r.QueuedMS != nil && *r.QueuedMS < 0 || r.UpstreamMS != nil && *r.UpstreamMS < 0 {
@@ -327,7 +349,7 @@ func validRow(r gateway.AttemptReceipt) bool {
 		switch r.ErrorClass {
 		case "http":
 			return r.HTTPStatus >= 300
-		case "transport", "response", "receipt", "timeout", "cancelled", "limited", "held":
+		case "transport", "response", "receipt", "timeout", "cancelled":
 			return true
 		}
 	}
@@ -382,7 +404,7 @@ func validUsage(r gateway.AttemptReceipt) bool {
 		return present
 	case "openrouter_decisions":
 		if r.CostUSD != "" {
-			if _, err := r.CostUSD.Float64(); err != nil || r.CostUSD[0] == '-' {
+			if _, err := r.CostUSD.Float64(); len(r.CostUSD) > gateway.MaxAttemptCostBytes || err != nil || r.CostUSD[0] == '-' {
 				return false
 			}
 		}
