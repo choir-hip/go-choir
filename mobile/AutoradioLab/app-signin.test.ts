@@ -278,11 +278,11 @@ describe('where passkeys can work', () => {
     expect(passkeySupport('news.choir.autoradio.lab', 'ios')).toBe('app');
     expect(passkeySupport('news.choir.autoradio.lab', 'macos')).toBe('app');
   });
-  test('Android allows only lab-one and refuses every other package identity', () => {
-    expect(ANDROID_PASSKEY_APP_IDS).toEqual(['news.choir.autoradio.lab.one']);
+  test('Android allows the Play release app and lab-one and refuses every other package identity', () => {
+    expect(ANDROID_PASSKEY_APP_IDS).toEqual(['news.choir.autoradio', 'news.choir.autoradio.lab.one']);
+    expect(passkeySupport('news.choir.autoradio', 'android')).toBe('');
     expect(passkeySupport('news.choir.autoradio.lab.one', 'android')).toBe('');
     expect(passkeySupport('news.choir.autoradio.lab', 'android')).toBe('android');
-    expect(passkeySupport('news.choir.autoradio', 'android')).toBe('android');
     expect(passkeySupport('evil.example', 'android')).toBe('android');
   });
   test('the web build and an undecided host are not gated by the app id', () => {

@@ -27,17 +27,17 @@ type assetlinksStatement struct {
 // assetlinksBody is built once from the canonical Android package/certificate
 // record. The relation order and field order are part of the exact served file.
 var assetlinksBody = func() []byte {
+	if _, err := appids.AllAndroidAPKKeyHashOrigins(); err != nil { // same bytes, same validation as the accepted origins
+		panic(err)
+	}
 	statements := make([]assetlinksStatement, 0, len(appids.AndroidPasskeyApps))
 	for _, app := range appids.AndroidPasskeyApps {
-		if _, err := appids.AndroidAPKKeyHashOrigin(app); err != nil { // same bytes, same validation as the accepted origin
-			panic(err)
-		}
 		statements = append(statements, assetlinksStatement{
 			Relation: []string{"delegate_permission/common.get_login_creds"},
 			Target: assetlinksTarget{
 				Namespace:              "android_app",
 				PackageName:            app.Package,
-				SHA256CertFingerprints: []string{app.SHA256Fingerprint()},
+				SHA256CertFingerprints: app.SHA256Fingerprints(),
 			},
 		})
 	}

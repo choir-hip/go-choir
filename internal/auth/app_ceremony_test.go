@@ -31,16 +31,16 @@ const (
 	testApp    = "news.choir.autoradio.lab.one"
 )
 
-func androidOrigin(t *testing.T) string {
+func androidOrigins(t *testing.T) []string {
 	t.Helper()
-	if len(appids.AndroidPasskeyApps) != 1 {
-		t.Fatalf("Android passkey apps = %d, want 1", len(appids.AndroidPasskeyApps))
-	}
-	origin, err := appids.AndroidAPKKeyHashOrigin(appids.AndroidPasskeyApps[0])
+	origins, err := appids.AllAndroidAPKKeyHashOrigins()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return origin
+	if len(origins) != 4 {
+		t.Fatalf("Android passkey origins = %d, want 4", len(origins))
+	}
+	return origins
 }
 
 func appEnv(t *testing.T) *Handler {
@@ -48,7 +48,7 @@ func appEnv(t *testing.T) *Handler {
 	h, _ := testHandlerEnv(t)
 	cfg := *h.config
 	cfg.RPID = testRP
-	cfg.RPOrigins = []string{testOrigin, androidOrigin(t)}
+	cfg.RPOrigins = append([]string{testOrigin}, androidOrigins(t)...)
 	wa, err := webauthn.New(&webauthn.Config{RPID: testRP, RPDisplayName: "go-choir test", RPOrigins: cfg.RPOrigins})
 	if err != nil {
 		t.Fatal(err)
@@ -347,30 +347,34 @@ func TestAppCeremonyAcceptsOnlyTheRelyingPartyOrigin(t *testing.T) {
 	}
 }
 
-// The deployed relying-party list carries the one Android signing identity.
-// Keep the Nix value tied to the canonical record rather than a second literal.
+// The deployed relying-party list carries every canonical Android signing
+// identity. Keep the Nix value tied to appids rather than a second literal.
 func TestAndroidOriginMatchesTheDeployedAuthConfig(t *testing.T) {
 	raw, err := os.ReadFile("../../nix/choir-home.nix")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"AUTH_RP_ORIGINS=https://choir.news,` + androidOrigin(t) + `"`
+	want := `"AUTH_RP_ORIGINS=https://choir.news,` + strings.Join(androidOrigins(t), ",") + `"`
 	if !strings.Contains(string(raw), want) {
 		t.Fatalf("nix/choir-home.nix does not contain %s", want)
 	}
 }
 
-// Android's origin is accepted for the same fixed app label and the same
+// Every configured Android origin (Play App Signing Quantum-ready + legacy keys
+// and the lab-one debug key) is accepted for the fixed app labels and the same
 // ceremony. The label remains client-supplied metadata, not an origin binding.
-func TestAppCeremonyAcceptsTheConfiguredAndroidOrigin(t *testing.T) {
+func TestAppCeremonyAcceptsTheConfiguredAndroidOrigins(t *testing.T) {
 	h := appEnv(t)
-	p := newSoftPasskey(t)
-	if rec := createAccount(t, h, "android@example.com", p, androidOrigin(t)); rec.Code != 200 {
-		t.Fatalf("Android create = %d: %s", rec.Code, rec.Body.String())
-	}
-	opts := decodeMap(t, postJSON(h.HandleAppLoginBegin, map[string]string{}))
-	if rec := postJSON(h.HandleAppLoginFinish, appFinishBody(testApp, p.assert(t, opts, androidOrigin(t)))); rec.Code != 200 {
-		t.Fatalf("Android login = %d: %s", rec.Code, rec.Body.String())
+	for i, origin := range androidOrigins(t) {
+		p := newSoftPasskey(t)
+		email := fmt.Sprintf("android-%d@example.com", i)
+		if rec := createAccount(t, h, email, p, origin); rec.Code != 200 {
+			t.Fatalf("Android create (%s) = %d: %s", origin, rec.Code, rec.Body.String())
+		}
+		opts := decodeMap(t, postJSON(h.HandleAppLoginBegin, map[string]string{}))
+		if rec := postJSON(h.HandleAppLoginFinish, appFinishBody("news.choir.autoradio", p.assert(t, opts, origin))); rec.Code != 200 {
+			t.Fatalf("Android login (%s) = %d: %s", origin, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -384,7 +388,8 @@ func TestAppCeremonyRefusesAnotherAndroidCertificate(t *testing.T) {
 		t.Fatal("another Android certificate created an account")
 	}
 	good := newSoftPasskey(t)
-	if rec := createAccount(t, h, "good-android@example.com", good, androidOrigin(t)); rec.Code != 200 {
+	validOrigin := androidOrigins(t)[0]
+	if rec := createAccount(t, h, "good-android@example.com", good, validOrigin); rec.Code != 200 {
 		t.Fatalf("the canonical Android origin was refused: %s", rec.Body.String())
 	}
 	user, _ := h.store.GetUserByEmail("good-android@example.com")

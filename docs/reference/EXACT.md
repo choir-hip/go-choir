@@ -444,14 +444,15 @@ An explicitly unavailable native module takes the shared-only sign-out path:
 forget and verify the Exact secrets, revoke on the server, then wipe shared
 stores. A missing module still refuses [run: shared tests and Contract build].
 
-Android passkeys use the pinned `@exact/passkeys` implementation [src]. The
-candidate trusts only `news.choir.autoradio.lab.one` and its A0 debug
-certificate, serves Digital Asset Links at `/.well-known/assetlinks.json`, and
-accepts the matching `android:apk-key-hash:` origin. The app label in the finish
-body is unchanged and is not an authorization. See
+Android passkeys use the pinned `@exact/passkeys` implementation [src].
+`internal/appids.AndroidPasskeyApps` trusts `news.choir.autoradio` (Google Play
+App Signing's three Quantum-ready hybrid + legacy SHA-256 certificates) and
+`news.choir.autoradio.lab.one` (its A0 debug certificate), serves Digital Asset
+Links at `/.well-known/assetlinks.json`, and accepts all four matching
+`android:apk-key-hash:` origins in `AUTH_RP_ORIGINS`. The app label in the
+finish body is unchanged and is not an authorization. See
 [exact/passkeys.md](exact/passkeys.md) for the derivation and evidence marks.
-Staging and the physical biometric/device-credential action are [unrun]; A1 is
-not complete.
+Play-distributed device passkey verification is [unrun].
 
 ## Pin move, 2026-12-25 (0aaf1c792 to 69f766497)
 

@@ -59,19 +59,46 @@ func TestTheAppsOwnListIsTheServersList(t *testing.T) {
 	}
 }
 
-// The Android identity is the physical A0 artifact, not a second hand-typed
-// package list: app.json's lab-one variant and the apksigner evidence must
-// agree with the one record that drives assetlinks and the accepted origin.
-func TestAndroidPasskeyIdentityMatchesManifestAndA0Evidence(t *testing.T) {
-	if len(AndroidPasskeyApps) != 1 {
-		t.Fatalf("Android passkey apps = %d, want 1", len(AndroidPasskeyApps))
+// The Android identities match their sources: news.choir.autoradio carries
+// Google Play App Signing's three Quantum-ready + legacy certificates, and
+// news.choir.autoradio.lab.one matches the physical A0 manifest and apksigner
+// evidence.
+func TestAndroidPasskeyIdentityMatchesManifestAndEvidence(t *testing.T) {
+	if len(AndroidPasskeyApps) != 2 {
+		t.Fatalf("Android passkey apps = %d, want 2", len(AndroidPasskeyApps))
 	}
-	got := AndroidPasskeyApps[0]
+
+	prod := AndroidPasskeyApps[0]
+	if prod.Package != "news.choir.autoradio" {
+		t.Fatalf("production Android package = %q", prod.Package)
+	}
+	wantProdOrigins := []string{
+		"android:apk-key-hash:jFCJYbh7n0cosQ_P0q2gR0HYGDVFn0QN4G9hevme60M",
+		"android:apk-key-hash:FBSpswbrxUYUUXW8mq3eueCA3dAMFGC3QIpTbdDQ4xo",
+		"android:apk-key-hash:enf6rWGscV3iU6AOx7vOP1-uvr_5LGEIqi3iCzeq6HA",
+	}
+	prodOrigins, err := AndroidAPKKeyHashOrigins(prod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(prodOrigins, ",") != strings.Join(wantProdOrigins, ",") {
+		t.Fatalf("production Android origins = %v, want %v", prodOrigins, wantProdOrigins)
+	}
+	wantProdFingerprints := []string{
+		"8C:50:89:61:B8:7B:9F:47:28:B1:0F:CF:D2:AD:A0:47:41:D8:18:35:45:9F:44:0D:E0:6F:61:7A:F9:9E:EB:43",
+		"14:14:A9:B3:06:EB:C5:46:14:51:75:BC:9A:AD:DE:B9:E0:80:DD:D0:0C:14:60:B7:40:8A:53:6D:D0:D0:E3:1A",
+		"7A:77:FA:AD:61:AC:71:5D:E2:53:A0:0E:C7:BB:CE:3F:5F:AE:BE:BF:F9:2C:61:08:AA:2D:E2:0B:37:AA:E8:70",
+	}
+	if got := prod.SHA256Fingerprints(); strings.Join(got, ",") != strings.Join(wantProdFingerprints, ",") {
+		t.Fatalf("production assetlinks fingerprints = %v, want %v", got, wantProdFingerprints)
+	}
+
+	got := AndroidPasskeyApps[1]
 	if got.Package != "news.choir.autoradio.lab.one" {
-		t.Fatalf("Android package = %q", got.Package)
+		t.Fatalf("lab-one Android package = %q", got.Package)
 	}
-	if got.CertSHA256 != "dfe9767c642a2f864b297049bde97c0836cb58d5ce516ffe7a7da11f6fec9ea7" {
-		t.Fatalf("Android certificate = %q", got.CertSHA256)
+	if len(got.CertSHA256s) != 1 || got.CertSHA256s[0] != "dfe9767c642a2f864b297049bde97c0836cb58d5ce516ffe7a7da11f6fec9ea7" {
+		t.Fatalf("lab-one Android certificates = %v", got.CertSHA256s)
 	}
 
 	raw, err := os.ReadFile("../../mobile/AutoradioLab/app.json")
@@ -88,6 +115,9 @@ func TestAndroidPasskeyIdentityMatchesManifestAndA0Evidence(t *testing.T) {
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
+	if manifest.App.ID != prod.Package {
+		t.Fatalf("production manifest app.id = %q, want %q", manifest.App.ID, prod.Package)
+	}
 	lab := manifest.Variants["lab-one"]
 	if lab.IDSuffix != ".lab.one" || manifest.App.ID+lab.IDSuffix != got.Package || lab.Env["APP_ID"] != got.Package {
 		t.Fatalf("lab-one manifest = %q + %q / %q, want %q", manifest.App.ID, lab.IDSuffix, lab.Env["APP_ID"], got.Package)
@@ -103,26 +133,57 @@ func TestAndroidPasskeyIdentityMatchesManifestAndA0Evidence(t *testing.T) {
 			fingerprint = value
 		}
 	}
-	if fingerprint != got.CertSHA256 {
-		t.Fatalf("A0 signing certificate = %q, canonical %q", fingerprint, got.CertSHA256)
+	if fingerprint != got.CertSHA256s[0] {
+		t.Fatalf("A0 signing certificate = %q, canonical %q", fingerprint, got.CertSHA256s[0])
 	}
-	origin, err := AndroidAPKKeyHashOrigin(got)
+	labOrigins, err := AndroidAPKKeyHashOrigins(got)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "android:apk-key-hash:3-l2fGQqL4ZLKXBJvel8CDbLWNXOUW_-en2hH2_snqc"; origin != want {
-		t.Fatalf("Android origin = %q, want %q", origin, want)
+	if want := "android:apk-key-hash:3-l2fGQqL4ZLKXBJvel8CDbLWNXOUW_-en2hH2_snqc"; len(labOrigins) != 1 || labOrigins[0] != want {
+		t.Fatalf("lab-one Android origins = %v, want [%q]", labOrigins, want)
 	}
-	if want := "DF:E9:76:7C:64:2A:2F:86:4B:29:70:49:BD:E9:7C:08:36:CB:58:D5:CE:51:6F:FE:7A:7D:A1:1F:6F:EC:9E:A7"; got.SHA256Fingerprint() != want {
-		t.Fatalf("assetlinks fingerprint = %q, want %q", got.SHA256Fingerprint(), want)
+	if want := "DF:E9:76:7C:64:2A:2F:86:4B:29:70:49:BD:E9:7C:08:36:CB:58:D5:CE:51:6F:FE:7A:7D:A1:1F:6F:EC:9E:A7"; len(got.SHA256Fingerprints()) != 1 || got.SHA256Fingerprints()[0] != want {
+		t.Fatalf("lab-one assetlinks fingerprints = %v, want [%q]", got.SHA256Fingerprints(), want)
+	}
+	all, err := AllAndroidAPKKeyHashOrigins()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 4 {
+		t.Fatalf("total Android origins = %d, want 4", len(all))
 	}
 }
 
-func TestAndroidAPKKeyHashOriginRefusesAnInvalidCertificate(t *testing.T) {
+func TestAndroidAPKKeyHashOriginsRefusesInvalidCertificates(t *testing.T) {
+	if origins, err := AndroidAPKKeyHashOrigins(AndroidApp{Package: "", CertSHA256s: []string{strings.Repeat("0", 64)}}); err == nil || len(origins) != 0 {
+		t.Fatalf("empty package produced origins %v, error %v", origins, err)
+	}
+	if origins, err := AndroidAPKKeyHashOrigins(AndroidApp{Package: "news.choir.autoradio", CertSHA256s: nil}); err == nil || len(origins) != 0 {
+		t.Fatalf("empty cert list produced origins %v, error %v", origins, err)
+	}
+	dup := strings.Repeat("a", 64)
+	if origins, err := AndroidAPKKeyHashOrigins(AndroidApp{Package: "news.choir.autoradio", CertSHA256s: []string{dup, strings.ToUpper(dup)}}); err == nil || len(origins) != 0 {
+		t.Fatalf("duplicate cert produced origins %v, error %v", origins, err)
+	}
 	for _, cert := range []string{"", "abc", strings.Repeat("0", 63), strings.Repeat("g", 64)} {
-		if origin, err := AndroidAPKKeyHashOrigin(AndroidApp{Package: "news.choir.autoradio.lab.one", CertSHA256: cert}); err == nil || origin != "" {
-			t.Fatalf("certificate %q produced origin %q, error %v", cert, origin, err)
+		if origins, err := AndroidAPKKeyHashOrigins(AndroidApp{Package: "news.choir.autoradio.lab.one", CertSHA256s: []string{cert}}); err == nil || len(origins) != 0 {
+			t.Fatalf("certificate %q produced origins %v, error %v", cert, origins, err)
 		}
+	}
+	certA := strings.Repeat("a", 64)
+	certB := strings.Repeat("b", 64)
+	if origins, err := allAndroidAPKKeyHashOrigins([]AndroidApp{
+		{Package: "news.choir.autoradio", CertSHA256s: []string{certA}},
+		{Package: "news.choir.autoradio", CertSHA256s: []string{certB}},
+	}); err == nil || len(origins) != 0 {
+		t.Fatalf("duplicate package produced origins %v, error %v", origins, err)
+	}
+	if origins, err := allAndroidAPKKeyHashOrigins([]AndroidApp{
+		{Package: "news.choir.autoradio", CertSHA256s: []string{certA}},
+		{Package: "news.choir.autoradio.lab.one", CertSHA256s: []string{certA}},
+	}); err == nil || len(origins) != 0 {
+		t.Fatalf("cross-package duplicate cert produced origins %v, error %v", origins, err)
 	}
 }
 

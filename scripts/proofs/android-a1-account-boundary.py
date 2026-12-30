@@ -76,6 +76,20 @@ def assetlinks_document() -> str:
     ],
     "target": {
       "namespace": "android_app",
+      "package_name": "news.choir.autoradio",
+      "sha256_cert_fingerprints": [
+        "8C:50:89:61:B8:7B:9F:47:28:B1:0F:CF:D2:AD:A0:47:41:D8:18:35:45:9F:44:0D:E0:6F:61:7A:F9:9E:EB:43",
+        "14:14:A9:B3:06:EB:C5:46:14:51:75:BC:9A:AD:DE:B9:E0:80:DD:D0:0C:14:60:B7:40:8A:53:6D:D0:D0:E3:1A",
+        "7A:77:FA:AD:61:AC:71:5D:E2:53:A0:0E:C7:BB:CE:3F:5F:AE:BE:BF:F9:2C:61:08:AA:2D:E2:0B:37:AA:E8:70"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
       "package_name": "news.choir.autoradio.lab.one",
       "sha256_cert_fingerprints": [
         "DF:E9:76:7C:64:2A:2F:86:4B:29:70:49:BD:E9:7C:08:36:CB:58:D5:CE:51:6F:FE:7A:7D:A1:1F:6F:EC:9E:A7"

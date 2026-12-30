@@ -41,12 +41,13 @@ beforeEach(() => { resetSeam(); resetSettled(); resetDemoLeftovers(); resetPlatf
 afterEach(() => { resetSeam(); resetSettled(); resetDemoLeftovers(); });
 
 describe('Android shared account state', () => {
-  test('A1.1 lab-one offers sign-in with no native module; another Android package does not', async () => {
+  test('A1.1 listed Android packages offer sign-in with no native module; an unlisted package does not', async () => {
     const store = secretStore(new Map());
     bindStore(store);
     adoptNative({ available: false, later: async () => { throw new Error('no app module'); } }, 'test');
+    expect(await accountState('', '', 'native', 'android', 'news.choir.autoradio')).toMatchObject({ state: 'signedOut', action: 'signIn' });
     expect(await accountState('', '', 'native', 'android', LAB_ONE)).toMatchObject({ state: 'signedOut', action: 'signIn' });
-    expect(await accountState('', '', 'native', 'android', 'news.choir.autoradio')).toMatchObject({ state: 'noPasskey', action: '' });
+    expect(await accountState('', '', 'native', 'android', 'news.choir.autoradio.lab')).toMatchObject({ state: 'noPasskey', action: '' });
   });
 
   test('A1.2 choirAuth reads the Exact secret store and keeps its four-field shape', async () => {

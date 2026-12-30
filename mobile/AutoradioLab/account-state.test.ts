@@ -22,11 +22,12 @@ beforeEach(() => { resetSeam(); resetHost(); reply = { state: 'absent' }; adoptN
 afterEach(() => { globalThis.fetch = realFetch; });
 
 describe('accountState on a build that cannot make passkeys', () => {
-  test('the free-team lab app and unlisted Android builds say so; lab-one Android and the paid Apple apps can sign in', async () => {
+  test('the free-team lab app and unlisted Android builds say so; Play release, lab-one Android and the paid Apple apps can sign in', async () => {
     const lab = await accountState('', '', 'native', 'ios', 'news.choir.autoradio.lab');
     expect(lab).toMatchObject({ state: 'noPasskey', action: '' }); expect(lab.message).toBe(WORDS.noPasskeyApp);
-    const droid = await accountState('', '', 'native', 'android', 'news.choir.autoradio');
+    const droid = await accountState('', '', 'native', 'android', 'news.choir.autoradio.lab');
     expect(droid).toMatchObject({ state: 'noPasskey', action: '' }); expect(droid.message).toBe(WORDS.noPasskeyAndroid);
+    expect(await accountState('', '', 'native', 'android', 'news.choir.autoradio')).toMatchObject({ state: 'signedOut', action: 'signIn' });
     expect(await accountState('', '', 'native', 'android', 'news.choir.autoradio.lab.one')).toMatchObject({ state: 'signedOut', action: 'signIn' });
     expect(await accountState('', '', 'native', 'ios', 'news.choir.autoradio.lab.one')).toMatchObject({ state: 'signedOut', action: 'signIn' });
     expect(await accountState('', '', 'native', 'web', 'news.choir.autoradio.lab')).toMatchObject({ state: 'noSignIn', message: '', action: '' });      // web offers no sign-in

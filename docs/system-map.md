@@ -557,13 +557,15 @@ still missing. Artifacts: `docs/evidence/android-a0-2026-11-26/`,
 native-call inventory is
 [`docs/reference/AUTORADIO-ANDROID-PARITY.md`](reference/AUTORADIO-ANDROID-PARITY.md).
 
-Android A1 candidate (2026-11-26, lane `android-auth`, not deployed): the
-lab-one package/certificate now has one canonical record, a public assetlinks
-file and one accepted APK-hash origin. Shared TypeScript owns the auth view and
-the shared-only Android sign-out path; Apple keeps its native voice-store wipe.
-Local tests pass. The Motorola had no enrolled fingerprint/face at the A0 read,
-so the final passkey/biometric action is still the owner's and A1 is not
-complete. The rerunnable harness is
+Android passkey trust (`internal/appids.AndroidPasskeyApps`, updated
+2026-12-30): two canonical packages (`news.choir.autoradio` with Google Play
+App Signing's three Quantum-ready hybrid + legacy certificates, and
+`news.choir.autoradio.lab.one` with its A0 debug certificate), a public
+two-statement `/.well-known/assetlinks.json`, and four accepted
+`android:apk-key-hash:` origins in `AUTH_RP_ORIGINS`. Shared TypeScript owns
+the auth view and the shared-only Android sign-out path; Apple keeps its native
+voice-store wipe. Local tests pass; Play-installed device passkey verification
+awaits deploy. The rerunnable harness is
 `scripts/proofs/android-a1-account-boundary.py`.
 
 Key paths: `mobile/AutoradioLab/app.ts`, `account.ts`, `account-state.ts`,

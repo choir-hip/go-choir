@@ -965,7 +965,7 @@ in
         "AUTH_PORT=8081"
         "AUTH_DB_PATH=${state.authDir}/auth.db"
         "AUTH_RP_ID=choir.news"
-        "AUTH_RP_ORIGINS=https://choir.news,android:apk-key-hash:3-l2fGQqL4ZLKXBJvel8CDbLWNXOUW_-en2hH2_snqc"
+        "AUTH_RP_ORIGINS=https://choir.news,android:apk-key-hash:jFCJYbh7n0cosQ_P0q2gR0HYGDVFn0QN4G9hevme60M,android:apk-key-hash:FBSpswbrxUYUUXW8mq3eueCA3dAMFGC3QIpTbdDQ4xo,android:apk-key-hash:enf6rWGscV3iU6AOx7vOP1-uvr_5LGEIqi3iCzeq6HA,android:apk-key-hash:3-l2fGQqL4ZLKXBJvel8CDbLWNXOUW_-en2hH2_snqc"
         "AUTH_JWT_PRIVATE_KEY_PATH=${authSigningDir}/ed25519-key"
         "AUTH_ACCESS_TOKEN_TTL=5m"
         "AUTH_REFRESH_TOKEN_TTL=720h"

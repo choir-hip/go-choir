@@ -47,7 +47,7 @@ export const KEY_ID_NAME = 'choir.key-id';
 export const COMPUTER_ID_NAME = 'choir.computer-id';
 
 /** The apps that can make passkeys for choir.news: the ones the server accepts and its association files name (passkey-apps.json; internal/appids must equal it, tested in Go). The first lab app, `news.choir.autoradio.lab`, is signed by a
- * free developer team, which cannot carry Associated Domains, so no passkey can be made in it. Android trusts only the A0 lab-one package and certificate. */
+ * free developer team, which cannot carry Associated Domains, so no passkey can be made in it. Android trusts the Play release package (`news.choir.autoradio`) and the A0 lab-one package (`news.choir.autoradio.lab.one`). */
 export const PASSKEY_APP_IDS: string[] = (passkeyApps.apps as { bundle: string }[]).map((a) => a.bundle);
 export const ANDROID_PASSKEY_APP_IDS: string[] = passkeyApps.android as string[];
 /** '' when this app on this host can sign in with a passkey; 'app' for an unlisted Apple build; 'android' for an unlisted Android package. `platform` is `exactPage().platform`; the web build and an

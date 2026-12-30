@@ -29,18 +29,13 @@ Part of [EXACT.md](../EXACT.md). Read against the pinned checkout `f53347503` (`
   4. on a development build, Settings > Developer > Associated Domains Development turned on, or the phone reads the file through Apple's CDN, which can lag a deploy by hours.
      A development build signs `webcredentials:choir.news?mode=developer` (Exact `host/apple/presence.mjs`, `associatedDomains`), so with the switch off the phone asks Apple's CDN and passkey sign-in fails with "The app could not be verified for choir.news" (a `SecurityError`) although the server answers `/auth/app/login/begin` with 200. Seen 2026-11-24: the owner turned the switch on and sign-in worked.
 - The simulator drives no passkey sheet; `getClientCapabilities` there answers by the host's default. **The sheet is seen only on a device** [unrun].
-- Android (`packages/passkeys/android/Passkeys.kt`) exists and takes `assetlinks.json` and the app's certificate fingerprints [src]. Autoradio's A1 candidate wires only
-  `news.choir.autoradio.lab.one`, signed with the A0 debug certificate SHA-256
-  `dfe9767c642a2f864b297049bde97c0836cb58d5ce516ffe7a7da11f6fec9ea7`.
-  `internal/appids` derives the origin by base64url-encoding those 32 digest
-  bytes directly (no second hash):
-  `android:apk-key-hash:3-l2fGQqL4ZLKXBJvel8CDbLWNXOUW_-en2hH2_snqc`.
-  The proxy serves public GET/HEAD `/.well-known/assetlinks.json` with
-  `delegate_permission/common.get_login_creds` only (A1 needs passkeys, not App Links); `AUTH_RP_ORIGINS` accepts that
-  one origin beside `https://choir.news`. `passkey-apps.json` allows only
-  lab-one on Android; another package identity offers no sign-in. The finish
-  route's `app` field remains the same client-supplied label, not a new
-  authorization check [run: local route/ceremony tests; unrun: device].
+- Android (`packages/passkeys/android/Passkeys.kt`) exists and takes `assetlinks.json` and the app's certificate fingerprints [src]. `internal/appids.AndroidPasskeyApps` wires both:
+  1. `news.choir.autoradio` (Google Play release app), with all three active Google Play App Signing SHA-256 certificates (Quantum-ready hybrid Classical + Post-quantum keys and legacy pre-Android 17 signing key):
+     - `8c508961b87b9f4728b10fcfd2ada04741d81835459f440de06f617af99eeb43` -> `android:apk-key-hash:jFCJYbh7n0cosQ_P0q2gR0HYGDVFn0QN4G9hevme60M`
+     - `1414a9b306ebc546145175bc9aaddeb9e080ddd00c1460b7408a536dd0d0e31a` -> `android:apk-key-hash:FBSpswbrxUYUUXW8mq3eueCA3dAMFGC3QIpTbdDQ4xo`
+     - `7a77faad61ac715de253a00ec7bbce3f5faebebff92c6108aa2de20b37aae870` -> `android:apk-key-hash:enf6rWGscV3iU6AOx7vOP1-uvr_5LGEIqi3iCzeq6HA`
+  2. `news.choir.autoradio.lab.one` (A0 physical-device debug build), with SHA-256 `dfe9767c642a2f864b297049bde97c0836cb58d5ce516ffe7a7da11f6fec9ea7` -> `android:apk-key-hash:3-l2fGQqL4ZLKXBJvel8CDbLWNXOUW_-en2hH2_snqc`.
+  `internal/appids` derives each origin by base64url-encoding the 32 digest bytes directly (no second hash). The proxy serves public GET/HEAD `/.well-known/assetlinks.json` with `delegate_permission/common.get_login_creds` only; `AUTH_RP_ORIGINS` accepts all four Android origins beside `https://choir.news`. `passkey-apps.json` allows `news.choir.autoradio` and `news.choir.autoradio.lab.one` on Android; another package identity offers no sign-in. The finish route's `app` field remains the same client-supplied label, not a new authorization check [run: local route/ceremony tests; unrun: Play-installed device passkey ceremony].
 
 ## Web (`@exact/passkeys` on Exact Web)
 

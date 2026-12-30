@@ -14,7 +14,7 @@ class AndroidA1ProofTests(unittest.TestCase):
     def test_assetlinks_document_is_exact(self):
         self.assertEqual(
             proof.assetlinks_document(),
-            '[\n  {\n    "relation": [\n      "delegate_permission/common.get_login_creds"\n    ],\n    "target": {\n      "namespace": "android_app",\n      "package_name": "news.choir.autoradio.lab.one",\n      "sha256_cert_fingerprints": [\n        "DF:E9:76:7C:64:2A:2F:86:4B:29:70:49:BD:E9:7C:08:36:CB:58:D5:CE:51:6F:FE:7A:7D:A1:1F:6F:EC:9E:A7"\n      ]\n    }\n  }\n]\n',
+            '[\n  {\n    "relation": [\n      "delegate_permission/common.get_login_creds"\n    ],\n    "target": {\n      "namespace": "android_app",\n      "package_name": "news.choir.autoradio",\n      "sha256_cert_fingerprints": [\n        "8C:50:89:61:B8:7B:9F:47:28:B1:0F:CF:D2:AD:A0:47:41:D8:18:35:45:9F:44:0D:E0:6F:61:7A:F9:9E:EB:43",\n        "14:14:A9:B3:06:EB:C5:46:14:51:75:BC:9A:AD:DE:B9:E0:80:DD:D0:0C:14:60:B7:40:8A:53:6D:D0:D0:E3:1A",\n        "7A:77:FA:AD:61:AC:71:5D:E2:53:A0:0E:C7:BB:CE:3F:5F:AE:BE:BF:F9:2C:61:08:AA:2D:E2:0B:37:AA:E8:70"\n      ]\n    }\n  },\n  {\n    "relation": [\n      "delegate_permission/common.get_login_creds"\n    ],\n    "target": {\n      "namespace": "android_app",\n      "package_name": "news.choir.autoradio.lab.one",\n      "sha256_cert_fingerprints": [\n        "DF:E9:76:7C:64:2A:2F:86:4B:29:70:49:BD:E9:7C:08:36:CB:58:D5:CE:51:6F:FE:7A:7D:A1:1F:6F:EC:9E:A7"\n      ]\n    }\n  }\n]\n',
         )
 
     def test_tree_values_find_nested_fact_rows(self):
