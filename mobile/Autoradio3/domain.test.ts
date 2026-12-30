@@ -251,23 +251,29 @@ test('a compositor stuck running at time zero returns to shared cleanup',async()
   }
 })
 
-test('story citations use only unambiguous public evidence, retain ordinary brackets and omit a repeated first heading',()=>{
+test('story citations use only unambiguous public evidence, render bracketless non-wrapping superscripts, retain unresolved brackets and omit a repeated first heading',()=>{
   const refs=[{id:'a',kind:'cited',target_kind:'external',url:'https://source.example/story',title:'Report',excerpt:'Short',citation_numbers:[1]},
-    {id:'b',kind:'cited',target_kind:'story',route:'/pub/texture/other',url:'https://choir.news/pub/texture/other',citation_numbers:[2]}]
-  const block={id:'body',span_id:'span',text_hash:'hash',kind:'paragraph',text:'Before [1] and [2] after [3].',start:0,end:4}
+    {id:'b',kind:'cited',target_kind:'story',route:'/pub/texture/other',url:'https://choir.news/pub/texture/other',citation_numbers:[2]},
+    {id:'c',kind:'cited',target_kind:'external',url:'https://third.example/note',title:'Third',excerpt:'Note',citation_numbers:[12]}]
+  const block={id:'body',span_id:'span',text_hash:'hash',kind:'paragraph',text:'Before [1] and [2] [12], after [3].',start:0,end:4}
   const proof={source_entity_id:'a',snapshot_text:'Full evidence',access_policy:{visibility:'public',route:'public'}}
   const read=(r=refs,t=proof)=>presentBlocks([{...block,kind:'heading',text:'# Title'},block],'Title',r,[t],'/pub/texture/here')
   expect(read()).toHaveLength(1)
-  expect(read()[0].runs.map(x=>x.text).join('')).toBe(block.text)
-  expect(read()[0].runs.filter(x=>x.url).map(x=>x.route)).toEqual(['','/pub/texture/other'])
-  expect(read()[0].runs[1].excerpt).toBe('Full evidence')
+  const runs=read()[0].runs
+  expect(runs.map(x=>x.text).join('')).toBe('Before\u20601 and\u20602\u2060\u202F\u206012\u2060, after [3].')
+  expect(runs.filter(x=>x.url).map(x=>[x.text,x.sup,x.route])).toEqual([
+    ['1','¹',''],
+    ['2','²','/pub/texture/other'],
+    ['12','¹²',''],
+  ])
+  expect(runs[1].excerpt).toBe('Full evidence')
   const long='First   paragraph. '+ 'more '.repeat(100)
   expect(read([{...refs[0],excerpt:long}],{...proof,snapshot_text:''})[0].runs[1].pigmentQuote).toBe('')
   const fallback={...proof,snapshot_text:'',ref:{quote:long}}
   expect(read(refs,fallback)[0].runs[1].pigmentQuote).toBe(long.trim())
   expect(read(refs,{...fallback,access_policy:{visibility:'private',route:'owner'}})[0].runs[1].pigmentQuote).toBe('')
   expect(read(refs,{...proof,access_policy:{visibility:'private',route:'owner'}})[0].runs[1].excerpt).not.toBe('Full evidence')
-  expect(read([...refs,{...refs[0],url:'https://different.example/'}])[0].runs.some(x=>x.text==='[1]'&&x.url)).toBe(false)
+  expect(read([...refs,{...refs[0],url:'https://different.example/'}])[0].runs.some(x=>x.text==='1'&&x.url)).toBe(false)
 })
 test('multiple quotations from one source stay attached to their paragraph anchors',()=>{
  const refs=[{id:'a',kind:'cited',target_kind:'external',url:'https://example.org/doc',title:'Example',citation_numbers:[1]}]

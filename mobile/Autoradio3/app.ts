@@ -95,7 +95,11 @@ type RenderBlock = {
 };
 type SourceParagraph = {type?:string|null;text?:string|null;attrs?:{id?:string|null;source_entity_id?:string|null;display_mode?:string|null}|null;content?:SourceParagraph[]|null}
 type Evidence = {ref?:{quote?:string|null}|null;anchor_id?:string|null;source_entity_id?:string|null; snapshot_text?:string|null; access_policy?:{route?:string|null;visibility?:string|null}|null}
-type StoryRun = {pigmentQuote:string; text:string; title:string; route:string; url:string; excerpt:string}
+type StoryRun = {pigmentQuote:string; text:string; sup:string; title:string; route:string; url:string; excerpt:string}
+const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+function superDigits(n: number): string {
+  return String(n).replace(/[0-9]/g, d => SUPER_DIGITS.charAt(Number(d)));
+}
 type DisplayBlock = {
   runs: StoryRun[];
   id: string;
@@ -169,7 +173,7 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
       if(!Number.isSafeInteger(n)||n<1)continue
       if(marks.has(n)&&marks.get(n)?.url!==source.url){marks.set(n,null);continue}
       ids.set(n,ref.id??'')
-      marks.set(n,{text:'['+n+']',title:source.title,url:source.url,route:ref.target_kind==='story'?ref.route!:'',
+      marks.set(n,{text:String(n),sup:superDigits(n),title:source.title,url:source.url,route:ref.target_kind==='story'?ref.route!:'',
         excerpt:source.excerpt,pigmentQuote:""})
     }
   }
@@ -205,11 +209,24 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
   function inline(text:string){
     const runs:StoryRun[]=[]
     let start=0
-    const plain=(text:string)=>{if(text)runs.push({text,pigmentQuote:'',title:'',url:'',route:'',excerpt:''})}
+    const plain=(t:string)=>{if(t)runs.push({text:t,sup:'',pigmentQuote:'',title:'',url:'',route:'',excerpt:''})}
     for(const hit of text.matchAll(markers)){
       const mark=marks.get(Number(hit[1]))
       if(!mark)continue
-      plain(text.slice(start,hit.index))
+      let seg=text.slice(start,hit.index)
+      const prev=runs.at(-1)
+      if(prev?.url && /^[ \t]*$/.test(seg)){
+        plain('\u2060\u202F\u2060')
+      }else{
+        if(prev?.url && /^[,.;:!?)]/.test(seg))seg='\u2060'+seg
+        const glued=seg.replace(/[ \t]+$/,'')
+        if(glued){
+          plain(glued+'\u2060')
+        }else if(prev && !prev.url && prev.text){
+          prev.text=prev.text.replace(/[ \t]+$/,'')
+          if(prev.text && !prev.text.endsWith('\u2060'))prev.text+='\u2060'
+        }
+      }
       const id=ids.get(Number(hit[1]))
       const matches=id?groups.get(id):undefined
       const offset=offsets.get(id??'')??0
@@ -220,7 +237,9 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
       runs.push({...mark,excerpt:snapshot||mark.excerpt,pigmentQuote:snapshot||mark.pigmentQuote})
       start=hit.index!+hit[0].length
     }
-    plain(text.slice(start))
+    let tail=text.slice(start)
+    if(runs.at(-1)?.url && /^[,.;:!?)]/.test(tail))tail='\u2060'+tail
+    plain(tail)
     return runs
   }
   return blocks.map((block, index) => {

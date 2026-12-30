@@ -3,7 +3,9 @@ import {withDeadline} from './timeout-host.ts'
 
 type Item={id:string,target:string,focus:string[],label:string,value:string,detail:string}
 type Edge={from:number,to:number,path:string,relation:string}
-type Inline={bold:boolean,italic:boolean,mono:boolean,kind:string,text:string,source:string,title:string,excerpt:string,url:string}
+type Inline={bold:boolean,italic:boolean,mono:boolean,kind:string,text:string,sup:string,source:string,title:string,excerpt:string,url:string}
+const SUPER_DIGITS='⁰¹²³⁴⁵⁶⁷⁸⁹'
+function superDigits(n:number):string{return String(n).replace(/[0-9]/g,d=>SUPER_DIGITS.charAt(Number(d)))}
 type GridRow={cells:{text:string,numeric:boolean,date:string}[]}
 export type Panel={runs:Inline[],grid:GridRow[],initial:ReturnType<typeof displayScenario>,model:string,image:string,alt:string,block:string,section:string,kind:string,title:string,detail:string,items:Item[],edges:Edge[],bars:{x:number,y:number,w:number,h:number}[],lines:{d:string}[],dots:{x:number,y:number}[]}
 function panel(section:string,kind:string,title:string,detail=''):Panel{
@@ -154,12 +156,24 @@ export function documentPanels(schema:string,nodes:unknown,visibleToAll:boolean,
    }catch{/* Source without a web destination. */}
  }
  function inline(row:Panel,kind:string,text:string,source='',marks:string[]=[]){
+   let sup=''
    if(source){
      if(row.runs.at(-1)?.source===source)return
      if(!numbers.has(source))numbers.set(source,numbers.size+1)
-     text='['+numbers.get(source)+']'
+     const num=numbers.get(source)!
+     text=String(num)
+     sup=superDigits(num)
+     const prev=row.runs.at(-1)
+     if(prev?.source){
+       row.runs.push({kind:'text',text:'\u2060\u202F\u2060',sup:'',source:'',title:'',excerpt:'',url:'',bold:false,italic:false,mono:false})
+     }else if(prev && !prev.source && prev.text){
+       prev.text=prev.text.replace(/[ \t]+$/,'')
+       if(prev.text && !prev.text.endsWith('\u2060'))prev.text+='\u2060'
+     }
+   }else if(row.runs.at(-1)?.source && /^[,.;:!?)]/.test(text)){
+     text='\u2060'+text
    }
-   if(text)row.runs.push({kind,text,source,title:'',url:'',excerpt:'',...links.get(source),
+   if(text)row.runs.push({kind,text,sup,source,title:'',url:'',excerpt:'',...links.get(source),
      bold:row.kind==='heading'||kind==='strong'||marks.includes('strong'),
      italic:row.kind==='blockquote'||kind==='emph'||marks.some(m=>m==='emphasis'||m==='em'||m==='italic'),
      mono:row.kind==='code_block'||kind==='code'||marks.includes('code')})

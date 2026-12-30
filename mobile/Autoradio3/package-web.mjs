@@ -150,6 +150,8 @@ export function scopedHTML(input) {
 [data-testid="radio-page"]{scroll-padding-bottom:var(--radio-clear)}
 #radio-panes{scroll-behavior:var(--panes-scroll)}
 [data-testid="reader-page"]{user-select:text}
+[data-testid^="reader-cite-"],[data-testid="typed-citation"],[data-testid="typed-citation-plain"]{vertical-align:super!important;font-size:.68em!important;line-height:0!important;white-space:nowrap!important;font-variant-numeric:lining-nums;padding:0 .14em}
+[data-testid^="reader-cite-"],[data-testid="typed-citation"]{cursor:pointer}
 @media(min-width:840px){[data-testid="desk-scroll"],[data-testid="workspace-scroll"]{overflow-y:auto!important}}
  /* Keep phone input text at its authored size, without restricting page zoom. */
 [data-testid="theme-root"] :is(input,textarea):not([data-testid="texture-source"]):not([data-testid="mail-body"]){font-size:max(var(--entry-minimum,17px),1rem)!important;font-family:system-ui,sans-serif!important}

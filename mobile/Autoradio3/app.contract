@@ -161,7 +161,7 @@ type RenderBlock = {
   text_hash: string,
 }
 
-type StoryRun = {pigmentQuote:string, text:string, title:string, route:string, url:string, excerpt:string}
+type StoryRun = {pigmentQuote:string, text:string, sup:string, title:string, route:string, url:string, excerpt:string}
 type EvidencePolicy = {route:string?, visibility:string?}
 type EvidenceRef = {quote:string?}
 type Evidence = {ref:EvidenceRef?, anchor_id:string?, source_entity_id:string?, snapshot_text:string?, access_policy:EvidencePolicy?}
@@ -294,7 +294,7 @@ type Prediction = { name: string, text: string, unit: string, ok: bool, error: s
 type Projection = { model: string, params: Variable[], outs: Prediction[] }
 type Forecast = { params: Variable[], outs: Prediction[] }
 type Projections = { rows: Projection[] }
-type DocumentRun = { bold: bool, italic: bool, mono: bool, kind: string, text: string, source: string, title: string, excerpt: string, url: string }
+type DocumentRun = { bold: bool, italic: bool, mono: bool, kind: string, text: string, sup: string, source: string, title: string, excerpt: string, url: string }
 type GridCell = { text: string, numeric: bool, date: string }
 type GridLine = { cells: GridCell[] }
 type DeskRow = { runs: DocumentRun[], grid: GridLine[], initial: Forecast, model: string, image: string, alt: string, block: string, section: string, kind: string, title: string, detail: string, items: PanelItem[], edges: PanelEdge[], bars: PanelBar[], lines: PanelLine[], dots: PanelDot[] }
@@ -3419,7 +3419,7 @@ component App:
                               if illustration.credit != "":
                                 text illustration.credit font-size=13 color=theme.muted testId="reader-art-credit"
                           if typedStory:
-                            DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=diagrams, scope=resolved.route.permalink, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read)
+                            DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=diagrams, scope=resolved.route.permalink, coats=deskCoats, measure=deskSize, body=theme.paper2, ink=theme.fg, muted=theme.muted, accent=theme.accent, second=theme.accent2, readClass=theme.read, web=(page.platform == "web"))
                             if failed(diagrams):
                               button "Retry document" appearance="none" press=reloadDiagrams color=theme.accent min-height=44 testId="retry-document"
                             elif !pending(diagrams) && diagrams.length == 0:
@@ -3427,14 +3427,14 @@ component App:
                           elif resolved.artifact.render_model.length == 0:
                             text (resolved.artifact.content == "" ? "This revision has no display blocks." : resolved.artifact.content) class=theme.read font-size=(18) line-height=1.62 color=theme.fg testId="reader-content"
                           for block in blocks key=`${block.spanId}|${block.id}`:
-                            box display="block" width="100%" class=theme.read font-size=(block.kind == "heading" ? 23 : 19) font-weight=(block.kind == "heading" ? 700 : 400) font-style=(block.kind == "quote" ? "italic" : "normal") line-height=1.58 color=theme.fg testId=`reader-block-${block.id}`:
+                            text width="100%" class=theme.read font-size=(block.kind == "heading" ? 23 : 19) font-weight=(block.kind == "heading" ? 700 : 400) font-style=(block.kind == "quote" ? "italic" : "normal") line-height=1.58 overflow-wrap="break-word" color=theme.fg testId=`reader-block-${block.id}`:
                               if block.kind == "list_item":
                                 text "• " color=theme.accent
                               for run, i in block.runs key=i:
                                 if run.url == "":
                                   text run.text
                                 else:
-                                  button run.text focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) appearance="none" padding="2px 5px" color=theme.accent font-size=16
+                                  text (page.platform == "web" ? run.text : run.sup) role="button" focus=claimWindowControl press=toggleCitation(`${resolved.route.permalink}|${block.id}|${i}`, run.route, run.url, run.pigmentQuote) testId=`reader-cite-${block.id}-${i}` aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(citation == `${resolved.route.permalink}|${block.id}|${i}`) color=theme.accent font-weight=600
                             for run, i in block.runs key=i:
                               if run.url != "" && citation == `${resolved.route.permalink}|${block.id}|${i}`:
                                 column testId="reader-field-expanded" width="100%" position="relative" z-index=0 margin="12px 0" padding=18 gap=8 box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2):
@@ -4092,7 +4092,7 @@ component SimplexMark(hero: bool, size: number, active: bool, tray: bool, closed
         for blade in polys key=blade.id:
           polygon points=blade.pts fill=ink
 
-component DocumentFlow(predictions: Projection[], adjust: action(string, number), defaults: action(string), rows: DeskRow[], scope: string, coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string):
+component DocumentFlow(predictions: Projection[], adjust: action(string, number), defaults: action(string), rows: DeskRow[], scope: string, coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string, web: bool):
   state target = ""
   state focused: string[] = []
   action point(item: PanelItem):
@@ -4101,9 +4101,9 @@ component DocumentFlow(predictions: Projection[], adjust: action(string, number)
   view:
     column width="100%" gap=28 padding="18px 10px" box-sizing="border-box":
       for item, n in rows key=`${scope}|${n}`:
-        DocumentBlock(predictions=predictions, adjust=adjust, defaults=defaults, item=item, n=n, point=point, highlights=(target == scope + "|" + item.block ? focused : []), coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
+        DocumentBlock(predictions=predictions, adjust=adjust, defaults=defaults, item=item, n=n, point=point, highlights=(target == scope + "|" + item.block ? focused : []), coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass, web=web)
 
-component DocumentBlock(predictions: Projection[], adjust: action(string, number), defaults: action(string), item: DeskRow, n: number, point: action(PanelItem), highlights: string[], coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string):
+component DocumentBlock(predictions: Projection[], adjust: action(string, number), defaults: action(string), item: DeskRow, n: number, point: action(PanelItem), highlights: string[], coats: FieldLayer[], measure: action(number, number), body: string, ink: string, muted: string, accent: string, second: string, readClass: string, web: bool):
   state expanded = -1
   action cite(index: number):
     expanded = expanded == index ? -1 : index
@@ -4129,11 +4129,13 @@ component DocumentBlock(predictions: Projection[], adjust: action(string, number
         elif item.kind != "para" && item.kind != "paragraph" && item.kind != "heading" && item.kind != "bullet_list" && item.kind != "ordered_list" && item.kind != "code_block" && item.kind != "blockquote":
           TexturePanel(block=item, highlight=point, focusIds=highlights, seed=`document-panel-${n}`, coats=coats, measure=measure, body=body, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
         if item.runs.length > 0:
-          box testId="typed-prose" width="100%" display="block" class=readClass font-size=(item.kind == "heading" ? 23 : 18) font-weight=(item.kind == "heading" ? 700 : 400) color=ink line-height=1.55 white-space="pre-wrap" overflow-wrap="anywhere" padding-left=(item.kind == "blockquote" ? 16 : 0) box-sizing="border-box":
+          text testId="typed-prose" width="100%" class=readClass font-size=(item.kind == "heading" ? 23 : 18) font-weight=(item.kind == "heading" ? 700 : 400) color=ink line-height=1.55 white-space="pre-wrap" overflow-wrap="break-word" padding-left=(item.kind == "blockquote" ? 16 : 0) box-sizing="border-box":
             for run, j in item.runs key=j:
               if run.url != "":
-                button run.text press=cite(j) aria-expanded=(expanded == j) appearance="none" color=accent font-size=14 testId="typed-citation"
-              elif run.source != "" || run.kind == "date":
+                text (web ? run.text : run.sup) role="button" press=cite(j) aria-label=`Source ${run.text} · ${run.title}` aria-expanded=(expanded == j) color=accent font-weight=600 testId="typed-citation"
+              elif run.source != "":
+                text (web ? run.text : run.sup) color=muted font-weight=600 testId="typed-citation-plain"
+              elif run.kind == "date":
                 text run.text font-size=14 color=muted font-family="system-ui"
               elif run.mono:
                 text run.text font-family="ui-monospace" font-size=15 font-weight=(run.bold ? 700 : 400) font-style=(run.italic ? "italic" : "normal")
@@ -4751,7 +4753,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                       box testId=(formatted?.slot ?? "") width="100%" height=520 flex-shrink=0
                 elif listing.panels.length > 0:
                   column width="100%" max-width=720 testId=`body-${area}`:
-                    DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=listing.panels, scope=ticket, coats=coats, measure=measure, body=paper, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass)
+                    DocumentFlow(predictions=projected, adjust=adjust, defaults=defaults, rows=listing.panels, scope=ticket, coats=coats, measure=measure, body=paper, ink=ink, muted=muted, accent=accent, second=second, readClass=readClass, web=web)
                 elif listing.preview.length > 0:
                   column width="100%" max-width=720 gap=14 testId=`body-${area}`:
                     for part, i in listing.preview key=i:

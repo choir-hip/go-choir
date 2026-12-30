@@ -95,7 +95,9 @@ test('mixed reading preserves reference markers, grid cells and chart annotation
  expect(matrix.grid.length).toBeGreaterThan(1)
  const prose=read('the v1 prose subset')
  expect(prose.map(p=>p.kind)).toEqual(['heading','paragraph','bullet_list','ordered_list','blockquote','code_block','horizontal_rule','embed'])
- expect(prose[1].runs.map(r=>r.text).join('')).toContain('[1]')
+ expect(prose[1].runs.map(r=>r.text).join('')).toContain('\u20601')
+ expect(prose[1].runs.find(r=>r.source)?.sup).toBe('¹')
+ expect(prose[1].runs.find(r=>r.source)?.text).toBe('1')
  expect(JSON.stringify(read('v4 visualizations'))).toContain('Batch landed')
 })
 
