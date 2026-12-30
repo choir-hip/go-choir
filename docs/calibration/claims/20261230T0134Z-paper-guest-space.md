@@ -6,7 +6,11 @@ kind: experiment
 p: 0.68
 settle_by: 2026-12-30T04:00Z
 evidence_source: check-live-paper-health and authorized runtime observability after the guest sweep
-status: open
+status: settled
+settled: 2026-12-30T01:55Z
+outcome: true
+evidence: Dec 30 01:55:41 UTC scripts/check-live-paper-health passed on 5b6fc026175a after boot. Authorized guest observability gave 67108864 WAL bytes and 26270461952 available, up 11629297664 bytes. The prediction was recorded locally after deployment started and before this reading.
+brier: 0.1024
 ---
 
 On the first health and observability reading at least seven minutes after
