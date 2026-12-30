@@ -62,6 +62,7 @@ path mobile/exact-package/apple/AutoradioModule+Deck.swift the deck's names for 
 path mobile/AutoradioKit/Sources/AutoradioKit/TakeSession.swift the take recorder: microphone, recogniser and player behind four protocols
 path mobile/AutoradioKit/Sources/AutoradioKit/Choir/ClipFingerprint.swift clip fingerprinting over decoded PCM
 path mobile/AutoradioKit/Sources/AutoradioKit/Choir/ClipLocator.swift finding a clip again in served audio by its fingerprint
+path mobile/Autoradio3/narration/android/Speech.kt Android TextToSpeech.synthesizeToFile renders the selected summary using the installed system voice for Exact audio
 path mobile/exact-package/android/ClipFingerprint.kt Android twin of the clip fingerprint over decoded PCM (owner clip-fingerprinting rule, same as iOS ClipFingerprint.swift)
 path mobile/exact-package/android/ClipLocator.kt Android locating of a clip again in served audio by fingerprint: ranged fetch, window shift, phase search, whole-frame MP3 cut and cache file
 path mobile/exact-package/android/AndroidClipDecoder.kt Android platform MediaExtractor/MediaCodec decode of a fetched MP3 window to 16 kHz mono PCM (only the platform has the decoder; AVFoundation on iOS)

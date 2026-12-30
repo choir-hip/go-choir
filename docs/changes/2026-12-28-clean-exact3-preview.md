@@ -2725,8 +2725,15 @@ On the Moto G Stylus 5G (2023), the revised APK exposed the system
 player and the background probe saw 3,995 ms paused, 3,998 ms playing
 and 5,819 ms paused for the same story. Onscreen Pause, Resume and Stop
 also worked. See the [replay](../evidence/k26-ui-perf-2026-12-29.md#media-controls-on-a-physical-android-phone).
-The iOS completion correction still needs simulator proof.
+The final iPhone and iPad simulator builds produced non-silent speech,
+reused the file through Pause and Resume and removed it on Stop.
+The iPhone also advanced in foreground in the preceding build. Physical
+Apple playback and continuous background advance remain unproved.
 
 On a file write failure the Apple completion closure must keep the
 synthesizer until Stop detaches the delegate and cancels production.
 Only successful completion can release it directly.
+
+CI 52652736901 counted 140 lines of Android device speech as general
+native code. Declare Speech.kt alone on the voice list. The gate then
+passes with the existing ceiling. Revert the declaration with the provider.
