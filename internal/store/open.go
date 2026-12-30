@@ -492,8 +492,10 @@ func (s *Store) Reopen(path string) error {
 	s.resumeLeaseWork()
 	s.kickLeaseRowOntoTape()
 	// The event index window's catch-up (event_index_trim.go) and independent
-	// WAL maintenance (wal_maintenance.go) for the adopted store.
+	// WAL maintenance (wal_maintenance.go) for the adopted store. Clear prior
+	// store WAL maintenance counters before starting on the adopted database.
 	s.startProjectionBatchCatchUp()
+	s.resetWALMaintenanceStats()
 	s.startWALMaintenance()
 	return nil
 }
@@ -502,6 +504,13 @@ func (s *Store) Reopen(path string) error {
 // transaction still holds the write connection after the close deadline,
 // Close fails closed with ErrCloseLeftOpen and leaves the store serving.
 func (s *Store) Close() error {
+	return s.closeWithDeadline(time.Now().Add(closeDeadline))
+}
+
+func (s *Store) closeWithDeadline(deadline time.Time) error {
+	if s == nil {
+		return nil
+	}
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
 	if s.closedOK {
@@ -520,13 +529,13 @@ func (s *Store) Close() error {
 	if tape := s.projectionTape; tape != nil {
 		tape.appender.InterruptDetachedWork()
 	}
-	deadline := time.Now().Add(closeDeadline)
 	// The lease goroutines and independent WAL maintenance worker end before
 	// the write connection is pinned (a statement or maintenance connection in
 	// flight would hold the database across Close).
 	s.drainLeaseWork(deadline)
 	if err := s.stopWALMaintenance(deadline); err != nil {
 		s.resumeLeaseWork()
+		s.startWALMaintenance()
 		if telemetryStopped {
 			s.resumeTelemetry()
 		}

@@ -41,15 +41,15 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 )
 
-var (
-	// walMaintenanceTriggerBytes is the WAL file size above which the
+const (
+	// defaultWALMaintenanceTriggerBytes is the WAL file size above which the
 	// independent maintenance worker runs a relief cycle (2x the 64 MiB
 	// journal_size_limit so ordinary steady-state WAL opens no extra conn).
-	walMaintenanceTriggerBytes int64 = 2 * dbx.SQLiteJournalSizeLimit
-	// walMaintenanceInterval is the steady-state check interval.
-	walMaintenanceInterval = 30 * time.Second
-	// walMaintenanceMaxBackoff caps exponential backoff after consecutive errors.
-	walMaintenanceMaxBackoff = 10 * time.Minute
+	defaultWALMaintenanceTriggerBytes int64 = 2 * dbx.SQLiteJournalSizeLimit
+	// defaultWALMaintenanceInterval is the steady-state check interval.
+	defaultWALMaintenanceInterval = 30 * time.Second
+	// defaultWALMaintenanceMaxBackoff caps exponential backoff after consecutive errors.
+	defaultWALMaintenanceMaxBackoff = 10 * time.Minute
 	// walMaintenanceCycleTimeout bounds one relief cycle end-to-end.
 	walMaintenanceCycleTimeout = 2 * time.Minute
 	// walMaintenanceMaxPassiveRounds bounds Stage 1 PASSIVE catch-up rounds
@@ -67,31 +67,61 @@ var (
 	// walMaintenanceResetRetryPause yields briefly between non-waiting reset
 	// attempts so concurrent commits and short readers clear naturally.
 	walMaintenanceResetRetryPause = 25 * time.Millisecond
-
-	// Test seams (nil in production; accessed via helpers so tests toggling
-	// hooks while a background worker runs remain race-free).
-	walMaintenanceHooksMu           sync.RWMutex
-	walMaintenanceOpenHook          func(statePath string) (*sql.DB, error)
-	walMaintenanceBeforePassiveHook func(round int)
-	walMaintenanceBeforeResetHook   func(attempt int)
 )
 
-func getWALMaintenanceOpenHook() func(string) (*sql.DB, error) {
-	walMaintenanceHooksMu.RLock()
-	defer walMaintenanceHooksMu.RUnlock()
-	return walMaintenanceOpenHook
+// walMaintenanceConfig holds per-store tuning overrides and test hooks under
+// walMaintenanceState.mu so tests never mutate package globals or race across
+// stores. Zero fields fall back to the defaultWALMaintenance* constants.
+type walMaintenanceConfig struct {
+	triggerBytes  int64
+	interval      time.Duration
+	maxBackoff    time.Duration
+	openHook      func(statePath string) (*sql.DB, error)
+	beforePassive func(round int)
+	beforeReset   func(attempt int)
 }
 
-func getWALMaintenanceBeforePassiveHook() func(int) {
-	walMaintenanceHooksMu.RLock()
-	defer walMaintenanceHooksMu.RUnlock()
-	return walMaintenanceBeforePassiveHook
+func (s *Store) walMaintenanceSettings() walMaintenanceConfig {
+	cfg := walMaintenanceConfig{
+		triggerBytes: defaultWALMaintenanceTriggerBytes,
+		interval:     defaultWALMaintenanceInterval,
+		maxBackoff:   defaultWALMaintenanceMaxBackoff,
+	}
+	if s == nil {
+		return cfg
+	}
+	s.walMaint.mu.Lock()
+	defer s.walMaint.mu.Unlock()
+	if s.walMaint.cfg.triggerBytes > 0 {
+		cfg.triggerBytes = s.walMaint.cfg.triggerBytes
+	}
+	if s.walMaint.cfg.interval > 0 {
+		cfg.interval = s.walMaint.cfg.interval
+	}
+	if s.walMaint.cfg.maxBackoff > 0 {
+		cfg.maxBackoff = s.walMaint.cfg.maxBackoff
+	}
+	cfg.openHook = s.walMaint.cfg.openHook
+	cfg.beforePassive = s.walMaint.cfg.beforePassive
+	cfg.beforeReset = s.walMaint.cfg.beforeReset
+	return cfg
 }
 
-func getWALMaintenanceBeforeResetHook() func(int) {
-	walMaintenanceHooksMu.RLock()
-	defer walMaintenanceHooksMu.RUnlock()
-	return walMaintenanceBeforeResetHook
+func (s *Store) configureWALMaintenance(fn func(*walMaintenanceConfig)) {
+	if s == nil || fn == nil {
+		return
+	}
+	m := &s.walMaint
+	m.mu.Lock()
+	fn(&m.cfg)
+	wake := m.wake
+	m.mu.Unlock()
+	if wake != nil {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // WALMaintenanceCycle records one independent maintenance relief cycle.
@@ -127,16 +157,21 @@ type WALMaintenanceStats struct {
 }
 
 type walMaintenanceState struct {
-	mu            sync.Mutex
-	cancel        context.CancelFunc
-	done          chan struct{}
-	activeWorkers int
-	stats         WALMaintenanceStats
-	cycleActive   atomic.Bool
+	mu             sync.Mutex
+	cancel         context.CancelFunc
+	done           chan struct{}
+	wake           chan struct{}
+	activeWorkers  int
+	stopping       bool
+	canceled       bool
+	restartOnDrain bool
+	cfg            walMaintenanceConfig
+	stats          WALMaintenanceStats
+	cycleActive    atomic.Bool
 }
 
-func openWALMaintenanceDB(statePath string) (*sql.DB, error) {
-	if fn := getWALMaintenanceOpenHook(); fn != nil {
+func (s *Store) openWALMaintenanceDB(statePath string) (*sql.DB, error) {
+	if fn := s.walMaintenanceSettings().openHook; fn != nil {
 		return fn(statePath)
 	}
 	return defaultOpenWALMaintenanceDB(statePath)
@@ -161,11 +196,13 @@ func defaultOpenWALMaintenanceDB(statePath string) (*sql.DB, error) {
 }
 
 func walMaintenanceBackoff(consecutiveFailures int64) time.Duration {
-	base := walMaintenanceInterval
+	return walMaintenanceBackoffWith(defaultWALMaintenanceInterval, defaultWALMaintenanceMaxBackoff, consecutiveFailures)
+}
+
+func walMaintenanceBackoffWith(base, maxD time.Duration, consecutiveFailures int64) time.Duration {
 	if base <= 0 {
 		base = time.Second
 	}
-	maxD := walMaintenanceMaxBackoff
 	if maxD < base {
 		maxD = base
 	}
@@ -182,25 +219,20 @@ func walMaintenanceBackoff(consecutiveFailures int64) time.Duration {
 	return d
 }
 
-// startWALMaintenance launches the single independent WAL maintenance worker
-// for an open store. Calling it repeatedly or concurrently is idempotent and
-// never spawns overlapping workers.
-func (s *Store) startWALMaintenance() {
-	if s == nil || s.statePath == "" {
-		return
-	}
+// launchWALMaintenanceLocked starts a single worker goroutine. Caller MUST
+// hold s.walMaint.mu and ensure s.walMaint.done == nil.
+func (s *Store) launchWALMaintenanceLocked() {
 	m := &s.walMaint
-	m.mu.Lock()
-	if m.cancel != nil {
-		m.mu.Unlock()
-		return
+	if m.wake == nil {
+		m.wake = make(chan struct{}, 1)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	wake := m.wake
 	m.cancel = cancel
 	m.done = done
+	m.canceled = false
 	m.activeWorkers = 1
-	m.mu.Unlock()
 
 	go func() {
 		defer func() {
@@ -208,47 +240,112 @@ func (s *Store) startWALMaintenance() {
 			if m.done == done {
 				m.cancel = nil
 				m.done = nil
+				m.canceled = false
 				m.activeWorkers = 0
+				if m.restartOnDrain && !m.stopping {
+					m.restartOnDrain = false
+					s.launchWALMaintenanceLocked()
+				}
 			}
 			m.mu.Unlock()
 			close(done)
 		}()
-		s.runWALMaintenanceLoop(ctx)
+		s.runWALMaintenanceLoop(ctx, wake)
 	}()
+}
+
+// startWALMaintenance launches the single independent WAL maintenance worker
+// for an open store. Calling it repeatedly or concurrently is idempotent and
+// never spawns overlapping workers. If a prior Close timed out leaving a
+// canceled worker still draining, startWALMaintenance schedules an automatic
+// restart upon drain unless a subsequent Close cancels it.
+func (s *Store) startWALMaintenance() {
+	if s == nil || s.statePath == "" {
+		return
+	}
+	m := &s.walMaint
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stopping = false
+	if m.done != nil {
+		if m.canceled {
+			m.restartOnDrain = true
+		}
+		return
+	}
+	m.restartOnDrain = false
+	s.launchWALMaintenanceLocked()
 }
 
 // stopWALMaintenance cancels the background WAL maintenance worker and waits
 // up to deadline for it (and any in-flight maintenance connection) to exit.
-// Never holds walMaint.mu across channel waits.
+// Any pending restart-on-drain from a prior timed-out Close is cleared so a
+// subsequent Close never races with a restarting worker. Never holds
+// walMaint.mu across channel waits.
 func (s *Store) stopWALMaintenance(deadline time.Time) error {
 	if s == nil {
 		return nil
 	}
 	m := &s.walMaint
-	m.mu.Lock()
-	cancel, done := m.cancel, m.done
-	m.mu.Unlock()
-	if cancel == nil || done == nil {
-		return nil
-	}
-	cancel()
-	wait := time.Until(deadline)
-	if wait <= 0 {
+	for {
+		m.mu.Lock()
+		m.stopping = true
+		m.restartOnDrain = false
+		cancel, done := m.cancel, m.done
+		if done != nil {
+			m.canceled = true
+		}
+		m.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if done == nil {
+			return nil
+		}
+		wait := time.Until(deadline)
+		if wait <= 0 {
+			select {
+			case <-done:
+				continue
+			default:
+				return errors.New("wal maintenance worker did not exit before close deadline")
+			}
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-done:
-			return nil
-		default:
+			timer.Stop()
+		case <-timer.C:
 			return errors.New("wal maintenance worker did not exit before close deadline")
 		}
 	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	select {
-	case <-done:
-		return nil
-	case <-timer.C:
-		return errors.New("wal maintenance worker did not exit before close deadline")
+}
+
+func (s *Store) resetWALMaintenanceStats() {
+	if s == nil {
+		return
 	}
+	s.walMaint.mu.Lock()
+	s.walMaint.stats = WALMaintenanceStats{}
+	s.walMaint.mu.Unlock()
+}
+
+func (s *Store) walMaintenanceDoneChan() <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	s.walMaint.mu.Lock()
+	defer s.walMaint.mu.Unlock()
+	return s.walMaint.done
+}
+
+func (s *Store) walMaintenanceIsStopping() bool {
+	if s == nil {
+		return false
+	}
+	s.walMaint.mu.Lock()
+	defer s.walMaint.mu.Unlock()
+	return s.walMaint.stopping
 }
 
 func (s *Store) walMaintenanceWorkersActive() int {
@@ -270,7 +367,11 @@ func (s *Store) walMaintenanceStatsSnapshot() *WALMaintenanceStats {
 	if st.Runs == 0 && st.OverlapSkips == 0 && st.Errors == 0 {
 		return nil
 	}
-	st.TriggerBytes = walMaintenanceTriggerBytes
+	if s.walMaint.cfg.triggerBytes > 0 {
+		st.TriggerBytes = s.walMaint.cfg.triggerBytes
+	} else {
+		st.TriggerBytes = defaultWALMaintenanceTriggerBytes
+	}
 	if st.LastMaintenance != nil {
 		cp := *st.LastMaintenance
 		st.LastMaintenance = &cp
@@ -278,18 +379,23 @@ func (s *Store) walMaintenanceStatsSnapshot() *WALMaintenanceStats {
 	return &st
 }
 
-func (s *Store) runWALMaintenanceLoop(ctx context.Context) {
+func (s *Store) runWALMaintenanceLoop(ctx context.Context, wake <-chan struct{}) {
 	var consecutiveFailures int64
 	for {
-		wait := walMaintenanceBackoff(consecutiveFailures)
+		cfg := s.walMaintenanceSettings()
+		wait := walMaintenanceBackoffWith(cfg.interval, cfg.maxBackoff, consecutiveFailures)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case <-wake:
+			timer.Stop()
+			continue
 		case <-timer.C:
 		}
-		if s.walFileBytes() <= walMaintenanceTriggerBytes {
+		cfg = s.walMaintenanceSettings()
+		if s.walFileBytes() <= cfg.triggerBytes {
 			consecutiveFailures = 0
 			continue
 		}
@@ -307,13 +413,16 @@ func (s *Store) runWALMaintenanceLoop(ctx context.Context) {
 func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 	started := time.Now()
 	cyc := WALMaintenanceCycle{
-		At:        started.UTC(),
-		WALBefore: s.walFileBytes(),
+		At: started.UTC(),
 	}
 	if s == nil || s.statePath == "" {
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
 		return cyc
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cyc.WALBefore = s.walFileBytes()
 	if !s.walMaint.cycleActive.CompareAndSwap(false, true) {
 		cyc.SkippedOverlap = true
 		cyc.WALAfter = cyc.WALBefore
@@ -323,7 +432,8 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 	}
 	defer s.walMaint.cycleActive.Store(false)
 
-	if cyc.WALBefore <= walMaintenanceTriggerBytes {
+	cfg := s.walMaintenanceSettings()
+	if cyc.WALBefore <= cfg.triggerBytes {
 		cyc.WALAfter = cyc.WALBefore
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
 		return cyc
@@ -339,7 +449,7 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 	cycleCtx, cancel := context.WithTimeout(ctx, walMaintenanceCycleTimeout)
 	defer cancel()
 
-	maintDB, err := openWALMaintenanceDB(s.statePath)
+	maintDB, err := s.openWALMaintenanceDB(s.statePath)
 	if err != nil {
 		cyc.Error = fmt.Sprintf("open maintenance db: %v", err)
 		cyc.WALAfter = s.walFileBytes()
@@ -397,7 +507,7 @@ passiveLoop:
 			cyc.Error = err.Error()
 			break passiveLoop
 		}
-		if fn := getWALMaintenanceBeforePassiveHook(); fn != nil {
+		if fn := s.walMaintenanceSettings().beforePassive; fn != nil {
 			fn(round)
 		}
 		var busy, logFrames, checkpointed int64
@@ -492,7 +602,7 @@ passiveLoop:
 					break resetLoop
 				}
 			}
-			if fn := getWALMaintenanceBeforeResetHook(); fn != nil {
+			if fn := s.walMaintenanceSettings().beforeReset; fn != nil {
 				fn(attempt)
 			}
 			cyc.ResetAttempted = true

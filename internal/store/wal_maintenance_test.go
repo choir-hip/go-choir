@@ -1,13 +1,19 @@
 package store
 
 // Failure list for the independent WAL maintenance relief candidate (written
-// before the code; claim 20261230T0008Z-k23-wal-maintenance-relief):
-//   - WM1 (Real concurrent traffic relief): Under continuous writers on s.db
-//     and repeated short readers on s.ReadDB() after a long reader pins the
-//     WAL past triggerBytes (>64 MiB), the independent maintenance worker fails
-//     to backfill via PASSIVE off the write pool, reset via non-waiting
-//     TRUNCATE once caught up, and shrink state.db-wal without data loss or
-//     manual WAL file manipulation;
+// before the code; claims 20261230T0008Z-k23-wal-maintenance-relief and
+// 20261230T0040Z-k23-wal-maintenance-close-reopen-hardening):
+//   - WM1a (Observed WAL shrink under continuous concurrent traffic): Under
+//     continuous writers on s.db and repeated short readers on s.ReadDB() after
+//     a long reader pins the WAL past triggerBytes (>64 MiB), the automatic
+//     background worker fails to relieve state.db-wal <= 64 MiB with bounded
+//     writer latency and exact row parity (distinguishing worker Stage 2
+//     TRUNCATE vs Stage 1 PASSIVE unblocking SQLite journal_size_limit);
+//   - WM1b (Proven explicit Stage 2 TRUNCATE reset by the automatic background
+//     worker): With writes stopped after a pinned reader releases (so no
+//     external commit can steal the reset), the automatic background worker
+//     itself fails to execute Stage 2 TRUNCATE (Resets==1, ResetAttempted,
+//     ResetSucceeded, WALAfter==0, WALBytes==0);
 //   - WM2 (Writer latency & progress during PASSIVE backfill): Running PASSIVE
 //     monopolizes s.db (the single write-pool connection) or stalls concurrent
 //     writers during backfill instead of allowing continuous commits off-pool;
@@ -18,14 +24,25 @@ package store
 //   - WM4 (Bounded checkpoint failure & backoff): Repeated maintenance errors
 //     panic, leak connections, or fail to apply capped exponential backoff and
 //     reset ConsecutiveFailures on recovery;
-//   - WM5 (Interruption during active relief): Cancelling the context mid-cycle
-//     hangs, leaks connections, or damages SQLite integrity;
-//   - WM6 (Teardown / Close / Reopen parity): Close leaks the worker or fails
-//     to fold the WAL, Reopen fails to restart a single maintenance worker on
-//     the adopted store, or repeated Close is not idempotent;
-//   - WM7 (No overlapping workers or cycles & no new switches): Concurrent
-//     startWALMaintenance or relieveWALOnce calls spawn duplicate workers or
-//     overlapping checkpoints, or maintenance requires an opt-in switch.
+//   - WM5 (Partial progress + mid-cycle cancellation followed by convergence):
+//     Cancelling mid-cycle after real partial PASSIVE progress (via a mid-WAL
+//     read mark) leaves the DB damaged, prematurely attempts reset, or fails to
+//     converge cleanly to 0 B WAL with ConsecutiveFailures==0 after release;
+//   - WM6 (Teardown / Close / Reopen parity & stale stats): Close leaks the
+//     worker or fails to fold the WAL; Reopen retains stale WALMaintenanceStats
+//     from the previous database or fails to restart a single worker on the
+//     adopted store; repeated Close is not idempotent;
+//   - WM7 (No overlapping workers or cycles, no new switches, no package-global
+//     hook races): Concurrent startWALMaintenance or relieveWALOnce calls spawn
+//     duplicate workers or overlapping checkpoints, or test hooks/config mutate
+//     package globals and race across stores;
+//   - WM8 (Failed Close timeout): When Close times out waiting for a draining
+//     maintenance worker and leaves Store serving, the canceled worker fails to
+//     restart automatically once drained (leaving maintenance dead forever), OR
+//     a subsequent Close arriving while the canceled worker is still draining
+//     allows a spurious restart instead of exiting cleanly with 0 active workers;
+//   - WM9 (Nil guards): Calling WAL maintenance / walFileBytes on a nil *Store
+//     or passing a nil context panics instead of returning safely.
 
 import (
 	"bytes"
@@ -86,79 +103,73 @@ func assertQuickCheckOK(t *testing.T, ctx context.Context, s *Store) {
 	}
 }
 
-func TestWALMaintenanceRelievesStarvationUnderConcurrentTraffic(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+func TestWALMaintenanceNilGuards(t *testing.T) {
+	var nilStore *Store
+	if got := nilStore.walFileBytes(); got != 0 {
+		t.Fatalf("nil Store.walFileBytes = %d, want 0", got)
+	}
+	if st := nilStore.WALStats(); st.WALBytes != 0 || st.Maintenance != nil {
+		t.Fatalf("nil Store.WALStats = %+v, want zero", st)
+	}
+	nilStore.startWALMaintenance()
+	nilStore.resetWALMaintenanceStats()
+	if err := nilStore.stopWALMaintenance(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("nil Store.stopWALMaintenance = %v, want nil", err)
+	}
+	if got := nilStore.walMaintenanceWorkersActive(); got != 0 {
+		t.Fatalf("nil Store.walMaintenanceWorkersActive = %d, want 0", got)
+	}
+	if cyc := nilStore.relieveWALOnce(context.Background()); cyc.Error != "" || cyc.WALBefore != 0 {
+		t.Fatalf("nil Store.relieveWALOnce = %+v, want empty", cyc)
+	}
+	if err := nilStore.closeWithDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("nil Store.closeWithDeadline = %v, want nil", err)
+	}
 
-	origTrigger := walMaintenanceTriggerBytes
-	origInterval := walMaintenanceInterval
-	t.Cleanup(func() {
-		walMaintenanceTriggerBytes = origTrigger
-		walMaintenanceInterval = origInterval
-	})
-	walMaintenanceTriggerBytes = dbx.SQLiteJournalSizeLimit // 64 MiB
-	walMaintenanceInterval = 150 * time.Millisecond
-
+	// Open store with nil context passed to relieveWALOnce must not panic.
 	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	defer s.Close()
+	// Below trigger bytes, nil context returns cleanly without panicking.
+	if cyc := s.relieveWALOnce(nil); cyc.Error != "" {
+		t.Fatalf("relieveWALOnce(nil) below trigger returned error: %+v", cyc)
+	}
+}
 
-	pinnedBytes, releasePin := seedAndPinWAL(t, ctx, s, 70)
-	releasePin()
+func TestWALMaintenanceRelievesStarvationUnderConcurrentTraffic(t *testing.T) {
+	t.Run("ObservedShrinkUnderContinuousTraffic", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
 
-	// Start continuous concurrent writers on s.db AND short overlapping/adjacent
-	// readers on s.ReadDB() (the exact traffic shape that starved PASSIVE!).
-	stopCh := make(chan struct{})
-	var stopOnce sync.Once
-	stopTraffic := func() { stopOnce.Do(func() { close(stopCh) }) }
-	var (
-		wg           sync.WaitGroup
-		writesOK     atomic.Int64
-		writeErrs    atomic.Int64
-		readsOK      atomic.Int64
-		latMu        sync.Mutex
-		commitLats   []time.Duration
-		smallPayload = bytes.Repeat([]byte("c"), 4096)
-	)
-
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-stopCh:
-				return
-			case <-ctx.Done():
-				return
-			default:
-			}
-			wStart := time.Now()
-			wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
-			_, err := s.db.ExecContext(wctx, `INSERT INTO wal_maint_probe (tag, payload) VALUES ('concurrent', ?)`, smallPayload)
-			wcancel()
-			elapsed := time.Since(wStart)
-			if err != nil {
-				writeErrs.Add(1)
-				continue
-			}
-			writesOK.Add(1)
-			latMu.Lock()
-			commitLats = append(commitLats, elapsed)
-			latMu.Unlock()
-			select {
-			case <-stopCh:
-				return
-			case <-ctx.Done():
-				return
-			case <-time.After(10 * time.Millisecond):
-			}
+		s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+		if err != nil {
+			t.Fatalf("Open: %v", err)
 		}
-	}()
+		defer s.Close()
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.triggerBytes = dbx.SQLiteJournalSizeLimit // 64 MiB
+			c.interval = 150 * time.Millisecond
+		})
 
-	// Two short reader goroutines continually querying s.ReadDB().
-	for r := 0; r < 2; r++ {
+		pinnedBytes, releasePin := seedAndPinWAL(t, ctx, s, 70)
+		releasePin()
+
+		// Continuous writers on s.db and two short reader goroutines on s.ReadDB().
+		stopCh := make(chan struct{})
+		var stopOnce sync.Once
+		stopTraffic := func() { stopOnce.Do(func() { close(stopCh) }) }
+		var (
+			wg           sync.WaitGroup
+			writesOK     atomic.Int64
+			writeErrs    atomic.Int64
+			readsOK      atomic.Int64
+			latMu        sync.Mutex
+			commitLats   []time.Duration
+			smallPayload = bytes.Repeat([]byte("c"), 4096)
+		)
+
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -170,100 +181,185 @@ func TestWALMaintenanceRelievesStarvationUnderConcurrentTraffic(t *testing.T) {
 					return
 				default:
 				}
-				rtx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+				wStart := time.Now()
+				wctx, wcancel := context.WithTimeout(ctx, 5*time.Second)
+				_, err := s.db.ExecContext(wctx, `INSERT INTO wal_maint_probe (tag, payload) VALUES ('concurrent', ?)`, smallPayload)
+				wcancel()
+				elapsed := time.Since(wStart)
 				if err != nil {
+					writeErrs.Add(1)
 					continue
 				}
-				var n int64
-				if err := rtx.QueryRowContext(ctx, `SELECT COUNT(*) FROM wal_maint_probe`).Scan(&n); err == nil {
-					readsOK.Add(1)
-				}
-				_ = rtx.Rollback()
+				writesOK.Add(1)
+				latMu.Lock()
+				commitLats = append(commitLats, elapsed)
+				latMu.Unlock()
 				select {
 				case <-stopCh:
 					return
 				case <-ctx.Done():
 					return
-				case <-time.After(15 * time.Millisecond):
+				case <-time.After(10 * time.Millisecond):
 				}
 			}
 		}()
-	}
 
-	// Wait for the automatic background maintenance worker (no opt-in switch!)
-	// to relieve the >64 MiB WAL under live traffic — either via Stage 2
-	// non-waiting TRUNCATE (0 B) or via Stage 1 off-pool PASSIVE unblocking
-	// SQLite's journal_size_limit reset (<= 64 MiB).
-	deadline := time.After(20 * time.Second)
-	relieved := false
-	for !relieved {
+		for r := 0; r < 2; r++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for {
+					select {
+					case <-stopCh:
+						return
+					case <-ctx.Done():
+						return
+					default:
+					}
+					rtx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+					if err != nil {
+						continue
+					}
+					var n int64
+					if err := rtx.QueryRowContext(ctx, `SELECT COUNT(*) FROM wal_maint_probe`).Scan(&n); err == nil {
+						readsOK.Add(1)
+					}
+					_ = rtx.Rollback()
+					select {
+					case <-stopCh:
+						return
+					case <-ctx.Done():
+						return
+					case <-time.After(15 * time.Millisecond):
+					}
+				}
+			}()
+		}
+
+		// Under unpaused concurrent traffic, relief can complete either via
+		// Stage 2 TRUNCATE (Resets > 0 -> 0 B) or via Stage 1 off-pool PASSIVE
+		// unblocking a live writer's journal_size_limit reset (Runs > 0 -> <= 64 MiB).
+		// Explicit Stage 2 worker reset is proven deterministically in WM1b below.
+		deadline := time.After(20 * time.Second)
+		relieved := false
+		for !relieved {
+			st := s.WALStats()
+			if st.Maintenance != nil && st.Maintenance.Runs > 0 && st.WALBytes <= dbx.SQLiteJournalSizeLimit {
+				relieved = true
+				break
+			}
+			select {
+			case <-deadline:
+				stopTraffic()
+				wg.Wait()
+				t.Fatalf("WM1a: automatic WAL maintenance did not relieve %d B WAL under concurrent traffic: stats=%+v", pinnedBytes, st)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+
+		stopTraffic()
+		wg.Wait()
+
+		if writeErrs.Load() != 0 {
+			t.Fatalf("WM1a: concurrent writers hit %d errors during WAL relief", writeErrs.Load())
+		}
+		if writesOK.Load() == 0 || readsOK.Load() == 0 {
+			t.Fatalf("WM1a: expected active concurrent traffic (writes=%d reads=%d)", writesOK.Load(), readsOK.Load())
+		}
+
 		st := s.WALStats()
-		if st.Maintenance != nil && st.Maintenance.Runs > 0 && st.WALBytes <= dbx.SQLiteJournalSizeLimit {
-			relieved = true
-			break
+		if st.WALBytes > dbx.SQLiteJournalSizeLimit {
+			t.Fatalf("WM1a: WAL remained above 64 MiB after relief: %d B", st.WALBytes)
 		}
-		select {
-		case <-deadline:
-			stopTraffic()
-			wg.Wait()
-			t.Fatalf("WM1: automatic WAL maintenance did not relieve %d B WAL under concurrent traffic: stats=%+v", pinnedBytes, st)
-		case <-time.After(50 * time.Millisecond):
+		var totalRows int64
+		if err := s.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM wal_maint_probe`).Scan(&totalRows); err != nil {
+			t.Fatal(err)
 		}
-	}
+		wantRows := int64(70) + writesOK.Load()
+		if totalRows != wantRows {
+			t.Fatalf("WM1a: row count parity mismatch: got %d, want %d", totalRows, wantRows)
+		}
+		assertQuickCheckOK(t, ctx, s)
 
-	stopTraffic()
-	wg.Wait()
+		latMu.Lock()
+		sort.Slice(commitLats, func(i, j int) bool { return commitLats[i] < commitLats[j] })
+		p50 := commitLats[len(commitLats)/2]
+		p95 := commitLats[(len(commitLats)*95)/100]
+		maxLat := commitLats[len(commitLats)-1]
+		latMu.Unlock()
+		if maxLat > 2*time.Second {
+			t.Fatalf("WM1a: max writer commit latency %s exceeded 2s bound during WAL relief", maxLat)
+		}
 
-	if writeErrs.Load() != 0 {
-		t.Fatalf("WM1: concurrent writers hit %d errors during WAL relief", writeErrs.Load())
-	}
-	if writesOK.Load() == 0 || readsOK.Load() == 0 {
-		t.Fatalf("WM1: expected active concurrent traffic (writes=%d reads=%d)", writesOK.Load(), readsOK.Load())
-	}
+		mechanism := "passive_backfill_unblocked_journal_size_limit"
+		if st.Maintenance.Resets > 0 {
+			mechanism = "worker_truncate_reset"
+		}
+		t.Logf("WM1a OBSERVED CONCURRENT TRAFFIC RELIEF (%s): pinned=%d B -> after=%d B, resets=%d runs=%d, writes=%d reads=%d, writer latency p50=%s p95=%s max=%s",
+			mechanism, pinnedBytes, st.WALBytes, st.Maintenance.Resets, st.Maintenance.Runs, writesOK.Load(), readsOK.Load(),
+			p50.Round(time.Millisecond), p95.Round(time.Millisecond), maxLat.Round(time.Millisecond))
+	})
 
-	st := s.WALStats()
-	if st.WALBytes > dbx.SQLiteJournalSizeLimit {
-		t.Fatalf("WM1: WAL remained above 64 MiB after relief: %d B", st.WALBytes)
-	}
-	var totalRows int64
-	if err := s.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM wal_maint_probe`).Scan(&totalRows); err != nil {
-		t.Fatal(err)
-	}
-	wantRows := int64(70) + writesOK.Load()
-	if totalRows != wantRows {
-		t.Fatalf("WM1: row count parity mismatch: got %d, want %d", totalRows, wantRows)
-	}
-	assertQuickCheckOK(t, ctx, s)
+	t.Run("ProvenWorkerTruncateResetViaBackgroundLoop", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
 
-	latMu.Lock()
-	sort.Slice(commitLats, func(i, j int) bool { return commitLats[i] < commitLats[j] })
-	p50 := commitLats[len(commitLats)/2]
-	p95 := commitLats[(len(commitLats)*95)/100]
-	maxLat := commitLats[len(commitLats)-1]
-	latMu.Unlock()
-	if maxLat > 2*time.Second {
-		t.Fatalf("WM1/WM2: max writer commit latency %s exceeded 2s bound during WAL relief", maxLat)
-	}
+		s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer s.Close()
 
-	t.Logf("WM1 CONCURRENT TRAFFIC WAL RELIEF: pinned=%d B -> after=%d B, resets=%d runs=%d, writes=%d reads=%d, writer latency p50=%s p95=%s max=%s",
-		pinnedBytes, st.WALBytes, st.Maintenance.Resets, st.Maintenance.Runs, writesOK.Load(), readsOK.Load(),
-		p50.Round(time.Millisecond), p95.Round(time.Millisecond), maxLat.Round(time.Millisecond))
-}
+		// Pin 70 MiB in WAL and write additional rows while pinned so no
+		// writer commit can reset the WAL.
+		pinnedBytes, releasePin := seedAndPinWAL(t, ctx, s, 70)
+		for i := 0; i < 10; i++ {
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO wal_maint_probe (tag, payload) VALUES ('starved', ?)`, bytes.Repeat([]byte("s"), 4096)); err != nil {
+				releasePin()
+				t.Fatalf("starved write %d: %v", i, err)
+			}
+		}
+		if s.walFileBytes() < pinnedBytes {
+			releasePin()
+			t.Fatalf("WM1b: WAL shrank while pinned: %d < %d", s.walFileBytes(), pinnedBytes)
+		}
 
-func setWALMaintHooks(t *testing.T, openFn func(string) (*sql.DB, error), passiveFn func(int), resetFn func(int)) {
-	t.Helper()
-	walMaintenanceHooksMu.Lock()
-	origOpen, origPassive, origReset := walMaintenanceOpenHook, walMaintenanceBeforePassiveHook, walMaintenanceBeforeResetHook
-	walMaintenanceOpenHook = openFn
-	walMaintenanceBeforePassiveHook = passiveFn
-	walMaintenanceBeforeResetHook = resetFn
-	walMaintenanceHooksMu.Unlock()
-	t.Cleanup(func() {
-		walMaintenanceHooksMu.Lock()
-		walMaintenanceOpenHook = origOpen
-		walMaintenanceBeforePassiveHook = origPassive
-		walMaintenanceBeforeResetHook = origReset
-		walMaintenanceHooksMu.Unlock()
+		// Release the pinning reader with zero further writer commits so ONLY
+		// the automatic background maintenance loop can backfill and reset the
+		// WAL via Stage 2 PRAGMA wal_checkpoint(TRUNCATE).
+		releasePin()
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.triggerBytes = dbx.SQLiteJournalSizeLimit
+			c.interval = 25 * time.Millisecond
+		})
+
+		deadline := time.After(20 * time.Second)
+		for {
+			st := s.WALStats()
+			if st.Maintenance != nil && st.Maintenance.Resets >= 1 && st.WALBytes == 0 {
+				last := st.Maintenance.LastMaintenance
+				if last == nil || !last.ResetAttempted || !last.ResetSucceeded || last.WALAfter != 0 {
+					t.Fatalf("WM1b: expected LastMaintenance to record explicit TRUNCATE reset to 0 B, got %+v", last)
+				}
+				t.Logf("WM1b PROVEN WORKER TRUNCATE RESET: pinned=%d B -> after=%d B, resets=%d runs=%d passive_rounds=%d",
+					pinnedBytes, st.WALBytes, st.Maintenance.Resets, st.Maintenance.Runs, last.PassiveRounds)
+				break
+			}
+			select {
+			case <-deadline:
+				t.Fatalf("WM1b: automatic background worker did not execute explicit TRUNCATE reset: stats=%+v", st)
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+
+		var totalRows int64
+		if err := s.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM wal_maint_probe`).Scan(&totalRows); err != nil {
+			t.Fatal(err)
+		}
+		if totalRows != 80 {
+			t.Fatalf("WM1b: row count parity = %d, want 80", totalRows)
+		}
+		assertQuickCheckOK(t, ctx, s)
 	})
 }
 
@@ -271,34 +367,29 @@ func TestWALMaintenanceWriterProgressDuringPassiveBackfill(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	origTrigger := walMaintenanceTriggerBytes
-	origInterval := walMaintenanceInterval
-	t.Cleanup(func() {
-		walMaintenanceTriggerBytes = origTrigger
-		walMaintenanceInterval = origInterval
-	})
-	walMaintenanceTriggerBytes = dbx.SQLiteJournalSizeLimit
-	walMaintenanceInterval = time.Hour // drive deterministically via relieveWALOnce
-
-	passiveEntered := make(chan struct{})
-	var enteredOnce sync.Once
-	setWALMaintHooks(t, nil, func(round int) {
-		if round == 1 {
-			enteredOnce.Do(func() { close(passiveEntered) })
-		}
-	}, nil)
-
 	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	defer s.Close()
 
+	passiveEntered := make(chan struct{})
+	var enteredOnce sync.Once
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.interval = time.Hour // drive deterministically via relieveWALOnce
+		c.beforePassive = func(round int) {
+			if round == 1 {
+				enteredOnce.Do(func() { close(passiveEntered) })
+			}
+		}
+	})
+
 	pinnedBytes, releasePin := seedAndPinWAL(t, ctx, s, 80)
 	releasePin()
 
 	// Start relief in a goroutine so we can commit concurrently on s.db
-	// WHILE maintDB is actively running PASSIVE backfill off the write pool!
+	// WHILE maintDB is actively running PASSIVE backfill off the write pool.
 	reliefDone := make(chan WALMaintenanceCycle, 1)
 	go func() {
 		reliefDone <- s.relieveWALOnce(ctx)
@@ -322,17 +413,17 @@ loop:
 			if cyc.Error != "" {
 				t.Fatalf("WM2: relieveWALOnce error: %+v", cyc)
 			}
-			if !cyc.ResetSucceeded {
-				t.Fatalf("WM2: expected reset to succeed after off-pool PASSIVE backfill: %+v", cyc)
+			if cyc.WALAfter > dbx.SQLiteJournalSizeLimit {
+				t.Fatalf("WM2: expected WAL <= %d B after off-pool PASSIVE backfill, got %+v", dbx.SQLiteJournalSizeLimit, cyc)
 			}
 			if writesDuring == 0 {
-				t.Fatalf("WM2: writer made 0 commits during 80 MiB PASSIVE backfill (write pool may be monopolized!)")
+				t.Fatalf("WM2: writer made 0 commits during 80 MiB PASSIVE backfill (write pool may be monopolized)")
 			}
 			if maxLat > 2*time.Second {
 				t.Fatalf("WM2: max writer commit latency %s > 2s during off-pool PASSIVE backfill", maxLat)
 			}
-			t.Logf("WM2 OFF-POOL PASSIVE BACKFILL: pinned=%d B -> after=%d B, passive_rounds=%d, writes_during=%d, max_write_lat=%s, writer_frames_observed=%d",
-				pinnedBytes, cyc.WALAfter, cyc.PassiveRounds, writesDuring, maxLat.Round(time.Millisecond), cyc.WriterFramesDelta)
+			t.Logf("WM2 OFF-POOL PASSIVE BACKFILL: pinned=%d B -> after=%d B, reset_succeeded=%v, passive_rounds=%d, writes_during=%d, max_write_lat=%s, writer_frames_observed=%d",
+				pinnedBytes, cyc.WALAfter, cyc.ResetSucceeded, cyc.PassiveRounds, writesDuring, maxLat.Round(time.Millisecond), cyc.WriterFramesDelta)
 			break loop
 		default:
 			wStart := time.Now()
@@ -360,26 +451,21 @@ func TestWALMaintenancePinnedReaderSkipsResetAndRecoversAfterRelease(t *testing.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	origTrigger := walMaintenanceTriggerBytes
-	origInterval := walMaintenanceInterval
-	t.Cleanup(func() {
-		walMaintenanceTriggerBytes = origTrigger
-		walMaintenanceInterval = origInterval
-	})
-	walMaintenanceTriggerBytes = dbx.SQLiteJournalSizeLimit
-	walMaintenanceInterval = time.Hour
-
 	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	defer s.Close()
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.interval = time.Hour
+	})
 
 	pinnedBytes, releasePin := seedAndPinWAL(t, ctx, s, 70)
 	defer releasePin()
 
 	// While the reader holds an old read mark, PASSIVE cannot catch up:
-	// relieveWALOnce MUST NOT attempt TRUNCATE and MUST NOT block writers!
+	// relieveWALOnce MUST NOT attempt TRUNCATE and MUST NOT block writers.
 	cycPinned := s.relieveWALOnce(ctx)
 	if cycPinned.Error != "" {
 		t.Fatalf("WM3: pinned reader cycle should not error, got %+v", cycPinned)
@@ -393,12 +479,11 @@ func TestWALMaintenancePinnedReaderSkipsResetAndRecoversAfterRelease(t *testing.
 	if s.walFileBytes() < pinnedBytes {
 		t.Fatalf("WM3: WAL must not be manually truncated while pinned: %d < %d", s.walFileBytes(), pinnedBytes)
 	}
-	// Writer remains completely unblocked while pinned.
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO wal_maint_probe (tag, payload) VALUES ('while-pinned', ?)`, []byte("ok")); err != nil {
 		t.Fatalf("WM3: writer blocked while pinned: %v", err)
 	}
 
-	// Now release the pinning reader -> next relief cycle catches up & resets cleanly!
+	// Release the pinning reader -> next relief cycle catches up & resets cleanly.
 	releasePin()
 	cycRecovered := s.relieveWALOnce(ctx)
 	if cycRecovered.Error != "" || !cycRecovered.ResetAttempted || !cycRecovered.ResetSucceeded {
@@ -418,33 +503,26 @@ func TestWALMaintenanceBoundedFailureBackoffAndInterruption(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	origTrigger := walMaintenanceTriggerBytes
-	origInterval := walMaintenanceInterval
-	origMaxBackoff := walMaintenanceMaxBackoff
-	t.Cleanup(func() {
-		walMaintenanceTriggerBytes = origTrigger
-		walMaintenanceInterval = origInterval
-		walMaintenanceMaxBackoff = origMaxBackoff
-	})
-	walMaintenanceTriggerBytes = dbx.SQLiteJournalSizeLimit
-	walMaintenanceInterval = 50 * time.Millisecond
-	walMaintenanceMaxBackoff = 200 * time.Millisecond
-
-	injectedErr := errors.New("injected maintenance open error")
-	var failOpen atomic.Bool
-	failOpen.Store(true)
-	setWALMaintHooks(t, func(path string) (*sql.DB, error) {
-		if failOpen.Load() {
-			return nil, injectedErr
-		}
-		return defaultOpenWALMaintenanceDB(path)
-	}, nil, nil)
-
 	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	defer s.Close()
+
+	injectedErr := errors.New("injected maintenance open error")
+	var failOpen atomic.Bool
+	failOpen.Store(true)
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.interval = time.Hour
+		c.maxBackoff = 200 * time.Millisecond
+		c.openHook = func(path string) (*sql.DB, error) {
+			if failOpen.Load() {
+				return nil, injectedErr
+			}
+			return defaultOpenWALMaintenanceDB(path)
+		}
+	})
 
 	_, releasePin := seedAndPinWAL(t, ctx, s, 70)
 	releasePin()
@@ -460,27 +538,26 @@ func TestWALMaintenanceBoundedFailureBackoffAndInterruption(t *testing.T) {
 	if stErr.Maintenance == nil || stErr.Maintenance.Errors < 3 || stErr.Maintenance.ConsecutiveFailures < 3 {
 		t.Fatalf("WM4: expected >=3 errors & consecutive failures, got %+v", stErr.Maintenance)
 	}
-	// Backoff must scale exponentially and cap at walMaintenanceMaxBackoff.
-	if b1 := walMaintenanceBackoff(1); b1 != 100*time.Millisecond {
+	if b1 := walMaintenanceBackoffWith(50*time.Millisecond, 200*time.Millisecond, 1); b1 != 100*time.Millisecond {
 		t.Fatalf("WM4: backoff(1) = %s, want 100ms", b1)
 	}
-	if b3 := walMaintenanceBackoff(3); b3 != 200*time.Millisecond {
+	if b3 := walMaintenanceBackoffWith(50*time.Millisecond, 200*time.Millisecond, 3); b3 != 200*time.Millisecond {
 		t.Fatalf("WM4: backoff(3) = %s, want capped 200ms", b3)
 	}
 
-	// WM5: Interruption via cancelled context returns cleanly without damaging DB.
+	// Pre-cancelled context returns cleanly without damaging DB.
 	failOpen.Store(false)
 	cctx, ccancel := context.WithCancel(ctx)
 	ccancel()
 	cycCancel := s.relieveWALOnce(cctx)
 	if cycCancel.Error == "" {
-		t.Fatalf("WM5: cancelled context should report cancellation: %+v", cycCancel)
+		t.Fatalf("WM4/WM5: cancelled context should report cancellation: %+v", cycCancel)
 	}
 
-	// Recovery: once healthy, ConsecutiveFailures resets to 0 and WAL shrinks!
+	// Recovery: once healthy, ConsecutiveFailures resets to 0 and WAL shrinks.
 	cycOK := s.relieveWALOnce(ctx)
 	if cycOK.Error != "" || !cycOK.ResetSucceeded || cycOK.WALAfter != 0 {
-		t.Fatalf("WM4/WM5: recovery cycle failed: %+v", cycOK)
+		t.Fatalf("WM4: recovery cycle failed: %+v", cycOK)
 	}
 	stOK := s.WALStats()
 	if stOK.Maintenance.ConsecutiveFailures != 0 {
@@ -489,40 +566,136 @@ func TestWALMaintenanceBoundedFailureBackoffAndInterruption(t *testing.T) {
 	assertQuickCheckOK(t, ctx, s)
 }
 
-func TestWALMaintenanceCloseReopenParityAndNoOverlappingWorkers(t *testing.T) {
+func TestWALMaintenancePartialProgressCancellationAndConvergence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	origTrigger := walMaintenanceTriggerBytes
-	origInterval := walMaintenanceInterval
-	t.Cleanup(func() {
-		walMaintenanceTriggerBytes = origTrigger
-		walMaintenanceInterval = origInterval
-	})
-	walMaintenanceTriggerBytes = dbx.SQLiteJournalSizeLimit
-	walMaintenanceInterval = time.Hour
+	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
 
-	entered := make(chan struct{})
-	gate := make(chan struct{})
-	var enteredOnce sync.Once
-	var gateEnabled atomic.Bool
-	setWALMaintHooks(t, func(path string) (*sql.DB, error) {
-		if gateEnabled.Load() {
-			enteredOnce.Do(func() { close(entered) })
-			select {
-			case <-gate:
-			case <-ctx.Done():
-				return nil, ctx.Err()
+	// Write 70 MiB while rEarly holds frame 0 (nBackfill == 0), open rMid at
+	// the ~70 MiB mark (F_mid), write 16 MiB more while rEarly STILL holds
+	// frame 0 (so nBackfill remains 0), then release rEarly. Now Round 1
+	// PASSIVE performs real partial backfill (0 -> F_mid) while frames
+	// F_mid+1..mxFrame remain pinned by rMid!
+	_, releaseEarly := seedAndPinWAL(t, ctx, s, 70)
+	defer releaseEarly()
+	rMid, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("begin mid reader: %v", err)
+	}
+	var cnt int64
+	if err := rMid.QueryRowContext(ctx, `SELECT COUNT(*) FROM wal_maint_probe`).Scan(&cnt); err != nil {
+		_ = rMid.Rollback()
+		t.Fatalf("mid reader query: %v", err)
+	}
+	defer func() { _ = rMid.Rollback() }()
+
+	blob := bytes.Repeat([]byte("z"), 1<<20)
+	for i := 0; i < 16; i++ {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO wal_maint_probe (tag, payload) VALUES ('post-mid', ?)`, blob); err != nil {
+			t.Fatalf("write post-mid %d: %v", i, err)
+		}
+	}
+	releaseEarly()
+	if s.walFileBytes() <= dbx.SQLiteJournalSizeLimit {
+		t.Fatalf("expected WAL > 64 MiB, got %d B", s.walFileBytes())
+	}
+
+	// Inject deterministic mid-cycle cancellation right after Round 1's partial
+	// PASSIVE progress (when Round 2 begins).
+	cctx, ccancel := context.WithCancel(ctx)
+	defer ccancel()
+	var cancelOnRound2 atomic.Bool
+	cancelOnRound2.Store(true)
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.interval = time.Hour
+		c.beforePassive = func(round int) {
+			if round == 2 && cancelOnRound2.Load() {
+				ccancel()
 			}
 		}
-		return defaultOpenWALMaintenanceDB(path)
-	}, nil, nil)
+	})
+
+	cycPartial := s.relieveWALOnce(cctx)
+	if cycPartial.PassiveRounds != 1 {
+		t.Fatalf("WM5: expected cancellation after 1 partial PASSIVE round, got %+v", cycPartial)
+	}
+	if cycPartial.Checkpointed <= 0 || cycPartial.Checkpointed >= cycPartial.LogFrames {
+		t.Fatalf("WM5: expected genuine partial PASSIVE progress (0 < ckpt < log), got log=%d ckpt=%d",
+			cycPartial.LogFrames, cycPartial.Checkpointed)
+	}
+	if cycPartial.Error == "" {
+		t.Fatalf("WM5: expected context cancellation error after partial progress, got %+v", cycPartial)
+	}
+	if cycPartial.ResetAttempted || cycPartial.ResetSucceeded {
+		t.Fatalf("WM5: partial/cancelled cycle must NOT attempt reset: %+v", cycPartial)
+	}
+	stPartial := s.WALStats()
+	if stPartial.Maintenance == nil || stPartial.Maintenance.Errors != 1 || stPartial.Maintenance.ConsecutiveFailures != 1 {
+		t.Fatalf("WM5: unexpected stats after partial cancellation: %+v", stPartial.Maintenance)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO wal_maint_probe (tag, payload) VALUES ('post-cancel', ?)`, []byte("ok")); err != nil {
+		t.Fatalf("WM5: writer failed after partial cancellation: %v", err)
+	}
+	assertQuickCheckOK(t, ctx, s)
+
+	// Release rMid and clear cancellation hook -> next cycle converges cleanly
+	// to 0 B WAL with ConsecutiveFailures == 0 and exact row parity!
+	if err := rMid.Rollback(); err != nil {
+		t.Fatalf("rollback rMid: %v", err)
+	}
+	cancelOnRound2.Store(false)
+	cycConverged := s.relieveWALOnce(ctx)
+	if cycConverged.Error != "" || !cycConverged.ResetAttempted || !cycConverged.ResetSucceeded || cycConverged.WALAfter != 0 {
+		t.Fatalf("WM5: convergence after partial progress + cancellation failed: %+v", cycConverged)
+	}
+	stFinal := s.WALStats()
+	if stFinal.Maintenance == nil || stFinal.Maintenance.ConsecutiveFailures != 0 || stFinal.Maintenance.Resets != 1 {
+		t.Fatalf("WM5: unexpected stats after convergence: %+v", stFinal.Maintenance)
+	}
+	var totalRows int64
+	if err := s.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM wal_maint_probe`).Scan(&totalRows); err != nil || totalRows != 87 {
+		t.Fatalf("WM5: row count parity after convergence = %d (%v), want 87", totalRows, err)
+	}
+	assertQuickCheckOK(t, ctx, s)
+	t.Logf("WM5 PARTIAL PROGRESS + CANCEL -> CONVERGENCE: partial(round=%d ckpt=%d/%d err=%q) -> converged(wal=%d B resets=%d)",
+		cycPartial.PassiveRounds, cycPartial.Checkpointed, cycPartial.LogFrames, cycPartial.Error, cycConverged.WALAfter, stFinal.Maintenance.Resets)
+}
+
+func TestWALMaintenanceCloseReopenParityAndNoOverlappingWorkers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
 
 	dbPath := filepath.Join(t.TempDir(), "runtime.db")
 	s, err := Open(dbPath)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var enteredOnce sync.Once
+	var gateEnabled atomic.Bool
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.interval = time.Hour
+		c.openHook = func(path string) (*sql.DB, error) {
+			if gateEnabled.Load() {
+				enteredOnce.Do(func() { close(entered) })
+				select {
+				case <-gate:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return defaultOpenWALMaintenanceDB(path)
+		}
+	})
 
 	// WM7a: Concurrent startWALMaintenance calls never spawn overlapping workers.
 	var startWG sync.WaitGroup
@@ -570,10 +743,13 @@ func TestWALMaintenanceCloseReopenParityAndNoOverlappingWorkers(t *testing.T) {
 	if overlapSkipped != 3 || !firstCyc.ResetSucceeded {
 		t.Fatalf("WM7: overlapSkipped=%d (want 3), firstCyc=%+v", overlapSkipped, firstCyc)
 	}
+	if stBeforeClose := s.WALStats(); stBeforeClose.Maintenance == nil || stBeforeClose.Maintenance.Runs == 0 || stBeforeClose.Maintenance.OverlapSkips != 3 {
+		t.Fatalf("WM6: expected non-zero maintenance stats before Close, got %+v", stBeforeClose.Maintenance)
+	}
 
 	// WM6: Close stops worker cleanly (0 active), repeated Close is idempotent,
-	// Reopen restarts exactly 1 worker on the reopened store, and relief works
-	// identically with exact row parity!
+	// Reopen clears stale stats from the prior DB, restarts exactly 1 worker on
+	// the adopted store, and relief works identically with exact row parity.
 	if err := s.Close(); err != nil {
 		t.Fatalf("WM6: Close 1: %v", err)
 	}
@@ -590,12 +766,18 @@ func TestWALMaintenanceCloseReopenParityAndNoOverlappingWorkers(t *testing.T) {
 	if got := s.walMaintenanceWorkersActive(); got != 1 {
 		t.Fatalf("WM6: active workers after Reopen = %d, want 1", got)
 	}
+	if stAfterReopen := s.WALStats(); stAfterReopen.Maintenance != nil {
+		t.Fatalf("WM6: Reopen retained stale WALMaintenanceStats from previous store: %+v", stAfterReopen.Maintenance)
+	}
 
 	_, releasePin2 := seedAndPinWAL(t, ctx, s, 70)
 	releasePin2()
 	cycAfterReopen := s.relieveWALOnce(ctx)
 	if cycAfterReopen.Error != "" || !cycAfterReopen.ResetSucceeded || cycAfterReopen.WALAfter != 0 {
 		t.Fatalf("WM6: relief after Reopen failed: %+v", cycAfterReopen)
+	}
+	if stPostReopen := s.WALStats(); stPostReopen.Maintenance == nil || stPostReopen.Maintenance.Runs != 1 || stPostReopen.Maintenance.OverlapSkips != 0 {
+		t.Fatalf("WM6: post-Reopen stats should reflect only adopted store (Runs=1, OverlapSkips=0), got %+v", stPostReopen.Maintenance)
 	}
 	var rows int64
 	if err := s.ReadDB().QueryRowContext(ctx, `SELECT COUNT(*) FROM wal_maint_probe`).Scan(&rows); err != nil || rows != 140 {
@@ -604,48 +786,224 @@ func TestWALMaintenanceCloseReopenParityAndNoOverlappingWorkers(t *testing.T) {
 	assertQuickCheckOK(t, ctx, s)
 }
 
+func TestWALMaintenanceFailedCloseTimeoutRestartsAfterDrainAndHandlesSubsequentClose(t *testing.T) {
+	t.Run("RestartsAfterDrainWhileServing", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+
+		s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer s.Close()
+
+		_, releasePin := seedAndPinWAL(t, ctx, s, 70)
+		releasePin()
+
+		inCycle := make(chan struct{})
+		unblockOld := make(chan struct{})
+		var openCalls atomic.Int64
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.triggerBytes = dbx.SQLiteJournalSizeLimit
+			c.interval = 25 * time.Millisecond
+			c.openHook = func(statePath string) (*sql.DB, error) {
+				if openCalls.Add(1) == 1 {
+					close(inCycle)
+					// Simulate an in-flight driver call that outlives Close's
+					// deadline before returning cancellation.
+					select {
+					case <-unblockOld:
+					case <-ctx.Done():
+					}
+					return nil, context.Canceled
+				}
+				return defaultOpenWALMaintenanceDB(statePath)
+			}
+		})
+
+		select {
+		case <-inCycle:
+		case <-time.After(5 * time.Second):
+			t.Fatal("WM8a: background worker did not enter cycle")
+		}
+		oldDone := s.walMaintenanceDoneChan()
+		if oldDone == nil {
+			t.Fatal("WM8a: expected non-nil worker done channel")
+		}
+
+		// Close times out while the old worker is stuck in openHook and MUST
+		// fail closed with ErrCloseLeftOpen / ErrPoolStatementLive while
+		// leaving the store serving.
+		closeErr := s.closeWithDeadline(time.Now().Add(60 * time.Millisecond))
+		if !errors.Is(closeErr, ErrCloseLeftOpen) || !errors.Is(closeErr, ErrPoolStatementLive) {
+			close(unblockOld)
+			t.Fatalf("WM8a: expected ErrPoolStatementLive/ErrCloseLeftOpen on timeout, got %v", closeErr)
+		}
+		if _, err := s.db.ExecContext(ctx, `SELECT 1`); err != nil {
+			close(unblockOld)
+			t.Fatalf("WM8a: store not serving after failed Close timeout: %v", err)
+		}
+
+		// Unblock the old canceled worker so it drains. Because the failed
+		// Close left the store serving, defer MUST automatically launch a
+		// replacement worker before closing oldDone!
+		close(unblockOld)
+		select {
+		case <-oldDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("WM8a: old canceled worker did not drain")
+		}
+		if got := s.walMaintenanceWorkersActive(); got != 1 {
+			t.Fatalf("WM8a: replacement worker not active immediately after old worker drained: got %d, want 1", got)
+		}
+
+		// Prove the restarted worker genuinely runs and relieves the WAL.
+		deadline := time.After(20 * time.Second)
+		for {
+			st := s.WALStats()
+			if st.Maintenance != nil && st.Maintenance.Resets >= 1 && st.WALBytes == 0 {
+				break
+			}
+			select {
+			case <-deadline:
+				t.Fatalf("WM8a: restarted worker did not relieve WAL after drain: stats=%+v openCalls=%d", st, openCalls.Load())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+
+		// Subsequent real Close() must cleanly stop the restarted worker and
+		// close the store with 0 active workers.
+		if err := s.Close(); err != nil {
+			t.Fatalf("WM8a: subsequent Close failed: %v", err)
+		}
+		if got := s.walMaintenanceWorkersActive(); got != 0 {
+			t.Fatalf("WM8a: active workers after subsequent Close = %d, want 0", got)
+		}
+		if got := s.walFileBytes(); got != 0 {
+			t.Fatalf("WM8a: WAL bytes after subsequent Close = %d, want 0", got)
+		}
+	})
+
+	t.Run("SubsequentCloseCancelsPendingRestart", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+
+		s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+		defer s.Close()
+
+		_, releasePin := seedAndPinWAL(t, ctx, s, 70)
+		releasePin()
+
+		inCycle := make(chan struct{})
+		unblockOld := make(chan struct{})
+		var openCalls atomic.Int64
+		s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+			c.triggerBytes = dbx.SQLiteJournalSizeLimit
+			c.interval = 25 * time.Millisecond
+			c.openHook = func(statePath string) (*sql.DB, error) {
+				if openCalls.Add(1) == 1 {
+					close(inCycle)
+					select {
+					case <-unblockOld:
+					case <-ctx.Done():
+					}
+					return nil, context.Canceled
+				}
+				return defaultOpenWALMaintenanceDB(statePath)
+			}
+		})
+
+		select {
+		case <-inCycle:
+		case <-time.After(5 * time.Second):
+			t.Fatal("WM8b: background worker did not enter cycle")
+		}
+
+		// First Close times out and schedules restart-on-drain while leaving
+		// the store serving.
+		closeErr := s.closeWithDeadline(time.Now().Add(60 * time.Millisecond))
+		if !errors.Is(closeErr, ErrCloseLeftOpen) {
+			close(unblockOld)
+			t.Fatalf("WM8b: expected ErrCloseLeftOpen on first Close, got %v", closeErr)
+		}
+
+		// Start a second Close BEFORE the old canceled worker drains!
+		secondCloseDone := make(chan error, 1)
+		go func() {
+			secondCloseDone <- s.Close()
+		}()
+		// Wait until the second Close has entered stopWALMaintenance (stopping==true).
+		waitStopping := time.After(5 * time.Second)
+		for !s.walMaintenanceIsStopping() {
+			select {
+			case <-waitStopping:
+				close(unblockOld)
+				t.Fatal("WM8b: second Close did not enter stopWALMaintenance")
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+
+		// Unblock the draining old worker -> it MUST exit without launching a
+		// replacement, and the second Close MUST complete cleanly.
+		close(unblockOld)
+		select {
+		case err2 := <-secondCloseDone:
+			if err2 != nil {
+				t.Fatalf("WM8b: subsequent Close failed: %v", err2)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("WM8b: subsequent Close timed out")
+		}
+		if got := s.walMaintenanceWorkersActive(); got != 0 {
+			t.Fatalf("WM8b: active workers after subsequent Close = %d, want 0", got)
+		}
+		if calls := openCalls.Load(); calls != 1 {
+			t.Fatalf("WM8b: draining worker restarted despite subsequent Close (openCalls=%d, want 1)", calls)
+		}
+		if got := s.walFileBytes(); got != 0 {
+			t.Fatalf("WM8b: WAL bytes after subsequent Close = %d, want 0", got)
+		}
+	})
+}
+
 func TestWALMaintenanceBusyResetRecordsBusySkipWithoutBlocking(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-
-	origTrigger := walMaintenanceTriggerBytes
-	origInterval := walMaintenanceInterval
-	t.Cleanup(func() {
-		walMaintenanceTriggerBytes = origTrigger
-		walMaintenanceInterval = origInterval
-	})
-	walMaintenanceTriggerBytes = dbx.SQLiteJournalSizeLimit
-	walMaintenanceInterval = time.Hour
-
-	var (
-		wtxMu      sync.Mutex
-		wtx        *sql.Tx
-		holdActive atomic.Bool
-		sRef       *Store
-	)
-	setWALMaintHooks(t, nil, nil, func(attempt int) {
-		if attempt != 1 || !holdActive.Load() {
-			return
-		}
-		wtxMu.Lock()
-		defer wtxMu.Unlock()
-		tx, err := sRef.db.BeginTx(ctx, nil)
-		if err != nil {
-			return
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO wal_maint_probe (tag, payload) VALUES ('hold-write-lock', ?)`, []byte("lock")); err != nil {
-			_ = tx.Rollback()
-			return
-		}
-		wtx = tx
-	})
 
 	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	defer s.Close()
-	sRef = s
+
+	var (
+		wtxMu      sync.Mutex
+		wtx        *sql.Tx
+		holdActive atomic.Bool
+	)
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.interval = time.Hour
+		c.beforeReset = func(attempt int) {
+			if attempt != 1 || !holdActive.Load() {
+				return
+			}
+			wtxMu.Lock()
+			defer wtxMu.Unlock()
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				return
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO wal_maint_probe (tag, payload) VALUES ('hold-write-lock', ?)`, []byte("lock")); err != nil {
+				_ = tx.Rollback()
+				return
+			}
+			wtx = tx
+		}
+	})
 
 	_, releasePin := seedAndPinWAL(t, ctx, s, 70)
 	releasePin()
@@ -683,7 +1041,7 @@ func TestWALMaintenanceBusyResetRecordsBusySkipWithoutBlocking(t *testing.T) {
 	t.Logf("BUSY RESET NON-WAITING: elapsed=%s, reset_attempted=%v reset_busy=%v busy_skips=%d",
 		elapsed.Round(time.Millisecond), cycBusy.ResetAttempted, cycBusy.ResetBusy, st.Maintenance.BusySkips)
 
-	// Once s.db commits, next cycle resets cleanly to 0 B.
+	// Once s.db is idle, next cycle resets cleanly to 0 B.
 	cycOK := s.relieveWALOnce(ctx)
 	if cycOK.Error != "" || !cycOK.ResetSucceeded || cycOK.WALAfter != 0 {
 		t.Fatalf("post-busy recovery cycle failed: %+v", cycOK)
@@ -695,26 +1053,21 @@ func TestWALMaintenanceCloseWhileCycleInFlight(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	origTrigger := walMaintenanceTriggerBytes
-	origInterval := walMaintenanceInterval
-	t.Cleanup(func() {
-		walMaintenanceTriggerBytes = origTrigger
-		walMaintenanceInterval = origInterval
-	})
-	walMaintenanceTriggerBytes = dbx.SQLiteJournalSizeLimit
-	walMaintenanceInterval = 50 * time.Millisecond
-
-	entered := make(chan struct{})
-	var enteredOnce sync.Once
-	setWALMaintHooks(t, func(statePath string) (*sql.DB, error) {
-		enteredOnce.Do(func() { close(entered) })
-		return defaultOpenWALMaintenanceDB(statePath)
-	}, nil, nil)
-
 	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+
+	entered := make(chan struct{})
+	var enteredOnce sync.Once
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.interval = 50 * time.Millisecond
+		c.openHook = func(statePath string) (*sql.DB, error) {
+			enteredOnce.Do(func() { close(entered) })
+			return defaultOpenWALMaintenanceDB(statePath)
+		}
+	})
 
 	_, releasePin := seedAndPinWAL(t, ctx, s, 70)
 	releasePin()

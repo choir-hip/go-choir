@@ -131,7 +131,7 @@ func (s *Store) WALStats() WALStats {
 }
 
 func (s *Store) walFileBytes() int64 {
-	if s.statePath == "" {
+	if s == nil || s.statePath == "" {
 		return 0
 	}
 	info, err := os.Stat(s.statePath + "-wal")

@@ -33,21 +33,53 @@ only attempting non-waiting `TRUNCATE` once caught up relieves WAL reset
 starvation without blocking writers or adding opt-in switches. This candidate
 does not claim the root cause of live Paper's active reader is established.
 
-Proof: Local disposable `-race` proof on Go 1.26.10 (claim
-`20261230T0008Z-k23-wal-maintenance-relief`, settled `true`):
-`TestWALMaintenanceRelievesStarvationUnderConcurrentTraffic` (`76,281,832 -> 0 B`
-reset / `70,072 B` post-traffic under concurrent writes + 2 reader goroutines,
-writer latency `p50=2ms p95/max=297ms`),
+Proof: Local disposable `-race` proof on Go 1.26.10 (claims
+`20261230T0008Z-k23-wal-maintenance-relief` and
+`20261230T0040Z-k23-wal-maintenance-close-reopen-hardening`, both settled
+`true`):
+`TestWALMaintenanceNilGuards`,
+`TestWALMaintenanceRelievesStarvationUnderConcurrentTraffic/ObservedShrinkUnderContinuousTraffic`
+(`76,281,832 -> 67,108,864 B` under concurrent writes + 2 readers,
+writer latency `p50=3ms p95/max=302ms`),
+`TestWALMaintenanceRelievesStarvationUnderConcurrentTraffic/ProvenWorkerTruncateResetViaBackgroundLoop`
+(`76,281,832 -> 0 B`, `resets=1 runs=1`),
 `TestWALMaintenanceWriterProgressDuringPassiveBackfill` (`86,964,992 -> 0 B`,
-`50` concurrent commits on `s.db` during off-pool `PASSIVE`, `max_write_lat=8ms`),
+`36` concurrent commits on `s.db` during off-pool `PASSIVE`, `max_write_lat=13ms`),
 `TestWALMaintenancePinnedReaderSkipsResetAndRecoversAfterRelease`,
 `TestWALMaintenanceBoundedFailureBackoffAndInterruption`,
-`TestWALMaintenanceCloseReopenParityAndNoOverlappingWorkers`,
+`TestWALMaintenancePartialProgressCancellationAndConvergence`
+(`round=1 ckpt=18515/22664` partial backfill + mid-cycle cancel -> converged
+`0 B`, `resets=1`, `87/87` rows),
+`TestWALMaintenanceCloseReopenParityAndNoOverlappingWorkers` (clears stale
+`WALMaintenanceStats` on `Reopen`),
+`TestWALMaintenanceFailedCloseTimeoutRestartsAfterDrainAndHandlesSubsequentClose`
+(`RestartsAfterDrainWhileServing` and `SubsequentCloseCancelsPendingRestart`),
 `TestWALMaintenanceBusyResetRecordsBusySkipWithoutBlocking` (`busy_skips=1`,
 `0` errors, non-waiting), `TestWALMaintenanceCloseWhileCycleInFlight`,
-`TestWALBoundShrinksThePinnedWAL`, `TestReopen*`/`TestClose*`, `agentcore`
-observability tests, `lockscope`, `check-test-hang-guards.sh`, and
+`TestWALBoundShrinksThePinnedWAL`, `TestReopen*`/`TestClose*`, 3× `-race`
+repeat of WM1/WM5/WM8, `lockscope` (`0` new), `check-test-hang-guards.sh`, and
 `check-guest-floor-paths`. Live Paper relief and deployed proof remain open.
+
+### Follow-up lifecycle & concurrency hardening over `4a3f2b0e15`
+
+- **Failed `Close` timeout recovery & subsequent `Close` safety:** `Close()`
+  delegates to `closeWithDeadline`, and on `stopWALMaintenance` timeout calls
+  `startWALMaintenance()` before returning `ErrPoolStatementLive`. If the
+  canceled worker is still draining, `restartOnDrain` launches a replacement
+  worker atomically under `walMaint.mu` before closing the old `done` channel;
+  a subsequent `Close()` sets `stopping=true, restartOnDrain=false` so the
+  draining worker exits without restarting and `stopWALMaintenance` drains to
+  `activeWorkers == 0` without holding `walMaint.mu` across channel waits.
+- **`Reopen` stale stats & nil guards:** `reopen` calls
+  `resetWALMaintenanceStats()` before `startWALMaintenance()`; `relieveWALOnce`
+  and `walFileBytes` guard `s == nil` (and default `ctx == nil`) before
+  dereferencing fields.
+- **Zero package-global mutable state or hook races:** Converted tuning
+  defaults to immutable `const` values and moved test overrides/hooks into
+  per-store `walMaintenanceConfig` with a buffered-1 `wake` channel under
+  `walMaint.mu`. Left `defaultOpenWALMaintenanceDB` (DSN) and SQLite checkpoint
+  frame-validation blocks untouched for clean cherry-pick alongside separate
+  DSN/frame fixes.
 
 Replaced: Nothing; augments existing `wal_bound.go` (`CheckpointAfterLongRead`
 and `SQLiteJournalSizeLimit`) without altering production writers or leases.
