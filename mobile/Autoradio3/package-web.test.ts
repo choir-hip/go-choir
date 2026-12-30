@@ -20,6 +20,8 @@ test('generated media and image helpers stay on the preview and unknown asset fo
  for(const name of ['$mediaAssets','$imageAssets']){
   expect(scopedHTML(minimal+"'/'+ "+name+"[k]")).toContain("'/exact3/'+"+name+"[k]")
  }
+ expect(scopedHTML(minimal+`fetch('/assets/reader.7f509f0b4b56.wasm')`)).toContain(`fetch('/exact3/assets/reader.7f509f0b4b56.wasm')`)
+ expect(scopedHTML(minimal+`href=\\"/assets/brush/block.78dca05f8f04.png\\"`)).toContain(`href=\\"/exact3/assets/brush/block.78dca05f8f04.png\\"`)
  expect(()=>scopedHTML(minimal+"'/assets/missing.png'")).toThrow()
  expect(()=>scopedHTML(minimal+'<link rel="manifest" href="/app.webmanifest">')).toThrow()
 })

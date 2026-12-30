@@ -2897,3 +2897,18 @@ failure. Both host checks and 30 Exact tests passed, including
 repeated refresh and recovery. The [Moto and Apple simulator checks](../evidence/k26-ui-perf-2026-12-29.md#independent-native-paper-refresh)
 returned to the lead and retained paused narration. Android reported
 1,896 ms before and after the first post-main refresh.
+
+### Move Exact 3 pin to `f8b8fc9bf6` for shared native admission
+
+Moving `mobile/exact3-web.pin` from `f120c7b3c7` to `f8b8fc9bf6` (3,156 upstream
+commits) eliminates all 14 `for`-in-SVG errors on both mobile hosts, all 30
+Android dynamic `<path d>` errors, Android `fastSeek` (5) and `scrollBy` (8),
+and `theme.glow` `background-image`, removing the need for a native-only SVG
+rewrite script. `package-web.mjs` scopes the new single-quoted
+`fetch('/assets/reader.*.wasm')` and JSON-escaped `\"/assets/` template paths
+while continuing to fail closed on arbitrary single-quoted `'/assets/...'`.
+Verified: `exact check web` 0 errors, `bun test mobile/Autoradio3` passing, and
+packaged `regressions.mjs` plus Chromium and WebKit `theme-check.mjs` passing
+with zero Web visual or functional regressions. Native device builds and the
+remaining shared contract/TS admission work follow next. Undo by reverting the
+pin and `package-web.mjs` commit.

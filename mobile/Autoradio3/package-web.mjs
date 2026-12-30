@@ -129,6 +129,8 @@ export function scopedHTML(input) {
     if(!html.includes('"/'+prefix)) throw Error('Missing '+prefix)
     html=html.replaceAll('"/'+prefix,'"/exact3/'+prefix)
   }
+  html=html.replaceAll('\\"/'+'assets/','\\"/'+'exact3/assets/')
+  html=html.replaceAll("fetch('/assets/reader.","fetch('/exact3/assets/reader.")
   html=html.replaceAll("'/exact-motion.","'/exact3/exact-motion.").replaceAll('"/exact-motion.','"/exact3/exact-motion.')
   // Template masks are CSS URLs. Exact exports --wash on each card but
   // static Web only admits literal clip-path values in Contract styles.
