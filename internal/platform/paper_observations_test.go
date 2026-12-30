@@ -3174,6 +3174,13 @@ func TestPaperObservationEditionDamageVsGenuineEmpty(t *testing.T) {
 			},
 		},
 		{
+			name: "tombstoned_manifest_link", wantReason: "edition_tombstoned_manifest_edge",
+			corrupt: func(t *testing.T, _ *Service, store *Store, _, verCID string) {
+				if _, err := store.corpus().Exec(`INSERT INTO og_edges(edge_id, from_id, to_id, kind, metadata, created_at, tombstone) VALUES ('edge-old-man', ?, 'obj:choir.artifact_manifest:old','has_manifest','{}',?,TRUE)`, verCID, tOld); err != nil {
+					t.Fatal(err)
+				}
+			},
+		}, {
 			name:       "duplicate_manifest_edge",
 			wantReason: "edition_duplicate_manifest_edge",
 			corrupt: func(t *testing.T, _ *Service, store *Store, _, verCID string) {
@@ -3509,7 +3516,13 @@ func TestPaperObservationPolicyBoundary(t *testing.T) {
 			t.Errorf("valid exclusion %s failed, err=%v", raw, err)
 		}
 	}
-	for _, raw := range []string{`{"visibility":null,"visibility":"public"}`, `{"route":42,"route":"public"}`, `null`, `{"visibility":null}`, `{"visibility":"public","route":null}`, `{"visibility":42}`} {
+	for _, raw := range []string{`{"visibility":"public"}`, `{"visibility":"public","route":""}`} {
+		rec, err := observe(raw, "")
+		if err != nil || rec.Edition == nil || rec.Edition.Status != PaperEditionObserved || len(rec.Edition.Stories) != 1 {
+			t.Errorf("valid public %s failed, err=%v", raw, err)
+		}
+	}
+	for _, raw := range []string{`{"visibility":"private"},"access_policy":{"visibility":"public"}`, `{"visibility":"private","visibility":"public"}`, `{"visibility":"public","Visibility":"private"}`, `{"route":"public","route":"private"}`, `{"visibility":null,"visibility":"public"}`, `{"route":42,"route":"public"}`, `null`, `{"visibility":null}`, `{"visibility":"public","route":null}`, `{"visibility":42}`} {
 		rec, err := observe(raw, "")
 		if err != nil || rec.Edition == nil || rec.Edition.Status != PaperEditionUnavailable || rec.Edition.UnavailableReason != "edition_corrupt_manifest_policy" {
 			t.Errorf("invalid policy %s escaped refusal, err=%v", raw, err)

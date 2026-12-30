@@ -511,6 +511,7 @@ func TestPaperObservationAmbiguousEvidenceQueries(t *testing.T) {
 		fn      http.HandlerFunc
 		queries []string
 	}{
+		{h.HandleEmbeddingUsage, []string{"owner_id=a&owner_id=b", "format=json&format=ndjson", "shape=a&shape=b"}},
 		{h.HandleCaptureReadiness, []string{"ready_since=", "ready_since=%zz", "ingested_since=0001-01-01T00:00:00Z", "ready_since=2026-12-29T12:00:00Z&ready_until=2026-12-29T11:00:00Z", "ingested_since=2026-12-29T12:00:00Z&ingested_until=2026-12-29T12:00:00Z", "ready_until=2026-12-29T12:00:00Z&ready_until="}},
 		{h.HandleInternalPaperObservations, []string{"from=", "to=", "from=%zz", "from=2026-12-29T12:00:00Z&from="}},
 		{h.HandleInternalPaperObservationSnapshot, []string{"at=", "at=%zz", "at=0001-01-01T00:00:00Z", "at=2026-12-29T12:00:00Z&at=", "window_start="}},
