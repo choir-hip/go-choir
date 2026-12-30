@@ -568,6 +568,7 @@ type Runtime struct {
 	// captureRouterSweep is the periodic crash-durability drain of pending
 	// capture-route records (capture_router_recovery.go).
 	captureRouterSweep captureRouterSweepState
+	projections        projectionWorker
 
 	assignmentHandleResolver interface {
 		AssignmentHandle(string, string) (string, error)
@@ -1583,6 +1584,7 @@ func (rt *Runtime) Stop() {
 	rt.stopCorroborationSearchWorkers()
 	rt.stopPlatformPolls()
 	rt.stopEventLayer()
+	rt.projections.stop()
 	rt.stopWMCaptureWorker()
 	rt.bgStopOnce.Do(func() { close(rt.backgroundStop()) })
 	// The sub-call settler ends before the store can: its context is

@@ -928,6 +928,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		decision.DecisionID = routerDecisionID(view, decision)
 		decision.SourceID, decision.OriginRank, decision.LeadSeconds = routerDecisionTelemetry(decision)
 		rt.logCaptureRoute(view, decision)
+		rt.enqueueProjection(ownerID, computerID, view, decision.StoryDoc, metaCache)
 		if !needsSideEffect {
 			outcome := rt.performCaptureRoute(ctx, ownerID, computerID, view, decision, metaCache)
 			natural, discovered := viewOriginBreakdown(view)
