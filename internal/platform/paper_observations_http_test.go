@@ -380,3 +380,126 @@ func TestPaperObservationLiveSnapshotAdvancingClockAndRecordedUnavailable(t *tes
 		t.Fatalf("ledger read error status=%d want 500 body=%s", wErr.Code, wErr.Body.String())
 	}
 }
+
+// Review finding (2026-12-30): align HTTP anomaly handling across both
+// /internal/platform/paper-observations and .../snapshot so a damaged ledger
+// fails closed 500 on both endpoints with consistent error + anomalies payload,
+// while a clean-day durable unavailable cutoff from a corrupt prior day serves
+// 200 on the clean window and 503 on /snapshot?at=.
+func TestPaperObservationHTTPAnomalyHandlingAligned(t *testing.T) {
+	svc, store, artifacts := newPaperObsFixture(t)
+	h := NewHandler(svc)
+	srv := server.NewServer("corpusd-test", "0")
+	RegisterPaperObservationRoutes(srv, h)
+
+	tPub := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	tSlot := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+	v1 := publishAs(t, svc, "paper-owner", PublishModeAuto, "doc-http-anom", 1, "HTTP anomaly story", "", structuredBody(t, "doc-http-anom", "HTTP anomaly story", "Body."))
+	setVersionPublishedAt(t, store, "paper-owner", v1.PublicationVersionID, tPub)
+	setPublicationTimes(t, store, "paper-owner", "doc-http-anom", tPub, tPub)
+
+	svc.paperObsClock = func() time.Time { return tSlot }
+	rec, err := svc.ObservePaperEditionCutoff(context.Background(), tSlot, tPub, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RecordPaperObservation(rec); err != nil {
+		t.Fatal(err)
+	}
+
+	// Append a corrupt line to 2026-12-29.jsonl.
+	ledgerPath := filepath.Join(artifacts, PaperObservationsDirName, "2026-12-29.jsonl")
+	f, err := os.OpenFile(ledgerPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("{corrupt json\n"); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	// Both /paper-observations and /paper-observations/snapshot?at= MUST fail
+	// closed HTTP 500 with identical integrity error and non-empty anomalies!
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{
+			name: "window_route",
+			path: PaperObservationsPath + "?from=2026-12-29T11:00:00Z&to=2026-12-29T12:00:00Z&kind=edition_cutoff",
+		},
+		{
+			name: "snapshot_route",
+			path: PaperObservationSnapshotPath + "?at=2026-12-29T11:00:00Z",
+		},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		hostauth.MarkInternal(req)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		if w.Code != http.StatusInternalServerError {
+			t.Fatalf("%s on corrupt ledger status=%d want 500 body=%s", tc.name, w.Code, w.Body.String())
+		}
+		var body struct {
+			Error     string   `json:"error"`
+			Anomalies []string `json:"anomalies"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s decode 500 body: %v (raw=%s)", tc.name, err, w.Body.String())
+		}
+		if body.Error != "paper observation ledger integrity failure" || len(body.Anomalies) == 0 {
+			t.Fatalf("%s 500 body = %+v, want integrity failure with anomalies", tc.name, body)
+		}
+	}
+
+	// Cross-day refusal at 2026-12-30T00:00:00Z durably records an explicit
+	// unavailable cutoff on clean 2026-12-30.jsonl:
+	//  - clean-day /paper-observations returns 200 with unavailable record
+	//  - clean-day /snapshot?at= returns 503 with exact durable unavailable record
+	//  - window spanning the damaged 2026-12-29 day returns 500
+	midnight := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	svc.paperObsClock = func() time.Time { return midnight }
+	sched := NewPaperObservationScheduler(svc, PaperObservationSchedulerOptions{})
+	if err := sched.RunSlot(context.Background(), midnight); err == nil {
+		t.Fatal("RunSlot across corrupt prior day must return error")
+	}
+
+	cleanWinReq := httptest.NewRequest(http.MethodGet, PaperObservationsPath+"?from=2026-12-30T00:00:00Z&to=2026-12-30T01:00:00Z&kind=edition_cutoff", nil)
+	hostauth.MarkInternal(cleanWinReq)
+	wCleanWin := httptest.NewRecorder()
+	srv.ServeHTTP(wCleanWin, cleanWinReq)
+	if wCleanWin.Code != http.StatusOK {
+		t.Fatalf("clean-day window status=%d want 200 body=%s", wCleanWin.Code, wCleanWin.Body.String())
+	}
+	var cleanRes PaperObservationQueryResult
+	if err := json.Unmarshal(wCleanWin.Body.Bytes(), &cleanRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(cleanRes.Records) != 1 || cleanRes.Records[0].Edition == nil || cleanRes.Records[0].Edition.UnavailableReason != "previous_edition_ledger_corrupt" {
+		t.Fatalf("clean-day window records = %+v, want unavailable/previous_edition_ledger_corrupt", cleanRes.Records)
+	}
+
+	cleanSnapReq := httptest.NewRequest(http.MethodGet, PaperObservationSnapshotPath+"?at=2026-12-30T00:00:00Z", nil)
+	hostauth.MarkInternal(cleanSnapReq)
+	wCleanSnap := httptest.NewRecorder()
+	srv.ServeHTTP(wCleanSnap, cleanSnapReq)
+	if wCleanSnap.Code != http.StatusServiceUnavailable {
+		t.Fatalf("clean-day unavailable snapshot status=%d want 503 body=%s", wCleanSnap.Code, wCleanSnap.Body.String())
+	}
+	var cleanSnap PaperObservationRecord
+	if err := json.Unmarshal(wCleanSnap.Body.Bytes(), &cleanSnap); err != nil {
+		t.Fatal(err)
+	}
+	if cleanSnap.ContentSHA256 != cleanRes.Records[0].ContentSHA256 || cleanSnap.Edition == nil || cleanSnap.Edition.UnavailableReason != "previous_edition_ledger_corrupt" {
+		t.Fatalf("clean-day snapshot mismatch: got %+v", cleanSnap)
+	}
+
+	spanReq := httptest.NewRequest(http.MethodGet, PaperObservationsPath+"?from=2026-12-29T23:00:00Z&to=2026-12-30T01:00:00Z", nil)
+	hostauth.MarkInternal(spanReq)
+	wSpan := httptest.NewRecorder()
+	srv.ServeHTTP(wSpan, spanReq)
+	if wSpan.Code != http.StatusInternalServerError {
+		t.Fatalf("window spanning corrupt prior day status=%d want 500 body=%s", wSpan.Code, wSpan.Body.String())
+	}
+}

@@ -1,6 +1,6 @@
 # K27 fixed-clock Paper observations: predecessor-ledger failure recording, HTTP anomaly alignment, append newline isolation, overlay mtime leakage, and corrupt published_at fallback (2026-12-30)
 
-Status: open. Problem and structural assessment recorded before code changes, extending [paper-fixed-clock-observations-missing-2026-12-29.md](paper-fixed-clock-observations-missing-2026-12-29.md).
+Status: mitigated locally (pending review, CI, and staging deploy). Problem and structural assessment recorded before code changes, extending [paper-fixed-clock-observations-missing-2026-12-29.md](paper-fixed-clock-observations-missing-2026-12-29.md).
 
 ## Problem
 

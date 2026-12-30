@@ -142,9 +142,24 @@ func (s *Service) RecordPaperObservation(rec PaperObservationRecord) error {
 	}
 	_, fileStatErr := os.Stat(dayFile)
 	fileCreated := os.IsNotExist(fileStatErr)
-	f, err := os.OpenFile(dayFile, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(dayFile, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return fmt.Errorf("paper observations: open ledger: %w", err)
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return fmt.Errorf("paper observations: stat ledger: %w", err)
+	}
+	if fi.Size() > 0 {
+		var last [1]byte
+		if _, err := f.ReadAt(last[:], fi.Size()-1); err != nil {
+			_ = f.Close()
+			return fmt.Errorf("paper observations: inspect ledger tail: %w", err)
+		}
+		if last[0] != '\n' {
+			line = append([]byte{'\n'}, line...)
+		}
 	}
 	if _, err := f.Write(line); err != nil {
 		_ = f.Close()
