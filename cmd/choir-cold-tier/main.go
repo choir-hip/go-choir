@@ -7,6 +7,7 @@
 //
 // Usage:
 //
+//	choir-cold-tier apply-guest-pack-plan [--guest-url http://<guest-ip>:8085] (--plan <file> | --computer <id> --kind <kind> --pack <sha256> [--prefix choir-cold] [--secrets-dir <dir>]) [--max-batches-per-request 16] [--timeout 15m] [--dry-run]
 //	choir-cold-tier guest-packs-plan --computer <id> --kind <kind> --pack <sha256> [--prefix choir-cold] [--secrets-dir <dir>] [--out <path>]
 //	choir-cold-tier guest-packs --db <sealed-state.db> --computer <id> --kind <kind> [--min-age 720h] [--max-objects-per-pack 5000] [--max-packs N] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
 //	choir-cold-tier rehydrate-guest-packs --db <offline-state.db> --computer <id> --kind <kind> [--pack <sha256>] [--prefix choir-cold] [--dry-run] [--secrets-dir <dir>]
@@ -99,11 +100,13 @@ func (dryRunPrefixStore) HeadObject(context.Context, string) (tapestore.ColdObje
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: choir-cold-tier tape-seg|rehydrate|capture-bodies|rehydrate-captures|receipts|rehydrate-receipts|snapshot-roots|guest-packs|guest-packs-plan|rehydrate-guest-packs [flags]")
+		fmt.Fprintln(stderr, "usage: choir-cold-tier tape-seg|rehydrate|capture-bodies|rehydrate-captures|receipts|rehydrate-receipts|snapshot-roots|guest-packs|guest-packs-plan|apply-guest-pack-plan|rehydrate-guest-packs [flags]")
 		return 2
 	}
 	sub := args[0]
 	switch sub {
+	case "apply-guest-pack-plan":
+		return runApplyGuestPackPlan(args[1:], stdout, stderr)
 	case "guest-packs-plan":
 		return runGuestPacksPlan(args[1:], stdout, stderr)
 	case "guest-packs", "rehydrate-guest-packs":
@@ -123,7 +126,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "snapshot-roots":
 		return runSnapshotRoots(args[1:], stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "choir-cold-tier: unknown subcommand %q (expected tape-seg, rehydrate, capture-bodies, rehydrate-captures, receipts, rehydrate-receipts, snapshot-roots, guest-packs, guest-packs-plan or rehydrate-guest-packs)\n", sub)
+		fmt.Fprintf(stderr, "choir-cold-tier: unknown subcommand %q (expected tape-seg, rehydrate, capture-bodies, rehydrate-captures, receipts, rehydrate-receipts, snapshot-roots, guest-packs, guest-packs-plan, apply-guest-pack-plan or rehydrate-guest-packs)\n", sub)
 		return 2
 	}
 }

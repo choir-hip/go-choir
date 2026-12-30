@@ -56,6 +56,8 @@ func projectColdPackRetire(ctx context.Context, tx *sql.Tx, body json.RawMessage
 	return err
 }
 
+var ErrColdPackComputerMismatch = errors.New("cold pack retirement: computer mismatch")
+
 type RetireColdPackReport struct {
 	Batches        int   `json:"batches"`
 	CandidateItems int   `json:"candidate_items"`
@@ -78,7 +80,7 @@ func (s *Store) RetireColdPackBatches(ctx context.Context, batches []computereve
 			return r, fmt.Errorf("batch %d: %w", i, err)
 		}
 		if p.ComputerID != s.projectionTape.computerID {
-			return r, fmt.Errorf("cold pack retirement: batch %d computer mismatch", i)
+			return r, fmt.Errorf("batch %d: %w", i, ErrColdPackComputerMismatch)
 		}
 	}
 	for _, p := range batches {
