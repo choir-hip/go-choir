@@ -10,6 +10,21 @@ import "slices"
 // retention are refused by validateDeclaration.
 var declarations = []Declaration{
 	{
+		Kind:              "choir.front_edition",
+		Family:            FamilyObject,
+		ScopeHome:         "host_postgres_graph",
+		Custodian:         "system:corpusd",
+		Restore:           "included",
+		Retention:         RetentionRetain,
+		ContentPlacement:  "inline",
+		Schema:            "choir.front_edition.v1",
+		QueryKeys:         []string{},
+		Privacy:           PrivacyMixed,
+		HotLookback:       LookbackPermanent,
+		HistoricalReaders: []string{"reader:front_edition_cursor"},
+		Dependencies:      []string{"choir.publication", "choir.publication_version", "choir.public_route", "choir.artifact_manifest"},
+	},
+	{
 		Kind:              "choir.source_ref",
 		Family:            FamilyObject,
 		ScopeHome:         "guest_sqlite",

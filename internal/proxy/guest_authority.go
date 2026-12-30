@@ -385,7 +385,7 @@ func (h *Handler) checkGuestObjectGraphRequest(r *http.Request, ownership *vmctl
 		// owner from the binding before relaying it.
 		return nil
 	}
-	if r.URL.Path == "/internal/platform/captures" || r.URL.Path == types.StoryVerdictsPath || r.URL.Path == types.StoryRelationsPath || r.URL.Path == types.StoryEntitiesPath || r.URL.Path == types.StoryEntityCandidatesPath {
+	if r.URL.Path == "/internal/platform/captures" || r.URL.Path == types.StoryVerdictsPath || r.URL.Path == types.FrontEditionPath || r.URL.Path == types.StoryRelationsPath || r.URL.Path == types.StoryEntitiesPath || r.URL.Path == types.StoryEntityCandidatesPath {
 		// corpusd sees the proxy as an internal caller, so the guest's
 		// ownership of the captures it writes is checked here, as for
 		// object writes.

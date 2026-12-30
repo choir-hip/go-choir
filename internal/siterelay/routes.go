@@ -145,6 +145,7 @@ var relayedRoutes = map[int][]route{
 		// relay's own cap applies first.
 		exact("/internal/platform/support-verdicts", "POST"),
 		exact("/internal/platform/story-relations", "POST"),
+		exact("/internal/platform/front-editions", "POST"),
 		exact("/internal/platform/story-entities", "POST"),
 		exact("/internal/platform/story-entities/candidates", "POST"),
 	},

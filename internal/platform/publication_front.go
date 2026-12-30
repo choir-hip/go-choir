@@ -2,8 +2,8 @@ package platform
 
 // The Autopaper front list (Cut 2 unit 2b, Reader W3a,
 // docs/archive/definitions/choir-reeng-cut2-evidence-to-publication-2026-10-12.md):
-// one row per story publication, newest first, read from Store B alone.
-// Building a row reads the publication, its has_version edges, its latest
+// one row per story publication, in committed order or newest first before the first edition.
+// Building a row reads the publication, its has_version edges, its selected
 // version and that version's manifest, all object-graph rows behind corpusd;
 // nothing here calls a computer, so the front page keeps working while the
 // paper computer is stopped.
@@ -33,7 +33,7 @@ const (
 )
 
 // FrontStory is one row of the front list: one story publication, shown by
-// its latest version.
+// its latest version or the edition's pinned version.
 type FrontStory struct {
 	ImageFields
 	PublicationID  string     `json:"publication_id"`
@@ -100,13 +100,16 @@ type FrontPage struct {
 	Sections []FrontSectionInfo `json:"sections,omitempty"`
 }
 
-// frontCursor is the keyset position after the last publication a page
+// An edition cursor records the next array offset in one immutable edition.
+// A chronological cursor is the keyset position after the last publication a page
 // read: publications are ordered by (updated_at, canonical_id) descending,
 // and the cursor holds that pair at the row's full precision (whole seconds
 // in UpdatedAt, the rest in Nanos), because the SQL compares full-precision
 // times. Every caller builds it with frontCursorAt. It is opaque outside this
 // package: a client hands back the string it was given.
 type frontCursor struct {
+	EditionID   string `json:"edition_id,omitempty"`
+	Offset      int    `json:"offset,omitempty"`
 	UpdatedAt   int64  `json:"u"`
 	CanonicalID string `json:"id"`
 	// Nanos is the sub-second part of UpdatedAt. It is always written; a
@@ -144,11 +147,22 @@ func decodeFrontCursor(s string) (*frontCursor, error) {
 		return nil, fmt.Errorf("invalid cursor")
 	}
 	var wire struct {
+		EditionID   string `json:"edition_id,omitempty"`
+		Offset      int    `json:"offset,omitempty"`
 		UpdatedAt   int64  `json:"u"`
 		CanonicalID string `json:"id"`
 		Nanos       *int32 `json:"n"`
 	}
-	if err := json.Unmarshal(raw, &wire); err != nil || wire.CanonicalID == "" {
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, ErrInvalidFrontCursor
+	}
+	if wire.EditionID != "" {
+		if !types.ValidFrontEditionID(wire.EditionID) || wire.Offset <= 0 || wire.Offset >= types.MaxFrontEditionEntries || wire.CanonicalID != "" || wire.UpdatedAt != 0 || wire.Nanos != nil && *wire.Nanos != 0 {
+			return nil, ErrInvalidFrontCursor
+		}
+		return &frontCursor{EditionID: wire.EditionID, Offset: wire.Offset}, nil
+	}
+	if wire.Offset != 0 || wire.CanonicalID == "" {
 		return nil, fmt.Errorf("invalid cursor")
 	}
 	// Bound on u: the years 1970 through 9999 (Unix seconds 0 to
@@ -237,7 +251,7 @@ func (s *Service) isAutopaperStory(meta frontPublicationMeta) bool {
 	return s.autopaperOwners == nil || s.autopaperOwners[strings.TrimSpace(meta.OwnerID)]
 }
 
-// ListFrontStories returns one page of the front list, newest first. limit
+// ListFrontStories returns a page of the committed edition or the pre-edition chronological list. limit
 // is clamped to [1, 100] (20 when zero); cursor is the previous page's
 // NextCursor, or empty for the first page.
 //
@@ -301,6 +315,25 @@ func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, curs
 	after, err := decodeFrontCursor(cursor)
 	if err != nil {
 		return nil, ErrInvalidFrontCursor
+	}
+	if after != nil && after.EditionID != "" {
+		if section != "" || !attachImportance {
+			return nil, ErrInvalidFrontCursor
+		}
+		return s.listFrontEdition(ctx, og, limit, after.EditionID, after.Offset)
+	}
+	if section == "" && attachImportance {
+		id, err := readFrontHead(ctx, s.store.corpus())
+		if err != nil {
+			return nil, err
+		}
+		if id != "" {
+			// A chronological cursor cannot address a committed edition.
+			if after != nil {
+				return nil, ErrInvalidFrontCursor
+			}
+			return s.listFrontEdition(ctx, og, limit, id, 0)
+		}
 	}
 	if section == FrontSectionOpinion {
 		return s.listFrontOpinion(ctx, og, limit, after)
@@ -669,6 +702,11 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 	if !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) {
 		return FrontStory{}, false, nil
 	}
+	return s.frontVersionRow(ctx, pub, meta, latest, versionMeta, manifest, len(versions), opinion), true, nil
+}
+
+// frontVersionRow renders exactly the version selected by the caller.
+func (s *Service) frontVersionRow(ctx context.Context, pub frontPublicationRow, meta frontPublicationMeta, latest publishedVersion, versionMeta versionMetadata, manifest frontManifestFields, count int, opinion bool) FrontStory {
 	updatedAt, err := time.Parse(time.RFC3339Nano, meta.FrontUpdatedAt)
 	if err != nil {
 		updatedAt, err = time.Parse(time.RFC3339Nano, versionMeta.PublishedAt)
@@ -703,7 +741,7 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 		Title:           title,
 		Dek:             dek,
 		UpdatedAt:       updatedAt.UTC(),
-		VersionCount:    len(versions),
+		VersionCount:    count,
 		LatestRevision:  latest.Revision,
 		Route:           FrontRoute{Bare: bare, Permalink: versionPermalink(bare, latest.Revision)},
 		Prominence:      manifest.Prominence,
@@ -711,7 +749,41 @@ func (s *Service) frontRow(ctx context.Context, og *ObjectGraphStore, pub frontP
 		Words:           words,
 		canonical:       pub.CanonicalID,
 		latestVersionID: latest.CanonicalID,
-	}, true, nil
+	}
+}
+
+func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, limit int, id string, offset int) (*FrontPage, error) {
+	e, owner, err := s.frontEditionByID(ctx, id)
+	if offset > 0 && errors.Is(err, objectgraph.ErrNotFound) {
+		return nil, ErrInvalidFrontCursor
+	}
+	if err != nil {
+		return nil, err
+	}
+	if offset >= len(e.Entries) {
+		return nil, ErrInvalidFrontCursor
+	}
+	page := &FrontPage{Stories: []FrontStory{}, Sections: s.frontSectionInfos()}
+	for offset < len(e.Entries) && len(page.Stories) < limit {
+		r := e.Entries[offset]
+		offset++
+		pin, err := s.frontPin(ctx, nil, owner, r)
+		if err != nil {
+			return nil, err
+		}
+		if pin == nil {
+			continue
+		}
+		row := s.frontVersionRow(ctx, pin.pub, pin.meta, pin.version, pin.vm, pin.manifest, pin.count, false)
+		row.Prominence = &r.Prominence
+		page.Stories = append(page.Stories, row)
+	}
+	if offset < len(e.Entries) {
+		page.NextCursor = encodeFrontCursor(frontCursor{EditionID: id, Offset: offset})
+	}
+	s.attachFrontEntities(ctx, og, page.Stories)
+	s.attachFrontScores(page.Stories, true)
+	return page, nil
 }
 
 // opinionRespondsTo is the story an opinion piece answers. The verified link

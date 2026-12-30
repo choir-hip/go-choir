@@ -80,6 +80,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc(PublicationUnmergeInternalPath, h.HandleInternalUnmergePublication)
 	s.HandleFunc("/internal/platform/publications/scripta-corpus", h.HandleInternalScriptaCorpusHandoff)
 	s.HandleFunc(types.StoryVerdictsPath, h.HandleSupportVerdicts)
+	s.HandleFunc(types.FrontEditionPath, h.HandleFrontEdition)
 	s.HandleFunc(types.StoryRelationsPath, h.HandleStoryRelations)
 	s.HandleFunc(types.StoryEntitiesPath, h.HandleStoryEntities)
 	s.HandleFunc(types.StoryEntityCandidatesPath, h.HandleStoryEntityCandidates)

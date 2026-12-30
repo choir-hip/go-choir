@@ -138,6 +138,9 @@ func (o *ObjectGraphStore) releaseBodyRefs(refs ...string) {
 }
 
 func (o *ObjectGraphStore) PutObject(ctx context.Context, obj objectgraph.Object) error {
+	if obj.ObjectKind == "choir.front_edition" || strings.HasPrefix(obj.CanonicalID, frontEditionPrefix) {
+		return ErrFrontEditionConflict
+	}
 	if o == nil || o.store == nil || o.store.db == nil {
 		return fmt.Errorf("platform objectgraph: nil store")
 	}
@@ -187,6 +190,9 @@ func (o *ObjectGraphStore) PutObject(ctx context.Context, obj objectgraph.Object
 // writers racing on one id cannot replace each other's object: the second
 // waits for the first to commit and then inserts nothing.
 func (o *ObjectGraphStore) InsertObjectIfAbsent(ctx context.Context, obj objectgraph.Object) (bool, error) {
+	if obj.ObjectKind == "choir.front_edition" || strings.HasPrefix(obj.CanonicalID, frontEditionPrefix) {
+		return false, ErrFrontEditionConflict
+	}
 	if o == nil || o.store == nil || o.store.db == nil {
 		return false, fmt.Errorf("platform objectgraph: nil store")
 	}
@@ -303,6 +309,9 @@ func (o *ObjectGraphStore) getObjectsChunk(ctx context.Context, args []any, out 
 }
 
 func (o *ObjectGraphStore) DeleteObject(ctx context.Context, id string) error {
+	if strings.HasPrefix(id, frontEditionPrefix) {
+		return ErrFrontEditionConflict
+	}
 	if o == nil || o.store == nil || o.store.db == nil {
 		return fmt.Errorf("platform objectgraph: nil store")
 	}
@@ -1079,6 +1088,11 @@ func (o *ObjectGraphStore) ListEdgesByKind(ctx context.Context, fromID string, k
 // PutBatch writes a batch of objects and edges atomically in a single
 // transaction.
 func (o *ObjectGraphStore) PutBatch(ctx context.Context, batch objectgraph.Batch) error {
+	for _, obj := range batch.Objects {
+		if obj.ObjectKind == "choir.front_edition" || strings.HasPrefix(obj.CanonicalID, frontEditionPrefix) {
+			return ErrFrontEditionConflict
+		}
+	}
 	if o == nil || o.store == nil || o.store.db == nil {
 		return fmt.Errorf("platform objectgraph: nil store")
 	}
@@ -1219,4 +1233,20 @@ func notFoundIsNil(err error) error {
 // by the store itself, never taken from a request.
 func corpusdWriter(ctx context.Context) context.Context {
 	return objectgraph.WithWriter(ctx, objectgraph.WriterCorpusd)
+}
+
+// insertFrontObject keeps the bounded edition and its pointer inline so their
+// visibility and lifetime are entirely transactional. Only the pointer can move.
+func (o *ObjectGraphStore) insertFrontObject(ctx context.Context, tx *sql.Tx, owner, id string, body []byte) error {
+	obj := objectgraph.Object{CanonicalID: frontEditionPrefix + id, ObjectKind: "choir.front_edition", OwnerID: owner, Body: body, Metadata: json.RawMessage("{}")}
+	if err := objectgraph.CheckWriteAs(corpusdWriter(ctx), []objectgraph.Object{obj}, nil); err != nil {
+		return err
+	}
+	query := `INSERT INTO og_objects (canonical_id,object_kind,owner_id,content_hash,body,body_size,metadata,created_at,updated_at)
+ VALUES (?,?,?,?,?,?,'{}',now(),now())`
+	if id == "head" {
+		query += ` ON CONFLICT (canonical_id) DO UPDATE SET owner_id=excluded.owner_id,content_hash=excluded.content_hash,body=excluded.body,body_size=excluded.body_size,tombstone=FALSE,updated_at=excluded.updated_at`
+	}
+	_, err := tx.ExecContext(ctx, query, obj.CanonicalID, string(obj.ObjectKind), owner, objectgraph.ContentHash(obj.ObjectKind, body, obj.Metadata), body, len(body))
+	return err
 }

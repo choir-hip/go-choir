@@ -241,6 +241,10 @@ func (s *Service) frontSectionValid(id string) bool {
 // scores file covers. Subjective 1-10 Importance is retired and never attached.
 // A row scored at an older revision keeps that row until the scorer rescores it.
 func (s *Service) attachFrontImportance(stories []FrontStory) {
+	s.attachFrontScores(stories, false)
+}
+
+func (s *Service) attachFrontScores(stories []FrontStory, committed bool) {
 	if s == nil || len(stories) == 0 {
 		return
 	}
@@ -250,7 +254,7 @@ func (s *Service) attachFrontImportance(stories []FrontStory) {
 	}
 	for i := range stories {
 		if row, ok := scores[stories[i].PublicationID]; ok {
-			if row.Prominence != nil {
+			if !committed && row.Prominence != nil {
 				v := *row.Prominence
 				stories[i].Prominence = &v
 			}

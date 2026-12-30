@@ -471,6 +471,9 @@ func TestPersonalizationRegistryNoHiddenDossiers(t *testing.T) {
 		"choir.image_forecast":        true,
 		"choir.distribution_metric":   true,
 		"choir.distribution_lesson":   true,
+		// Public global Autopaper Front edition committed by Paper in Store B
+		// (strictly reader-isolated; zero user preferences or dossiers).
+		"choir.front_edition": true,
 	}
 
 	nonPersonalizationEdgeKinds := map[string]bool{

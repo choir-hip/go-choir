@@ -56,6 +56,7 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 		mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]int{"recorded": len(req.Verdicts)})
 	})
+	corpusMux.HandleFunc(types.FrontEditionPath, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	var relations []types.StoryRelationsRequest
 	corpusMux.HandleFunc(types.StoryRelationsPath, func(w http.ResponseWriter, r *http.Request) {
 		var req types.StoryRelationsRequest
@@ -191,6 +192,14 @@ func TestGuestPublishesItsStoryThroughTheOwnerPath(t *testing.T) {
 	}
 	if rec := send(types.StoryRelationsPath, "10.200.1.2", types.StoryRelationsRequest{OwnerID: "paper-owner", ComputerID: paperComputerID, Relations: rel}); rec.Code != http.StatusOK {
 		t.Fatalf("guest relations = %d %s", rec.Code, rec.Body)
+	}
+	for _, tc := range []struct {
+		owner, computer string
+		want            int
+	}{{"reader-owner", paperComputerID, 403}, {"paper-owner", "computer-other", 403}, {"paper-owner", paperComputerID, 200}} {
+		if rec := send(types.FrontEditionPath, "10.200.1.2", types.FrontEditionRequest{OwnerID: tc.owner, ComputerID: tc.computer}); rec.Code != tc.want {
+			t.Fatalf("front edition: %d %s", rec.Code, rec.Body)
+		}
 	}
 	// Entity attachments take the same rule.
 	ents := []types.StoryEntity{{EntityID: types.MintedEntityID("Harbor Authority"), Name: "Harbor Authority", Type: types.EntityTypeOrganization, New: true, Role: types.EntityRoleCentral}}

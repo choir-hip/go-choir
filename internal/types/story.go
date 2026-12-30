@@ -193,6 +193,7 @@ const (
 	// Store B as related_story edges, where the related-stories walk reads
 	// them (docs/problems/related-stories-thin-no-subject-nodes-2026-10-20.md).
 	StoryRelationsPath = "/internal/platform/story-relations"
+	FrontEditionPath   = "/internal/platform/front-editions"
 )
 
 // The relations a judged pair can have, strongest first. A pair that is

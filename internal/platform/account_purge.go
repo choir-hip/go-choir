@@ -243,6 +243,7 @@ var accountKeptKinds = map[string]bool{
 	"choir.publication_source_entity": true, "choir.publication_transclusion": true, "choir.publication_policy": true,
 	"choir.verifier_attestation": true, "choir.publication_resolved_blocks": true, "choir.publication_check": true,
 	"choir.support_judgement": true,
+	"choir.front_edition":     true,
 	"choir.take":              true, "choir.take_outcome": true,
 }
 

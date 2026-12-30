@@ -33,6 +33,7 @@ import (
 var storyRoutes = []string{
 	types.StoryVerdictsPath,
 	types.StoryRelationsPath,
+	types.FrontEditionPath,
 	types.StoryEntitiesPath,
 	types.StoryEntityCandidatesPath,
 }
@@ -56,8 +57,13 @@ func TestTheStoryRoutesAreRelayedForPostAndRefusedForOtherMethods(t *testing.T) 
 		if isDoorRefusal(body) {
 			t.Errorf("POST %s is refused at the door: %d %s", path, code, body)
 		}
-		// Past the identity gate, the service judges the (empty) request: 400.
-		if code != http.StatusBadRequest {
+		// Past the identity gate, FrontEdition enforces Paper authority before
+		// payload validation (403); the other story routes judge the empty body (400).
+		if path == types.FrontEditionPath {
+			if code != http.StatusForbidden || !strings.Contains(string(body), "only the Paper computer may commit a front edition") {
+				t.Errorf("POST %s by non-Paper bound guest: %d %s, want the service's 403 Paper-only refusal", path, code, body)
+			}
+		} else if code != http.StatusBadRequest {
 			t.Errorf("POST %s by the bound guest naming itself: %d %s, want the service's 400", path, code, body)
 		}
 		for _, method := range []string{"GET", "PUT", "DELETE", "PATCH"} {
