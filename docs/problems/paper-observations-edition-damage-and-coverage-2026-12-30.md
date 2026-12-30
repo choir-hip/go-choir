@@ -43,3 +43,15 @@ The root cause is **inconsistent classification across three distinct states**:
 Belief: separating genuine empty/non-eligible states from typed store-damage `unavailable` cutoffs, decoupling backlog writes from edition attempts, persisting typed `unavailable` on build failures, partitioning missing vs unavailable coverage, and enforcing UTC day placement eliminates silent omission and unrecorded failure modes on K27 host evidence.
 
 Remaining error: local disposable PostgreSQL 17 sequential tests verify the host producer and HTTP routes, not live 7-day staging operation on `choir.news`.
+
+### Structural follow-up on eligibility
+
+The observer collapsed two questions into a boolean. Can we establish
+eligibility from intact records? If so, does the story belong on this
+front? A wrong-type access policy and an unknown parent state could
+look like valid exclusions. The manifest reader also used a file error
+check that misses wrapped missing-file errors from CAS hydration.
+Classify integrity at the shared manifest boundary and before the parent
+state exclusion. Keep the public route predicate unchanged. Test typed
+refusals through the direct and scheduled paths alongside genuine private
+and merged stories. Other storage errors must remain distinguishable.
