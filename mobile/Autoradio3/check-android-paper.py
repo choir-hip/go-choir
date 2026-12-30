@@ -31,8 +31,10 @@ for i, card in enumerate(cards):
     if bottom < viewport[3] or i == 0:
         assert bottom - y >= int(48 * density), 'short tap target'
     texts = [n for n in card.iter('node') if n is not card and label(n)]
-    if i == 0:
-        assert len(texts) >= 2, 'lead title and summary must both be visible'
+    if bottom < viewport[3]:
+        assert len(texts) >= 2, 'complete card needs title and summary'
+    if texts:
+        assert label(card) == 'Read ' + label(texts[0]), 'wrong story label'
     for text in texts:
         left, top, end, base = bounds(text)
         assert x <= left < end <= right and y <= top < base <= bottom, 'text escapes tap target'

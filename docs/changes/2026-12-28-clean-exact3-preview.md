@@ -2808,3 +2808,8 @@ in the constrained scroll viewport. The bounds check caught it. Use
 non-shrinking story rows with intrinsic text height. State-only navigation
 also left Android Back without a history entry. Use Exact routes for
 Paper and Reader so system Back follows the same path as the header.
+
+Review found that a restored /read could lose its selected row, and
+depth-one Back had no destination. Carry the versioned permalink in
+the route. Resolve only a matching validated front entry. Otherwise
+show unavailable. At depth one the header returns to Radio.

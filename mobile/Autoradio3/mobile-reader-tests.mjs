@@ -115,12 +115,14 @@ test "Browse the second headline without changing the first programme":
   expect text "paper-title-1" == ${JSON.stringify(a.title)}
   expect fetch "${url(a)}" times == 0
   tap "paper-read-1"
+  expect state page == ${JSON.stringify(a.route.permalink)}
   expect text "mobile-body" == ${JSON.stringify(a.body)}
   expect state index == 0
   expect state sourceURL == "app:/tmp/first.wav"
   expect tree has "mobile-audio"
   tap "mobile-back"
   expect tree missing "mobile-body"
+  expect state page == ""
   expect enabled "paper-read-1"
   tap "mobile-programme"
   expect text "mobile-headline" == ${JSON.stringify(A.stories[0].title)}
