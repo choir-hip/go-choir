@@ -163,7 +163,7 @@ export function scopedHTML(input) {
 [data-testid="radio-page"]{scroll-padding-bottom:var(--radio-clear)}
 #radio-panes{scroll-behavior:var(--panes-scroll)}
 [data-testid="reader-page"]{user-select:text}
-[data-testid^="reader-block-"],[data-testid="reader-content"],[data-testid="reader-dek"],[data-testid="typed-prose"],[data-testid^="story-layout-"],[data-testid^="reader-related-"],[data-testid^="reader-reference-"]{hyphens:auto;-webkit-hyphens:auto}
+[data-testid^="reader-block-"],[data-testid="reader-content"],[data-testid="typed-prose"],[data-testid^="story-layout-"],[data-testid^="reader-related-"],[data-testid^="reader-reference-"]{hyphens:auto;-webkit-hyphens:auto}
 [data-testid^="reader-cite-"],[data-testid="typed-citation"],[data-testid="typed-citation-plain"]{vertical-align:super!important;font-size:.68em!important;line-height:0!important;white-space:nowrap!important;hyphens:none!important;-webkit-hyphens:none!important;font-variant-numeric:lining-nums;padding:.2em .18em}
 [data-testid^="reader-cite-"],[data-testid="typed-citation"]{cursor:pointer}
 @media(min-width:840px){[data-testid="desk-scroll"],[data-testid="workspace-scroll"]{overflow-y:auto!important}}
