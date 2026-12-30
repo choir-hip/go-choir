@@ -1,0 +1,144 @@
+// AVSpeechSynthesizer is the iOS voice boundary. Exact owns the player,
+// audio session, transport controls and all decisions about the next story.
+import AVFoundation
+import ExactAppModules
+import ExactModules
+import Foundation
+
+final class SpeechSynthesisModule: ExactModule {
+  private var voice: AVSpeechSynthesizer?
+  private var file: SpeechOutput?
+  private var reply: CheckedContinuation<SpeechFile, Error>?
+
+  func renderSpeech(
+    context: CallContext, args: LocalSpeechSynthesis_RenderSpeechArgs
+  ) async throws -> SpeechFile {
+    try Task.checkCancellation()
+    stop()
+    let output = try SpeechOutput { [weak self] output, success in
+      guard let self, self.file === output, let reply = self.reply else { return }
+      self.reply = nil
+      self.voice = nil
+      if success {
+        reply.resume(returning: SpeechFile(url: "app:/tmp/autoradio/" + output.name))
+      } else {
+        self.stop()
+        reply.resume(throwing: ModuleCallError.declaredRefusal(reason: "Voice produced no audio."))
+      }
+    }
+    file = output
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { reply in
+        self.reply = reply
+        let lang = args.lang
+        let text = args.text
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+          let selected = AVSpeechSynthesisVoice(language: lang)
+          DispatchQueue.main.async { [weak self] in
+            guard let self, self.file === output else { return }
+            guard let selected, !text.isEmpty else {
+              self.stop()
+              return
+            }
+            let utterance = AVSpeechUtterance(string: text)
+            utterance.voice = selected
+            let voice = AVSpeechSynthesizer()
+            self.voice = voice
+            voice.delegate = output
+            voice.write(utterance) { buffer in output.accept(buffer) }
+          }
+        }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        if self?.file === output { self?.stop() }
+      }
+    }
+  }
+
+  func cancelSpeech(context: CallContext, args: LocalSpeechSynthesis_CancelSpeechArgs) async throws {
+    stop()
+  }
+
+  override func destroy() { stop() }
+
+  private func stop() {
+    let old = file
+    file = nil
+    voice?.delegate = nil
+    voice?.stopSpeaking(at: .immediate)
+    voice = nil
+    old?.discard()
+    reply?.resume(throwing: CancellationError())
+    reply = nil
+  }
+}
+
+// Voice callbacks can race a control tap. Serialize the writer and cleanup,
+// and close the file before publishing its URL to the media element.
+private final class SpeechOutput: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+  let name = UUID().uuidString + ".caf"
+  private let url: URL
+  private let lock = NSLock()
+  private var writer: AVAudioFile?
+  private var closed = false
+
+  private let complete: @MainActor @Sendable (SpeechOutput, Bool) -> Void
+
+  init(complete: @escaping @MainActor @Sendable (SpeechOutput, Bool) -> Void) throws {
+    self.complete = complete
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("autoradio")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    for old in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+      where old.pathExtension == "caf" {
+      try? FileManager.default.removeItem(at: old)
+    }
+    url = directory.appendingPathComponent(name)
+  }
+
+  func accept(_ buffer: AVAudioBuffer) {
+    lock.lock()
+    defer { lock.unlock() }
+    guard !closed else { return }
+    guard let pcm = buffer as? AVAudioPCMBuffer else { return seal(false) }
+    guard pcm.frameLength > 0 else { return }
+    do {
+      if writer == nil {
+        writer = try AVAudioFile(forWriting: url, settings: pcm.format.settings,
+          commonFormat: pcm.format.commonFormat, interleaved: pcm.format.isInterleaved)
+      }
+      try writer?.write(from: pcm)
+    } catch {
+      seal(false)
+    }
+  }
+
+  // Called under lock. The last buffer can have one frame on iOS.
+  private func seal(_ finished: Bool) {
+    guard !closed else { return }
+    closed = true
+    let success = finished && (writer?.length ?? 0) > 0
+    writer = nil
+    DispatchQueue.main.async { self.complete(self, success) }
+  }
+
+  func speechSynthesizer(_ sender: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    lock.lock()
+    defer { lock.unlock() }
+    seal(true)
+  }
+
+  func speechSynthesizer(_ sender: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    lock.lock()
+    defer { lock.unlock() }
+    seal(false)
+  }
+
+  func discard() {
+    lock.lock()
+    defer { lock.unlock() }
+    closed = true
+    writer = nil
+    try? FileManager.default.removeItem(at: url)
+  }
+}

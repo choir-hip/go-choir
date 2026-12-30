@@ -1,18 +1,20 @@
-use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
+use renderSpeech, cancelSpeech, SpeechFile from "local/speech-synthesis"
 
 // Public feed declarations
 
 component Autoradio:
   resource front = publicFront() as shape FrontFeed else empty()
-  resource voice = speechSynthesisState() as shape SpeechSynthesisState
-  mutation spoken as shape SpeechUtteranceInfo
+  mutation rendered as shape SpeechFile
   state index = 0
   state requested = false
+  state paused = false
+  state onAir = false
+  state broken = false
   state limit = 12
   derive count = front.stories.length
-  derive matches = requested && !pending(spoken) && !failed(spoken) && voice.utterance != "" && voice.utterance == (spoken?.id ?? "")
-  derive speaking = matches && voice.phase == "speaking"
-  derive interrupted = matches && voice.phase == "interrupted"
+  derive sourceURL = requested && !failed(rendered) && !pending(rendered) ? (rendered?.url ?? "") : ""
+  derive ready = sourceURL != ""
+  derive title = front.stories.at(index)?.title ?? ""
   action retry:
     refresh front
   action start(at: number):
@@ -20,9 +22,13 @@ component Autoradio:
       let item = front.stories.at(at)
       index = at
       requested = true
-      send spoken = speak(text=(item?.title ?? "") + ". " + (item?.dek ?? ""), lang="en-US")
+      paused = false
+      broken = false
+      onAir = false
+      send rendered = renderSpeech(text=(item?.title ?? "") + ". " + (item?.dek ?? ""), lang="en-US")
   action stop:
     requested = false
+    onAir = false
     cancelSpeech()
   action next:
     if index + 1 < count:
@@ -30,14 +36,26 @@ component Autoradio:
     else:
       stop()
   action finish:
-    if matches && voice.phase == "finished":
+    if ready && !paused:
       next()
-  task advance when matches && voice.phase == "finished" key=voice.utterance:
-    after(1, finish)
+  action pause:
+    onAir = false
+    paused = true
+  action started:
+    onAir = true
+    paused = false
+  action resume:
+    paused = false
+  action reject(message: string):
+    broken = true
+    stop()
   action more:
     limit = limit + 12
   view:
     column width="100%" height="100%" align-items="center" background-color="#3A070B":
+      if ready:
+        for sourceFile in [sourceURL] key=sourceFile:
+          audio sourceFile id="programme" metadata=MediaMetadata(title=title, artist="Autoradio", album="Choir", artwork="") paused=paused play=started pause=pause ended=finish error=reject testId="mobile-audio" height=0 width=0 aria-label="Current programme"
       column width="100%" max-width=760 box-sizing="border-box" min-height=0 flex=1 padding="16px 20px" gap=12:
         row align-items="center" justify-content="space-between":
           text "AUTORADIO" font-family="serif" font-size=23 font-weight=700 color="#F4ECE2"
@@ -54,7 +72,7 @@ component Autoradio:
               column gap=0 width="100%":
                 column position="relative" padding=18 gap=12:
                   // ground on-air
-                  text (speaking ? "On air" : interrupted ? "Interrupted" : "Selected") color="#E8C67D" font-size=14 position="relative" z-index=1
+                  text (ready ? (paused ? "Paused" : onAir ? "On air" : "Starting…") : requested && pending(rendered) ? "Preparing…" : "Selected") color="#E8C67D" font-size=14 position="relative" z-index=1
                   text selected.title font-family="serif" testId="mobile-headline" font-size=25 font-weight=700 color="#F4ECE2" position="relative" z-index=1
                   text selected.dek font-family="serif" font-size=18 line-height=1.4 color="#F4ECE2" position="relative" z-index=1
                 if index + 1 < count:
@@ -67,12 +85,17 @@ component Autoradio:
                         text item.title flex=1 min-width=0 color="#F4ECE2" font-size=17
                   if index + 1 + limit < count:
                     button "More stories" press=more min-height=48 color="#E8C67D"
-          if requested && failed(spoken):
+          if broken || (requested && failed(rendered)):
             text "Couldn’t start narration. Check your device voice." color="#E8C67D"
           row width="100%" align-items="center" justify-content="space-between" background-color="#2C060A":
-            button "Previous" press=start(max(0,index - 1)) disabled=(index == 0) appearance="none" min-height=52 min-width=80 color="#D6BEA6"
-            if requested && !failed(spoken) && !interrupted:
-              button "Stop" testId="mobile-stop" press=stop appearance="none" min-height=52 min-width=80 color="#27B2AA" font-size=19
+            button "Previous" press=start(max(0,index - 1)) disabled=(index == 0) appearance="none" min-height=52 min-width=68 color="#D6BEA6"
+            if ready:
+              if paused:
+                button "Resume" testId="mobile-resume" press=resume appearance="none" min-height=52 min-width=72 color="#27B2AA" font-size=17
+              else:
+                button "Pause" testId="mobile-pause" press=pause appearance="none" min-height=52 min-width=72 color="#27B2AA" font-size=17
+            if requested && !failed(rendered):
+              button "Stop" testId="mobile-stop" press=stop appearance="none" min-height=52 min-width=64 color="#27B2AA" font-size=19
             else:
-              button "Play" testId="mobile-play" press=start(index) appearance="none" min-height=52 min-width=80 color="#27B2AA" font-size=19
-            button "Next" testId="mobile-next" press=next disabled=(index + 1 >= count) appearance="none" min-height=52 min-width=80 color="#D6BEA6"
+              button "Play" testId="mobile-play" press=start(index) appearance="none" min-height=52 min-width=64 color="#27B2AA" font-size=19
+            button "Next" testId="mobile-next" press=next disabled=(index + 1 >= count) appearance="none" min-height=52 min-width=68 color="#D6BEA6"

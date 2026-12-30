@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run under the Mac build lock with the pinned Exact 3 CLI.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 bash "$(dirname "$0")/stage-mobile.sh" "$work/app"
@@ -9,13 +10,27 @@ cd "$work/app"
 node -e 'const m=require("./app.json");for(const d of ["ipad","iphone"])if(!m.host.ios.deviceFamily.includes(d))throw Error(d)'
 # Accessibility still sees covered text. Enforce the foreground stacking
 # used by the host reach example, then check actual pixels on devices.
-test "$(grep -Ec '(text \(speaking|text selected\.|row gap=10).*z-index=1' app.contract)" = 4
+test "$(grep -Ec '(text \(ready|text selected\.|row gap=10).*z-index=1' app.contract)" = 4
 exact check ios
 exact check android
-# A cancel/error must never enter the successful completion branch.
-grep -q 'onError(id: String) = end(id, false)' modules/speech-synthesis/android/Speech.kt
-grep -q 'onDone(id: String) = end(id, true)' modules/speech-synthesis/android/Speech.kt
-grep -q 'deliver(utterance, completed: false)' modules/speech-synthesis/apple/Provider.swift
-grep -q 'deliver(utterance, completed: true)' modules/speech-synthesis/apple/Provider.swift
-if grep -Eq 'onRangeStart|willSpeakRange' modules/speech-synthesis/{apple/Provider.swift,android/Speech.kt}; then exit 1; fi
+# Playback belongs to Exact. The two providers may only render speech.
+grep -q 'voice.write(' modules/speech-synthesis/apple/Provider.swift
+grep -q 'synthesizeToFile(' modules/speech-synthesis/android/Speech.kt
+grep -q 'audio .*ended=finish' app.contract
+exact test
+
+# The hostless runner has no media device. In the scratch copy only,
+# route taps to the player's actual event handlers to test their effects.
+node <<'JS'
+const fs = require('node:fs')
+const contract = fs.readFileSync('app.contract','utf8')
+const audio = contract.split('\n').find(line=>line.trim().startsWith('audio sourceFile '))
+const controls = ['play','pause','ended','error'].map(event=>{
+  const handler = audio.split(' ').find(s=>s.startsWith(event+'=')).split('=')[1]
+  const args = event === 'error' ? '("unavailable")' : ''
+  return '        button "'+event+'" press='+handler+args+' testId="report-'+event+'"'
+})
+fs.writeFileSync('app.contract',contract.replace(audio,audio+'\n'+controls.join('\n')))
+JS
+cp "$here/transport.test.contract" app.test.contract
 exact test
