@@ -1851,7 +1851,7 @@ func bodiesByIDSQL(n int) string {
 // obj_id can be reused by a later insert.
 func attachBodies(ctx context.Context, tx *sql.Tx, headers []HeaderRow) ([]Object, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("objectgraph sql: fetch bodies: %w", err)
 	}
 	// Canonical IDs can scatter each IN batch across the entire body tree.
 	// Order small (rowid, destination) pairs once, without moving headers

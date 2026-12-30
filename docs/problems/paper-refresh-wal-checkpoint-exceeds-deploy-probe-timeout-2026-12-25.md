@@ -133,3 +133,11 @@ scrambled order spanning multiple batches, NULL vs missing rows, cancelled
 contexts and the indexed plan. Compare before and after on the same
 disposable data. A repeated scan is a plausible WAL reader, but neither
 the traces nor a synthetic test establish the cause of live disk growth.
+
+### Lookup review, December 30
+
+The pre-cancel fast path in 883507e267 drops the fetch-bodies label used
+to classify the trace. Preserve it along with errors.Is. A rowid seek
+check alone also cannot exclude a temporary sorter. Require no temporary
+B-tree for singleton, partial and full fetches. Pin an actual read before
+a separate writer reuses a key, then verify the old body in a later batch.

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/dbx/dbxplan"
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
 )
 
@@ -56,7 +57,7 @@ func TestBodyLocality(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := read(ctx, h); !errors.Is(err, context.Canceled) {
+	if _, err := read(ctx, h); !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "objectgraph sql: fetch bodies: ") {
 		t.Fatal(err)
 	}
 	// Missing rows at the end of the last batch.
@@ -94,5 +95,65 @@ func TestBodyLocalityRejectsMissingMiddleAndDuplicate(t *testing.T) {
 	}
 	if _, err := attachBodies(context.Background(), tx, []HeaderRow{{ObjID: 1}, {ObjID: 1}}); !errors.Is(err, ErrMissingBody) {
 		t.Fatalf("duplicate: %v", err)
+	}
+}
+
+func TestBodyLocalityNoTemporarySort(t *testing.T) {
+	db, _ := openSplitStore(t)
+	for _, n := range []int{1, 3, snapshotFetchBatch - 1, snapshotFetchBatch} {
+		ids := make([]any, n)
+		for i := range ids {
+			ids[i] = i + 1
+		}
+		plan := dbxplan.BodyByRowid(t, db, "og_bodies", bodiesByIDSQL(n), ids...)
+		if strings.Contains(strings.ToUpper(plan), "TEMP B-TREE") {
+			t.Fatalf("%d keys require temporary sort: %s", n, plan)
+		}
+	}
+}
+
+func TestBodyLocalityPinnedRowReuse(t *testing.T) {
+	write, read := openTestDBs(t)
+	const n = snapshotFetchBatch + 1
+	if _, err := write.Exec("CREATE TABLE og_bodies(obj_id INTEGER PRIMARY KEY, body BLOB);"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := write.Exec("WITH RECURSIVE x(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM x WHERE i<?) INSERT INTO og_bodies SELECT i, CAST('old' AS BLOB) FROM x", n); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := read.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRow("SELECT count(*) FROM og_bodies").Scan(&count); err != nil || count != n {
+		t.Fatalf("pin %d %v", count, err)
+	}
+	writer, err := write.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if _, err := writer.Exec("DELETE FROM og_bodies WHERE obj_id=?", n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Exec("INSERT INTO og_bodies VALUES (?,CAST('new' AS BLOB))", n); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	h := make([]HeaderRow, n)
+	for i := range h {
+		h[i].ObjID = int64(n - i)
+	}
+	got, err := attachBodies(context.Background(), tx, h)
+	if err != nil || len(got) != n || string(got[0].Body) != "old" {
+		t.Fatalf("last batch escaped pinned transaction: %v", err)
+	}
+	var current string
+	if err := write.QueryRow("SELECT body FROM og_bodies WHERE obj_id=?", n).Scan(&current); err != nil || current != "new" {
+		t.Fatalf("replacement not committed: %v", err)
 	}
 }
