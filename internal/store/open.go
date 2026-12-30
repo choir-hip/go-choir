@@ -273,6 +273,7 @@ func openStore(dbPath string) (*Store, error) {
 	s.armVocabFenceFromReport()
 	if s.readDB != nil {
 		s.ogReadStore = objectgraph.NewSQLStore(s.readDB)
+		s.ogReadStore.SetBeforeSnapshot(s.offerSnapshotGap)
 		// Share the write store's validated derived-key families so the read
 		// pool uses the same index paths.
 		s.ogReadStore.ShareDerivedKeys(ogWriteStore)
@@ -468,6 +469,9 @@ func (s *Store) Reopen(path string) error {
 	s.og = live.og
 	s.ogStore = live.ogStore
 	s.ogReadStore = live.ogReadStore
+	if s.ogReadStore != nil {
+		s.ogReadStore.SetBeforeSnapshot(s.offerSnapshotGap)
+	}
 	s.storyIndexCache.reset()
 	s.resetWorldMachineSnapshotCache()
 	// The adopted store's partitions; this store's were closed by Close.

@@ -126,6 +126,7 @@ func (s *Store) configureWALMaintenance(fn func(*walMaintenanceConfig)) {
 
 // WALMaintenanceCycle records one independent maintenance relief cycle.
 type WALMaintenanceCycle struct {
+	SnapshotGap        bool `json:"snapshot_gap,omitempty"`
 	interrupted        bool
 	At                 time.Time `json:"at"`
 	WALBefore          int64     `json:"wal_bytes_before"`
@@ -162,6 +163,8 @@ type walMaintenanceState struct {
 	cancel         context.CancelFunc
 	done           chan struct{}
 	wake           chan struct{}
+	gaps           chan snapshotGap
+	gapEligible    bool
 	activeWorkers  int
 	stopping       bool
 	canceled       bool
@@ -230,6 +233,8 @@ func (s *Store) launchWALMaintenanceLocked() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	wake := m.wake
+	gaps := make(chan snapshotGap, 1)
+	m.gaps = gaps
 	m.cancel = cancel
 	m.done = done
 	m.canceled = false
@@ -251,7 +256,7 @@ func (s *Store) launchWALMaintenanceLocked() {
 			m.mu.Unlock()
 			close(done)
 		}()
-		s.runWALMaintenanceLoop(ctx, wake)
+		s.runWALMaintenanceLoop(ctx, wake, gaps)
 	}()
 }
 
@@ -328,6 +333,7 @@ func (s *Store) resetWALMaintenanceStats() {
 	}
 	s.walMaint.mu.Lock()
 	s.walMaint.stats = WALMaintenanceStats{}
+	s.walMaint.gapEligible = false
 	s.walMaint.mu.Unlock()
 }
 
@@ -380,12 +386,48 @@ func (s *Store) walMaintenanceStatsSnapshot() *WALMaintenanceStats {
 	return &st
 }
 
-func (s *Store) runWALMaintenanceLoop(ctx context.Context, wake <-chan struct{}) {
+type snapshotGap struct {
+	runs int64
+	done chan struct{}
+}
+
+// The slot is held, but there is no open graph transaction or borrowed
+// connection. Only the worker may checkpoint. The worker generation owns
+// its queue, so a failed Close or Reopen cannot transfer a pending request.
+func (s *Store) offerSnapshotGap(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	m := &s.walMaint
+	m.mu.Lock()
+	if m.done == nil || m.canceled || m.stopping || !m.gapEligible {
+		m.mu.Unlock()
+		return
+	}
+	// Consume the opportunity even if the WAL has since shrunk below threshold.
+	m.gapEligible = false
+	gaps, stopped, runs := m.gaps, m.done, m.stats.Runs
+	m.mu.Unlock()
+	req := snapshotGap{runs, make(chan struct{})}
+	select {
+	case gaps <- req:
+	default:
+		return
+	}
+	select {
+	case <-req.done:
+	case <-stopped:
+	case <-ctx.Done():
+	}
+}
+
+func (s *Store) runWALMaintenanceLoop(ctx context.Context, wake <-chan struct{}, gaps <-chan snapshotGap) {
 	var consecutiveFailures int64
 	for {
 		cfg := s.walMaintenanceSettings()
 		wait := walMaintenanceBackoffWith(cfg.interval, cfg.maxBackoff, consecutiveFailures)
 		timer := time.NewTimer(wait)
+		var gap snapshotGap
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -393,14 +435,20 @@ func (s *Store) runWALMaintenanceLoop(ctx context.Context, wake <-chan struct{})
 		case <-wake:
 			timer.Stop()
 			continue
+		case gap = <-gaps:
+			timer.Stop()
+			// A timed pass may have completed while the request was queued.
+			// Never retry across a newer outcome, including an error backoff.
+			if st := s.walMaintenanceStatsSnapshot(); st == nil || st.Runs != gap.runs {
+				close(gap.done)
+				continue
+			}
 		case <-timer.C:
 		}
-		cfg = s.walMaintenanceSettings()
-		if s.walFileBytes() <= cfg.triggerBytes {
-			consecutiveFailures = 0
-			continue
+		cyc := s.runWALCycle(ctx, gap.done != nil)
+		if gap.done != nil {
+			close(gap.done)
 		}
-		cyc := s.relieveWALOnce(ctx)
 		if cyc.Error != "" && ctx.Err() == nil {
 			consecutiveFailures++
 		} else {
@@ -412,9 +460,14 @@ func (s *Store) runWALMaintenanceLoop(ctx context.Context, wake <-chan struct{})
 // relieveWALOnce runs one bounded, non-overlapping WAL relief cycle on an
 // independent maintenance SQLite connection off s.db.
 func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
+	return s.runWALCycle(ctx, false)
+}
+
+func (s *Store) runWALCycle(ctx context.Context, gap bool) WALMaintenanceCycle {
 	started := time.Now()
 	cyc := WALMaintenanceCycle{
-		At: started.UTC(),
+		At:          started.UTC(),
+		SnapshotGap: gap,
 	}
 	if s == nil || s.statePath == "" {
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
@@ -670,6 +723,7 @@ func (s *Store) recordWALMaintenanceCycle(cyc WALMaintenanceCycle) {
 		cyc.ResetBusy = false
 	}
 	m.stats.Runs++
+	m.gapEligible = cyc.BackfillIncomplete && !cyc.SnapshotGap && cyc.Error == ""
 	if cyc.Error != "" {
 		m.stats.Errors++
 		m.stats.ConsecutiveFailures++

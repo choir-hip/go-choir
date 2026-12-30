@@ -120,3 +120,23 @@ during lease shutdown and almost ten more waiting for worker drain. Moving
 the deadline back to Close entry failed that control. Shutdown suppresses
 only cancellation errors, preserving independent failures. An incomplete
 backfill after a busy reset retry has one final disposition.
+
+### Retry between filtered graph transactions
+
+Orange. At 02:06 UTC on 5b6fc026175a, 20 consecutive incomplete
+backfills accompanied a rise to 895,786,912 WAL bytes. A timer alone can
+miss the interval between adjacent transactions. On the store's graph read
+pool, the next full snapshot can now offer the single maintenance worker
+one retry after an incomplete periodic pass. It holds the snapshot slot
+before borrowing a connection. The caller stops waiting on cancellation or
+worker exit. A newer completed cycle invalidates the request. The worker
+checks the same file-size threshold, honors error backoff and marks the
+cycle with snapshot_gap. A failed gap retry cannot arm another retry.
+Reopen binds the adopted reader to the current store.
+
+The initial disposable TestWALMaintenanceSnapshotGap failed with one
+incomplete run and no retry. With the handoff, the race test passed three
+times including a continuing pin and a reopened database. These fixtures
+cannot establish the live holder or the cost of delaying a scope load.
+Watch scope deadlines, publication, incomplete runs, resets and guest WAL
+bytes after rollout. Revert the retry commit to restore timer-only behavior.
