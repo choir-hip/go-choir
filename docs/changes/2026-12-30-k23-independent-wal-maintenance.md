@@ -64,7 +64,7 @@ repeat of WM1/WM5/WM8, `lockscope` (`0` new), `check-test-hang-guards.sh`, and
 
 - **Failed `Close` timeout recovery & subsequent `Close` safety:** `Close()`
   delegates to `closeWithDeadline`, and on `stopWALMaintenance` timeout calls
-  `startWALMaintenance()` before returning `ErrPoolStatementLive`. If the
+  `startWALMaintenance()` before returning a worker-specific `ErrCloseLeftOpen`. If the
   canceled worker is still draining, `restartOnDrain` launches a replacement
   worker atomically under `walMaint.mu` before closing the old `done` channel;
   a subsequent `Close()` sets `stopping=true, restartOnDrain=false` so the
@@ -114,3 +114,9 @@ ErrCloseLeftOpen and identifies the worker. The counters distinguish
 incomplete backfill from a busy reset without guessing the lock holder.
 The size drill also passed on 3bcc321 in 24.124 seconds for the cycle,
 with the same before and after bytes and parity checks.
+
+The public Close regression test uses virtual time to consume ten seconds
+during lease shutdown and almost ten more waiting for worker drain. Moving
+the deadline back to Close entry failed that control. Shutdown suppresses
+only cancellation errors, preserving independent failures. An incomplete
+backfill after a busy reset retry has one final disposition.

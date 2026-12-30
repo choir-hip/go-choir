@@ -126,6 +126,7 @@ func (s *Store) configureWALMaintenance(fn func(*walMaintenanceConfig)) {
 
 // WALMaintenanceCycle records one independent maintenance relief cycle.
 type WALMaintenanceCycle struct {
+	interrupted        bool
 	At                 time.Time `json:"at"`
 	WALBefore          int64     `json:"wal_bytes_before"`
 	WALAfter           int64     `json:"wal_bytes_after"`
@@ -439,6 +440,7 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 		return cyc
 	}
 	if err := ctx.Err(); err != nil {
+		cyc.interrupted = errors.Is(err, context.Canceled)
 		cyc.Error = err.Error()
 		cyc.WALAfter = s.walFileBytes()
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
@@ -451,6 +453,7 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 
 	maintDB, err := s.openWALMaintenanceDB(s.statePath)
 	if err != nil {
+		cyc.interrupted = errors.Is(err, context.Canceled)
 		cyc.Error = fmt.Sprintf("open maintenance db: %v", err)
 		cyc.WALAfter = s.walFileBytes()
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
@@ -461,6 +464,7 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 
 	conn, err := maintDB.Conn(cycleCtx)
 	if err != nil {
+		cyc.interrupted = errors.Is(err, context.Canceled)
 		cyc.Error = fmt.Sprintf("acquire maintenance conn: %v", err)
 		cyc.WALAfter = s.walFileBytes()
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
@@ -472,6 +476,7 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 	// Pin busy_timeout = 0 and disable autocheckpoint on this single
 	// maintenance connection so TRUNCATE never waits on writers or readers.
 	if _, err := conn.ExecContext(cycleCtx, `PRAGMA busy_timeout = 0`); err != nil {
+		cyc.interrupted = errors.Is(err, context.Canceled)
 		cyc.Error = fmt.Sprintf("set busy_timeout=0: %v", err)
 		cyc.WALAfter = s.walFileBytes()
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
@@ -480,6 +485,7 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 	}
 	var gotBusy int64
 	if err := conn.QueryRowContext(cycleCtx, `PRAGMA busy_timeout`).Scan(&gotBusy); err != nil || gotBusy != 0 {
+		cyc.interrupted = errors.Is(err, context.Canceled)
 		cyc.Error = fmt.Sprintf("verify busy_timeout=0: got %d (%v)", gotBusy, err)
 		cyc.WALAfter = s.walFileBytes()
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
@@ -487,6 +493,7 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 		return cyc
 	}
 	if _, err := conn.ExecContext(cycleCtx, `PRAGMA wal_autocheckpoint = 0`); err != nil {
+		cyc.interrupted = errors.Is(err, context.Canceled)
 		cyc.Error = fmt.Sprintf("set wal_autocheckpoint=0: %v", err)
 		cyc.WALAfter = s.walFileBytes()
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
@@ -504,6 +511,7 @@ func (s *Store) relieveWALOnce(ctx context.Context) WALMaintenanceCycle {
 passiveLoop:
 	for round := 1; round <= walMaintenanceMaxPassiveRounds; round++ {
 		if err := cycleCtx.Err(); err != nil {
+			cyc.interrupted = errors.Is(err, context.Canceled)
 			cyc.Error = err.Error()
 			break passiveLoop
 		}
@@ -512,6 +520,7 @@ passiveLoop:
 		}
 		var busy, logFrames, checkpointed int64
 		if err := conn.QueryRowContext(cycleCtx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+			cyc.interrupted = errors.Is(err, context.Canceled)
 			cyc.Error = fmt.Sprintf("passive round %d: %v", round, err)
 			break passiveLoop
 		}
@@ -560,6 +569,7 @@ passiveLoop:
 		select {
 		case <-cycleCtx.Done():
 			timer.Stop()
+			cyc.interrupted = errors.Is(cycleCtx.Err(), context.Canceled)
 			cyc.Error = cycleCtx.Err().Error()
 			break passiveLoop
 		case <-timer.C:
@@ -572,6 +582,7 @@ passiveLoop:
 	resetLoop:
 		for attempt := 1; attempt <= walMaintenanceMaxResetAttempts; attempt++ {
 			if err := cycleCtx.Err(); err != nil {
+				cyc.interrupted = errors.Is(err, context.Canceled)
 				cyc.Error = err.Error()
 				break resetLoop
 			}
@@ -580,6 +591,7 @@ passiveLoop:
 				select {
 				case <-cycleCtx.Done():
 					timer.Stop()
+					cyc.interrupted = errors.Is(cycleCtx.Err(), context.Canceled)
 					cyc.Error = cycleCtx.Err().Error()
 					break resetLoop
 				case <-timer.C:
@@ -587,6 +599,7 @@ passiveLoop:
 				// Re-check caught-up state via quick PASSIVE before retrying reset.
 				var pBusy, pLog, pCkpt int64
 				if err := conn.QueryRowContext(cycleCtx, `PRAGMA wal_checkpoint(PASSIVE)`).Scan(&pBusy, &pLog, &pCkpt); err != nil {
+					cyc.interrupted = errors.Is(err, context.Canceled)
 					cyc.Error = fmt.Sprintf("pre-reset passive %d: %v", attempt, err)
 					break resetLoop
 				}
@@ -609,6 +622,7 @@ passiveLoop:
 			cyc.ResetAttempted = true
 			var tBusy, tLog, tCkpt int64
 			if err := conn.QueryRowContext(cycleCtx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&tBusy, &tLog, &tCkpt); err != nil {
+				cyc.interrupted = errors.Is(err, context.Canceled)
 				cyc.Error = fmt.Sprintf("truncate attempt %d: %v", attempt, err)
 				break resetLoop
 			}
@@ -648,8 +662,12 @@ func (s *Store) recordWALMaintenanceCycle(cyc WALMaintenanceCycle) {
 		return
 	}
 	// A shutdown intentionally interrupts the running cycle.
-	if m.canceled && cyc.Error != "" {
+	if m.canceled && cyc.interrupted {
 		return
+	}
+	// Report only the final disposition when a reset retry cannot proceed.
+	if cyc.Error != "" || cyc.BackfillIncomplete {
+		cyc.ResetBusy = false
 	}
 	m.stats.Runs++
 	if cyc.Error != "" {

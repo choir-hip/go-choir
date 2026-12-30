@@ -55,6 +55,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/dbx"
@@ -1140,5 +1141,46 @@ func TestWALMaintenanceDefaultCloseBudget(t *testing.T) {
 	defer s.Close()
 	if err := s.closeWithDeadline(time.Time{}); err != nil {
 		t.Fatalf("default close budget: %v", err)
+	}
+}
+
+// Force the public Close path to spend the entire nominal budget before
+// joining the worker. Virtual time keeps this independent of scheduling.
+func TestWALMaintenanceCloseBudgetAfterShutdownWork(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := new(Store)
+		s.lease.cancel = func() { time.Sleep(closeDeadline) }
+		done := make(chan struct{})
+		s.walMaint.done = done
+		s.walMaint.cancel = func() {
+			time.AfterFunc(closeDeadline-time.Millisecond, func() {
+				s.walMaint.mu.Lock()
+				s.walMaint.done = nil
+				s.walMaint.cancel = nil
+				s.walMaint.mu.Unlock()
+				close(done)
+			})
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("public Close lost its worker budget: %v", err)
+		}
+	})
+}
+
+func TestWALMaintenanceShutdownAccounting(t *testing.T) {
+	s := new(Store)
+	s.walMaint.canceled = true
+	s.recordWALMaintenanceCycle(WALMaintenanceCycle{Error: context.Canceled.Error(), interrupted: true})
+	if s.walMaint.stats.Runs != 0 || s.walMaint.stats.Errors != 0 {
+		t.Fatal("counted shutdown cancellation")
+	}
+	s.recordWALMaintenanceCycle(WALMaintenanceCycle{Error: "disk failure"})
+	if s.walMaint.stats.Errors != 1 {
+		t.Fatal("shutdown hid independent error")
+	}
+	s.recordWALMaintenanceCycle(WALMaintenanceCycle{ResetBusy: true, BackfillIncomplete: true})
+	st := s.walMaint.stats
+	if st.IncompleteBackfills != 1 || st.BusySkips != 0 || st.LastMaintenance.ResetBusy {
+		t.Fatal("ambiguous final status")
 	}
 }
