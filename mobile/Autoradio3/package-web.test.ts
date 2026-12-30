@@ -133,6 +133,30 @@ test('the prompt preserves touch Return, composition, held keys and disabled del
  expect(clicks).toBe(1)
 })
 
+test('Story Viewer keyboard arrows advance prev/next only outside editable fields',()=>{
+ let key:Function=()=>{}, prevClicks=0, nextClicks=0, prevDisabled=false, nextDisabled=false
+ const makeBtn=(disabled:()=>boolean, hit:()=>void)=>({get disabled(){return disabled()}, closest:()=>null, click:hit})
+ const doc={
+  addEventListener:(name:string,fn:Function)=>{if(name==='keydown')key=fn},
+  querySelector:(sel:string)=>sel.includes('reader-axis-prev')?makeBtn(()=>prevDisabled,()=>prevClicks++):sel.includes('reader-axis-next')?makeBtn(()=>nextDisabled,()=>nextClicks++):null,
+ }
+ keyboardLayout({document:doc,addEventListener(){},matchMedia:()=>({matches:false})})
+ const fire=(k:string, opts:any={})=>{
+  let prevented=false
+  key({key:k,target:{matches:()=>false,isContentEditable:false},preventDefault(){prevented=true},...opts})
+  return prevented
+ }
+ expect(fire('ArrowRight')).toBe(true)
+ expect(nextClicks).toBe(1)
+ expect(fire('ArrowLeft')).toBe(true)
+ expect(prevClicks).toBe(1)
+ expect(fire('ArrowRight',{target:{matches:()=>true,isContentEditable:false}})).toBe(false)
+ expect(nextClicks).toBe(1)
+ nextDisabled=true
+ expect(fire('ArrowRight')).toBe(false)
+ expect(nextClicks).toBe(1)
+})
+
 test('bookmarks preserve revision identity without claiming other entry points',()=>{
  const html=scopedHTML(minimal)
  const address=html.split('const routeAddress=')[1].split(';history[')[0]

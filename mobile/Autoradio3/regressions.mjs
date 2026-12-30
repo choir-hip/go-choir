@@ -1453,6 +1453,127 @@ try {
       await page.getByTestId('reader-title').isVisible(), 'source opens in an isolated tab and leaves the article in place');
     await context.close();
   }
+
+  // 4. Story Viewer Exact 2 parity (GzhelAxis + horizontal swipe + keyboard prev/next + Related Stories) & justified news typography.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await fixturePage(context);
+    const stories = [
+      {
+        title: 'Harbour bridge reconstruction enters final steel span assembly phase',
+        dek: 'Engineers complete the north tower anchorage ahead of winter tides.',
+        section: 'infrastructure',
+        entities: [{ id: 'e-harbour', label: 'Harbour Bridge' }],
+        latest_revision: 2,
+        route: { bare: '/pub/texture/harbour-span', permalink: '/pub/texture/harbour-span/v2' },
+      },
+      {
+        title: 'Commuter ferry schedule expands during Harbour Bridge lane closures',
+        dek: 'Extra electric vessels add morning departures across the bay.',
+        section: 'infrastructure',
+        entities: [{ id: 'e-harbour', label: 'Harbour Bridge' }],
+        latest_revision: 3,
+        route: { bare: '/pub/texture/harbour-ferry', permalink: '/pub/texture/harbour-ferry/v3' },
+      },
+      {
+        title: 'Port freight terminal deploys automated battery cranes along pier four',
+        dek: 'Shore power upgrades cut docked vessel emissions across the waterfront.',
+        section: 'infrastructure',
+        latest_revision: 1,
+        route: { bare: '/pub/texture/port-cranes', permalink: '/pub/texture/port-cranes/v1' },
+      },
+    ];
+    const frontFixture = { sections: [{ id: 'infrastructure', label: 'Infrastructure' }], stories };
+    const clipFixture = { generated_at: '2026-12-30T00:00:00Z', clips: [] };
+    await page.route('**/api/platform/publications/front**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(frontFixture) }));
+    await page.route('**/api/platform/podcast-clips**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(clipFixture) }));
+    await page.route('**/api/platform/publications/resolve**', (r) => {
+      const reqRoute = new URL(r.request().url()).searchParams.get('route') || '';
+      const s = stories.find((x) => reqRoute === x.route.bare || reqRoute === x.route.permalink) || stories[0];
+      return r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          route: { path: s.route.bare, state: 'active', bare: s.route.bare, permalink: s.route.permalink },
+          publication: { id: 'pub-' + s.route.bare, title: s.title, slug: s.route.bare.split('/').pop(), state: 'published', kind: 'story' },
+          version: { id: 'ver-' + s.latest_revision, revision: s.latest_revision, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-30T10:00:00Z' },
+          artifact: {
+            manifest_id: 'm1', media_type: 'text/plain; charset=utf-8', content: s.dek,
+            body_doc: { schema: 'choir.texture_doc.v1' },
+            render_model: [
+              { id: 'p1', kind: 'paragraph', text: 'Crews worked overnight to weld the main box girders into position while inspectors verified cable tension across the western approach.', start: 0, end: 131, span_id: 's1', text_hash: 'h1' },
+              { id: 'q1', kind: 'quote', text: 'Every span measurement landed within two millimetres of design tolerances.', start: 132, end: 205, span_id: 's2', text_hash: 'h2' },
+            ],
+          },
+          references: [],
+          citations: [],
+        }),
+      });
+    });
+
+    await page.goto(base + prefix + '/paper', { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('paper-read-0').waitFor({ timeout: 10000 });
+    const paperJustify = await page.getByTestId('story-layout-0').evaluate((el) => {
+      const texts = [...el.children].map((c) => getComputedStyle(c).textAlign);
+      return texts.length >= 2 && texts.every((a) => a === 'justify');
+    });
+    check(paperJustify, 'Autopaper headline and dek use justified news alignment');
+
+    await page.getByTestId('paper-read-0').click();
+    await page.getByTestId('reader-title').waitFor({ timeout: 10000 });
+    const readerJustify = await page.evaluate(() => {
+      const align = (tid) => {
+        const el = document.querySelector(`[data-testid="${tid}"]`);
+        return el ? getComputedStyle(el).textAlign : '';
+      };
+      return {
+        title: align('reader-title'),
+        dek: align('reader-dek'),
+        body: align('reader-block-p1'),
+        quote: align('reader-block-q1'),
+      };
+    });
+    check(Object.values(readerJustify).every((v) => v === 'justify'),
+      'Story Viewer title, dek, paragraph and quote use justified news alignment: ' + JSON.stringify(readerJustify));
+    check(await page.getByTestId('reader-section').innerText() === 'INFRASTRUCTURE' || (await page.getByTestId('reader-section').innerText()).toLowerCase() === 'infrastructure',
+      'Story Viewer displays section eyebrow');
+    check(await page.getByTestId('reader-axis').isVisible() && await page.getByTestId('reader-axis-prev').isDisabled() && !(await page.getByTestId('reader-axis-next').isDisabled()),
+      'Story Viewer GzhelAxis shows disabled prev at start and active next');
+
+    // Horizontal swipe left advances from story 0 -> story 1.
+    const box = await page.getByTestId('reader-page').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.15, box.y + box.height * 0.5, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('[data-testid="reader-title"]')?.textContent?.includes('Commuter ferry'), null, { timeout: 5000 });
+    check(true, 'horizontal swipe left advances to next story');
+
+    // Horizontal swipe right returns from story 1 -> story 0.
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.5, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('[data-testid="reader-title"]')?.textContent?.includes('Harbour bridge'), null, { timeout: 5000 });
+    check(true, 'horizontal swipe right moves to previous story');
+
+    // Keyboard ArrowRight advances and ArrowLeft returns.
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.querySelector('[data-testid="reader-title"]')?.textContent?.includes('Commuter ferry'), null, { timeout: 5000 });
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => document.querySelector('[data-testid="reader-title"]')?.textContent?.includes('Harbour bridge'), null, { timeout: 5000 });
+    check(true, 'keyboard ArrowRight/ArrowLeft navigate between adjacent stories');
+
+    // Related stories render at bottom (excluding current story) and tapping opens that story.
+    await page.getByTestId('reader-related').waitFor({ timeout: 5000 });
+    const relText = await page.getByTestId('reader-related-0').innerText();
+    check(relText.includes('Commuter ferry') && !relText.includes('Harbour bridge reconstruction'),
+      'Related stories lists topically related stories at bottom and excludes current story');
+    await page.getByTestId('reader-related-0').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="reader-title"]')?.textContent?.includes('Commuter ferry'), null, { timeout: 5000 });
+    check(true, 'tapping a related story opens it in the Story Viewer');
+    await context.close();
+  }
 } finally {
   await browser.close();
 }
