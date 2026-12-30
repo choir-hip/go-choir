@@ -1827,6 +1827,7 @@ func TestEmbeddingUsageCoverageInterval(t *testing.T) {
 		{"equal", start, start, 400, false},
 		{"inverted", now, start, 400, false},
 		{"future", now.Add(time.Hour), time.Time{}, 200, false},
+		{"future_pair", now.Add(time.Hour), now.Add(2 * time.Hour), 200, false},
 		{"at_watermark", now.Add(time.Microsecond), time.Time{}, 200, false},
 		{"submicrosecond", start.Add(1), start.Add(2), 200, false},
 	} {
@@ -1834,6 +1835,15 @@ func TestEmbeddingUsageCoverageInterval(t *testing.T) {
 			p, err := f.store.ListEmbeddingUsage(context.Background(), EmbeddingUsageQuery{Since: tc.since, Until: tc.until})
 			if (err != nil) != (tc.code == 400) || p.CoverageComplete != tc.complete {
 				t.Errorf("direct complete=%v err=%v", p.CoverageComplete, err)
+			}
+			reason := ""
+			if tc.code == 200 {
+				if !tc.complete {
+					reason = "window_not_closed"
+				}
+				if p.CoverageReason != reason || p.CoverageScope != "writer_instance" || !p.CoverageSince.Equal(start) {
+					t.Errorf("direct scope=%q since=%v reason=%q", p.CoverageScope, p.CoverageSince, p.CoverageReason)
+				}
 			}
 			path := EmbeddingUsagePath + "?since=" + tc.since.Format(time.RFC3339Nano)
 			if !tc.until.IsZero() {
@@ -1855,11 +1865,12 @@ func TestEmbeddingUsageCoverageInterval(t *testing.T) {
 				}
 				if suffix == "" {
 					var body struct {
+						Reason           string    `json:"coverage_reason"`
 						CoverageComplete bool      `json:"coverage_complete"`
 						Scope            string    `json:"coverage_scope"`
 						Since            time.Time `json:"coverage_since"`
 					}
-					if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.CoverageComplete != tc.complete || body.Scope != "writer_instance" || !body.Since.Equal(start) {
+					if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Reason != reason || body.CoverageComplete != tc.complete || body.Scope != "writer_instance" || !body.Since.Equal(start) {
 						t.Errorf("JSON coverage %+v err=%v", body, err)
 					}
 					continue
@@ -1872,10 +1883,28 @@ func TestEmbeddingUsageCoverageInterval(t *testing.T) {
 				if tc.complete {
 					want = "complete"
 				}
-				if hdr.Get("X-Stream-Status") != want || res.Header.Get("X-Coverage-Since") != start.Format(time.RFC3339Nano) || res.Header.Get("X-Coverage-Scope") != "writer_instance" {
+				if hdr.Get("X-Stream-Error") != reason || hdr.Get("X-Stream-Status") != want || res.Header.Get("X-Coverage-Since") != start.Format(time.RFC3339Nano) || res.Header.Get("X-Coverage-Scope") != "writer_instance" {
 					t.Errorf("%q coverage status %q scope %q", suffix, hdr.Get("X-Stream-Status"), res.Header.Get("X-Coverage-Scope"))
 				}
 			}
 		})
+	}
+}
+
+func TestEmbeddingUsageExplicitBounds(t *testing.T) {
+	f := newVecFixture(t)
+	h := NewHandler(f.svc)
+	start := f.store.usageStartedAt.Format(time.RFC3339Nano)
+	for _, bounds := range []string{"until=%zz", "since=" + start + "&until=0001-01-01T00:00:00Z", "since=0001-01-01T00:00:00Z", "until=", "since=", "until=" + start + "&until=" + start, "since=" + start + "&since=" + start} {
+		for _, suffix := range []string{"", "&format=ndjson", "&format=ndjson&limit=1"} {
+			r := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?"+bounds+suffix, nil)
+			r.RemoteAddr = "127.0.0.1:40000"
+			r.Header.Set("X-Internal-Caller", "true")
+			w := httptest.NewRecorder()
+			h.HandleEmbeddingUsage(w, r)
+			if w.Code != 400 {
+				t.Errorf("%s%s got %d, want 400", bounds, suffix, w.Code)
+			}
+		}
 	}
 }

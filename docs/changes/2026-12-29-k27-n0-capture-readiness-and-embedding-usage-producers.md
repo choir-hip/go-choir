@@ -121,3 +121,9 @@ Do not accept these results as multi-process or cross-deploy proof.
 A freeze spanning an overlap still requires independent continuity
 evidence. This red change affects the internal usage evidence contract.
 Revert this commit to restore the previous interval and response rules.
+
+Explicit HTTP bounds now reject zero instants, repeated values, blank values
+and malformed query encoding before reading usage. Previously an explicit
+zero end selected the current watermark. Local regression reproduced HTTP
+200 across JSON and both NDJSON modes. The producer still covers one writer
+lifetime. Revert this validation commit to undo the stricter HTTP contract.
