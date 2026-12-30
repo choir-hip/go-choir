@@ -40,14 +40,15 @@ if [ "$host" = simulator ]; then
   cd "$EXACT3"
   # Only the Apple audio host knows whether a mounted programme was
   # playing when the scene entered background. Leave the pin untouched.
-  export EXACT_ROOT="$out/host"
-  mkdir -p "$EXACT_ROOT/apple/video"
-  for part in * apple/* apple/video/*; do
-    case "$part" in apple|apple/video|apple/video/AudioPlayer.swift) continue;; esac
-    ln -s "$EXACT3/$part" "$EXACT_ROOT/$part"
+  export EXACT_TOOLCHAIN_ROOT="$out/host"
+  # Swift modules embed absolute cache paths. Keep skelios private.
+  mkdir -p "$EXACT_TOOLCHAIN_ROOT/apple/video" "$EXACT_TOOLCHAIN_ROOT/target"
+  for part in * apple/* apple/video/* target/*; do
+    case "$part" in target|target/skelios|apple|apple/video|apple/video/AudioPlayer.swift) continue;; esac
+    ln -s "$EXACT3/$part" "$EXACT_TOOLCHAIN_ROOT/$part"
   done
-  cp apple/video/AudioPlayer.swift "$EXACT_ROOT/apple/video/"
-  patch -F 0 -s "$EXACT_ROOT/apple/video/AudioPlayer.swift" < "$here/apple-continuation.patch"
+  cp apple/video/AudioPlayer.swift "$EXACT_TOOLCHAIN_ROOT/apple/video/"
+  patch -F 0 -s "$EXACT_TOOLCHAIN_ROOT/apple/video/AudioPlayer.swift" < "$here/apple-continuation.patch"
   target/host-dev/exact-apple-tool build simulator core --manifest-id --app "$out/app/app.contract" >"$out/build.json"
   bundle=$(node -p 'require(process.argv[1]).result.bundle' "$out/build.json")
   ditto "$bundle" "$out/Autoradio.app"

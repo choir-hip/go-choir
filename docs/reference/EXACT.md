@@ -1546,7 +1546,7 @@ ready on both platforms. Apple AudioPlayer drops callbacks from
 unloaded files by load generation. Android ExactAudioHost also checks
 the source when deciding whether an existing node changed.
 
-The Apple builder accepts EXACT_ROOT for the checkout it reads.
+The Apple builder accepts EXACT_TOOLCHAIN_ROOT for the checkout it reads.
 build-mobile.sh links the pin into an output directory except for
 apple/video/AudioPlayer.swift, where only the native player can
 distinguish natural completion while audible in background. Apply
@@ -1557,7 +1557,7 @@ and playback events on every pin change. Retire this override when
 the pin can continue a programme itself.
 
 Run check-apple-continuation.py on a slim simulator with an idle
-programme and clean speech directory. Pass its UDID, idb companion
+programme after cold launch. Pass its UDID, idb companion
 socket, and Play x and y coordinates. Observe Home before foreground
 return and confirm the third title after the fourth render. System
 sound and interruptions require separate hardware checks.

@@ -17,14 +17,29 @@ def ui(*args):
     subprocess.run(['idb', '--companion', socket, 'ui', *args], check=True, timeout=15)
 
 
+def finalized(path):
+    # AVAudioFile patches the CAF data chunk length when closed.
+    with path.open('rb') as stream:
+        if stream.read(8)[:4] != b'caff':
+            return False
+        while len(header := stream.read(12)) == 12:
+            length = int.from_bytes(header[4:], 'big', signed=True)
+            if length < 0:
+                return False
+            if header[:4] == b'data':
+                return length > 4 and stream.tell() + length == stream.seek(0, 2)
+            stream.seek(length, 1)
+        return False
+
+
 def wait_for(previous):
     deadline = time.monotonic() + 100
     while time.monotonic() < deadline:
         for path in directory.glob('*.caf'):
-            if path.stem.partition('_')[2] != previous:
+            if path in stale or path.stem.partition('_')[2] != previous:
                 continue
             try:
-                if path.stat().st_size > 4096:
+                if finalized(path):
                     return path.stem.split('_')[0]
             except FileNotFoundError:
                 pass
@@ -32,8 +47,7 @@ def wait_for(previous):
     raise RuntimeError('Expected next linked speech file')
 
 
-if list(directory.glob('*.caf')):
-    raise RuntimeError('Start with a stopped programme and empty speech directory')
+stale = set(directory.glob('*.caf'))
 ui('tap', x, y)
 first = wait_for('')
 second = wait_for(first)

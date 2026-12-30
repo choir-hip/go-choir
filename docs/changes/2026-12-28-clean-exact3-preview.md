@@ -2867,3 +2867,10 @@ Reject mismatched, paused, muted and interrupted handoffs. Test
 two offscreen advances on both simulator families and recheck
 Android playback with the stable node. Proof pending. Revert this
 orange change to return to foreground-only Apple transitions.
+
+The first iPhone run stalled with the original two files. The Apple
+builder uses EXACT_TOOLCHAIN_ROOT for its native host source and
+ignores EXACT_ROOT. Check a finalized CAF data chunk rather than a
+partly written file, and keep the simulated controls inside ready.
+Swift then saw the same cached Darwin module under two paths.
+Give the overlay its own skelios output and reuse the Rust products.
