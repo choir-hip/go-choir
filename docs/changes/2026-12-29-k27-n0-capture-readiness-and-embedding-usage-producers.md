@@ -106,3 +106,18 @@ empty configuration to unrestricted. The digest binds that same set.
 Red host usage, privacy and observation changes. No new grant, model
 call, or guest write. Revert this commit to undo them. Exclude data
 from affected windows from a verified freeze.
+
+### Coverage interval contract
+
+The local regression on fd96709049 returned complete on equal, inverted,
+future and watermark starts, including JSON and both NDJSON modes. It
+also certified an interval with no representable microsecond. Explicit
+equal or inverted bounds now fail validation before export (HTTP 400).
+A start at or past the effective upper bound after rounding leaves the
+stream incomplete. Coverage can start at the writer start itself.
+
+The JSON coverage_scope and NDJSON X-Coverage-Scope are writer_instance.
+Do not accept these results as multi-process or cross-deploy proof.
+A freeze spanning an overlap still requires independent continuity
+evidence. This red change affects the internal usage evidence contract.
+Revert this commit to restore the previous interval and response rules.
