@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -1053,6 +1054,9 @@ func (s *Service) ObservePaperEditionCutoff(ctx context.Context, slotClock, wind
 	if err != nil {
 		return PaperObservationRecord{}, err
 	}
+	if edition != nil && edition.Status != PaperEditionObserved {
+		backlog = nil
+	}
 	recordedAt := s.paperObsNow()
 	rec := PaperObservationRecord{
 		Schema:        PaperObservationSchema,
@@ -1112,6 +1116,9 @@ func (s *Service) observePaperEditionLiveSlot(ctx context.Context, slotClock, wi
 	edition, err := s.buildPaperEditionOnTx(ctx, txOG, slotClock, snapBefore, snapAfter, windowStart, prevCanonicalDigest, frontRenderCanonicalLimit)
 	if err != nil {
 		return PaperObservationRecord{}, err
+	}
+	if edition != nil && edition.Status != PaperEditionObserved {
+		backlog = nil
 	}
 	recordedAt := s.paperObsNow()
 	rec := PaperObservationRecord{
@@ -1232,44 +1239,62 @@ func (r *paperObsTxReader) listEdgesByKind(ctx context.Context, fromID string, k
 	return out, rows.Err()
 }
 
-func (r *paperObsTxReader) publishedVersions(ctx context.Context, publicationCanonicalID string) ([]publishedVersion, error) {
+func (r *paperObsTxReader) publishedVersions(ctx context.Context, publicationCanonicalID string) ([]publishedVersion, string, error) {
 	edges, err := r.listEdgesByKind(ctx, publicationCanonicalID, "has_version")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	out := make([]publishedVersion, 0, len(edges))
 	seen := map[int]bool{}
 	for _, edge := range edges {
+		if strings.TrimSpace(edge.ToID) == "" {
+			return nil, "corrupt_version_edge", nil
+		}
 		var meta struct {
 			Revision int `json:"revision"`
 		}
-		if err := json.Unmarshal(edge.Metadata, &meta); err != nil || meta.Revision <= 0 || seen[meta.Revision] {
-			continue
+		if err := json.Unmarshal(edge.Metadata, &meta); err != nil || meta.Revision <= 0 {
+			return nil, "corrupt_version_edge", nil
+		}
+		if seen[meta.Revision] {
+			return nil, "duplicate_version_edge", nil
 		}
 		seen[meta.Revision] = true
 		out = append(out, publishedVersion{Revision: meta.Revision, CanonicalID: edge.ToID})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Revision < out[j].Revision })
-	return out, nil
+	return out, "", nil
 }
 
-func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID string) (frontManifestFields, error) {
+func (r *paperObsTxReader) frontManifest(ctx context.Context, versionCanonicalID string) (frontManifestFields, string, error) {
 	var out frontManifestFields
 	edges, err := r.listEdgesByKind(ctx, versionCanonicalID, "has_manifest")
 	if err != nil {
-		return out, fmt.Errorf("paper observations: manifest edges of %s: %w", versionCanonicalID, err)
+		return out, "", fmt.Errorf("paper observations: manifest edges of %s: %w", versionCanonicalID, err)
 	}
 	if len(edges) == 0 {
-		return out, fmt.Errorf("paper observations: no manifest for %s", versionCanonicalID)
+		return out, "missing_manifest", nil
+	}
+	if len(edges) > 1 {
+		return out, "duplicate_manifest_edge", nil
+	}
+	if strings.TrimSpace(edges[0].ToID) == "" {
+		return out, "corrupt_manifest_edge", nil
 	}
 	obj, err := r.getObject(ctx, edges[0].ToID)
 	if err != nil {
-		return out, fmt.Errorf("paper observations: get manifest of %s: %w", versionCanonicalID, err)
+		if errors.Is(err, objectgraph.ErrNotFound) || os.IsNotExist(err) {
+			return out, "missing_manifest", nil
+		}
+		return out, "", fmt.Errorf("paper observations: get manifest of %s: %w", versionCanonicalID, err)
+	}
+	if obj.Tombstone {
+		return out, "tombstoned_manifest", nil
 	}
 	if err := json.Unmarshal(obj.Body, &out); err != nil {
-		return out, fmt.Errorf("paper observations: parse manifest of %s: %w", versionCanonicalID, err)
+		return out, "corrupt_manifest", nil
 	}
-	return out, nil
+	return out, "", nil
 }
 
 func (r *paperObsTxReader) publicationBatchAt(ctx context.Context, sampleClock time.Time, owners []string, after *frontCursor, n int) ([]frontPublicationRow, error) {
@@ -1676,9 +1701,12 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 				// cannot establish whether this version was publicly available.
 				return nil, "edition_events_parent_state_unestablished", nil
 			}
-			versions, verr := txOG.publishedVersions(ctx, ident.CanonicalID)
+			versions, verDamage, verr := txOG.publishedVersions(ctx, ident.CanonicalID)
 			if verr != nil {
 				return nil, "", fmt.Errorf("paper observations: list interval versions of %s: %w", ident.CanonicalID, verr)
+			}
+			if verDamage != "" {
+				return nil, "edition_events_" + verDamage, nil
 			}
 			if len(versions) == 0 {
 				return nil, "edition_events_broken_version_chain", nil
@@ -1692,8 +1720,11 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 					}
 					return nil, "", fmt.Errorf("paper observations: get interval version %s: %w", v.CanonicalID, oerr)
 				}
+				if vo.Tombstone {
+					return nil, "edition_events_version_tombstoned", nil
+				}
 				vm, derr := decodeVersionMetadata(vo)
-				if derr != nil {
+				if derr != nil || strings.TrimSpace(vm.PublicationVersionID) == "" {
 					return nil, "edition_events_corrupt_version_metadata", nil
 				}
 				var vpAt time.Time
@@ -1723,9 +1754,12 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 		}
 		// Check public access policy on this version's manifest; missing or
 		// unreadable manifests fail closed instead of being silently skipped.
-		manifest, merr := txOG.frontManifest(ctx, rv.canonicalID)
+		manifest, manDamage, merr := txOG.frontManifest(ctx, rv.canonicalID)
 		if merr != nil {
-			return nil, "edition_events_unreadable_manifest", nil
+			return nil, "", merr
+		}
+		if manDamage != "" {
+			return nil, "edition_events_" + manDamage, nil
 		}
 		if !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) {
 			continue
@@ -1797,10 +1831,7 @@ func (s *Service) collectPaperAvailabilityEventsTx(ctx context.Context, txOG *pa
 func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperObsTxReader, pub frontPublicationRow, sampleClock time.Time, scoreSnap frontImportanceSnapshot) (paperStoryCandidate, bool, string, error) {
 	var meta frontPublicationMeta
 	if err := json.Unmarshal(pub.Metadata, &meta); err != nil {
-		return paperStoryCandidate{}, false, "", nil
-	}
-	if strings.TrimSpace(meta.RoutePath) == "" {
-		return paperStoryCandidate{}, false, "", nil
+		return paperStoryCandidate{}, false, "edition_corrupt_publication_metadata", nil
 	}
 	if !s.isAutopaperStory(meta) {
 		return paperStoryCandidate{}, false, "", nil
@@ -1810,13 +1841,19 @@ func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperO
 		// (merges, yanks, tombstones) from mutable choir.publication metadata.
 		return paperStoryCandidate{}, false, "", nil
 	}
+	if strings.TrimSpace(meta.RoutePath) == "" {
+		return paperStoryCandidate{}, false, "edition_corrupt_publication_metadata", nil
+	}
 
-	versions, err := txOG.publishedVersions(ctx, pub.CanonicalID)
+	versions, verDamage, err := txOG.publishedVersions(ctx, pub.CanonicalID)
 	if err != nil {
 		return paperStoryCandidate{}, false, "", fmt.Errorf("paper observations: list versions of %s: %w", pub.CanonicalID, err)
 	}
+	if verDamage != "" {
+		return paperStoryCandidate{}, false, "edition_" + verDamage, nil
+	}
 	if len(versions) == 0 {
-		return paperStoryCandidate{}, false, "", nil
+		return paperStoryCandidate{}, false, "edition_broken_version_chain", nil
 	}
 
 	avail := make([]versionWithTime, 0, len(versions))
@@ -1825,13 +1862,16 @@ func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperO
 		vObj, err := txOG.getObject(ctx, v.CanonicalID)
 		if err != nil {
 			if errors.Is(err, objectgraph.ErrNotFound) {
-				continue
+				return paperStoryCandidate{}, false, "edition_missing_version", nil
 			}
 			return paperStoryCandidate{}, false, "", fmt.Errorf("paper observations: get v%d of %s: %w", v.Revision, pub.CanonicalID, err)
 		}
+		if vObj.Tombstone {
+			return paperStoryCandidate{}, false, "edition_version_tombstoned", nil
+		}
 		vMeta, err := decodeVersionMetadata(vObj)
-		if err != nil {
-			return paperStoryCandidate{}, false, "", fmt.Errorf("paper observations: %w", err)
+		if err != nil || strings.TrimSpace(vMeta.PublicationVersionID) == "" {
+			return paperStoryCandidate{}, false, "edition_corrupt_version_metadata", nil
 		}
 		var pubAt time.Time
 		if strings.TrimSpace(vMeta.PublishedAt) != "" {
@@ -1860,9 +1900,12 @@ func (s *Service) observePublicationSnapshotTx(ctx context.Context, txOG *paperO
 	}
 
 	latest := avail[len(avail)-1]
-	manifest, err := txOG.frontManifest(ctx, latest.canonicalID)
+	manifest, manDamage, err := txOG.frontManifest(ctx, latest.canonicalID)
 	if err != nil {
 		return paperStoryCandidate{}, false, "", err
+	}
+	if manDamage != "" {
+		return paperStoryCandidate{}, false, "edition_" + manDamage, nil
 	}
 	if !publicationAccessPolicyAllowsPublicRoute(manifest.AccessPolicy) {
 		return paperStoryCandidate{}, false, "", nil

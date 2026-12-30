@@ -10,6 +10,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -117,26 +118,38 @@ func (p *PaperObservationScheduler) Wait(ctx context.Context) error {
 	}
 }
 
-// RunSlot executes one fixed-clock slot. Backlog sampling measures its own
-// acquisition clock around the guest call; on edition boundaries, the edition
-// cutoff establishes its REPEATABLE READ READ ONLY snapshot separately after
-// backlog I/O and previous-ledger lookup so delayed guests or DB waits never
-// evade drift withholding or stamp post-delay state with a pre-delay clock.
+// RunSlot executes one fixed-clock slot. Backlog sampling and recording are
+// isolated from the hourly edition attempt so a backlog write error never
+// skips the edition cutoff. On edition boundaries, the edition cutoff
+// establishes its REPEATABLE READ READ ONLY snapshot separately after backlog
+// I/O and previous-ledger lookup so delayed guests or DB waits never evade
+// drift withholding or stamp post-delay state with a pre-delay clock; any
+// non-future-clock predecessor refusal or edition build failure clears cached
+// predecessor state and durably records an explicit unavailable cutoff.
 func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.Time) error {
 	if p == nil || p.svc == nil {
 		return nil
 	}
 	slotClock = slotClock.UTC()
+	var (
+		backlogErr error
+		blBacklog  *PaperBacklogObservation
+	)
 	blRec, err := p.svc.ObservePaperBacklogSample(ctx, slotClock)
 	if err != nil {
-		return err
-	}
-	if err := p.svc.RecordPaperObservation(blRec); err != nil {
-		return err
+		if errors.Is(err, ErrPaperObservationFutureClock) {
+			return err
+		}
+		backlogErr = fmt.Errorf("observe backlog sample: %w", err)
+	} else {
+		blBacklog = blRec.Backlog
+		if werr := p.svc.RecordPaperObservation(blRec); werr != nil {
+			backlogErr = fmt.Errorf("record backlog sample: %w", werr)
+		}
 	}
 
 	if !isAlignedUTCSlot(slotClock, p.editionInterval) {
-		return nil
+		return backlogErr
 	}
 
 	p.mu.Lock()
@@ -145,6 +158,24 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 	p.mu.Unlock()
 
 	windowStart := slotClock.Add(-p.editionInterval)
+	clearPrev := func() {
+		p.mu.Lock()
+		p.lastEditionDigest = ""
+		p.lastSampleClock = time.Time{}
+		p.mu.Unlock()
+	}
+	recordUnavailable := func(reason string, primaryErr error) error {
+		clearPrev()
+		unavailRec, ferr := p.svc.finalizeUnavailableEditionRecord(slotClock, p.svc.paperObsNow(), windowStart, reason, nil)
+		if ferr != nil {
+			return fmt.Errorf("%w (build unavailable cutoff: %v)", primaryErr, ferr)
+		}
+		if werr := p.svc.RecordPaperObservation(unavailRec); werr != nil {
+			return fmt.Errorf("%w (record unavailable cutoff: %v)", primaryErr, werr)
+		}
+		return primaryErr
+	}
+
 	if prevDigest == "" || prevSample.IsZero() {
 		prevRes, rerr := p.svc.ReadPaperObservations(windowStart, slotClock, PaperObservationKindEditionCutoff, 0)
 		if rerr != nil || len(prevRes.Anomalies) != 0 {
@@ -154,18 +185,7 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 				reason = "previous_edition_ledger_unreadable"
 				refusalErr = fmt.Errorf("read previous Paper edition: %w", rerr)
 			}
-			p.mu.Lock()
-			p.lastEditionDigest = ""
-			p.lastSampleClock = time.Time{}
-			p.mu.Unlock()
-			unavailRec, ferr := p.svc.finalizeUnavailableEditionRecord(slotClock, p.svc.paperObsNow(), windowStart, reason, nil)
-			if ferr != nil {
-				return fmt.Errorf("%w (build unavailable cutoff: %v)", refusalErr, ferr)
-			}
-			if werr := p.svc.RecordPaperObservation(unavailRec); werr != nil {
-				return fmt.Errorf("%w (record unavailable cutoff: %v)", refusalErr, werr)
-			}
-			return refusalErr
+			return errors.Join(backlogErr, recordUnavailable(reason, refusalErr))
 		}
 		if len(prevRes.Records) > 0 {
 			for i := len(prevRes.Records) - 1; i >= 0; i-- {
@@ -190,12 +210,17 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 		windowStart = prevSample
 	}
 
-	edRec, err := p.svc.observePaperEditionLiveSlot(ctx, slotClock, windowStart, prevDigest, blRec.Backlog)
+	edRec, err := p.svc.observePaperEditionLiveSlot(ctx, slotClock, windowStart, prevDigest, blBacklog)
 	if err != nil {
-		return err
+		if errors.Is(err, ErrPaperObservationFutureClock) {
+			clearPrev()
+			return errors.Join(backlogErr, err)
+		}
+		return errors.Join(backlogErr, recordUnavailable("edition_observation_failed", fmt.Errorf("observe Paper edition: %w", err)))
 	}
 	if err := p.svc.RecordPaperObservation(edRec); err != nil {
-		return err
+		clearPrev()
+		return errors.Join(backlogErr, fmt.Errorf("record edition cutoff: %w", err))
 	}
 	p.mu.Lock()
 	if edRec.Edition != nil && edRec.Edition.Status == PaperEditionObserved {
@@ -210,7 +235,7 @@ func (p *PaperObservationScheduler) RunSlot(ctx context.Context, slotClock time.
 		p.lastSampleClock = time.Time{}
 	}
 	p.mu.Unlock()
-	return nil
+	return backlogErr
 }
 
 func nextFixedUTCSlot(now time.Time, step time.Duration) time.Time {
