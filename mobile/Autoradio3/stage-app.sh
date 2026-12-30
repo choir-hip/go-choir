@@ -34,5 +34,7 @@ if [[ $platform == web ]]; then
 else
   # The shared Exact 2 paint model imports this module by its original name.
   echo "export {isSlowHost,fieldTier} from './slow-host-host'" >"$stage/slow-host.ts"
+  # Standalone native apps have no serving origin; point the four public API sources at choir.news.
+  perl -0777 -i -pe 'my $c = s/[ \t]*origin serving\n([ \t]*)url "\//$1url "https:\/\/choir.news\//g; die "expected 4 origin serving rewrites, got $c\n" unless $c == 4' "$stage/app.contract"
 fi
 bun "$here/policy-data.mjs" "$stage/app.ts"

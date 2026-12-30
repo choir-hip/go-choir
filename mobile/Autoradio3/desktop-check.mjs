@@ -299,8 +299,8 @@ export async function revisionCheck(page,base){
     await id('zoom-paper').click()
     const positions=async()=>Promise.all([0,1,2].map(n=>id('paper-read-'+n).boundingBox()))
     await page.waitForFunction(()=>{
-      const shape=n=>document.querySelector('[data-testid=paper-field-'+n+'] svg')?.getAttribute('viewBox')?.split(' ')[2]
-      return Number(shape(0))>Number(shape(1))*1.5
+      const shape=n=>document.querySelector('[data-testid=paper-field-'+n+'] [data-testid=field-contour]')?.getBoundingClientRect().width
+      return document.querySelector('[data-testid=paper-field-0] path') && Number(shape(0))>Number(shape(1))*1.5
     })
     const joined=async (a,b,axis)=>{
       const rect=async (n,field)=> (field?id('paper-field-'+n).getByTestId('field-contour'):id('paper-story-'+n)).boundingBox()

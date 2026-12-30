@@ -391,8 +391,8 @@ try {
    const colors=[...document.querySelectorAll('[data-testid=page-field] > *')].map(el=>getComputedStyle(el).backgroundColor)
    const css=expected.colors.map(hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')')
    return JSON.stringify(colors)===JSON.stringify(css)&&['veil-bar','veil-launcher-layer'].every(tag=>{
-     const paths=document.querySelectorAll('[data-testid='+tag+'] path')
-     return paths.length===expected.opacity.length&&expected.opacity.every((v,i)=>Math.abs(v-Number(getComputedStyle(paths[i]).opacity))<0.000001)
+     const coats=document.querySelectorAll('[data-testid='+tag+'] [data-testid=field-contour] > svg')
+     return coats.length===expected.opacity.length&&expected.opacity.every((v,i)=>Math.abs(v-Number(getComputedStyle(coats[i]).opacity))<0.000001)
    })
  },expected,{timeout:5000})
  console.log('ok',name,'page colors and all 22 veil opacities match Exact 2')
@@ -518,8 +518,8 @@ try {
  check(await id('onair-field').evaluate(field=>{
    const card=field.parentElement, style=card.style.cssText
    const original=field.getBoundingClientRect()
-   const svg=field.querySelector('svg'), wash=field.querySelector('[data-testid=field-strokes]')
-   const bloom=card.querySelector('[data-testid=onair-bloom] svg')
+   const svg=field.querySelector('[data-testid=field-contour]'), wash=field.querySelector('[data-testid=field-strokes]')
+   const bloom=card.querySelector('[data-testid=onair-bloom] [data-testid=field-contour]')
    const bleed=-parseFloat(getComputedStyle(svg).left)
    const pictures=[...wash.children]
    const geometry=()=>pictures.map(pic=>{
@@ -556,24 +556,32 @@ try {
  const waitForField = () => page.waitForFunction(()=>{
      const field=document.querySelector('[data-testid=onair-field]')
      if(!field || field.querySelectorAll('path').length!==9) return false
-     const svg=field.querySelector('svg'), wash=field.querySelector('[data-testid=field-strokes]')
-     const bleed=-parseFloat(getComputedStyle(svg).left), rect=field.getBoundingClientRect()
+     const contour=field.querySelector('[data-testid=field-contour]'), wash=field.querySelector('[data-testid=field-strokes]')
+     const svg=contour?.querySelector('svg')
+     if(!contour || !svg) return false
+     const bleed=-parseFloat(getComputedStyle(contour).left), rect=field.getBoundingClientRect()
      return wash && getComputedStyle(wash).clipPath.startsWith('polygon(') &&
        [...wash.children].length===3 && [...wash.children].every((el,i)=>el.getAttribute('mask')?.includes('/assets/brush/'+['pigment','light','dark'][i]+'.') && getComputedStyle(el).color!=='rgb(0, 0, 0)') &&
-       Math.abs(svg.getBoundingClientRect().width-field.getBoundingClientRect().width-2*bleed)<1 &&
-       Math.abs(svg.getBoundingClientRect().height-field.getBoundingClientRect().height-2*bleed)<1 &&
-       svg.viewBox.baseVal.width===Math.ceil(rect.width/4)*4+2*bleed &&
-       svg.viewBox.baseVal.height===Math.ceil(rect.height/4)*4+2*bleed
+       Math.abs(contour.getBoundingClientRect().width-rect.width-2*bleed)<1 &&
+       Math.abs(contour.getBoundingClientRect().height-rect.height-2*bleed)<1 &&
+       svg.getAttribute('viewBox')==='0 0 4096 4096'
    })
  // clientWidth/clientHeight round away the fraction before the four-point ceiling.
- const fractional=await page.addStyleTag({content:'[data-testid="onair-field"]{width:320.25px!important;height:480.25px!important}'})
- try {
-   await waitForField()
-   check(await id('onair-field').evaluate(el=>{
-     const svg=el.querySelector('svg'), bleed=-parseFloat(getComputedStyle(svg).left)
-     return svg.viewBox.baseVal.width===324+2*bleed && svg.viewBox.baseVal.height===484+2*bleed
-   }),'fractional field rounds up on both axes like Exact 2')
- } finally { await fractional.evaluate(el=>el.remove()) }
+ const onairPaths=()=>id('onair-field').evaluate(el=>[...el.querySelectorAll('path')].map(p=>p.getAttribute('d')))
+ const probeSize=async (w,h,prev)=>{
+   const tag=await page.addStyleTag({content:`[data-testid="onair-field"]{width:${w}px!important;height:${h}px!important}`})
+   try {
+     await waitForField()
+     if(prev) await page.waitForFunction(old=>JSON.stringify([...document.querySelectorAll('[data-testid=onair-field] path')].map(p=>p.getAttribute('d')))!==old,prev)
+     await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))
+     return JSON.stringify(await onairPaths())
+   } finally { await tag.evaluate(el=>el.remove()) }
+ }
+ const initialPaths=JSON.stringify(await onairPaths())
+ const exact320=await probeSize(320,480,initialPaths)
+ const fractionalPaths=await probeSize(320.25,480.25,exact320)
+ const exact324=await probeSize(324,484)
+ check(fractionalPaths!==exact320 && fractionalPaths===exact324,'fractional field rounds up on both axes like Exact 2')
  for(const width of [320,390,1280]){
    await page.setViewportSize({width,height:812})
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
@@ -586,7 +594,7 @@ try {
    }), 'masthead fits radio column at '+width)
    await page.waitForFunction(()=>{
      const banner=document.querySelector('[data-testid=signedout-banner]')
-     const paint=banner?.querySelector('[data-testid=notice-field] svg')
+     const paint=banner?.querySelector('[data-testid=notice-field] [data-testid=field-contour]')
      const radio=document.querySelector('[data-testid=radio-page]')
      return paint && paint.querySelectorAll('path').length===9 &&
        getComputedStyle(banner).backgroundColor==='rgba(0, 0, 0, 0)' &&
@@ -597,10 +605,12 @@ try {
      const {width,height}=el.getBoundingClientRect()
      return [width,height].map(x=>Math.ceil(x/4)*4).join('x')
    })
-   const ground=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("Sign in to ask Autoradio.|${dims}");console.log(JSON.stringify({paths:g.coats.map(c=>c.d),view:[0,0,g.fullWidth,g.fullHeight].join(" ")}))`],{cwd:path.resolve(import.meta.dirname,'../..')}))
+   const ground=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("Sign in to ask Autoradio.|${dims}");const scale=(d,w,h)=>{const sx=4096/Math.max(1,w),sy=4096/Math.max(1,h);let px=0,py=0,ox=0,oy=0,a=0;return d.replace(/-?[0-9]+(?:\\.[0-9]+)?/g,t=>{const v=Number(t);if(a===0){a=1;px+=v;const n=Math.round(px*sx*1000);const r=n-ox;ox=n;return String(r/1000)}a=0;py+=v;const n=Math.round(py*sy*1000);const r=n-oy;oy=n;return String(r/1000)})};console.log(JSON.stringify({paths:g.coats.map(c=>scale(c.d,g.fullWidth,g.fullHeight)),view:"0 0 4096 4096"}))`],{cwd:path.resolve(import.meta.dirname,'../..')}))
    await page.waitForFunction(g=>{
-     const svg=document.querySelector('[data-testid=notice-field] svg')
-     return svg?.getAttribute('viewBox')===g.view && JSON.stringify([...svg.querySelectorAll('path')].map(c=>c.getAttribute('d')))===JSON.stringify(g.paths)
+     const contour=document.querySelector('[data-testid=notice-field] [data-testid=field-contour]')
+     const svgs=contour?[...contour.querySelectorAll(':scope > svg')]:[]
+     return svgs.length===g.paths.length && svgs.every(s=>s.getAttribute('viewBox')===g.view) &&
+       JSON.stringify(svgs.map(s=>s.querySelector('path')?.getAttribute('d')))===JSON.stringify(g.paths)
    },ground)
    check(true,'signed-out card matches Exact 2 paths and view box over full-height Radio at '+width)
    await lensGeometry(false)
@@ -763,7 +773,7 @@ try {
      const paths=[...el.querySelectorAll('path')]
      const wash=el.querySelector('[data-testid=field-strokes]')
      return el.clientHeight===52 && paths.length===4 && paths.every((p,i)=>getComputedStyle(p).fill==='rgb('+colors[Math.min(i,2)]+')') &&
-       getComputedStyle(paths[3]).opacity==='1' && wash?.children.length===3 && getComputedStyle(wash).clipPath.startsWith('polygon(')
+       getComputedStyle(paths[3].parentElement).opacity==='1' && wash?.children.length===3 && getComputedStyle(wash).clipPath.startsWith('polygon(')
    },colors),'Exact 2 dock colors, opaque body and clipped strokes '+address)
  }
  await id('launcher-first').getByTestId('menu-settings').waitFor()
@@ -860,7 +870,7 @@ try {
  assert.ok(await id('bar-mark').evaluate(el=>el===document.activeElement))
  await id('bar-mark').click()
  await page.waitForFunction(()=>['rgb(220, 198, 124)','rgb(234, 206, 124)','rgb(233, 202, 118)'].every((ink,i)=>{
-   const body=document.querySelectorAll('[data-testid^="dock-field-"]')[i]?.querySelector('path:last-child')
+   const body=[...document.querySelectorAll('[data-testid^="dock-field-"]')[i]?.querySelectorAll('path')??[]].at(-1)
    return body && getComputedStyle(body).fill===ink
  }))
  await checkFieldPaint('rothko-daylight')
@@ -1046,9 +1056,9 @@ try {
    await strip.evaluate(el=>el.remove())
    check(!painted.equals(bare)&&painted.equals(await rim()),'the shared stage paints a repeatable brush rim beyond its content')
    await page.setViewportSize({width:320,height:844})
-   const axisX=()=>id('radio-axis').evaluate(el=>el.querySelector('svg').getBoundingClientRect().left)
+   const axisX=()=>id('radio-axis-ornament').evaluate(el=>el.getBoundingClientRect().left)
    // Wait for the narrow ornament before comparing the two tabs across a resize.
-   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis] svg')?.getBoundingClientRect().width===38)
+   await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-ornament]')?.getBoundingClientRect().width===38)
    const before=await axisX()
    await id('radio-next-all').click()
    await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]').clientHeight===17*54+24)
@@ -1083,7 +1093,7 @@ try {
    check(await page.locator('[data-exact-leaving]').count()===0,'slow dismissal leaves no renderer copy')
    await id('appearance-menu').waitFor({state:'hidden'})
    await checkExit()
-   const coats=await id('onair-field').locator('path').evaluateAll(nodes=>nodes.map(el=>[getComputedStyle(el).opacity,getComputedStyle(el).fill]))
+   const coats=await id('onair-field').locator('path').evaluateAll(nodes=>nodes.map(el=>[getComputedStyle(el.parentElement).opacity,getComputedStyle(el).fill]))
    check(coats.map(c=>+c[0]).every((v,i)=>Math.abs(v-[0.172,0.2692,0.8265736,1][i])<0.00001) && coats[3][1]==='rgb(86, 13, 19)' && await id('field-strokes').count()===0,'tier one keeps a solid Rothko body without washes')
  }
  check(!errors.length,'scoped assets, focus and page errors '+errors.join(', '))

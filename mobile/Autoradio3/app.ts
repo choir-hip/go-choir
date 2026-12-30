@@ -384,6 +384,30 @@ export function sourcePaint(target:string,quote:string,width:number,height:numbe
   return fieldLayers([paint.seed,paint.body,paint.undercoat,paint.halo].join('|'),width,height,body,inks,reduced,paper)
 }
 
+// Normalize a contour path (absolute M, relative l) from measured viewBox
+// units into a literal 0..4096 square so Web, iOS and Android share one SVG.
+function scaleContour(d: string, width: number, height: number): string {
+  const sx = 4096 / Math.max(1, width), sy = 4096 / Math.max(1, height);
+  let px = 0, py = 0, ox = 0, oy = 0, axis = 0;
+  return d.replace(/-?[0-9]+(?:\.[0-9]+)?/g, token => {
+    const val = Number(token);
+    if (axis === 0) {
+      axis = 1;
+      px += val;
+      const next = Math.round(px * sx * 1000);
+      const delta = next - ox;
+      ox = next;
+      return String(delta / 1000);
+    }
+    axis = 0;
+    py += val;
+    const next = Math.round(py * sy * 1000);
+    const delta = next - oy;
+    oy = next;
+    return String(delta / 1000);
+  });
+}
+
 export function fieldLayers(seed: string, width: number, height: number, body = '', inks = '', reduced = false, paper = '') {
   // A dock tile supplies the paint computed for its address at staging.
   const [identity, tileBody, tileUnder, tileHalo] = seed.split('|');
@@ -396,7 +420,7 @@ export function fieldLayers(seed: string, width: number, height: number, body = 
   const surface = tileBody || (room ? paper : body);
   const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${surface}|${under}|${tileBody ? fg : room ? '' : inks}`, palette) : { pigment: '', light: '', dark: '' };
   return g.coats.map((coat, id) => ({
-    id, d: coat.d, under, role: coat.role, warm: g.warm, animated: !isSlowHost(), alpha: g.veil ? (tones.veil[+id] ?? coat.opacity) : coat.opacity,
+    id, d: coat.d, scaled: scaleContour(coat.d, g.fullWidth, g.fullHeight), under, role: coat.role, warm: g.warm, animated: !isSlowHost(), alpha: g.veil ? (tones.veil[+id] ?? coat.opacity) : coat.opacity,
     ink: coat.role === 'body' ? surface : coat.role === 'halo' ? (tileHalo || tones.halo) : under,
     view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
     offset: -g.bleed, width: width + 2 * g.bleed, height: height + 2 * g.bleed,

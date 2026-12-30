@@ -248,7 +248,7 @@ try {
       const lit=[...el.querySelectorAll('path')]
       const rgb=hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')'
       return lit.length===base.length && lit.length>0 && !el.querySelector('img,[data-testid=field-strokes]') &&
-        lit.every((p,i)=>p.getAttribute('d')===base[i].getAttribute('d') && getComputedStyle(p).opacity===getComputedStyle(base[i]).opacity) &&
+        lit.every((p,i)=>p.getAttribute('d')===base[i].getAttribute('d') && getComputedStyle(p.parentElement).opacity===getComputedStyle(base[i].parentElement).opacity) &&
         getComputedStyle(lit.at(-1)).fill===rgb(t.field.fieldElevated) && getComputedStyle(lit[0]).fill!==rgb(t.field.fieldElevated)
     },palette),'playing light reuses the measured coats without a second wash')
     await page.emulateMedia({reducedMotion:'reduce'})

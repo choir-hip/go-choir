@@ -146,6 +146,11 @@ export function scopedHTML(input) {
   // Match FieldGround while the observer is still measuring the new box.
   html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
 [data-testid="launcher-scroll"],[data-testid="launcher-pages"],[data-testid="launcher-dock"],[data-testid="radio-page"],[data-testid="radio-axis-view"]{overscroll-behavior-x:none}
+[data-testid="app-main"][aria-hidden="true"],[data-testid="bottom-overlay"][aria-hidden="true"],[data-testid="radio-loading"][aria-hidden="false"]~[data-testid="radio-page"]{display:none!important}
+[data-testid="radio-page"]{scroll-padding-bottom:var(--radio-clear)}
+#radio-panes{scroll-behavior:var(--panes-scroll)}
+[data-testid="reader-page"]{user-select:text}
+@media(min-width:840px){[data-testid="desk-scroll"],[data-testid="workspace-scroll"]{overflow-y:auto!important}}
  /* Keep phone input text at its authored size, without restricting page zoom. */
 [data-testid="theme-root"] :is(input,textarea):not([data-testid="texture-source"]):not([data-testid="mail-body"]){font-size:max(var(--entry-minimum,17px),1rem)!important;font-family:system-ui,sans-serif!important}
 [data-testid="theme-root"] [data-testid="texture-source"]{font-size:max(var(--entry-minimum,17px),18px)!important;outline:none;caret-color:var(--focus-ink);overflow-wrap:anywhere}

@@ -551,7 +551,7 @@ fn tscene(pose: number[], mq: number[], ws: number[], ord: number[], cxs: number
 
 type PageCoat = { id: number, tint: string }
 type TitleDab = { kind: string, id: number, d: string, ink: string, alpha: number, quiet: number }
-type FieldLayer = { role: string, warm: bool, animated: bool, id: number, d: string, ink: string, alpha: number, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
+type FieldLayer = { role: string, warm: bool, animated: bool, id: number, d: string, scaled: string, ink: string, alpha: number, under: string, clip: string, pigment: string, light: string, dark: string, px: number, py: number, pw: number, ph: number, wx: number, wy: number, ww: number, wh: number, view: string, offset: number, width: number, height: number }
 
 type WindowRect = { address: string, x: number, y: number, w: number, h: number }
 
@@ -2753,7 +2753,7 @@ component App:
                         text fragment.text
                       else:
                         link fragment.text href=fragment.href target="_blank" rel="noopener noreferrer" color=theme.accent
-      main display=(policyOpen ? "none" : "block") inert=(trayOpen || policyOpen) z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
+      main testId="app-main" aria-hidden=policyOpen opacity=(policyOpen ? 0 : 1) inert=(trayOpen || policyOpen) z-index=0 navigationKey=`${top(nav).id}` width="100%" height="100%" position="relative":
         if homeId >= 0:
           DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="home", title="Autoradio", desktop=desktop, active=(frontWindow == "home"), shown=((desktop || frontWindow == "home") && !radioHidden), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
             if launchVisible:
@@ -2763,7 +2763,7 @@ component App:
                     PaintedField(tag="launch-field", layers=launchLayers, measure=launchSize, body=theme.paper2)
                 column position="absolute" inset=0 align-items="center" justify-content="center" opacity=(radioLoading ? 1 : 0) translate=(radioLoading || desktop ? "0px 0px" : `${48 - viewport.width / 2}px ${viewport.height / 2 - 52}px`) scale=(radioLoading ? 1 : 0.13) transition=(reduced ? "none" : "translate 640ms ease-in-out, scale 640ms ease-out, opacity 480ms ease-in"):
                   SimplexMark(active=false, tray=false, closedAt=-1000, calm=reduced, ink=theme.accent, hero=true, size=max(1, min(launchW * 0.84, desktop ? launchH * 0.84 : launchH * 0.92 - min(launchH * 0.3, max(76, barFieldH) + 40)) * 0.82))
-            scroll display=(radioLoading ? "none" : "block") navigationKey=`${homeId}` id="radio-scroll" overflow-x="hidden" position="absolute" left=0 right=0 top=0 bottom=0 scroll-padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(!desktop && frontWindow != "home" ? 0 : 1):
+            scroll navigationKey=`${homeId}` id="radio-scroll" inert=radioLoading overflow-x="hidden" position="absolute" left=0 right=0 top=0 bottom=0 --radio-clear=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(radioLoading || (!desktop && frontWindow != "home") ? 0 : 1):
               column width="100%" overflow-x="clip" align-items="center" padding-top=(desktop ? 48 : 6) padding-bottom=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") padding-left=20 padding-right=20 box-sizing="border-box":
                 column width="100%" max-width=(wide ? 1080 : 700) gap=18:
                   column gap=8 width="100%":
@@ -2802,9 +2802,10 @@ component App:
                       // Exact 2 Radio lights the same contour without a second brush wash.
                       for bounds in layers.slice(0,1) key=bounds.id:
                         box --field-extra=`${0 - bounds.offset * 2}px` testId="onair-bloom" position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true opacity=(playing && status == "On air" && !reduced && bounds.animated ? theme.bloom : 0) transition=(reduced || !bounds.animated ? "none" : theme.bloomTransition):
-                          svg testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
+                          box testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height:
                             for coat in layers key=coat.id:
-                              path d=coat.d fill=(coat.role == "body" ? theme.elevated : (coat.role == "halo" || !coat.warm ? theme.accent : theme.accent2)) opacity=coat.alpha
+                              svg position="absolute" inset=0 width="100%" height="100%" viewBox="0 0 4096 4096" preserveAspectRatio="none" opacity=coat.alpha:
+                                path d=coat.scaled fill=(coat.role == "body" ? theme.elevated : (coat.role == "halo" || !coat.warm ? theme.accent : theme.accent2))
                     else:
                       box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius box-shadow=theme.shadow pointer-events="none"
 
@@ -2898,17 +2899,29 @@ component App:
                     row width="100%" height=44 align-items="center" gap=4 role="group" aria-label="Radio queue" testId="radio-axis":
                       button press=selectQueue aria-label=(upcoming.length > 0 ? `Go to Up next · ${upcoming.length}` : "Go to Up next") testId="radio-axis-prev" aria-pressed=(!showingHeard) flex=1 min-width=0 height=44 appearance="none" text-align="right":
                         text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(showingHeard ? theme.muted : theme.fg) testId="radio-up-next"
-                      svg viewBox="0 0 72 20" width=(viewport.width < 370 ? 38 : 64) height=20 fill="none" pointer-events="none" aria-hidden=true:
-                        path d="M36 4 L40.5 10 L36 16 L31.5 10 Z" fill=theme.accent fill-opacity=0.82 transform-box="fill-box" transform-origin="center" scale=(1 + 0.08 * reveal) transition=(reduced || axisTravel > 0 ? "none" : theme.diamondReturn)
-                        path d="M36 3 C37.8 5.2 37.8 6.8 36 8.4 C34.2 6.8 34.2 5.2 36 3 Z" fill=theme.accent
-                        path d="M36 17 C37.8 14.8 37.8 13.2 36 11.6 C34.2 13.2 34.2 14.8 36 17 Z" fill=theme.accent
-                        path d="M30.5 10 C33.2 8 34.8 8 36.4 10 C34.8 12 33.2 12 30.5 10 Z" fill=theme.accent2 fill-opacity=0.78
-                        path d="M41.5 10 C38.8 8 37.2 8 35.6 10 C37.2 12 38.8 12 41.5 10 Z" fill=theme.accent2 fill-opacity=0.78
-                        circle cx=36 cy=10 r=1.2 fill=theme.accent2
-                        path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=theme.accent2 fill-opacity=(fromHeard ? 0.68 : 0.22) translate=`${wingLeft}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
-                        circle cx=5 cy=10 r=1.6 fill=(fromHeard ? theme.accent : theme.accent2) fill-opacity=(fromHeard ? 1 : 0.25) translate=`${wingLeft}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
-                        path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=theme.accent2 fill-opacity=(!fromHeard ? 0.68 : 0.22) translate=`${wingRight}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
-                        circle cx=67 cy=10 r=1.6 fill=(!fromHeard ? theme.accent : theme.accent2) fill-opacity=(!fromHeard ? 1 : 0.25) translate=`${wingRight}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn)
+                      box testId="radio-axis-ornament" position="relative" overflow="clip" width=(viewport.width < 370 ? 38 : 64) height=20 pointer-events="none" aria-hidden=true:
+                        box position="absolute" inset=0 scale=(1 + 0.08 * reveal) transition=(reduced || axisTravel > 0 ? "none" : theme.diamondReturn):
+                          svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                            path d="M36 4 L40.5 10 L36 16 L31.5 10 Z" fill=theme.accent fill-opacity=0.82
+                        box position="absolute" inset=0:
+                          svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                            path d="M36 3 C37.8 5.2 37.8 6.8 36 8.4 C34.2 6.8 34.2 5.2 36 3 Z" fill=theme.accent
+                            path d="M36 17 C37.8 14.8 37.8 13.2 36 11.6 C34.2 13.2 34.2 14.8 36 17 Z" fill=theme.accent
+                            path d="M30.5 10 C33.2 8 34.8 8 36.4 10 C34.8 12 33.2 12 30.5 10 Z" fill=theme.accent2 fill-opacity=0.78
+                            path d="M41.5 10 C38.8 8 37.2 8 35.6 10 C37.2 12 38.8 12 41.5 10 Z" fill=theme.accent2 fill-opacity=0.78
+                            circle cx=36 cy=10 r=1.2 fill=theme.accent2
+                        box position="absolute" inset=0 opacity=(fromHeard ? 0.68 : 0.22) translate=`${wingLeft * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
+                          svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                            path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=theme.accent2
+                        box position="absolute" inset=0 opacity=(fromHeard ? 1 : 0.25) translate=`${wingLeft * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
+                          svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                            circle cx=5 cy=10 r=1.6 fill=(fromHeard ? theme.accent : theme.accent2)
+                        box position="absolute" inset=0 opacity=(!fromHeard ? 0.68 : 0.22) translate=`${wingRight * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
+                          svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                            path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=theme.accent2
+                        box position="absolute" inset=0 opacity=(!fromHeard ? 1 : 0.25) translate=`${wingRight * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
+                          svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                            circle cx=67 cy=10 r=1.6 fill=(!fromHeard ? theme.accent : theme.accent2)
                       button press=selectHeard aria-label=(heard.length > 0 ? `Go to Heard · ${heard.length}` : "Go to Heard") testId="radio-axis-next" aria-pressed=showingHeard flex=1 min-width=0 height=44 appearance="none":
                         row height=44 align-items="center" gap=4:
                           text "HEARD" font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(showingHeard ? theme.fg : theme.muted) testId="radio-heard"
@@ -2919,7 +2932,7 @@ component App:
                         box width=54 flex-shrink=0
                       elif upcoming.length > 7:
                         button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll width=54 flex-shrink=0 padding=0 min-height=44 appearance="none" font-size="-exact-caption2" font-weight=600 color=theme.accent
-                    scroll id="radio-panes" height=axisHeight transition=(!axisInteracted || reduced || returnFocus ? "none" : "height 200ms ease") scroll-behavior=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
+                    scroll id="radio-panes" height=axisHeight transition=(!axisInteracted || reduced || returnFocus ? "none" : "height 200ms ease") --panes-scroll=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
                       row width="100%" align-items="flex-start" flex-shrink=0:
                         column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
                           column width="100%" resize=sizeUpcoming flex-shrink=0 inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":
@@ -3165,7 +3178,8 @@ component App:
                   column width="100%" align-items="center" padding=(desktop ? "48px 18px 144px" : "6px 18px 144px") overflow-x="clip" box-sizing="border-box":
                     column width="100%" max-width=1140 gap=8 testId="paper-edition":
                       row testId="paper-mast" width="100%" align-items="center" justify-content="space-between":
-                        text "AUTOPAPER" display=(desktop ? "none" : "block") class=theme.read font-size=24 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
+                        if !desktop:
+                          text "AUTOPAPER" class=theme.read font-size=24 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
                         button "Radio" id="paper-radio" press=paperRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none" focus=claimWindowControl
                       scroll testId="paper-sections" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                         row width="max-content" gap=18 align-items="center":
@@ -3234,7 +3248,7 @@ component App:
                         button "Older stories" press=olderStories testId="paper-older" min-height=44 color=theme.accent appearance="none"
 
               if e.name == "reader":
-                scroll navigationKey=`${e.id}` id="reader-scroll" tabindex=-1 user-select="text" position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
+                scroll navigationKey=`${e.id}` id="reader-scroll" tabindex=-1 position="absolute" inset=0 width="100%" height="100%" scroll=readerScrolled testId="reader-page":
                   column width="100%" align-items="center" padding-top=(desktop ? 54 : wide ? 12 : 4) padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                     column width="100%" max-width=(wide ? 720 : 700) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") overflow-wrap="anywhere" testId="reader-window":
                       if !desktop:
@@ -3339,7 +3353,7 @@ component App:
 
         if deskOpen:
           DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=viewport.width, screenH=(desktop && noticeOpen && !readerOpen && !paperOpen ? viewport.height - 76 : viewport.height), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
-            column navigationKey=deskSection testId="desk-scroll" overflow-y=(desktop ? "auto" : "visible") width="100%" max-width=720 margin="0px auto" height="100%" padding=(desktop ? "47px 12px 5px" : "5px 12px") box-sizing="border-box" gap=4:
+            column navigationKey=deskSection testId="desk-scroll" overflow-y="visible" width="100%" max-width=720 margin="0px auto" height="100%" padding=(desktop ? "47px 12px 5px" : "5px 12px") box-sizing="border-box" gap=4:
               if !desktop:
                 row width="100%" align-items="center":
                   text "Choir Desk" font-family="system-ui" font-size=24 color=theme.fg flex=1
@@ -3555,7 +3569,7 @@ component App:
                         text voiceLabel color=theme.muted font-size=14
       if trayOpen:
         button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
-      column display=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0) ? "none" : "flex") inert=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
+      column testId="bottom-overlay" aria-hidden=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) opacity=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0) ? 0 : 1) inert=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, viewport.height - viewport.keyboardHeight)) padding="0px 10px" padding-bottom="max(10px, calc(env(safe-area-inset-bottom) - 20px))" box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":
         box position="absolute" left=0 right=0 bottom=0 height="max(16px, env(safe-area-inset-bottom))" background-color=theme.paper z-index=-1
         if !radioLoading && noticeOpen && frontWindow == "home" && !readerOpen && !paperOpen && !trayOpen && !asking && viewport.keyboardHeight == 0:
           row testId="signedout-banner" position="relative" width="100%" flex-shrink=0 pointer-events="auto" z-index=2 align-items="center" gap=10 padding="10px 18px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius):
@@ -3654,7 +3668,7 @@ component App:
                 if attachedText != "" && passage.shortened:
                   text "Only the beginning fits in this question." color=theme.muted
         if trayVisible:
-          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=min(max(0, viewport.height - viewport.keyboardHeight - 98), max(522, viewport.height * 0.62)) min-height=0 flex-shrink=1 pointer-events="auto" role="region" aria-label="Simplex":
+          column testId="appearance-menu" inert=trayFading aria-hidden=trayFading animation=trayMotion width="100%" height=min(max(0, viewport.height - viewport.keyboardHeight - 98), max(522, viewport.height * 0.62)) min-height=0 flex-shrink=1 pointer-events="auto" role="group" aria-label="Simplex":
             column testId="menu-sheet" overflow-x="clip" position="relative" width="100%" height="100%" min-height=0 background-color=((colorField) ? "transparent" : theme.paper) z-index=0 border-radius=((colorField) ? 0 : theme.radius) box-shadow=((colorField) ? "none" : theme.shadow) overflow=((colorField) ? "visible" : "hidden"):
               if (colorField):
                 PaintedField(tag="veil-launcher-layer", layers=trayFieldLayers, measure=trayFieldSize, body=theme.paper)
@@ -3929,8 +3943,8 @@ component SimplexMark(hero: bool, size: number, active: bool, tray: bool, closed
   // paint order because the nearest blade changes during rotation.
   derive alphas = polys.map(blade => blade.op)
   view:
-    box width=size height=size aria-hidden=true --blade-a=`${tat(alphas, 0)}` --blade-b=`${tat(alphas, 1)}` --blade-c=`${tat(alphas, 2)}`:
-      svg viewBox="0 0 512 512" width=size height=size overflow="visible" aria-hidden=true testId="mark-glyph":
+    box position="relative" width=size height=size aria-hidden=true --blade-a=`${tat(alphas, 0)}` --blade-b=`${tat(alphas, 1)}` --blade-c=`${tat(alphas, 2)}`:
+      svg viewBox="-256 -256 1024 1024" position="absolute" left=(0 - size / 2) top=(0 - size / 2) width=(size * 2) height=(size * 2) aria-hidden=true testId="mark-glyph":
         for blade in polys key=blade.id:
           polygon points=blade.pts fill=ink
 
@@ -4009,11 +4023,21 @@ component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: s
         text block.detail class=readClass font-size=17 line-height=1.5 color=ink white-space="pre-wrap" overflow-wrap="anywhere"
       if block.kind == "graph":
         row width="100%" gap=8:
-          svg width=48 height=(block.items.length * 48) flex-shrink=0 viewBox=`0 0 48 ${block.items.length * 48}` fill="none" aria-hidden=true:
+          svg width=48 height=(block.items.length * 48) flex-shrink=0 fill="none" aria-hidden=true:
             for edge, i in block.edges key=i:
               path d=edge.path stroke=(edge.from == selected ? accent : muted) stroke-width=(edge.from == selected ? 2.5 : 1.5)
             for node, i in block.items key=i:
-              circle cx=38 cy=(24 + 48 * i) r=6 fill=(focusIds.filter(id => id == node.id).length > 0 ? second : i == selected ? accent : body) stroke=(node.value == "warn" || node.value == "bad" ? second : accent) stroke-width=2
+              circle cx=38 cy=(24 + 48 * i) r=6 fill=body stroke=accent stroke-width=2
+            for node, i in block.items.filter(n => n.value == "warn" || n.value == "bad") key=node.id:
+              circle cx=38 cy=(24 + 48 * block.items.map(x => x.id).indexOf(node.id)) r=6 fill=body stroke=second stroke-width=2
+            for node, i in block.items.filter((n, idx) => idx == selected && n.value != "warn" && n.value != "bad") key=node.id:
+              circle cx=38 cy=(24 + 48 * selected) r=6 fill=accent stroke=accent stroke-width=2
+            for node, i in block.items.filter((n, idx) => idx == selected && (n.value == "warn" || n.value == "bad")) key=node.id:
+              circle cx=38 cy=(24 + 48 * selected) r=6 fill=accent stroke=second stroke-width=2
+            for node, i in block.items.filter(n => focusIds.filter(id => id == n.id).length > 0 && n.value != "warn" && n.value != "bad") key=node.id:
+              circle cx=38 cy=(24 + 48 * block.items.map(x => x.id).indexOf(node.id)) r=6 fill=second stroke=accent stroke-width=2
+            for node, i in block.items.filter(n => focusIds.filter(id => id == n.id).length > 0 && (n.value == "warn" || n.value == "bad")) key=node.id:
+              circle cx=38 cy=(24 + 48 * block.items.map(x => x.id).indexOf(node.id)) r=6 fill=second stroke=second stroke-width=2
           column flex=1 min-width=0:
             for node, i in block.items key=i:
               button testId=`desk-detail-${seed}-${i}` press=inspect(i) aria-expanded=(i == selected) width="100%" height=48 appearance="none" text-align="left":
@@ -4029,9 +4053,8 @@ component TexturePanel(block: DeskRow, highlight: action(PanelItem), focusIds: s
               rect x=bar.x y=bar.y width=bar.w height=bar.h fill=(i == selected ? second : accent) opacity=0.8
             for line, i in block.lines key=i:
               path d=line.d fill="none" stroke=accent stroke-width=2
-            if block.bars.length == 0:
-              for dot, i in block.dots key=i:
-                circle cx=(dot.x + 3) cy=(dot.y + 3) r=4 fill=(i == selected ? second : accent)
+            for dot, i in block.dots.filter(dot => block.bars.length == 0) key=i:
+              circle cx=(dot.x + 3) cy=(dot.y + 3) r=4 fill=(i == selected ? second : accent)
         row width="100%" flex-wrap="wrap":
           for point, i in block.items key=i:
             button testId=`desk-detail-${seed}-${i}` press=inspect(i) aria-expanded=(selected == i) appearance="none" min-width=76 flex=1 min-height=48:
@@ -4071,9 +4094,10 @@ component PaintedField(tag: string, layers: FieldLayer[], measure: action(number
       if layers.length == 0:
         box position="absolute" inset=0 background-color=body
       for bounds in layers.slice(0,1) key=bounds.id:
-        svg testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox=bounds.view preserveAspectRatio="none":
+        box testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height:
           for coat in layers key=coat.id:
-            path d=coat.d fill=coat.ink opacity=coat.alpha testId=`coat-${coat.role}`
+            svg position="absolute" inset=0 width="100%" height="100%" viewBox="0 0 4096 4096" preserveAspectRatio="none" opacity=coat.alpha:
+              path d=coat.scaled fill=coat.ink testId=`coat-${coat.role}`
         if bounds.pigment != "":
           box testId="field-strokes" overflow="clip" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height --wash=bounds.clip --pigment-x=`${bounds.pw - bounds.width}px` --pigment-y=`${bounds.ph - bounds.height}px` --grain-x=`${bounds.ww - bounds.width}px` --grain-y=`${bounds.wh - bounds.height}px` pointer-events="none":
             image "pigment" alt="" object-fit="fill" color=bounds.pigment -exact-tint-color="currentColor" position="absolute" left=bounds.px top=bounds.py width=bounds.pw height=bounds.ph
@@ -4180,9 +4204,10 @@ component DeskWindow(backSettings: action(), quietInk: string, lights: TitleDab[
           for kind in ["close", "minimize", "maximize"] key=kind:
             button focus=claim aria-keyshortcuts=(active && address == "Settings" && kind == "close" ? "Escape" : "") testId=(kind == "maximize" ? `zoom-${address}` : `${kind}-${address}`) aria-label=(kind == "close" ? `Close ${title}` : kind == "minimize" ? `Minimize ${title}` : zoomed ? "Restore window" : "Maximize window") press=control(kind) appearance="none" width=28 height=42 padding=0 flex-shrink=0:
               row width=28 height=42 align-items="center" justify-content="center" pointer-events="none":
-                svg width=20 height=20 viewBox="0 0 20 20" pointer-events="none":
+                box position="relative" width=20 height=20 pointer-events="none":
                   for coat in lights.filter(c => c.kind == kind) key=coat.id:
-                    path d=coat.d fill=(active ? coat.ink : quietInk) opacity=(active ? coat.alpha : coat.quiet)
+                    svg position="absolute" inset=0 width=20 height=20 viewBox="0 0 20 20" pointer-events="none" opacity=(active ? coat.alpha : coat.quiet):
+                      path d=coat.d fill=(active ? coat.ink : quietInk)
           if address == "Settings" && title != "Settings":
             button "‹ Settings" testId="settings-back" press=backSettings appearance="none" height=42 color=accent
           row id=`move-${address}` tabindex=-1 testId=`move-${address}` pan=move panrelease=commit pancancel=cancel touch-action="none" cursor="move" height=42 flex=1 min-width=0 padding="0 12px" align-items="center":
@@ -4210,7 +4235,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
   state fileTarget = ""
   state fileTicket = ""
   state fileTitle = ""
-  derive fileMenu = area == "Files" ? "files-menu" : "imports-menu"
+  state fileMenuOpen = false
   derive fileView = web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:")
   derive canAct = bound && !listing.error && fileTicket == ticket && listing.ticket == ticket && fileTarget.startsWith("file:") && (fileView ? fileTarget == keyNow : directory && listing.rows.filter(r => r.key == fileTarget).length > 0)
   derive canExtract = canAct && (fileView ? listing.rows.filter(r => r.key == "extract").length > 0 : listing.rows.filter(r => r.key == fileTarget && r.canCopy).length > 0)
@@ -4219,11 +4244,18 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
     fileTicket = ticket
     fileTarget = key
     fileTitle = title
+    fileMenuOpen = true
+  action closeFileMenu:
+    fileMenuOpen = false
+  action openFromMenu(key: string):
+    fileMenuOpen = false
+    openItem(key)
   action requestCopy:
     if canExtract && !extracting:
       extract(area, fileTarget)
   action readCopy:
     if canExtract && fileTarget == copyKey && copyId != "" && !extracting:
+      fileMenuOpen = false
       openItem(copyId)
   mutation original as shape UploadResult
   state originalTicket = ""
@@ -4423,7 +4455,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
       text "This draft belongs to another computer. Switch back to resume." color=muted
       button (discarding ? "Discard draft" : "Forget this draft…") testId="discard-elsewhere" appearance="none" press=discard disabled=sending color=accent min-height=44
     elif !bound || editing != visit.address:
-      column navigationKey=keyNow testId="workspace-scroll" overflow-y=(desktop ? "auto" : "visible") flex=1 width="100%" min-height=0 gap=4 margin-bottom=clearance max-width=720 margin-left="auto" margin-right="auto":
+      column navigationKey=keyNow testId="workspace-scroll" overflow-y="visible" flex=1 width="100%" min-height=0 gap=4 margin-bottom=clearance max-width=720 margin-left="auto" margin-right="auto":
         if !desktop && area != "Takes" && !bound && editing != visit.address:
           row width="100%" align-items="center":
             text area font-weight=600 font-size=21 color=ink flex=1
@@ -4461,7 +4493,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
               if area == "Textures" && keyNow == "":
                 button "New document" testId="edit-Textures" focus=claim press=newDoc min-height=44 color=accent appearance="none"
             if fileView && bound && listing.ticket == ticket && !listing.error:
-              button "⋯" aria-label="File actions" testId="viewer-actions" press=fileOptions(keyNow, listing.title) popovertarget=fileMenu appearance="none" min-width=44 min-height=44 font-size=22 color=accent
+              button "⋯" aria-label="File actions" testId="viewer-actions" press=fileOptions(keyNow, listing.title) appearance="none" min-width=44 min-height=44 font-size=22 color=accent
             if area == "Computers":
               button "Refresh" focus=claim press=loadAgain testId="computer-refresh" disabled=controlling color=accent appearance="none" min-height=44
             else:
@@ -4508,24 +4540,24 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                   text "Could not request approval. Refresh the draft." color=muted
           if !directory && area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" focus=claim input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
-          if web && (directory || fileView):
-            column id=fileMenu popover="auto" role="menu" testId="file-actions" width=240 max-width="88vw" padding=16 box-sizing="border-box" background-color=second color=ink border-width=0:
-              if canAct:
-                text fileTitle font-weight=600 font-size=15 line-clamp=2 overflow-wrap="anywhere"
-                if directory:
-                  button "Open" press=openItem(fileTarget) popovertarget=fileMenu popovertargetaction="hide" appearance="none" min-height=44 color=accent
-                if canExtract:
-                  if fileTarget == copyKey && !extracting && copyId != "":
-                    button "Read Texture copy" testId="read-copy" appearance="none" press=readCopy popovertarget=fileMenu popovertargetaction="hide" min-height=44 color=accent
-                  else:
-                    button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" appearance="none" press=requestCopy disabled=extracting min-height=44 color=accent
-                    if fileTarget == copyKey && !extracting:
-                      text "Could not confirm a copy. Check Textures before retrying." color=muted
-                button (ownDownload && pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
-                if ownDownload && !pending(original) && (original?.state ?? "") == "large":
-                  text "This file is too large to download in this browser." color=muted
-                elif ownDownload && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
-                  text "Could not download this file. Check your connection and refresh." color=muted
+          if web && (directory || fileView) && fileMenuOpen && canAct:
+            button press=closeFileMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Close file actions" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=5
+            column role="group" aria-label="File actions" testId="file-actions" position="absolute" left="50%" top="50%" translate="-50% -50%" z-index=6 width=240 max-width="88vw" padding=16 box-sizing="border-box" background-color=second color=ink border-width=0:
+              text fileTitle font-weight=600 font-size=15 line-clamp=2 overflow-wrap="anywhere"
+              if directory:
+                button "Open" press=openFromMenu(fileTarget) appearance="none" min-height=44 color=accent
+              if canExtract:
+                if fileTarget == copyKey && !extracting && copyId != "":
+                  button "Read Texture copy" testId="read-copy" appearance="none" press=readCopy min-height=44 color=accent
+                else:
+                  button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" appearance="none" press=requestCopy disabled=extracting min-height=44 color=accent
+                  if fileTarget == copyKey && !extracting:
+                    text "Could not confirm a copy. Check Textures before retrying." color=muted
+              button (ownDownload && pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
+              if ownDownload && !pending(original) && (original?.state ?? "") == "large":
+                text "This file is too large to download in this browser." color=muted
+              elif ownDownload && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
+                text "Could not download this file. Check your connection and refresh." color=muted
           if listing.slot != "":
             column flex=1 min-height=0 width="100%" padding-bottom=8 box-sizing="border-box":
               if listing.slot.startsWith("media-slot-") && radioPlaying:
@@ -4669,22 +4701,24 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                   elif keyNow.startsWith("chapter:"):
                     button (row.detail == "previous" ? "‹ " + row.title : row.title + " ›") testId=`chapter-${row.detail}` press=changeChapter(row.key) text-align=(row.detail == "previous" ? "left" : "right") width="100%" min-height=44 color=accent appearance="none"
                   elif row.key != "extract":
-                    row width="100%" align-items="center" contextmenu=fileOptions(row.key, row.title) contextPopover=(directory && row.key.startsWith("file:") ? fileMenu : ""):
+                    row width="100%" align-items="center" contextmenu=fileOptions(row.key, row.title):
                       button testId=`item-${area}-${n}` press=openItem(row.key) flex=1 min-width=0 min-height=54 appearance="none":
                         row width="100%" align-items="center" gap=10:
                           if directory:
-                            svg viewBox="0 0 24 24" width=23 height=23 fill="none" stroke=(row.key.startsWith("folder:") ? accent : muted) stroke-width=1.6 stroke-linecap="round" stroke-linejoin="round" aria-hidden=true:
-                              if row.key.startsWith("folder:"):
+                            if row.key.startsWith("folder:"):
+                              svg viewBox="0 0 24 24" width=23 height=23 fill="none" stroke=accent stroke-width=1.6 stroke-linecap="round" stroke-linejoin="round" aria-hidden=true:
                                 path d="M3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"
-                              elif row.format == "Image":
-                                path d="M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4"
-                                circle cx=16 cy=9 r=1.5
-                              elif row.format == "Audio":
-                                path d="M3 12h3l2-6 4 13 4-15 2 8h3"
-                              elif row.format == "Table":
-                                path d="M3 4h18v16H3z M3 9h18 M3 14h18 M10 9v11"
-                              else:
-                                path d="M5 3h9l5 5v13H5z M14 3v5h5 M9 12h6 M9 16h6"
+                            else:
+                              svg viewBox="0 0 24 24" width=23 height=23 fill="none" stroke=muted stroke-width=1.6 stroke-linecap="round" stroke-linejoin="round" aria-hidden=true:
+                                if row.format == "Image":
+                                  path d="M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4"
+                                  circle cx=16 cy=9 r=1.5
+                                elif row.format == "Audio":
+                                  path d="M3 12h3l2-6 4 13 4-15 2 8h3"
+                                elif row.format == "Table":
+                                  path d="M3 4h18v16H3z M3 9h18 M3 14h18 M10 9v11"
+                                else:
+                                  path d="M5 3h9l5 5v13H5z M14 3v5h5 M9 12h6 M9 16h6"
                           column flex=1 min-width=0 gap=4 align-items="flex-start":
                             text row.title class=readClass color=ink font-size=17 font-weight=500 text-align="left" line-clamp=2 overflow-wrap="anywhere"
                             if directory && row.format != "":
@@ -4696,7 +4730,7 @@ component LibraryPane(fileActive: bool, radioPlaying: bool, pauseRadio: action()
                           elif row.key.startsWith("folder:"):
                             text "Folder  ›" color=accent font-size=14
                       if web && directory && row.key.startsWith("file:"):
-                        button "⋯" testId=`file-more-${n}` aria-label=`Actions for ${row.title}` press=fileOptions(row.key, row.title) popovertarget=fileMenu appearance="none" min-width=44 min-height=44 color=accent font-size=21
+                        button "⋯" testId=`file-more-${n}` aria-label=`Actions for ${row.title}` press=fileOptions(row.key, row.title) appearance="none" min-width=44 min-height=44 color=accent font-size=21
                 if listing.more != "":
                   button "Next page" press=openItem(listing.more) appearance="none" min-height=44 color=accent
 

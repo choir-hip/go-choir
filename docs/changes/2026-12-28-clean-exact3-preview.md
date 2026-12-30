@@ -2932,3 +2932,33 @@ The new package kept the same button through the hold and 503 in
 Chromium and WebKit. Repeating the 100-message fixture with the combined
 selector gave four searches over 904 descendant occurrences. These are
 query counts, not elapsed time. Full workspace and release checks pending.
+
+### Single-source `app.contract` admission on Web, iOS and Android
+
+Made the single shared `mobile/Autoradio3/app.contract` pass `exact check`
+with zero errors across Web, iOS and Android without a parallel mobile
+contract or native-only rewrite pass:
+
+- Normalized `PaintedField`, `onair-bloom` and `DeskWindow` title-dab
+  contours into literal `0 0 4096 4096` / `0 0 20 20` viewBoxes with
+  per-coat `<svg opacity=coat.alpha>` (preserving `fieldLayers` raw `d`
+  and `view` for parity tests).
+- Moved the queue ornament (`radio-axis-ornament`) diamond scale and wing
+  translations onto positioned `<box>` wrappers over literal `0 0 72 20`
+  SVGs; padded `SimplexMark` to literal `viewBox="-256 -256 1024 1024"`
+  so the `-10.87` menu blade never clips without `overflow="visible"`.
+- Removed dynamic `viewBox` and conditional `<circle>`/`<path>` paint
+  ternaries in `TexturePanel` and `LibraryPane`; replaced computed
+  `display`, `scroll-padding-bottom`, `scroll-behavior`, `user-select`
+  and desktop `overflow-y` attributes with `aria-hidden`/CSS custom
+  properties in `package-web.mjs`; replaced the Web-only HTML popover
+  `fileMenu` with an explicit `fileMenuOpen` overlay and changed
+  `appearance-menu` to `role="group"`.
+- In `stage-app.sh`, non-Web builds rewrite the four `origin serving`
+  root-relative public API sources to `https://choir.news/`.
+
+Verified: `exact check web`, `exact check ios` and `exact check android`
+all report `verdict=pass` (0 errors); `bun test mobile/Autoradio3` passes;
+packaged `regressions.mjs` plus both Chromium and WebKit `theme-check.mjs`
+pass 100% with zero Web visual or functional regressions. Native device
+builds and live `/exact3/` verification follow next. Rollback: revert.
