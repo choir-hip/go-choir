@@ -150,3 +150,96 @@ test "Bad Paper pin cannot open latest or prevent a neighbour opening":
   tap "paper-radio"
   expect enabled "mobile-paper"
   expect no failures`)
+
+const corrected=JSON.stringify({stories:B.stories.map(row=>({...row,dek:'Summary'}))})
+console.log(`
+test "Paper refresh replaces A with B without retitling the queue":
+  answer fetch "${front}" with 200 ${paperFeed}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  tap "mobile-play"
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
+  tap "report-play"
+  tap "mobile-paper"
+  answer fetch "${url(a)}" with 200 ${answer(a)}
+  answer fetch "${front}" with 200 ${corrected}
+  tap "paper-read-1"
+  expect text "mobile-body" == ${JSON.stringify(a.body)}
+  tap "mobile-back"
+  expect fetch "${front}" times == 1
+  tap "paper-refresh"
+  clock +10
+  expect fetch "${front}" times == 2
+  expect state editionNumber == 1
+  expect text "paper-title-0" == ${JSON.stringify(b.title)}
+  expect state sourceURL == "app:/tmp/first.wav"
+  expect sent renderSpeech times == 2
+  answer fetch "${url(b)}" with 200 ${answer(b)}
+  tap "paper-read-0"
+  expect text "mobile-body" == ${JSON.stringify(b.body)}
+  tap "mobile-programme"
+  expect text "mobile-headline" == ${JSON.stringify(A.stories[0].title)}
+  tap "report-ended"
+  expect state sourceURL == "app:/tmp/second.wav"
+  expect text "mobile-headline" == ${JSON.stringify(a.title)}
+  tap "mobile-paper"
+  expect state editionNumber == 1
+  expect text "paper-title-0" == ${JSON.stringify(b.title)}
+  expect no failures
+
+test "An open article keeps A across a delayed Paper refresh":
+  answer fetch "${front}" with 200 ${paperFeed}
+  tap "mobile-paper"
+  answer fetch "${front}" with 200 ${corrected}
+  defer fetch "${front}"
+  tap "paper-refresh"
+  clock +10
+  expect disabled "paper-refresh"
+  answer fetch "${url(a)}" with 200 ${answer(a)}
+  tap "paper-read-1"
+  release fetch "${front}"
+  clock +10
+  expect text "mobile-body" == ${JSON.stringify(a.body)}
+  tap "mobile-back"
+  clock +10
+  expect state editionNumber == 1
+  expect text "paper-title-0" == ${JSON.stringify(b.title)}
+  expect no failures`)
+for(const status of [200,503])console.log(`
+test "Keep A after an unusable refresh ${status} and refuse withdrawn content":
+  answer fetch "${front}" with 200 ${paperFeed}
+  tap "mobile-paper"
+  answer fetch "${front}" with ${status} {"stories":[]}
+  tap "paper-refresh"
+  clock +10
+  expect state editionNumber == 0
+  expect tree has "paper-refresh-error"
+  expect enabled "paper-refresh"
+  expect text "paper-title-1" == ${JSON.stringify(a.title)}
+  answer fetch "${url(a)}" with 404 {}
+  tap "paper-read-1"
+  expect tree has "mobile-unavailable"
+  expect tree missing "mobile-body"
+  expect no failures`)
+
+console.log(`
+test "Each explicit refresh reads once and a failed repeat retains B":
+  answer fetch "${front}" with 200 ${paperFeed}
+  tap "mobile-paper"
+  answer fetch "${front}" with 200 ${corrected}
+  tap "paper-refresh"
+  clock +10
+  answer fetch "${front}" with 503 {}
+  tap "paper-refresh"
+  clock +10
+  expect state editionNumber == 1
+  expect text "paper-title-0" == ${JSON.stringify(b.title)}
+  expect tree has "paper-refresh-error"
+  answer fetch "${front}" with 200 ${paperFeed}
+  tap "paper-refresh"
+  clock +10
+  expect state editionNumber == 2
+  expect tree missing "paper-refresh-error"
+  expect text "paper-title-1" == ${JSON.stringify(a.title)}
+  expect fetch "${front}" times == 4
+  expect sent renderSpeech times == 0
+  expect no failures`)

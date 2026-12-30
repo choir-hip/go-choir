@@ -2879,3 +2879,19 @@ The [post-main simulator runs](../evidence/k26-ui-perf-2026-12-29.md#apple-backg
 both advanced twice while Home was visible. Pause and Stop worked
 after return. The Moto also advanced twice offscreen. Both host
 checks and 25 shared tests passed. Physical Apple proof remains open.
+
+### Refresh the native Paper independently of the programme
+
+The native list can only show the initial public queue. Applying a
+new edition directly to that queue could relabel an active player
+and change its prepared successor. Test the A/B correction, no eager
+requests, late completion after opening A, failed or empty replies,
+withdrawal and the original Radio order after a refresh. Keep access
+checks at open. This is an orange client change. Revert to restore
+the single initial list. Proof pending.
+
+The native Paper header requests the existing public front only
+on Refresh. Wait until Reader closes before applying a replacement.
+Start at the new lead on success and retain the current front on
+failure. Both host checks and 30 Exact tests passed, including
+repeated refresh and recovery. Physical proof pending.
