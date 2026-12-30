@@ -1541,20 +1541,29 @@ try {
 
     await page.getByTestId('paper-read-0').click();
     await page.getByTestId('reader-title').waitFor({ timeout: 10000 });
-    const readerJustify = await page.evaluate(() => {
+    const readerAlign = await page.evaluate(() => {
       const align = (tid) => {
         const el = document.querySelector(`[data-testid="${tid}"]`);
         return el ? getComputedStyle(el).textAlign : '';
       };
       return {
         title: align('reader-title'),
-        dek: align('reader-dek'),
+        dekCount: document.querySelectorAll('[data-testid="reader-dek"]').length,
         body: align('reader-block-p1'),
         quote: align('reader-block-q1'),
       };
     });
-    check(Object.values(readerJustify).every((v) => v === 'justify'),
-      'Story Viewer title, dek, paragraph and quote use justified news alignment: ' + JSON.stringify(readerJustify));
+    check(readerAlign.title === 'left' && readerAlign.dekCount === 0 && readerAlign.body === 'justify' && readerAlign.quote === 'justify',
+      'Story Viewer headline stands alone left-aligned while article body and quote stay justified: ' + JSON.stringify(readerAlign));
+    const headerAligned = await page.evaluate(() => {
+      const mid = (tid) => {
+        const r = document.querySelector(`[data-testid="${tid}"]`)?.getBoundingClientRect();
+        return r ? r.top + r.height / 2 : -1;
+      };
+      const l = mid('reader-listen'), m = mid('reader-menu'), c = mid('reader-close');
+      return l > 0 && m > 0 && c > 0 && Math.abs(l - c) <= 2 && Math.abs(m - c) <= 2;
+    });
+    check(headerAligned, 'Story Viewer mobile close button aligns horizontally with Listen and ... menu buttons');
     check(await page.getByTestId('reader-section').innerText() === 'INFRASTRUCTURE' || (await page.getByTestId('reader-section').innerText()).toLowerCase() === 'infrastructure',
       'Story Viewer displays section eyebrow');
     check(await page.getByTestId('reader-axis').isVisible() && await page.getByTestId('reader-axis-prev').isDisabled() && !(await page.getByTestId('reader-axis-next').isDisabled()),
