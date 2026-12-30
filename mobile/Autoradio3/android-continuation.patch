@@ -27,7 +27,7 @@
              } else if (plays && sound.player == null) {
                  open(sound)
              }
-@@ -136,12 +145,26 @@
+@@ -136,12 +145,30 @@
          sounds.clear()
      }
 
@@ -37,9 +37,13 @@
 +        val old = boundary ?: return null
 +        val player = old.player ?: return null
 +        val id = old.src.removePrefix(DIR).substringBefore('.').substringBefore('_')
-+        if (!old.ended || !old.wanted || !stories.owns(player) || !stories.playing ||
++        if (!old.ended ||
 +            next.stopped || !next.audible || !next.src.startsWith(DIR) ||
 +            !next.src.endsWith("_$id.wav")) return null
++        // ENDED has already stopped pause reports on the old file.
++        // Remember a system interruption even if focus was revoked too.
++        if (!old.wanted || !old.audible || old.has(COVERED)) next.userPaused = true
++        if (!stories.owns(player)) return null
 +        main.removeCallbacks(retire)
 +        boundary = null
 +        old.player = null
@@ -56,11 +60,11 @@
          sound.player = player
          if (PLAYER_REPORTS) reports?.watch(sound.node, sound.generation, sound.src, sound.flags) {
              sound.player?.takeIf { sound.prepared }?.currentPosition
-@@ -150,14 +173,23 @@
+@@ -150,14 +177,23 @@
              if (sound.player === it) {
                  sound.prepared = true
                  if (PLAYER_REPORTS) reports?.loads(sound.node, it.duration)
-+                if (PLAYER_REPORTS && continuing != null && sound.userPaused == true)
++                if (PLAYER_REPORTS && sound.userPaused == true)
 +                    reports?.refuses(sound.node)
                  sync(sound)
              }
@@ -81,7 +85,7 @@
                  if (PLAYER_REPORTS) reports?.ends(sound.node)
              }
          }
-@@ -166,6 +198,7 @@
+@@ -166,6 +202,7 @@
              true
          }
          try {
@@ -89,15 +93,21 @@
              player.setAudioAttributes(
                  AudioAttributes.Builder()
                      .setUsage(AudioAttributes.USAGE_MEDIA)
-@@ -184,6 +217,7 @@
+@@ -184,6 +221,13 @@
 
      /** Brings the player to its row. `MediaPlayer` takes no setting while it prepares. */
      private fun sync(sound: Sound) {
-+        if (boundary === sound && sound.wanted && sound.audible && !sound.has(COVERED)) return
++        if (boundary === sound && sound.ended) {
++            // Keep system Play available while paused. Publishing paused
++            // gives up focus, so resuming will claim it again.
++            if (!sound.wanted || !sound.audible || sound.has(COVERED))
++                sound.player?.let { publish(sound, it) }
++            return
++        }
          val player = sound.player?.takeIf { sound.prepared } ?: return
          try {
              val volume = if (sound.has(MUTED)) 0f else sound.volume
-@@ -225,8 +259,10 @@
+@@ -225,8 +269,10 @@
      private fun take(sound: Sound, player: MediaPlayer): Boolean {
          if (!BACKGROUND_PLAYBACK || !sound.audible || stories.playing) return true
          val claimed = stories.claim(context, player, pauses = false) { play ->
@@ -110,7 +120,7 @@
          }
          if (claimed) return true
          sound.userPaused = true
-@@ -256,6 +292,10 @@
+@@ -256,6 +302,10 @@
      }
 
      private fun release(sound: Sound) {
@@ -121,7 +131,7 @@
          if (PLAYER_REPORTS) reports?.drop(sound.node)
          stories.releaseStory(sound.player)
          sound.player?.release()
-@@ -266,6 +306,7 @@
+@@ -266,6 +316,7 @@
      }
 
      private companion object {
