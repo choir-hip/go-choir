@@ -3,6 +3,7 @@ package types
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,13 @@ func TestOntologyConceptContract(t *testing.T) {
 		UpdatedAt:      at})
 	if err := ValidateOntologyConcept(c); err != nil || c.Slug != "energy" {
 		t.Fatal(c, err)
+	}
+	for _, n := range []int{32, 33} {
+		x := c
+		x.EvidenceRefs = slices.Repeat(c.EvidenceRefs, n)
+		if err := ValidateOntologyConcept(x); (err == nil) != (n == 32) {
+			t.Fatalf("%d evidence references: %v", n, err)
+		}
 	}
 	for _, from := range []string{"candidate", "active", "retired", "unknown"} {
 		for _, to := range []string{"candidate", "active", "retired", "unknown"} {
@@ -78,6 +86,24 @@ func TestCaptureLearningAggregateOnly(t *testing.T) {
 		ThresholdDeltas: []CaptureThresholdDelta{{"split", .7}}})
 	if err := ValidateCaptureLearningUpdate(d); err != nil {
 		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	concept := NormalizeOntologyConcept(OntologyConcept{ConceptID: "energy", Kind: "subbeat", Slug: "energy", Label: "Energy", State: "candidate", Definition: OntologyDefinition{"Energy policy", "Is it about energy?", 1}, ProposedByDesk: "capture", EvidenceRefs: []string{"result:1"}, CreatedAt: at, UpdatedAt: at})
+	for _, extra := range []int{0, 1} {
+		for _, field := range []string{"threshold", "prompt", "concept"} {
+			x := d
+			switch field {
+			case "threshold":
+				x.ThresholdDeltas = slices.Repeat(d.ThresholdDeltas, 32+extra)
+			case "prompt":
+				x.PromptDeltas = slices.Repeat([]CapturePromptDelta{{"split", "rev:2"}}, 16+extra)
+			case "concept":
+				x.ConceptDeltas = slices.Repeat([]OntologyConcept{concept}, 32+extra)
+			}
+			if err := ValidateCaptureLearningUpdate(x); (err == nil) != (extra == 0) {
+				t.Fatalf("%s deltas, extra=%d: %v", field, extra, err)
+			}
+		}
 	}
 	b, err := json.Marshal(d)
 	if err != nil {

@@ -1024,6 +1024,23 @@ func (s *Store) listInboxRecordsBy(ctx context.Context, ownerID, computerID, fie
 
 // inboxRecordsOf keeps the live inbox records of one owner and computer,
 // decoded and sorted by (inbox, seq).
+// CaptureLearningUpdate validates on JSON decode. A permanently bad payload
+// must still reach its host for an atomic rejection and cursor advance. Only
+// discard that field on the read projection, keeping the original tape intact.
+// Any other decode error remains fatal.
+func captureReportEnvelope(obj objectgraph.Object) (types.CommitmentRecord, bool) {
+	var fields map[string]json.RawMessage
+	var report map[string]json.RawMessage
+	if json.Unmarshal(obj.Body, &fields) != nil || json.Unmarshal(fields["report"], &report) != nil || report["capture_learning_update"] == nil {
+		return types.CommitmentRecord{}, false
+	}
+	delete(report, "capture_learning_update")
+	fields["report"], _ = json.Marshal(report)
+	obj.Body, _ = json.Marshal(fields)
+	rec, err := decodeLifecycleObject[types.CommitmentRecord](obj)
+	return rec, err == nil && deskmanifest.IsCaptureHostInbox(rec.Inbox)
+}
+
 func inboxRecordsOf(objs []objectgraph.Object, ownerID, computerID string) ([]types.CommitmentRecord, error) {
 	records := make([]types.CommitmentRecord, 0, len(objs))
 	for _, obj := range objs {
@@ -1032,7 +1049,11 @@ func inboxRecordsOf(objs []objectgraph.Object, ownerID, computerID string) ([]ty
 		}
 		rec, err := decodeLifecycleObject[types.CommitmentRecord](obj)
 		if err != nil {
-			return nil, fmt.Errorf("inbox record decode %s: %w", obj.CanonicalID, err)
+			var ok bool
+			rec, ok = captureReportEnvelope(obj)
+			if !ok {
+				return nil, fmt.Errorf("inbox record decode %s: %w", obj.CanonicalID, err)
+			}
 		}
 		if rec.InboxSeq > 0 {
 			records = append(records, rec)

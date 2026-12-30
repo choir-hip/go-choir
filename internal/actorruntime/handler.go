@@ -604,7 +604,11 @@ func (h *actorHandler) handleInboxRecord(ctx context.Context, u actor.Update, me
 		if err := h.rt.HandleNewsroomHostInbox(ctx, ownerID, computerID, agentID); err != nil {
 			return nil, fmt.Errorf("%w: newsroom: %v", actor.ErrDeferUnprocessed, err)
 		}
-	case deskmanifest.IsNewsroomInbox(agentID), deskmanifest.IsResearchInbox(agentID), deskmanifest.IsAdmitterInbox(agentID), deskmanifest.IsAppInbox(agentID),
+	case deskmanifest.IsCaptureHostInbox(agentID):
+		if err := h.rt.HandleCaptureHostInbox(ctx, ownerID, computerID, agentID); err != nil {
+			return nil, fmt.Errorf("%w: capture: %v", actor.ErrDeferUnprocessed, err)
+		}
+	case deskmanifest.IsCaptureInbox(agentID), deskmanifest.IsNewsroomInbox(agentID), deskmanifest.IsResearchInbox(agentID), deskmanifest.IsAdmitterInbox(agentID), deskmanifest.IsAppInbox(agentID),
 		// A management task's inbox wake is its durable start (S2a, R2-6).
 		strings.HasPrefix(agentID, types.TaskInboxDesk+":"), strings.HasPrefix(agentID, deskmanifest.TaskRoleName()+":"):
 		if _, err := h.rt.WakeRecordsInbox(ctx, ownerID, computerID, agentID); err != nil {

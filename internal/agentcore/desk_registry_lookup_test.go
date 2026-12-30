@@ -23,6 +23,7 @@ func TestDeskCarrierLiveEqualsTheClosedList(t *testing.T) {
 		agentprofile.Research:   true,
 		deskmanifest.Beat:       true,
 		deskmanifest.Front:      true,
+		deskmanifest.Capture:    true,
 	}
 	for _, name := range deskmanifest.Names() {
 		d, _ := deskmanifest.Lookup(name)

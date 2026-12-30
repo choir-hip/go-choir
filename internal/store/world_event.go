@@ -82,6 +82,9 @@ type EventMembership struct {
 	// be already, so an event this capture joins keeps the match. Optional and
 	// additive.
 	MatchedStoryDoc string `json:"matched_story_doc,omitempty"`
+	// NoStoryProbability is Jev's probability for the held-story choice
+	// "none". Nil means no such forecast was observed.
+	NoStoryProbability *float64 `json:"no_story_probability,omitempty"`
 	// SearchLineageID stamps a capture discovered by the Capture Router's
 	// single-source host corroboration search. SearchDiscovered separates it
 	// from natural corroboration in learning outcomes; any membership holding

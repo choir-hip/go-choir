@@ -425,3 +425,29 @@ func TestAttributedTrustRespectsPrivacyAndCaptureAvailability(t *testing.T) {
 		t.Fatal("capture arriving after verdict ObservedAt must not contribute to SourceTrust")
 	}
 }
+
+// An invalid later delta must not leak the earlier candidate into the brief.
+func TestCaptureOntologyBatch(t *testing.T) {
+	s := newMemoryWM(t)
+	ctx := t.Context()
+	a := types.NormalizeOntologyConcept(types.OntologyConcept{Kind: "subbeat", ConceptID: "a", Slug: "a", Label: "A", State: "candidate", ProposedByDesk: "capture:capture", EvidenceRefs: []string{"aggregate:1"}, CreatedAt: baseTime(), UpdatedAt: baseTime(), Definition: types.OntologyDefinition{Description: "A", Question: "A?", Threshold: .6}})
+	b := a
+	b.ConceptID, b.Slug, b.State = "b", "b", "active"
+	if _, err := wm.RecordOntologyConcepts(ctx, s, []types.OntologyConcept{a, b}); err == nil {
+		t.Fatal("activated unseen concept")
+	}
+	snap, err := s.Snapshot(ctx)
+	if err != nil || len(wm.LearningOntologyConcepts(snap)) != 0 {
+		t.Fatal(err, "partial proposal")
+	}
+	b.State = "candidate"
+	for range 2 {
+		if _, err := wm.RecordOntologyConcepts(ctx, s, []types.OntologyConcept{a, b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err = s.Snapshot(ctx)
+	if err != nil || len(wm.LearningOntologyConcepts(snap)) != 2 {
+		t.Fatal(err, "missing candidates")
+	}
+}

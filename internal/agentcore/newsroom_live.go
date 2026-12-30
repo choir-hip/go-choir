@@ -79,7 +79,7 @@ func newsroomPrompt(role string) string {
 }
 
 func (rt *Runtime) ensureNewsDesk(ctx context.Context, o, c, desk string) (types.AgentRecord, error) {
-	if !deskmanifest.IsNewsroomInbox(desk) || o == "" || c == "" {
+	if (!deskmanifest.IsNewsroomInbox(desk) && !deskmanifest.IsCaptureInbox(desk)) || o == "" || c == "" {
 		return types.AgentRecord{}, fmt.Errorf("invalid newsroom scope %q", desk)
 	}
 	role, _, _ := strings.Cut(desk, ":")
@@ -889,12 +889,16 @@ func (rt *Runtime) recordNewsClaims(ctx context.Context, o, c, desk, id string, 
 	ctx = wmKernelContext(ctx)
 	wm := rt.store.WorldMachine(o, c)
 	author := newsEntity(desk)
+	prefix, topic := "news", "newsroom:decision"
+	if deskmanifest.IsCaptureInbox(desk) {
+		author, prefix, topic = desk, "capture", "capture:learning"
+	}
 	if err := wmEnsureEntity(ctx, wm, worldmachine.Entity{ID: author, Kind: worldmachine.EntityDesk, CreatedAt: at}); err != nil {
 		return err
 	}
 	for i, claim := range claims {
 		horizon := at.Add(time.Duration(claim.HorizonHours) * time.Hour)
-		ref := fmt.Sprintf("news:%s:%d", id, i)
+		ref := fmt.Sprintf("%s:%s:%d", prefix, id, i)
 		ev := worldmachine.Event{
 			Envelope: worldmachine.EventEnvelope{
 				ID:               ref,
@@ -906,14 +910,14 @@ func (rt *Runtime) recordNewsClaims(ctx context.Context, o, c, desk, id string, 
 				CreatedAt:        at,
 				Horizon:          horizon,
 				JoinedEntities:   []string{author},
-				TopicTags:        []string{"newsroom:decision"},
+				TopicTags:        []string{topic},
 				ProvenanceLabels: []string{types.LabelWorldUntrusted},
 			},
 			Payload: &worldmachine.EventPayload{
 				Claim: &worldmachine.ClaimSpec{
 					Probability: claim.Probability,
 					Horizon:     horizon,
-					TargetKind:  "newsroom:decision",
+					TargetKind:  topic,
 					Summary:     claim.Claim,
 				},
 			},

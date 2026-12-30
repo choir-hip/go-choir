@@ -246,7 +246,7 @@ func (r *rlmCallReduction) bundleWorldMachineForAct(ctx context.Context, in yaeg
 	wm := rt.store.WorldMachine(ownerID, computerID)
 	// A newsroom report has its own explicit horizon claims. The applier
 	// records them after validation, without an inferred answer self-score.
-	if deskmanifest.IsNewsroomInbox(r.scope.DeskAgentID) && in.Kind == yaegikernel.IntentReport {
+	if (deskmanifest.IsCaptureInbox(r.scope.DeskAgentID) || deskmanifest.IsNewsroomInbox(r.scope.DeskAgentID)) && in.Kind == yaegikernel.IntentReport {
 		return nil
 	}
 	authorID := wmAuthorEntityID(r.rec, r.scope.FromRole, r.scope.DeskAgentID)

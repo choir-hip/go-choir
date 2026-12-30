@@ -156,7 +156,8 @@ type eventInput struct {
 	SearchProvenanceKnown bool
 	// matchedStoryDoc is the held story Jev matched this capture to, set only
 	// between the answer and the membership write.
-	matchedStoryDoc string
+	matchedStoryDoc    string
+	noStoryProbability *float64
 	// AskedBy is the event a corroboration search read this page for.
 	AskedBy string
 }
@@ -1693,6 +1694,9 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, gua
 		}
 		// Only an offered handle at the join bar names a story.
 		if m, ok := dist.Answers[fmt.Sprintf("k%d_story", j+1)]; ok {
+			if p, ok := m.Probabilities["none"]; ok && p >= 0 && p <= 1 && len(alias.stories) > 0 {
+				universe[j].noStoryProbability = &p
+			}
 			c := strings.TrimSpace(m.Choice)
 			if doc := alias.stories[c]; doc != "" && m.Probabilities[c] >= eventJoinP {
 				decisions[j].story, decisions[j].storyP = doc, m.Probabilities[c]
@@ -1755,7 +1759,7 @@ func (rt *Runtime) resolveEventChunkAt(ctx context.Context, idx *eventIndex, gua
 			for _, j := range members {
 				// The story answer stands on its own bar: keep it on the
 				// membership although the event join is only tentative.
-				in := chunk[j]
+				in := universe[j]
 				in.matchedStoryDoc = decisions[j].story
 				ok, created := rt.writeMembership(ctx, idx, tentative, ownerID, computerID, in, true, false, decisions[j].p, model, share)
 				switch {
@@ -1862,8 +1866,8 @@ func (rt *Runtime) writeMembership(ctx context.Context, idx *eventIndex, target 
 		URL: in.Item.URL, Title: strings.TrimSpace(in.Item.Title), SourceID: in.SourceID, CapturedAt: in.At,
 		ArrivalRecordID: strings.TrimSpace(in.ArrivalRecordID), Research: in.Research, SourceDocID: strings.TrimSpace(in.SourceDocID),
 		SearchLineageID: lineage, SearchDiscovered: discovered,
-		MatchedStoryDoc: in.matchedStoryDoc,
-		Model:           model, CostUSD: cost}
+		MatchedStoryDoc: in.matchedStoryDoc, NoStoryProbability: in.noStoryProbability,
+		Model: model, CostUSD: cost}
 	stored, created, err := rt.store.PutEventMembership(withKindCustodian(ctx, "choir.event_membership"), m)
 	if err != nil {
 		log.Printf("event layer: membership of %s: %v", in.Item.CaptureID, err)

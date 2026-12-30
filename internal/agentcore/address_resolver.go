@@ -201,6 +201,15 @@ func ResolveAddress(fromAgentID, ownerID, toDesk string) (Route, error) {
 		return Route{}, nil
 	}
 
+	if fromDesk == deskmanifest.Capture {
+		if deskmanifest.IsCaptureInbox(fromAgentID) && deskmanifest.IsCaptureHostInbox(to) {
+			return Route{Inbox: to, OnRoute: true}, nil
+		}
+		return Route{}, fmt.Errorf("capture replies only to its host")
+	}
+	if toName == deskmanifest.Capture || deskmanifest.IsCaptureHostInbox(to) {
+		return Route{}, fmt.Errorf("reserved capture inbox")
+	}
 	if fromDesk == deskmanifest.Beat || fromDesk == deskmanifest.Front {
 		if deskmanifest.IsNewsroomInbox(fromAgentID) && to == newsHost(fromAgentID) {
 			return Route{Inbox: to, OnRoute: true}, nil

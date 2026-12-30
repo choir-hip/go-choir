@@ -471,25 +471,94 @@ func conceptFromEvent(ev Event) (types.OntologyConcept, bool) {
 // RecordOntologyConcept appends a lifecycle transition for one definition.
 // A changed definition requires a new concept ID.
 func RecordOntologyConcept(ctx context.Context, s *Store, in OntologyConceptEventInput) (Event, error) {
-	c := types.NormalizeOntologyConcept(in.Concept)
-	if err := types.ValidateOntologyConcept(c); err != nil {
-		return Event{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	events, err := RecordOntologyConcepts(ctx, s, []types.OntologyConcept{in.Concept})
+	if err != nil {
+		return Event{}, err
 	}
-	if IsOwnerPrivateLabel(c.ProposedByDesk) || HasOwnerPrivateLabel(c.EvidenceRefs) {
-		return Event{}, ErrInvalidInput
+	return events[0], nil
+}
+
+// RecordOntologyConcepts checks a whole proposal against one snapshot and
+// writes its independent lifecycle slots in one conditional batch. A retry
+// after a host cursor failure may already have committed these exact events.
+func RecordOntologyConcepts(ctx context.Context, s *Store, concepts []types.OntologyConcept) ([]Event, error) {
+	if len(concepts) == 0 {
+		return nil, nil
 	}
 	if err := s.checkReady(); err != nil {
-		return Event{}, err
+		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap, release, err := s.AcquireSharedSnapshot(ctx)
 	if err != nil {
-		return Event{}, err
+		return nil, err
 	}
 	defer release()
+
+	var events []Event
+	var conditions []objectgraph.ObjectCondition
+	var batch objectgraph.Batch
+	seen := map[string]bool{}
+	for _, input := range concepts {
+		id := strings.TrimSpace(input.ConceptID)
+		if seen[id] {
+			return nil, ErrInvalidInput
+		}
+		seen[id] = true
+		ev, absent, err := ontologyTransition(snap, input)
+		// A conflict with the observed definition is permanent. A failed
+		// conditional write below may be a concurrent retry and must re-read.
+		if errors.Is(err, ErrConflict) {
+			return nil, errors.Join(ErrInvalidInput, err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		ev, obj, _, err := s.prepareEvent(ev)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, ev)
+		if old, ok := snap.Events[ev.Envelope.ID]; ok {
+			_, prev, _, err := s.prepareEvent(old)
+			if err != nil {
+				return nil, err
+			}
+			if !bytes.Equal(prev.Body, obj.Body) {
+				return nil, errors.Join(ErrInvalidInput, ErrConflict)
+			}
+			continue
+		}
+		batch.Objects = append(batch.Objects, obj)
+		conditions = append(conditions, objectgraph.ObjectCondition{CanonicalID: obj.CanonicalID, Exists: false})
+		for _, slot := range absent {
+			cid, err := s.canonicalID(KindEvent, slot)
+			if err != nil {
+				return nil, err
+			}
+			conditions = append(conditions, objectgraph.ObjectCondition{CanonicalID: cid, Exists: false})
+		}
+	}
+	release()
+	if len(batch.Objects) > 0 {
+		if err := s.commitConditional(ctx, conditions, batch); err != nil {
+			return nil, err
+		}
+	}
+	return events, nil
+}
+
+func ontologyTransition(snap *Snapshot, input types.OntologyConcept) (Event, []string, error) {
+	c := types.NormalizeOntologyConcept(input)
+	if err := types.ValidateOntologyConcept(c); err != nil {
+		return Event{}, nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	if IsOwnerPrivateLabel(c.ProposedByDesk) || HasOwnerPrivateLabel(c.EvidenceRefs) {
+		return Event{}, nil, ErrInvalidInput
+	}
 	if ent, ok := snap.Entities[c.ProposedByDesk]; ok && IsOwnerPrivateEntity(ent) {
-		return Event{}, ErrInvalidInput
+		return Event{}, nil, ErrInvalidInput
 	}
 	var prev types.OntologyConcept
 	var absent []string
@@ -498,21 +567,20 @@ func RecordOntologyConcept(ctx context.Context, s *Store, in OntologyConceptEven
 		if ev, ok := snap.Events[id]; ok {
 			p, valid := conceptFromEvent(ev)
 			if !valid {
-				return Event{}, ErrConflict
+				return Event{}, nil, ErrConflict
 			}
 			prev = p
 		} else if state != c.State {
 			absent = append(absent, id)
 		}
 	}
-	release()
 	if prev.State == "" {
 		if c.State != "candidate" {
-			return Event{}, ErrInvalidInput
+			return Event{}, nil, ErrInvalidInput
 		}
 	} else {
 		if c.State != prev.State && !types.ValidOntologyConceptStateTransition(prev.State, c.State) || c.UpdatedAt.Before(prev.UpdatedAt) {
-			return Event{}, ErrConflict
+			return Event{}, nil, ErrConflict
 		}
 		if c.Kind != prev.Kind ||
 			c.Slug != prev.Slug ||
@@ -522,7 +590,7 @@ func RecordOntologyConcept(ctx context.Context, s *Store, in OntologyConceptEven
 			c.ProposedByDesk != prev.ProposedByDesk ||
 			c.SupersedesConceptID != prev.SupersedesConceptID ||
 			!c.CreatedAt.Equal(prev.CreatedAt) {
-			return Event{}, ErrConflict
+			return Event{}, nil, ErrConflict
 		}
 		if c.ShadowStats == nil {
 			c.ShadowStats = prev.ShadowStats
@@ -530,15 +598,23 @@ func RecordOntologyConcept(ctx context.Context, s *Store, in OntologyConceptEven
 	}
 	body, err := json.Marshal(c)
 	if err != nil {
-		return Event{}, err
+		return Event{}, nil, err
 	}
 	ev := graphOutcome(conceptSlot(c.ConceptID, c.State), c.ProposedByDesk, types.OntologyConceptSchemaV1, c.UpdatedAt, body)
-	return appendAttribution(ctx, s, ev, nil, absent...)
+	return ev, absent, nil
 }
 
 // ActiveOntologyConcepts folds the latest (CreatedAt, ID) per version.
 // An empty kind selects all kinds. Decoding allocates independent results.
 func ActiveOntologyConcepts(snap *Snapshot, kind string) []types.OntologyConcept {
+	return ontologyConcepts(snap, kind, false)
+}
+
+// LearningOntologyConcepts includes shadow candidates and excludes retired versions.
+func LearningOntologyConcepts(snap *Snapshot) []types.OntologyConcept {
+	return ontologyConcepts(snap, "", true)
+}
+func ontologyConcepts(snap *Snapshot, kind string, candidates bool) []types.OntologyConcept {
 	if snap == nil {
 		return nil
 	}
@@ -558,7 +634,7 @@ func ActiveOntologyConcepts(snap *Snapshot, kind string) []types.OntologyConcept
 	}
 	var out []types.OntologyConcept
 	for _, c := range latest {
-		if c.State == "active" {
+		if c.State == "active" || candidates && c.State == "candidate" {
 			out = append(out, c)
 		}
 	}

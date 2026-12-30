@@ -13,6 +13,7 @@ const (
 	Conductor   = "conductor"
 	Management  = "management"
 	Engineering = "engineering"
+	Capture     = deskmanifest.Capture
 	Research    = "research"
 	Texture     = "texture"
 	// Mail is the Mail desk: the first-party Mail package's desk (MA4.7).

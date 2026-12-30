@@ -68,11 +68,13 @@ func (rt *Runtime) readDeskCastEgress(ctx context.Context, deskRole string, cell
 	}
 	isMgmt := role == deskmanifest.AdmitterName()
 
-	if role == deskmanifest.Front && !deskmanifest.IsNewsroomInbox(targetDesk) {
+	if role == deskmanifest.Front && !deskmanifest.IsCaptureInbox(targetDesk) && !deskmanifest.IsNewsroomInbox(targetDesk) {
 		return nil, fmt.Errorf("refused: Front reads only committed newsroom casts")
 	}
 	var view types.DeskCastView
 	switch {
+	case deskmanifest.IsCaptureInbox(targetDesk):
+		view, err = rt.captureCast(withKernelReader(ctx), ownerID, computerID, factor, revisionRef)
 	case deskmanifest.IsNewsroomInbox(targetDesk):
 		var rec *types.CommitmentRecord
 		rec, err = rt.appliedNews(withKernelReader(ctx), ownerID, computerID, targetDesk, revisionRef)
@@ -101,7 +103,7 @@ func (rt *Runtime) readDeskCastEgress(ctx context.Context, deskRole string, cell
 	case deskmanifest.IsDocumentInbox(targetDesk):
 		view, err = rt.readTextureDeskCast(ctx, ownerID, computerID, targetDesk, factor, revisionRef, cellExec.AgentID, isMgmt)
 	default:
-		return nil, fmt.Errorf("choir.ReadDeskCast: unsupported target desk %q (supported: research:subbeat:<slug>, texture:<doc_id>, beat:<slug>, front:front)", targetDesk)
+		return nil, fmt.Errorf("choir.ReadDeskCast: unsupported target desk %q (supported: research:subbeat:<slug>, texture:<doc_id>, beat:<slug>, front:front, capture:capture)", targetDesk)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("choir.ReadDeskCast(%s, %s): %w", targetDesk, factor, err)

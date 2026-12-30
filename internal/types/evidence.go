@@ -78,8 +78,9 @@ type SourcePacket struct {
 	// Recommendation is the typed final recommendation of a pre-story
 	// subbeat Research reply (K27): new story, existing story or hold, matched
 	// to its exact host assignment.
-	BeatDecision          *BeatDecision  `json:"beat_decision,omitempty"`
-	FrontDecision         *FrontDecision `json:"front_decision,omitempty"`
+	CaptureLearningUpdate *CaptureLearningUpdate `json:"capture_learning_update,omitempty"`
+	BeatDecision          *BeatDecision          `json:"beat_decision,omitempty"`
+	FrontDecision         *FrontDecision         `json:"front_decision,omitempty"`
 	SubbeatResearchReport `json:",omitempty"`
 	Recommendation        *ResearchSubbeatRecommendation `json:"recommendation,omitempty"`
 }

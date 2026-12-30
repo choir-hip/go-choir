@@ -155,6 +155,7 @@ func TestNormalizeHistoricProfile(t *testing.T) {
 		want  string
 		known bool
 	}{
+		{"capture", "capture", true},
 		{"management", "management", true},
 		{"engineering", "engineering", true},
 		{"engineering", "engineering", true},

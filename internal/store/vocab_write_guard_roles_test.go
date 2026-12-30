@@ -32,6 +32,7 @@ func TestVocabWriteGuardAcceptsEveryRegisteredRoleAfterCutover(t *testing.T) {
 	roles := []string{
 		agentprofile.Management, agentprofile.Engineering, agentprofile.Research,
 		agentprofile.Texture, agentprofile.Conductor,
+		agentprofile.Capture,
 		agentprofile.ManagementTask, "verifier", "verifier_multimodal",
 		deskmanifest.Beat, deskmanifest.Front,
 	}

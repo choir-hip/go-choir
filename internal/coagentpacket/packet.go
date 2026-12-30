@@ -138,6 +138,11 @@ func Validate(packet types.SourcePacket) error {
 			return fmt.Errorf("update_coagent recommendation: %w", err)
 		}
 	}
+	if packet.CaptureLearningUpdate != nil {
+		if err := types.ValidateCaptureLearningUpdate(*packet.CaptureLearningUpdate); err != nil {
+			return err
+		}
+	}
 	if packet.BeatDecision != nil {
 		if err := types.ValidateBeatDecision(*packet.BeatDecision); err != nil {
 			return err
@@ -337,7 +342,7 @@ func Empty(packet types.SourcePacket) bool {
 		len(packet.Actions) == 0 &&
 		len(packet.Questions) == 0 &&
 		len(packet.Notes) == 0 &&
-		packet.Recommendation == nil && packet.BeatDecision == nil && packet.FrontDecision == nil
+		packet.CaptureLearningUpdate == nil && packet.Recommendation == nil && packet.BeatDecision == nil && packet.FrontDecision == nil
 }
 
 func trimNonEmpty(items []string) []string {

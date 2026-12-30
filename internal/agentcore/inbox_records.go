@@ -134,6 +134,15 @@ func (rt *Runtime) loadCellRecords(ctx context.Context, ownerID, computerID, des
 	for _, rec := range recs {
 		// A stored Held arrival with no Event (the retired wait path wrote
 		// them) is read as a plain arrival, once, like any other.
+		if deskmanifest.IsCaptureInbox(inbox) {
+			view, err := rt.captureAssignmentView(ctx, ownerID, computerID, rec)
+			if err != nil {
+				return cellRecords{}, err
+			}
+			out.view = append(out.view, view)
+			out.labels = append(out.labels, recordLabel{seq: view.Seq, set: types.NewLabelSet(types.LabelWorldUntrusted)})
+			continue
+		}
 		view := inboxRecordView(rec)
 		// Management's Cast that opened an engineering assignment carries
 		// the Texture request it serves (engineering cannot read the
@@ -534,6 +543,7 @@ func reportBodyFromPacket(rawPacket, claim string) (*types.CommitmentReport, boo
 	for _, c := range packet.Claims {
 		report.Claims = append(report.Claims, types.ReportClaim{Text: c.Text, Sources: c.SourceIDs})
 	}
+	report.CaptureLearningUpdate = packet.CaptureLearningUpdate
 	report.BeatDecision, report.FrontDecision = packet.BeatDecision, packet.FrontDecision
 	report.Summary = clipReportText(packet.Summary, reportSummaryRunes)
 	for _, n := range packet.Notes {
@@ -754,6 +764,11 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 		if err != nil {
 			return nil, err
 		}
+		if deskmanifest.IsCaptureInbox(r.scope.DeskAgentID) {
+			if err := rt.validateCaptureReply(ctx, r.scope.OwnerID, r.scope.ComputerID, rec); err != nil {
+				return nil, err
+			}
+		}
 		if deskmanifest.IsNewsroomInbox(r.scope.DeskAgentID) {
 			// Do not close a second round against a predecessor awaiting export.
 			host := newsHost(r.scope.DeskAgentID)
@@ -814,7 +829,7 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 	// the cell's own records so each localIDs index still names its record.
 	records = append(records, r.engineeringProgressRelays(ctx, records)...)
 	cursor := r.records.cursorAdvance()
-	if len(records) == 0 && (deskmanifest.AdmitsAssignments(deskProfile) || deskmanifest.IsNewsroomInbox(r.scope.DeskAgentID)) {
+	if len(records) == 0 && (deskmanifest.AdmitsAssignments(deskProfile) || deskmanifest.IsCaptureInbox(r.scope.DeskAgentID) || deskmanifest.IsNewsroomInbox(r.scope.DeskAgentID)) {
 		// A management cell that only read marks nothing; its turn's end
 		// does (markTurnRecordsRead). A turn that read captures and then
 		// failed left them marked read and never disposed
@@ -1121,6 +1136,8 @@ const admitterInboxPrompt = "Your inbox has new records: read them with choir.Re
 // desk holds now; ok is false for a desk that is not a records desk.
 func recordsInboxPromptFor(profile string) (string, bool) {
 	switch {
+	case profile == deskmanifest.Capture:
+		return capturePrompt, true
 	case profile == deskmanifest.Beat || profile == deskmanifest.Front:
 		return newsroomPrompt(profile), true
 	case deskmanifest.SpawnsResearch(profile):
@@ -1192,7 +1209,7 @@ func (rt *Runtime) WakeRecordsInbox(ctx context.Context, ownerID, computerID, de
 	var err error
 	if isApp {
 		agent, err = rt.ensureAppDeskAgent(ctx, ownerID, computerID, deskAgentID, appDesk)
-	} else if profile == deskmanifest.Beat || profile == deskmanifest.Front {
+	} else if profile == deskmanifest.Beat || profile == deskmanifest.Front || profile == deskmanifest.Capture {
 		agent, err = rt.ensureNewsDesk(ctx, ownerID, computerID, deskAgentID)
 	} else if deskmanifest.IsResearchSubbeatInbox(deskAgentID) {
 		agent, err = rt.ensureResearchSubbeatDeskAgent(ctx, ownerID, computerID, deskAgentID)

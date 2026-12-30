@@ -12,6 +12,11 @@ import (
 )
 
 const (
+	MaxOntologyEvidenceRefs   = 32
+	MaxCaptureThresholdDeltas = 32
+	MaxCapturePromptDeltas    = 16
+	MaxCaptureConceptDeltas   = 32
+
 	OntologyConceptSchemaV1       = "choir.ontology_concept.v1"
 	CaptureLearningUpdateSchemaV1 = "choir.capture_learning_update.v1"
 )
@@ -109,6 +114,9 @@ func ValidateOntologyConcept(c OntologyConcept) error {
 	}
 	if !ontologyText(c.Definition.Description, 1024) || !ontologyText(c.Definition.Question, 1024) || !validThreshold(c.Definition.Threshold) {
 		return errors.New("invalid ontology definition")
+	}
+	if len(c.EvidenceRefs) > MaxOntologyEvidenceRefs {
+		return errors.New("too many ontology evidence references")
 	}
 	if c.CreatedAt.IsZero() || c.UpdatedAt.Before(c.CreatedAt) || len(c.EvidenceRefs) == 0 {
 		return errors.New("missing ontology evidence or invalid dates")
@@ -209,14 +217,11 @@ func ValidateCaptureLearningUpdate(d CaptureLearningUpdate) error {
 	if err := validateNewsCast(c); err != nil {
 		return err
 	}
-	m := d.Metrics
-	if m.Samples <= 0 || !(m.JevBrier >= 0 && m.JevBrier <= 1) {
-		return errors.New("invalid capture sample count or Brier score")
+	if err := ValidateCaptureOutcomeMetrics(d.Metrics); err != nil {
+		return err
 	}
-	for _, n := range []int{m.FalseSplits, m.FalseMerges, m.QuietAttachMisses, m.SubbeatMisroutes} {
-		if n < 0 || n > m.Samples {
-			return errors.New("capture outcome count outside sample")
-		}
+	if len(d.ThresholdDeltas) > MaxCaptureThresholdDeltas || len(d.PromptDeltas) > MaxCapturePromptDeltas || len(d.ConceptDeltas) > MaxCaptureConceptDeltas {
+		return errors.New("too many capture learning deltas")
 	}
 	if len(d.ThresholdDeltas)+len(d.PromptDeltas)+len(d.ConceptDeltas) == 0 {
 		return errors.New("missing capture proposal")
@@ -234,6 +239,18 @@ func ValidateCaptureLearningUpdate(d CaptureLearningUpdate) error {
 	for _, v := range d.ConceptDeltas {
 		if err := ValidateOntologyConcept(v); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func ValidateCaptureOutcomeMetrics(m CaptureOutcomeMetrics) error {
+	if m.Samples <= 0 || !(m.JevBrier >= 0 && m.JevBrier <= 1) {
+		return errors.New("invalid capture sample count or Brier score")
+	}
+	for _, n := range []int{m.FalseSplits, m.FalseMerges, m.QuietAttachMisses, m.SubbeatMisroutes} {
+		if n < 0 || n > m.Samples {
+			return errors.New("capture outcome count outside sample")
 		}
 	}
 	return nil

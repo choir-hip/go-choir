@@ -1251,7 +1251,7 @@ func (r *rlmCallReduction) commitTray(ctx context.Context, intents []yaegikernel
 	// Research's and management's conversations with Texture are on records
 	// (Cut 1 L3a, L3b): their acts to Texture and their cursor advance commit
 	// as one transaction.
-	if r.rec != nil && (deskmanifest.IsNewsroomInbox(r.rec.AgentID) || deskmanifest.SpawnsResearch(strings.TrimSpace(r.rec.AgentProfile)) || deskmanifest.AdmitsAssignments(strings.TrimSpace(r.rec.AgentProfile)) ||
+	if r.rec != nil && (deskmanifest.IsCaptureInbox(r.rec.AgentID) || deskmanifest.IsNewsroomInbox(r.rec.AgentID) || deskmanifest.SpawnsResearch(strings.TrimSpace(r.rec.AgentProfile)) || deskmanifest.AdmitsAssignments(strings.TrimSpace(r.rec.AgentProfile)) ||
 		deskmanifest.IsAssignmentPerformer(r.rec.AgentProfile)) {
 		var err error
 		if intents, err = r.commitRecordsRoute(ctx, intents, &receipt); err != nil {

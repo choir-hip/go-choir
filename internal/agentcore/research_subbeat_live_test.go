@@ -731,7 +731,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 		rt.researchDeps = &researchtools.Dependencies{Captures: sink}
 		host := deskmanifest.ResearchSubbeatHostInbox("health")
 		if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-			AssignmentID: "asgn-priv-cursor", Subbeat: "health", Question: "Private check", CaptureIDs: []string{"priv-only"},
+			AssignmentID: "asgn-priv-cursor", EventID: "event-private", Subbeat: "health", Question: "Private check", CaptureIDs: []string{"priv-only"},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -749,6 +749,9 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 		cur, err := rt.store.ReaderCursor(ctx, owner, computer, host, host)
 		if err != nil || cur != 1 {
 			t.Fatalf("host cursor = %d (%v), want 1 (must advance past permanently private capture)", cur, err)
+		}
+		if head, err := rt.store.InboxHead(ctx, owner, computer, deskmanifest.CaptureInbox); err != nil || head != 0 {
+			t.Fatalf("skipped open produced Capture head %d, want 0 (err %v)", head, err)
 		}
 	})
 

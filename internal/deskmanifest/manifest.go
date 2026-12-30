@@ -61,8 +61,9 @@ const (
 	// beat role (K19 T5, docs/design/textures-are-exact-and-yaegi-rlm-audit-
 	// 2026-12-20.md section 1.6): one node type with a strict subset of the
 	// parent's grants, 384 MiB for a beat, never research's grants or taint.
-	Front = "front"
-	Beat  = "beat"
+	Capture = "capture"
+	Front   = "front"
+	Beat    = "beat"
 	// BeatRole aliases Beat for callers that read the role position.
 	BeatRole = Beat
 )
@@ -496,6 +497,13 @@ var system = []Desk{
 		Taint:     TaintUntrustedInput,
 		Memory:    Memory{WorkerMaxBytes: 384 * mib},
 		ModelRole: ResearchTexture, Restart: RestartContract,
+	},
+	{
+		Name: Capture, Kind: KindSystem, Carrier: CarrierDeskWorker,
+		Instance: InstanceSubject, Identity: IdentitySubject,
+		Grants:  []Grant{G("act.report_packet"), G("act.report")},
+		Sandbox: Sandbox{Profile: "desk_cell", UID: 61005}, Taint: TaintUntrustedInput,
+		Memory: Memory{WorkerMaxBytes: 384 * mib}, ModelRole: Capture, Restart: RestartContract, Profile: true, Prompt: true,
 	},
 	{
 		Name: Front, Kind: KindSystem, Carrier: CarrierDeskWorker,
@@ -1164,6 +1172,12 @@ func (d Desk) Equal(o Desk) bool {
 		d.CellDeadline == o.CellDeadline && same(d.Modules, o.Modules) &&
 		sameGrants(d.Grants, o.Grants) && d.EndsRun == o.EndsRun && d.Parent == o.Parent
 }
+
+const CaptureInbox = Capture + ":" + Capture
+const CaptureHostInbox = Capture + "-host:" + Capture
+
+func IsCaptureInbox(id string) bool     { return id == CaptureInbox }
+func IsCaptureHostInbox(id string) bool { return id == CaptureHostInbox }
 
 const FrontInbox = Front + ":" + Front
 

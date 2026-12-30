@@ -33,6 +33,7 @@ var pinnedFrameActions = map[string][]BrokerAction{
 	SessionRoleResearchTexture: {ActionTextureSearch},
 	SessionRoleManagementTask:  {ActionReadCapture, ActionStories},
 	deskmanifest.Front:         {ActionReadCapture, ActionTextureCheck, ActionReadDeskCast},
+	deskmanifest.Capture:       {},
 	deskmanifest.Beat:          {ActionReadCapture, ActionTextureCheck, ActionReadDeskCast},
 	"engineering":              {},
 }

@@ -849,6 +849,7 @@ func (rt *Runtime) handleSubbeatResearchHostInbox(ctx context.Context, ownerID, 
 		if err != nil {
 			return fmt.Errorf("subbeat research host inbox: list %s: %w", hostInbox, err)
 		}
+		var observations captureOutcomes
 		lastSeq := through
 		for _, rec := range recs {
 			if rec.InboxSeq > lastSeq {
@@ -889,6 +890,9 @@ func (rt *Runtime) handleSubbeatResearchHostInbox(ctx context.Context, ownerID, 
 			if err := rt.applySubbeatResearchRecommendation(ctx, ownerID, computerID, slug, *assignmentRec, assignment, rec, recommendation); err != nil {
 				return fmt.Errorf("subbeat research host: apply %s (%s): %w", recommendation.AssignmentID, recommendation.Action, err)
 			}
+			if err := rt.observeCaptureAction(ctx, ownerID, computerID, assignment, rec, recommendation, &observations); err != nil {
+				return fmt.Errorf("capture outcome: %w", err)
+			}
 		}
 		if lastSeq > after {
 			curReq := types.CommitInboxRecordsRequest{
@@ -896,6 +900,15 @@ func (rt *Runtime) handleSubbeatResearchHostInbox(ctx context.Context, ownerID, 
 				ComputerID: computerID,
 				CommandID:  fmt.Sprintf("subbeat-host-cursor:%s:%d", slug, lastSeq),
 				Cursor:     &types.InboxCursorAdvance{ReaderAgentID: hostInbox, Inbox: hostInbox, ExpectedSeq: after, Seq: lastSeq},
+			}
+			// Commit the entire measured batch with the Research cursor. A replay
+			// cannot double count outcomes or lose the Capture wake.
+			if m := observations.metrics; m.Samples > 0 {
+				m.JevBrier /= float64(m.Samples)
+				if _, err := rt.ensureNewsDesk(ctx, ownerID, computerID, deskmanifest.CaptureInbox); err != nil {
+					return err
+				}
+				curReq.Records = []types.CommitmentRecord{captureAssignment(computerID, m, observations.cutoff)}
 			}
 			digest, err := store.ComputeCommitInboxRecordsDigest(curReq)
 			if err != nil {
