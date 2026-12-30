@@ -24,6 +24,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -1385,7 +1386,11 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, apiError{Error: "platform service unavailable"})
 		return
 	}
-	q := r.URL.Query()
+	q, parseErr := url.ParseQuery(r.URL.RawQuery)
+	if parseErr != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid usage query"})
+		return
+	}
 	req := EmbeddingUsageQuery{
 		Shape:      strings.TrimSpace(q.Get("shape")),
 		Status:     strings.TrimSpace(q.Get("status")),
@@ -1411,21 +1416,24 @@ func (h *Handler) HandleEmbeddingUsage(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Limit = n
 	}
-	if raw := strings.TrimSpace(q.Get("since")); raw != "" {
-		t, err := parseRFC3339Param(raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid since: " + err.Error()})
+	// A zero Go bound means omitted. Never turn a supplied timestamp
+	// into that sentinel or silently choose between repeated bounds.
+	for _, bound := range []struct {
+		name string
+		dst  *time.Time
+	}{
+		{"since", &req.Since}, {"until", &req.Until},
+	} {
+		values, present := q[bound.name]
+		if !present {
+			continue
+		}
+		t, err := parseRFC3339Param(strings.TrimSpace(values[0]))
+		if len(values) != 1 || err != nil || t.IsZero() {
+			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid " + bound.name})
 			return
 		}
-		req.Since = t
-	}
-	if raw := strings.TrimSpace(q.Get("until")); raw != "" {
-		t, err := parseRFC3339Param(raw)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid until: " + err.Error()})
-			return
-		}
-		req.Until = t
+		*bound.dst = t
 	}
 	if req.invertedWindow() {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "since must precede until"})
