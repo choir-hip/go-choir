@@ -2,6 +2,7 @@ package newsroom
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -271,6 +272,7 @@ func TestReplayIdentityBoundaries(t *testing.T) {
 	duplicate := follow
 	duplicate.DeliveryID, duplicate.CaptureID = "syndicated", "another-capture"
 	duplicate.Questions = []string{"syndicated-question"}
+	sc.Research = append(sc.Research, ResearchFixture{QuestionKey: "syndicated-question", Question: "Which feed carried this report?", Answer: "The metro feed.", Sufficient: true, EvidenceCaptureIDs: []string{follow.CaptureID}})
 	sc.Batches[1].Deliveries = append(ds, follow, duplicate)
 	e, err := Open(ctx, sc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "db")})
 	if err != nil {
@@ -284,8 +286,15 @@ func TestReplayIdentityBoundaries(t *testing.T) {
 	}
 	t.Run("feed provenance", func(t *testing.T) {
 		dr := e.research["syndicated-question"]
-		if dr == nil || len(dr.Requests) != 1 || dr.Requests[0].CaptureID != follow.CaptureID || dr.Requests[0].DeliveryID != "syndicated" || dr.Casts[0].SubjectRefs["delivery_id"] != "syndicated" {
+		if dr == nil || len(dr.Requests) != 1 || len(dr.Casts) != 1 || dr.Requests[0].CaptureID != follow.CaptureID || dr.Requests[0].DeliveryID != "syndicated" || dr.Casts[0].SubjectRefs["delivery_id"] != "syndicated" {
 			t.Fatal("duplicate source lost its own delivery or original capture")
+		}
+		if dr.Status != "completed" || len(dr.Reports) != 1 || len(dr.Attributions) != 1 {
+			t.Fatal("missing completed duplicate-source reply")
+		}
+		req, reply, attr := dr.Requests[0], dr.Reports[0], dr.Attributions[0]
+		if req.SourceID != "metro" || reply.SubjectRefs["delivery_id"] != duplicate.DeliveryID || reply.SubjectRefs["source_id"] != duplicate.SourceID || reply.ParentID != dr.Casts[0].RecordID || reply.Inbox != req.DeskID || attr.CaptureID != follow.CaptureID || attr.DeskID != req.DeskID || attr.RequestID != req.ID || attr.ResultID != dr.ResultID || dr.ResultID == "" || attr.ResultUse != "investigation" {
+			t.Fatal("duplicate-source answer lost delivery, desk or result")
 		}
 		r := e.research["new-question"]
 		if len(e.conflicts) > 0 || r == nil || r.Requests[0].SourceID != "metro" || r.Casts[0].SubjectRefs["delivery_id"] != "follow" || e.captures[follow.CaptureID].delivery.SourceID != "wire" {
@@ -307,9 +316,14 @@ func TestReplayIdentityBoundaries(t *testing.T) {
 			arc.Schema = schema
 			arc.Digest = ""
 			arc.Digest = shaHex(mustJSON(arc))
-			fresh, err := Resume(ctx, arc, RunOptions{ProjectionPath: filepath.Join(t.TempDir(), "resumed")})
+			path := filepath.Join(t.TempDir(), "resumed")
+			fresh, err := Resume(ctx, arc, RunOptions{ProjectionPath: path})
 			if fresh != nil {
 				fresh.Close()
+				t.Fatal("legacy archive returned an engine")
+			}
+			if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+				t.Fatalf("legacy resume touched projection: %v", statErr)
 			}
 			if err == nil || !strings.Contains(err.Error(), "archive schema") {
 				t.Fatalf("legacy resume %s: %v", schema, err)
