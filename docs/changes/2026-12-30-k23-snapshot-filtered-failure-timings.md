@@ -25,8 +25,11 @@ Why: Live Paper on `5b6fc02617` continued hitting 90s timeouts in
 consecutive partial `PASSIVE` WAL checkpoints advancing around each 90s
 window. Separating `slot_wait`, `begin_tx`, `header_query` (temp B-tree sort),
 `header_iter`, header/tombstone counts, and `body_fetch` batch progress on
-failure gives immediate live attribution without adding runtime overhead or
-normal-path log noise.
+failure helps locate time spent before a timeout. Successful reads still
+pay for clock reads and counters. They emit no timing log. The driver can
+defer work from the initial header query to row iteration. Read those two
+durations together when assessing the cost of sorting. Millisecond rounding
+and unmeasured work mean the phase times need not sum to the total.
 
 Proof: Local uncached Go 1.26.10 `-race` proof (claim
 `20261230T0205Z-k23-snapshot-filtered-failure-timings`, settled `true`): full
