@@ -42,24 +42,16 @@ func (h *Handler) HandleInternalPaperObservations(w http.ResponseWriter, r *http
 		writeJSON(w, http.StatusForbidden, apiError{Error: "internal caller required"})
 		return
 	}
-	now := h.service.paperObsNow()
-	to := now
-	if rawTo := strings.TrimSpace(r.URL.Query().Get("to")); rawTo != "" {
-		parsed, err := parsePaperTimestamp(rawTo)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid to timestamp"})
-			return
-		}
-		to = parsed
+	var from, to time.Time
+	q, ok := evidenceQuery(w, r, map[string]*time.Time{"from": &from, "to": &to})
+	if !ok {
+		return
 	}
-	from := to.Add(-24 * time.Hour)
-	if rawFrom := strings.TrimSpace(r.URL.Query().Get("from")); rawFrom != "" {
-		parsed, err := parsePaperTimestamp(rawFrom)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid from timestamp"})
-			return
-		}
-		from = parsed
+	if to.IsZero() {
+		to = h.service.paperObsNow()
+	}
+	if from.IsZero() {
+		from = to.Add(-24 * time.Hour)
 	}
 	if !to.After(from) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "to must be after from"})
@@ -69,13 +61,13 @@ func (h *Handler) HandleInternalPaperObservations(w http.ResponseWriter, r *http
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "query window exceeds 31 days"})
 		return
 	}
-	kind := strings.TrimSpace(r.URL.Query().Get("kind"))
+	kind := strings.TrimSpace(q.Get("kind"))
 	if kind != "" && kind != "all" && kind != PaperObservationKindEditionCutoff && kind != PaperObservationKindBacklogSample {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid kind"})
 		return
 	}
 	limit := 0
-	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
 		n, err := strconv.Atoi(rawLimit)
 		if err != nil || n < 0 {
 			writeJSON(w, http.StatusBadRequest, apiError{Error: "limit must be a non-negative integer"})
@@ -121,19 +113,11 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 		return
 	}
 	requestNow := h.service.paperObsNow()
-	rawAt := strings.TrimSpace(r.URL.Query().Get("at"))
-	rawWS := strings.TrimSpace(r.URL.Query().Get("window_start"))
-	var explicitWindowStart time.Time
-	if rawWS != "" {
-		parsed, err := parsePaperTimestamp(rawWS)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid window_start timestamp"})
-			return
-		}
-		explicitWindowStart = parsed
+	var at, explicitWindowStart time.Time
+	if _, ok := evidenceQuery(w, r, map[string]*time.Time{"at": &at, "window_start": &explicitWindowStart}); !ok {
+		return
 	}
-
-	if rawAt == "" {
+	if at.IsZero() {
 		if !explicitWindowStart.IsZero() && !requestNow.After(explicitWindowStart) {
 			writeJSON(w, http.StatusBadRequest, apiError{Error: "window_start must be before now"})
 			return
@@ -152,11 +136,6 @@ func (h *Handler) HandleInternalPaperObservationSnapshot(w http.ResponseWriter, 
 		return
 	}
 
-	at, err := parsePaperTimestamp(rawAt)
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{Error: "invalid at timestamp"})
-		return
-	}
 	if at.After(requestNow) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: "at must not be in the future"})
 		return
