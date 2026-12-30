@@ -101,7 +101,7 @@ var publicAttemptNames = func() map[string]bool {
 		names[m.ID] = true
 		names[m.Provider] = true
 	}
-	for _, name := range []string{jevModel, anthropicDefaultModel, "anthropic", "openrouter", "host", "texture", "management", "research", "engineering", "mail", "autoradio", "front_importance", "event_layer", "desk_cast_judge", "desk_mcp", "inert_judge", "oped_gate", "subcall_judge", "support_judge"} {
+	for _, name := range []string{jevModel, anthropicDefaultModel, "anthropic", "openrouter", "host", "front_importance", "event_layer", "desk_cast_judge", "desk_mcp", "inert_judge", "oped_gate", "subcall_judge", "support_judge"} {
 		names[name] = true
 	}
 	return names

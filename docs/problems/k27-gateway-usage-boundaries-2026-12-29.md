@@ -66,3 +66,12 @@ tags, Jev queue times on other routes, and dispatches marked as local
 holds. Retain an unknown whole-input count when a relay reports cache
 usage alone. A provider can also send a megabyte-scale decimal cost.
 Bound its retained representation while preserving valid token fields.
+
+## Guest desk names in journal vocabulary
+
+CI run 52692118102 failed both Landing Gates and Vocabulary Gates on four
+literal desk names in attempt.go. The gateway needs equality for correlation,
+without enumerating desks or disclosing installed package names. Check that
+both admission and dispatch encode the fixture desk as a digest, matching
+the original guest reference and refusing conflicting references. The shared
+model and site vocabulary still permits literal collisions with public labels.

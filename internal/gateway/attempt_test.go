@@ -110,6 +110,10 @@ func TestAttemptStreamAndAttribution(t *testing.T) {
 	if a.ServedModel != "sha256:"+sha256Digest([]byte("served")) || a.SelectedModel != riverStreamModel || a.HTTPStatus != 200 || *a.InputTokens != 8 || *a.CachedInputTokens != 0 || a.CacheWrite1hTokens != nil {
 		t.Fatal(a)
 	}
+	wantDesk := "sha256:" + sha256Digest([]byte("texture"))
+	if rows[0].Desk != wantDesk || a.Desk != wantDesk {
+		t.Fatal("guest desk was not hashed consistently")
+	}
 	refs := []GuestAttribution{{ComputerID: "other", Run: "run-9", Desk: "texture", Incident: "wrong"}, {ComputerID: "computer", Run: "run-9", Desk: "texture", Incident: "i"}}
 	if got, ok := IndexGuestRuns(refs).MatchRun(a); !ok || got.Incident != "i" {
 		t.Fatal(got)
