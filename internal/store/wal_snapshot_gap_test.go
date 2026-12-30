@@ -108,7 +108,9 @@ func TestWALMaintenanceSnapshotGapCancellation(t *testing.T) {
 			t.Fatal("reader stranded")
 		}
 		cancel()
-		s.offerSnapshotGap(context.Background())
+		probe, stopProbe := context.WithTimeout(context.Background(), time.Second)
+		s.offerSnapshotGap(probe)
+		stopProbe()
 		if len(m.gaps) != 0 {
 			t.Fatal("reused consumed opportunity")
 		}
