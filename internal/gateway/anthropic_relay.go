@@ -805,7 +805,8 @@ func (h *Handler) HandleAnthropicRelay(w http.ResponseWriter, r *http.Request) {
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	var attempt *attemptCall
 	if route.path == "/v1/messages" && h.attempts != nil {
-		attempt = h.attempts.start("anthropic_relay", computerID, r.Header.Get("X-Choir-Desk"), r.Header.Get("X-Choir-Run"), "", "anthropic", model)
+		// Guest attempts use the authenticated VM across routes. Relay authority and spend stay product-scoped.
+		attempt = h.attempts.start("anthropic_relay", vmID, r.Header.Get("X-Choir-Desk"), r.Header.Get("X-Choir-Run"), "", "anthropic", model)
 		attempt.dispatch(model)
 	}
 	resp, err := client.Do(up)

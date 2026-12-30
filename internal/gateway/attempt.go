@@ -120,7 +120,7 @@ func identifier(s string) string {
 func (j *attemptJournal) start(stage, computer, desk, run, site, p, model string) *attemptCall {
 	now := time.Now()
 	r := AttemptReceipt{
-		Schema: "choir.gateway_attempt.v1", CallID: uuid.NewString(), OccurredAt: now.UTC(),
+		Schema: "choir.gateway_attempt.v2", CallID: uuid.NewString(), OccurredAt: now.UTC(),
 		Stage: stage, ComputerID: computer, Desk: identifier(desk), Site: identifier(site),
 		Provider: identifier(p), RequestedModel: identifier(model), Status: "admitted", UsageSource: "unknown",
 	}
