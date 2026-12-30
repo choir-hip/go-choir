@@ -401,7 +401,8 @@ distribution file retains its original semantics. Never export it as usage.
   Model, provider, desk and site names outside the compiled public vocabulary
   are represented by `sha256:` plus lowercase hex of the field bytes. A
   digest identifies an opaque value and establishes no pricing authority.
-  Pass original desk names to IndexGuestRuns for matching.
+  The vocabulary does not enumerate desks. Pass original desk names to
+  IndexGuestRuns for matching.
 - `usage_source` is unknown, provider_normalized, anthropic_relay or
   openrouter_decisions. The relay uses the bounded JSON/SSE billing tap.
   Positive uncached input plus reads and unsplit writes yields whole input.

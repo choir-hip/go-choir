@@ -1,7 +1,7 @@
 ---
 date: 2026-12-29
 title: Validate synthetic K27 gateway attempt segments offline
-class: yellow
+class: red
 ---
 What: internal/gatewayusage.Export consumes exact gateway.AttemptReceipt
 JSONL and a caller-supplied Window. Provide one computer, [Start, End),
@@ -89,3 +89,9 @@ billing authority. Three focused regressions reproduced locally before
 the fix. Uncached race suites passed for gatewayusage, gatewayruntime,
 gateway, provider and server. Live catalog linkage remains unproved.
 Revert this change together with dependent v2 evidence before reuse.
+
+The gateway no longer lists desk names in the public vocabulary. Admission
+and outcome use the same digest for a desk outside the remaining vocabulary.
+The new assertion in TestAttemptStreamAndAttribution failed before removal.
+Revert the vocabulary change to restore the prior literals. Keep old and new
+test journals separate because a differently encoded desk can miss a match.
