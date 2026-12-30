@@ -100,7 +100,7 @@ var catalogue = map[string]grantSpec{
 	// Individual cross-desk 3-cast retrieval (Pastcast / Nowcast / Forecast):
 	// lets any authorized desk read one factor of another desk's 3-cast via
 	// choir.ReadDeskCast with IFC label propagation and exact revision pins.
-	"desk.cast.read": {Verbs: []string{"ReadDeskCast", "SpeakerDependability"}},
+	"desk.cast.read": {Verbs: []string{"ReadDeskCast", "SpeakerDependability", "ClaimLedger", "ConceptHistory"}},
 	// Host-gateway read-only source API calls (e.g., github_actions for lane-ci
 	// and research's keyed source APIs). Split from source.poll so a first-party
 	// app desk can hold SourceAPI without PollSource; FirstPartyOnlyVerb keeps
@@ -689,5 +689,9 @@ func AppInboxDesk(inbox string) (Desk, bool) {
 // IsAppInbox reports whether the address is a registered package desk inbox.
 func IsAppInbox(inbox string) bool { _, ok := AppInboxDesk(inbox); return ok }
 
-// Both reads share one grant, frame action and handle.
-func init() { verbDispatch["SpeakerDependability"] = verbDispatch["ReadDeskCast"] }
+// These reads share one grant, frame action and handle.
+func init() {
+	for _, name := range []string{"SpeakerDependability", "ClaimLedger", "ConceptHistory"} {
+		verbDispatch[name] = verbDispatch["ReadDeskCast"]
+	}
+}

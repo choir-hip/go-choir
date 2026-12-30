@@ -38,6 +38,9 @@ func (rt *Runtime) readDeskCastEgress(ctx context.Context, deskRole string, cell
 	if err := dec.Decode(&req); err != nil {
 		return nil, fmt.Errorf("choir.ReadDeskCast: decode call: %w", err)
 	}
+	if req.Factor == "ClaimLedger" || req.Factor == "ConceptHistory" {
+		return rt.hypergraphRead(cellExec, req, payload)
+	}
 	if req.EntityID != "" {
 		var speaker struct {
 			EntityID string `json:"entity_id"`

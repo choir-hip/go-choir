@@ -493,6 +493,8 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"WorldView":        func() reflect.Value { return reflect.ValueOf(s.WorldView) },
 		"ReadDeskCast":     func() reflect.Value { return reflect.ValueOf(s.ReadDeskCast) },
 
+		"ClaimLedger":          func() reflect.Value { return reflect.ValueOf(s.ClaimLedger) },
+		"ConceptHistory":       func() reflect.Value { return reflect.ValueOf(s.ConceptHistory) },
 		"SpeakerDependability": func() reflect.Value { return reflect.ValueOf(s.SpeakerDependability) },
 
 		"Get":            func() reflect.Value { return reflect.ValueOf(s.Get) },
