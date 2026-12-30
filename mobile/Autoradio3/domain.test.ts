@@ -342,3 +342,21 @@ test('Paper keeps the first displayed row but cannot open a missing or inconsist
   }
   expect(paperStories({stories:[good]})[0]).toMatchObject({route:bare,articleRevision:2,clipVersion:0})
 })
+
+test('Paper calculations can run synchronously before commit without changing their inputs', async () => {
+  const app = await import('./app.ts');
+  const feed = front(2, '/pub/texture/report', 'Report');
+  const clips = {generated_at:'', clips:[]};
+  const before = structuredClone({feed, clips});
+  for (const read of [app.paperSections, app.paperStories, app.prepareQueue, app.paperChoices]) {
+    expect(read.pure).toBe(true);
+  }
+  expect(app.paperSections(feed)).toEqual([]);
+  const stories = app.paperStories(feed);
+  const tracks = app.prepareQueue(feed, clips);
+  expect(tracks).toEqual(stories);
+  const rows = structuredClone({stories, tracks});
+  expect(app.paperChoices(stories, tracks, 0)[0].next).toBe('Selected');
+  expect({stories, tracks}).toEqual(rows);
+  expect({feed, clips}).toEqual(before);
+});

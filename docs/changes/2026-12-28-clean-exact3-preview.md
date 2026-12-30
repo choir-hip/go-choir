@@ -2932,3 +2932,17 @@ The new package kept the same button through the hold and 503 in
 Chromium and WebKit. Repeating the 100-message fixture with the combined
 selector gave four searches over 904 descendant occurrences. These are
 query counts, not elapsed time. Full workspace and release checks pending.
+
+### Synchronous Paper calculations
+
+The Web host schedules another update for each ordinary resource answer.
+In a 60-story fixture four calculations finished in four separate updates.
+Check synchronous execution from immutable inputs for sections, stories,
+programme preparation and row actions. Keep all I/O and host observations
+outside this optimization. Confirm the delayed clip and revision tests
+still work. Proof pending. Roll back by reverting the change.
+
+Local Chromium with fresh contexts and reduced motion took 82 Web turns
+before and 78 after in each of five pairs with paper-perf.mjs. Median
+release-to-Play time was 91 and 87 ms respectively with overlapping
+samples. The repeatable saving is four updates. Deployment pending.

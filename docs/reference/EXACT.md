@@ -1564,3 +1564,16 @@ programme after cold launch. Pass its UDID, idb companion
 socket, and Play x and y coordinates. Observe Home before foreground
 return and confirm the third title after the fourth render. System
 sound and interruptions require separate hardware checks.
+
+#### Exact 3 Web synchronous resource reads
+
+At f8b8fc9bf6 see upstream web/DATA.md. A synchronous module export with
+`.pure = true` can run before commit. Its answer can be discarded on
+rollback. Use this only for deterministic projections of the arguments.
+Keep network, storage, playback and host observations out of this path.
+From mobile/Autoradio3 run `FRONTEND=/path/to/frontend node paper-perf.mjs
+BASE_PACKAGE CANDIDATE_PACKAGE` with two packaged Web directories. It holds
+the front for 500 ms, releases 60 rows, samples the first animation frame
+with Play and counts Web turns through another 200 ms. Compare counts
+on the same compiler. Milliseconds include the test harness and local
+scheduling. The probe changes only intercepted HTML in its browser.

@@ -683,3 +683,10 @@ export function rememberDesktop(owner:string,computer:string,visits:Visit[],orde
   storeDesktop(packDesktop(owner,computer,visits,order,minimized,desk,maximized))
   return true
 }
+
+// Exact Web may run these argument-only projections before commit and
+// discard them on rollback. Fetches and audio preparation stay deferred.
+paperSections.pure = true;
+paperStories.pure = true;
+prepareQueue.pure = true;
+paperChoices.pure = true;
