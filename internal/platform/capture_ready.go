@@ -198,7 +198,10 @@ func (s *Store) readyCaptures(ctx context.Context, owner, computer string, since
 	if err = s.ensureCaptureResolutionTable(ctx); err != nil {
 		return
 	}
-	hasReadiness, _ := s.captureReadinessTableExists(ctx)
+	hasReadiness, err := s.captureReadinessTableExists(ctx)
+	if err != nil {
+		return
+	}
 	args := []any{embedder.ModelHash, owner, computer}
 	cond := ""
 	if !since.IsZero() {

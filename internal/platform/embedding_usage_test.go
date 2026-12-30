@@ -495,6 +495,15 @@ func TestEmbeddingUsageMixedOwnerSingleCallNoDisclosureAndPurge(t *testing.T) { 
 		ar.PromptTokens != nil || ar.TotalTokens != nil || ar.TokenCountStatus != TokenCountSharedBatch {
 		t.Fatalf("owner-a projected shared record wrong: %+v", ar)
 	}
+	// A computer-only export must not lose its share of a mixed call.
+	byComputer, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{ComputerID: "comp-a", Since: t0})
+	if err != nil || !byComputer.CoverageComplete || len(byComputer.Records) != 1 {
+		t.Fatalf("computer slice got %d complete=%t err=%v", len(byComputer.Records), byComputer.CoverageComplete, err)
+	}
+	slice := byComputer.Records[0]
+	if slice.RecordID != ar.RecordID || slice.ComputerID != "comp-a" || slice.ItemCount != 1 || slice.InputBytes != ar.InputBytes || slice.PromptTokens != nil || slice.TotalTokens != nil || slice.TokenCountStatus != TokenCountSharedBatch {
+		t.Error("computer slice exposed combined usage")
+	}
 	aJSON, _ := json.Marshal(aPage)
 	for _, secret := range []string{"owner-b", "comp-b"} {
 		if strings.Contains(string(aJSON), secret) {
@@ -890,7 +899,7 @@ func TestEmbeddingUsageNDJSONPaginationIsCompleteAndFailClosed(t *testing.T) {
 	var collected []EmbeddingUsageRecord
 	cursor := ""
 	for round := 0; round < 5; round++ {
-		u := EmbeddingUsagePath + "?format=ndjson&limit=1"
+		u := EmbeddingUsagePath + "?format=ndjson&limit=1&since=" + t0.Format(time.RFC3339Nano)
 		if cursor != "" {
 			u += "&after=" + cursor
 		}
@@ -934,7 +943,7 @@ func TestEmbeddingUsageNDJSONPaginationIsCompleteAndFailClosed(t *testing.T) {
 	embeddingUsageNDJSONPageSize = 1
 	defer func() { embeddingUsageNDJSONPageSize = origPage }()
 
-	fullReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson", nil)
+	fullReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&since="+t0.Format(time.RFC3339Nano), nil)
 	fullReq.RemoteAddr = "127.0.0.1:40000"
 	fullReq.Header.Set("X-Internal-Caller", "true")
 	fullRec := httptest.NewRecorder()
@@ -1190,7 +1199,7 @@ func TestEmbeddingUsageExportSnapshotWatermarkWithholdsCompletenessOnInFlightAnd
 		}
 		return nil
 	}
-	snapReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&shape=snap", nil)
+	snapReq := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson&shape=snap&since="+t0.Format(time.RFC3339Nano), nil)
 	snapReq.RemoteAddr = "127.0.0.1:40000"
 	snapReq.Header.Set("X-Internal-Caller", "true")
 	snapRec := httptest.NewRecorder()
@@ -1294,7 +1303,7 @@ func TestEmbeddingUsageAtomicTimestampRegistrationVsWatermarkAndPurge(t *testing
 	}, []string{"before export"}); err != nil {
 		t.Fatalf("embed before export: %v", err)
 	}
-	page1, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Limit: 50})
+	page1, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Since: t0, Limit: 50})
 	if err != nil {
 		t.Fatalf("ListEmbeddingUsage page1: %v", err)
 	}
@@ -1354,7 +1363,7 @@ func TestEmbeddingUsageAtomicTimestampRegistrationVsWatermarkAndPurge(t *testing
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 15; i++ {
-				p, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "storm", Limit: 500})
+				p, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Since: t0, Shape: "storm", Limit: 500})
 				if err != nil {
 					errCh <- err
 					return
@@ -1379,7 +1388,7 @@ func TestEmbeddingUsageAtomicTimestampRegistrationVsWatermarkAndPurge(t *testing
 	if err := f.store.FlushEmbeddingUsage(ctx); err != nil {
 		t.Fatalf("final FlushEmbeddingUsage: %v", err)
 	}
-	finalPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Shape: "storm", Limit: 500})
+	finalPage, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{Since: t0, Shape: "storm", Limit: 500})
 	if err != nil {
 		t.Fatalf("final ListEmbeddingUsage: %v", err)
 	}
@@ -1766,5 +1775,35 @@ func TestEmbeddingUsageMissingScopeTableRefusesCoverage(t *testing.T) {
 	page, err := f.store.ListEmbeddingUsage(ctx, EmbeddingUsageQuery{OwnerID: "owner"})
 	if err == nil || page.CoverageComplete {
 		t.Fatalf("missing scope ledger returned complete=%t err=%v", page.CoverageComplete, err)
+	}
+}
+
+func TestEmbeddingUsagePreBootWindow(t *testing.T) {
+	before := time.Now().UTC().Add(-time.Hour)
+	f := newVecFixture(t)
+	for _, since := range []time.Time{{}, before} {
+		p, err := f.store.ListEmbeddingUsage(context.Background(), EmbeddingUsageQuery{Since: since})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.CoverageComplete || p.CoverageReason != "before_writer_start" {
+			t.Errorf("unproved coverage complete=%v reason=%q", p.CoverageComplete, p.CoverageReason)
+		}
+	}
+	h := NewHandler(f.svc)
+	for _, suffix := range []string{"", "&limit=1"} {
+		req := httptest.NewRequest(http.MethodGet, EmbeddingUsagePath+"?format=ndjson"+suffix, nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		req.Header.Set("X-Internal-Caller", "true")
+		rr := httptest.NewRecorder()
+		h.HandleEmbeddingUsage(rr, req)
+		res := rr.Result()
+		hdr := res.Header
+		if suffix == "" {
+			hdr = res.Trailer
+		}
+		if res.StatusCode != 200 || hdr.Get("X-Stream-Status") != "incomplete" || hdr.Get("X-Stream-Error") != "before_writer_start" {
+			t.Errorf("unproved stream %q status %d %q", suffix, res.StatusCode, hdr.Get("X-Stream-Status"))
+		}
 	}
 }
