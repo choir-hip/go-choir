@@ -4005,7 +4005,7 @@ component App:
               elif !browseBound || failed(conversations) || conversations.error || conversations.ticket != threadTicket || conversations.computer != confirmedComputer:
                 button "Reload conversations" appearance="none" press=showThreads color=theme.accent min-height=44
               else:
-                scroll width="100%" height=(min(560, (viewport.height - viewport.keyboardHeight) * 0.55)) min-height=0 flex-shrink=1:
+                scroll width="100%" height=(max(0, min(560, (viewport.height - viewport.keyboardHeight) * 0.55))) min-height=0 flex-shrink=1:
                   column width="100%" gap=0:
                     if conversations.body != "":
                       Transcript(tag="body-Chat", turns=conversations.preview, desk=conversations.title, ink=theme.fg, muted=theme.muted, readClass=theme.read)
@@ -4019,7 +4019,7 @@ component App:
                   button (mayResume ? "Continue conversation" : "Finish your current question first") testId="continue-thread" press=resumeChat(conversations.thread, conversations.computer) disabled=(!mayResume) min-height=44 color=theme.accent appearance="none"
             elif draftOwner == "" || ownsDraft:
               if question != "" || showPrior:
-                scroll id="ask-scroll" scroll=readTurns testId="ask-turns" width="100%" max-height=(expandedAsk ? min(640, (viewport.height - viewport.keyboardHeight) * 0.66) : min(320, (viewport.height - viewport.keyboardHeight) * 0.34)) flex-shrink=1 min-height=0:
+                scroll id="ask-scroll" scroll=readTurns testId="ask-turns" width="100%" max-height=(max(0, expandedAsk ? min(640, (viewport.height - viewport.keyboardHeight) * 0.66) : min(320, (viewport.height - viewport.keyboardHeight) * 0.34))) flex-shrink=1 min-height=0:
                   column width="100%" gap=8:
                     column resize=measureQuestion width="100%" gap=8 flex-shrink=0:
                       if showPrior:

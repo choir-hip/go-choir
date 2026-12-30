@@ -177,16 +177,42 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     [data-testid="account-field"]>:not(button,input){margin-block:6px}
   `
   document.head.append(stylesheet)
-  const rules=new Map<HTMLElement,CSSStyleRule>()
+  type RuleEntry={id:number,rule:CSSStyleRule,refs:number}
+  const cache=new Map<string,RuleEntry>()
   let serial=0
   const known=new Map<HTMLElement,string>()
+  const dropRules=(dead:Set<CSSStyleRule>)=>{
+    if(!dead.size)return
+    const sheet=stylesheet.sheet
+    if(!sheet)return
+    for(let i=sheet.cssRules.length-1;i>=0;i--){
+      const r=sheet.cssRules[i] as CSSStyleRule
+      if(dead.has(r)){
+        sheet.deleteRule(i)
+        dead.delete(r)
+        if(!dead.size)break
+      }
+    }
+  }
+  const releaseKey=(key:string,dead?:Set<CSSStyleRule>)=>{
+    if(!key)return
+    const entry=cache.get(key)
+    if(!entry)return
+    entry.refs--
+    if(entry.refs<=0){
+      cache.delete(key)
+      if(dead)dead.add(entry.rule)
+      else dropRules(new Set([entry.rule]))
+    }
+  }
   const paint=(el:HTMLElement,width:number,height:number)=>{
     const tag=el.dataset.testid||el.tagName
     const frame=tag.startsWith('frame-')
+    const prevKey=known.get(el)||''
     if(width<2||height<2||frame&&!el.querySelector('[data-testid^="move-"]')){
       el.removeAttribute('data-rothko')
-      rules.get(el)?.style.removeProperty('--control-image')
       known.set(el,'')
+      releaseKey(prevKey)
       return
     }
     const w=Math.ceil(width/4)*4,h=Math.ceil(height/4)*4
@@ -195,59 +221,67 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const row=el.matches(rowSelector)
     const list=queue||(row&&!el.matches(settingsRow))||tag.startsWith('shelf-entry-')
     const seed=list?tag.replace(/\d+$/,n=>String(Number(n)%7)):tag.replace(/-\d+$/, '')
-    const sample=tag.startsWith('theme-')?getComputedStyle(el):null
+    const isSample=tag.startsWith('theme-')
+    const sample=isSample?getComputedStyle(el):null
     const swatch=(key:string,fallback:string)=>sample?.getPropertyValue('--sample-'+key).trim()||fallback
     const sampleInks=swatch('inks',inks).replaceAll('|',';')
     const [face,quiet,primary,secondary,onPrimary,positive,negative]=sampleInks.split(';')
     const palette=sample?{...theme,id:tag.slice(6),paper:swatch('paper',paper),paper2:swatch('paper2',paper2),fg:face,muted:quiet,accent:primary,accent2:secondary,onAccent:onPrimary,success:positive,danger:negative}:theme
-    const tint=sample?groundTones(palette):tones
     const gap=list&&el.parentElement?parseFloat(getComputedStyle(el.parentElement).rowGap)||0:0
-    const key=gap+'|'+seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
-    if(known.get(el)===key&&rules.get(el)?.style.getPropertyValue('--control-image'))return
     const card=row||tag.startsWith('shelf-entry-')||queue||el.matches('[data-testid=mail-fields],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
-    const field=list?listField(seed,w,h,gap):null
-    const g=field?.ground??groundPaint(seed+'|'+w+'x'+h)
-    const body=card?palette.paper2:paper
-    const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
-    const halo=(tint.halo||body)
-    let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+g.fullWidth+' '+g.fullHeight+'" preserveAspectRatio="none">'
-    // Tint the entire stack once. A darker undercoat on just the outer
-    // paths would draw a rim on top of the adjoining field.
-    if(field){
-      svg+='<filter id="feather"><feGaussianBlur stdDeviation="'+field.feather+'"/></filter>'
-      svg+='<g filter="url(#feather)" opacity="'+(sample?1:0.84)+'">'
+    const key=(list?'1':'0')+'|'+(card?'1':'0')+'|'+(isSample?'1':'0')+'|'+gap+'|'+seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
+    const existing=cache.get(key)
+    if(prevKey===key&&existing){
+      if(el.getAttribute('data-rothko')!==String(existing.id))el.setAttribute('data-rothko',String(existing.id))
+      return
     }
-    for(const c of g.coats){
-      const color=list?body:c.role==='body'?body:c.role==='halo'?halo:under
-      svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'
-    }
-    if(list&&!sample){
-      const face=g.coats.at(-1)!
-      svg+='<path fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
-    }
-    if(masks&&!reduced&&g.hasTiles&&tint.brushed){
-      const colors=brushPaint(body+'|'+under+'|',palette).coats
-      const solid=g.coats.filter(c=>c.opacity===1).at(-1)!
-      svg+='<clipPath id="edge"><path d="'+solid.d+'"/></clipPath><g clip-path="url(#edge)">'
-      for(const t of g.tiles){
-        const bounds='x="'+(t.x+g.bleed)+'" y="'+(t.y+g.bleed)+'" width="'+t.w+'" height="'+t.h+'"'
-        svg+='<mask id="m'+t.id+'" mask-type="alpha"><image '+bounds+' preserveAspectRatio="none" href="data:image/png;base64,'+masks[t.id]+'"/></mask><rect '+bounds+' fill="'+colors[t.id].tint+'" mask="url(#m'+t.id+')"/>'
+    let entry=existing
+    if(!entry){
+      const tint=sample?groundTones(palette):tones
+      const field=list?listField(seed,w,h,gap):null
+      const g=field?.ground??groundPaint(seed+'|'+w+'x'+h)
+      const body=card?palette.paper2:paper
+      const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
+      const halo=(tint.halo||body)
+      let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+g.fullWidth+' '+g.fullHeight+'" preserveAspectRatio="none">'
+      // Tint the entire stack once. A darker undercoat on just the outer
+      // paths would draw a rim on top of the adjoining field.
+      if(field){
+        svg+='<filter id="feather"><feGaussianBlur stdDeviation="'+field.feather+'"/></filter>'
+        svg+='<g filter="url(#feather)" opacity="'+(sample?1:0.84)+'">'
       }
-      svg+='</g>'
-    }
-    if(list)svg+='</g>'
-    let rule=rules.get(el)
-    if(!rule){
+      for(const c of g.coats){
+        const color=list?body:c.role==='body'?body:c.role==='halo'?halo:under
+        svg+='<path fill="'+color+'" opacity="'+c.opacity+'" d="'+c.d+'"/>'
+      }
+      if(list&&!sample){
+        const face=g.coats.at(-1)!
+        svg+='<path fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
+      }
+      if(masks&&!reduced&&g.hasTiles&&tint.brushed){
+        const colors=brushPaint(body+'|'+under+'|',palette).coats
+        const solid=g.coats.filter(c=>c.opacity===1).at(-1)!
+        svg+='<clipPath id="edge"><path d="'+solid.d+'"/></clipPath><g clip-path="url(#edge)">'
+        for(const t of g.tiles){
+          const bounds='x="'+(t.x+g.bleed)+'" y="'+(t.y+g.bleed)+'" width="'+t.w+'" height="'+t.h+'"'
+          svg+='<mask id="m'+t.id+'" mask-type="alpha"><image '+bounds+' preserveAspectRatio="none" href="data:image/png;base64,'+masks[t.id]+'"/></mask><rect '+bounds+' fill="'+colors[t.id].tint+'" mask="url(#m'+t.id+')"/>'
+        }
+        svg+='</g>'
+      }
+      if(list)svg+='</g>'
       const sheet=stylesheet.sheet!
-      const slot=sheet.insertRule('[data-rothko="'+(++serial)+'"]{}',sheet.cssRules.length)
-      rule=sheet.cssRules[slot] as CSSStyleRule
-      rules.set(el,rule)
-      el.dataset.rothkoId=String(serial)
+      const ruleId=++serial
+      const slot=sheet.insertRule('[data-rothko="'+ruleId+'"]{}',sheet.cssRules.length)
+      const rule=sheet.cssRules[slot] as CSSStyleRule
+      rule.style.setProperty('--control-outset',field?.outset??g.bleed+'px')
+      rule.style.setProperty('--control-image','url("data:image/svg+xml,'+encodeURIComponent(svg+'</svg>')+'")')
+      entry={id:ruleId,rule,refs:0}
+      cache.set(key,entry)
     }
-    rule.style.setProperty('--control-outset',field?.outset??g.bleed+'px')
-    rule.style.setProperty('--control-image','url("data:image/svg+xml,'+encodeURIComponent(svg+'</svg>')+'")')
-    el.setAttribute('data-rothko',el.dataset.rothkoId!)
+    entry.refs++
+    el.setAttribute('data-rothko',String(entry.id))
     known.set(el,key)
+    releaseKey(prevKey)
   }
   const sizes=new ResizeObserver(entries=>{
     for(const entry of entries){
@@ -287,14 +321,17 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       // A clock or label text replacement cannot detach a control.
       if(!removed)for(const node of record.removedNodes)if(node.nodeType===Node.ELEMENT_NODE){removed=true;break}
     }
-    if(removed)for(const el of known.keys())if(!el.isConnected){sizes.unobserve(el);known.delete(el)
-      const rule=rules.get(el)
-      if(rule){
-        const sheet=stylesheet.sheet!
-        const i=Array.prototype.indexOf.call(sheet.cssRules,rule)
-        if(i>=0)sheet.deleteRule(i)
-        rules.delete(el)
-      }}
+    if(removed){
+      const dead=new Set<CSSStyleRule>()
+      for(const [el,prevKey] of known){
+        if(!el.isConnected){
+          sizes.unobserve(el)
+          known.delete(el)
+          releaseKey(prevKey,dead)
+        }
+      }
+      dropRules(dead)
+    }
   })
   observer.observe(document.documentElement,{childList:true,subtree:true})
   discover(document.documentElement)
@@ -302,7 +339,9 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     observer.disconnect()
     paletteChanges.disconnect();sizes.disconnect()
     stylesheet.remove()
-    for(const el of known.keys()){el.removeAttribute('data-rothko');rules.get(el)?.style.removeProperty('--control-image')}
+    for(const el of known.keys())el.removeAttribute('data-rothko')
+    known.clear()
+    cache.clear()
   }
 }
 

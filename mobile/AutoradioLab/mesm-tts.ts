@@ -541,11 +541,24 @@ type Phonon = { createEngine(model: Uint8Array, o: { wasm: Uint8Array; int8: boo
  *  Verified shared assets and the v3 front-end runtime are reused across voice switches on the same loader; only the new voice's
  *  `.pdn` weights are fetched, and replacing a voice releases its engine buffers. An aborted `signal` cancels in-flight fetches. */
 export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: string = MESM_ASSET_BASE): MesmLoader {
-  let sharedFiles: Map<string, Uint8Array> | null = null;
-  let phononFiles: Map<string, Uint8Array> | null = null;
+  type SharedGroup = { p: Promise<Map<string, Uint8Array>>; ac: AbortController; waiters: number; done: boolean };
+  let sharedFiles: SharedGroup | null = null;
+  let phononFiles: SharedGroup | null = null;
   let heartRuntime: Promise<{ plan(text: string): Promise<{ ids: number[] }[]>; engine: Pdn }> | null = null;
   const modules = new Map<string, Promise<unknown>>();
   const aborted = (signal?: AbortSignal): boolean => signal?.aborted === true;
+  const waitFor = <T>(p: Promise<T>, signal?: AbortSignal): Promise<T> => {
+    if (aborted(signal)) return Promise.reject(new MesmUnavailable('The voice load was cancelled.'));
+    if (!signal) return p;
+    return new Promise<T>((resolve, reject) => {
+      const onAbort = (): void => reject(new MesmUnavailable('The voice load was cancelled.'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      p.then(
+        (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+        (err) => { signal.removeEventListener('abort', onAbort); reject(err); },
+      );
+    });
+  };
   const loadModule = (path: string): Promise<unknown> => {
     let p = modules.get(path);
     if (!p) {
@@ -572,11 +585,51 @@ export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: st
     if (!(await (env.verify ?? verifyMesmAsset)(a, bytes))) throw new Error(`A voice file is not the expected one (${a.path}).`);
     return bytes;
   };
-  const fetchGroup = async (assets: readonly MesmAsset[], signal?: AbortSignal): Promise<Map<string, Uint8Array>> => {
-    const files = new Map<string, Uint8Array>();
-    await Promise.all(assets.map(async (a) => { files.set(a.path, await fetchAsset(a, signal)); }));
-    if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
-    return files;
+  const fetchSharedGroup = (
+    slot: () => SharedGroup | null,
+    setSlot: (v: SharedGroup | null) => void,
+    assets: readonly MesmAsset[],
+    signal?: AbortSignal,
+  ): Promise<Map<string, Uint8Array>> => {
+    if (aborted(signal)) return Promise.reject(new MesmUnavailable('The voice load was cancelled.'));
+    let entry = slot();
+    if (!entry) {
+      const ac = new AbortController();
+      const created: SharedGroup = { ac, waiters: 0, done: false, p: Promise.resolve(new Map()) };
+      created.p = (async () => {
+        const files = new Map<string, Uint8Array>();
+        await Promise.all(assets.map(async (a) => { files.set(a.path, await fetchAsset(a, ac.signal)); }));
+        created.done = true;
+        return files;
+      })();
+      setSlot(created);
+      created.p.catch(() => { if (slot() === created) setSlot(null); });
+      entry = created;
+    }
+    const current = entry;
+    current.waiters += 1;
+    let released = false;
+    const release = (wasAbort: boolean): void => {
+      if (released) return;
+      released = true;
+      current.waiters -= 1;
+      if (wasAbort && !current.done && current.waiters === 0) {
+        if (slot() === current) setSlot(null);
+        current.ac.abort();
+      }
+    };
+    if (!signal) return current.p.finally(() => release(false));
+    return new Promise<Map<string, Uint8Array>>((resolve, reject) => {
+      const onAbort = (): void => {
+        release(true);
+        reject(new MesmUnavailable('The voice load was cancelled.'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      current.p.then(
+        (value) => { signal.removeEventListener('abort', onAbort); release(false); resolve(value); },
+        (err) => { signal.removeEventListener('abort', onAbort); release(false); reject(err); },
+      );
+    });
   };
   return async (v, signal) => {
     if (!verifyMesmAssetBase(base)) throw new MesmUnavailable('The voice files must be served by this site.');
@@ -584,15 +637,27 @@ export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: st
     if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
     const relaxed = env.relaxed === true;
     const unused = relaxed ? '/pdn.wasm' : '/pdn_r.wasm';
-    if (!sharedFiles) sharedFiles = await fetchGroup(SHARED.filter((a) => !a.path.endsWith(unused)), signal);
-    const shared = sharedFiles;
+    const shared = await fetchSharedGroup(
+      () => sharedFiles,
+      (g) => { sharedFiles = g; },
+      SHARED.filter((a) => !a.path.endsWith(unused)),
+      signal,
+    );
     const isHeart = v.engine === 'heart-v3';
+    let phonon: Map<string, Uint8Array> | undefined;
     let voiceBytes: Uint8Array | undefined;
     if (!isHeart) {
-      if (!phononFiles) phononFiles = await fetchGroup(PHONON.filter((a) => !a.path.endsWith(unused)), signal);
       const weight = WEIGHTS.get(v.id);
       if (!weight) throw new MesmUnavailable(`The voice files are not here (voices/${v.id}.pdn).`);
-      voiceBytes = await fetchAsset(weight, signal);
+      [phonon, voiceBytes] = await Promise.all([
+        fetchSharedGroup(
+          () => phononFiles,
+          (g) => { phononFiles = g; },
+          PHONON.filter((a) => !a.path.endsWith(unused)),
+          signal,
+        ),
+        fetchAsset(weight, signal),
+      ]);
     }
     if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
     const wasmV3 = shared.get(`v3/engine/${relaxed ? 'pdn_r' : 'pdn'}.wasm`)!;
@@ -604,12 +669,18 @@ export function createWebMesmLoader(env: MesmWebEnv = browserMesmEnv(), base: st
       heartRuntime = p;
       p.catch(() => { if (heartRuntime === p) heartRuntime = null; });
     }
-    const heart = await heartRuntime;
+    const heart = await waitFor(heartRuntime, signal);
+    if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
     let pdn: Pdn | undefined = heart.engine;
     if (!isHeart) {
-      const pv = (await loadModule('pv/engine/pdn.mjs')) as Phonon;
-      const wasmPv = phononFiles!.get(`pv/engine/${relaxed ? 'pdn_r' : 'pdn'}.wasm`)!;
+      const pv = (await waitFor(loadModule('pv/engine/pdn.mjs'), signal)) as Phonon;
+      if (aborted(signal)) throw new MesmUnavailable('The voice load was cancelled.');
+      const wasmPv = phonon!.get(`pv/engine/${relaxed ? 'pdn_r' : 'pdn'}.wasm`)!;
       pdn = await pv.createEngine(voiceBytes!, { wasm: wasmPv, int8: false, relaxed, warmup: true });
+      if (aborted(signal)) {
+        pdn = undefined;
+        throw new MesmUnavailable('The voice load was cancelled.');
+      }
     }
     let live = true;
     return {
