@@ -36,4 +36,5 @@ const controls = ['play','pause','ended','error'].map(event=>{
 fs.writeFileSync('app.contract',contract.replace(audio,audio+'\n'+controls.join('\n')))
 JS
 cp "$here/transport.test.contract" app.test.contract
+node "$here/mobile-reader-tests.mjs" >>app.test.contract
 exact test

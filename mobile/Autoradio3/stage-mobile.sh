@@ -8,8 +8,8 @@ mkdir "$out"
 node - "$here" "$out" <<'JS'
 const fs=require('node:fs')
 const [src,dst]=process.argv.slice(2)
-const {app,host,audio_session,userInterfaceStyle,background_color}=require(src+'/app.json')
-fs.writeFileSync(dst+'/app.json',JSON.stringify({app,host,audio_session,userInterfaceStyle,background_color},null,2))
+const {app,modules,host,audio_session,userInterfaceStyle,background_color}=require(src+'/app.json')
+fs.writeFileSync(dst+'/app.json',JSON.stringify({app,modules,host,audio_session,userInterfaceStyle,background_color},null,2))
 const contract=fs.readFileSync(src+'/app.contract','utf8')
 function declaration(name){
   const start=contract.indexOf('\n'+name)
@@ -17,9 +17,11 @@ function declaration(name){
   if(start<0||end<0)throw Error(name)
   return contract.slice(start,end)+'\n'
 }
-const front=declaration('source publicFront()').replace('  origin serving\n  url "/','  url "https://choir.news/')
-const types=['type FrontRoute =','type FrontEntity =','type ImageCredit =','type PaperSection =','type FrontFeed ='].map(declaration).join('').replace(/^type Edition = .*$/m,'')
-fs.writeFileSync(dst+'/app.contract',fs.readFileSync(src+'/mobile.contract','utf8').replace('// Public feed declarations',types+front))
+const source=name=>declaration('source '+name).replace('  origin serving\n  url "/','  url "https://choir.news/')
+const types=['type FrontRoute =','type FrontEntity =','type ImageCredit =','type PaperSection =','type FrontFeed =','type ResolvedRoute =','type ResolvedPublication =','type ResolvedVersion =','type RenderBlock =','type ArticleReference ='].map(declaration).join('').replace(/^type Edition = .*$/m,'')
+fs.writeFileSync(dst+'/app.contract',fs.readFileSync(src+'/mobile.contract','utf8').replace('// Public feed declarations',types+source('publicFront()')+source('resolveStory(')))
+fs.copyFileSync(src+'/publication-route.ts',dst+'/publication-route.ts')
+fs.writeFileSync(dst+'/app.ts','export {verifiedRevision} from "./publication-route"\n')
 JS
 (cd "$out" && exact module install speech-synthesis)
 # Register the pinned module as usual, then use file synthesis on both hosts.

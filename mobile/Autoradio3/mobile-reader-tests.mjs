@@ -1,0 +1,102 @@
+// Replay the same correction as Web through Exact's hostless network.
+import {readFileSync} from 'node:fs'
+const [A,B]=JSON.parse(readFileSync(new URL('../../docs/evidence/k27-front-pair.json',import.meta.url))).editions
+const a=A.stories[1], b=B.stories[0]
+const front='https://choir.news/api/platform/publications/front?limit=100'
+const url=s=>'https://choir.news/api/platform/publications/resolve?route='+encodeURIComponent(s.route.permalink)
+const feed=s=>JSON.stringify({stories:[s,A.stories[0]].map(row=>({...row,dek:'Summary'}))})
+const answer=(s,id=s.revision_id)=>JSON.stringify({
+  route:{...s.route,path:s.route.permalink,state:'active'},
+  publication:{id:s.publication_id,title:s.title,slug:'fixture',state:'published',kind:'story'},
+  version:{revision:s.latest_revision,id,content_hash:s.content_digest,projection_hash:'fixture',source_revision_hash:'fixture',manifest_hash:'fixture',published_at:A.clock},
+  artifact:{content:s.body,media_type:'text/plain',render_model:[]}
+})
+for(const s of [a,b])console.log(`
+test "Read displayed v${s.latest_revision} during playback":
+  answer fetch "${front}" with 200 ${feed(s)}
+  answer fetch "${url(s)}" with 200 ${answer(s)}
+  answer call "renderSpeech" with {"url":"app:/tmp/first.wav"}
+  tap "mobile-play"
+  answer call "renderSpeech" with {"url":"app:/tmp/second.wav"}
+  tap "report-play"
+  expect fetch "${url(s)}" times == 0
+  tap "mobile-read"
+  expect text "mobile-body" == ${JSON.stringify(s.body)}
+  expect tree has "mobile-audio"
+  tap "report-ended"
+  expect text "mobile-body" == ${JSON.stringify(s.body)}
+  expect state index == 1
+  expect state sourceURL == "app:/tmp/second.wav"
+  expect fetch "${url(s)}" times == 1
+  tap "mobile-back"
+  expect text "mobile-headline" == ${JSON.stringify(A.stories[0].title)}
+  expect tree has "mobile-audio"
+  expect sent renderSpeech times == 2
+  expect fetch "${front}" times == 1
+  expect no failures`)
+for(const [reason,response] of [['correction','200 '+answer(b)],['wrong version id','200 '+answer(a,b.revision_id)],['withdrawal','404 {}']])console.log(`
+test "Reject ${reason} for displayed article":
+  answer fetch "${front}" with 200 ${feed(a)}
+  answer fetch "${url(a)}" with ${response}
+  tap "mobile-read"
+  expect tree has "mobile-unavailable"
+  expect tree missing "mobile-body"
+  expect fetch "${url(a)}" times == 1
+  tap "mobile-back"
+  expect enabled "mobile-read"
+  expect no failures`)
+console.log(`
+test "Missing pin cannot open latest":
+  answer fetch "${front}" with 200 ${feed({...a,route:b.route})}
+  expect tree missing "mobile-read"
+  expect enabled "mobile-play"
+  expect no failures
+
+test "Releasing a response after Back cannot open the reader":
+  answer fetch "${front}" with 200 ${feed(a)}
+  answer fetch "${url(a)}" with 200 ${answer(a)}
+  defer fetch "${url(a)}"
+  tap "mobile-read"
+  tap "mobile-back"
+  answer call "renderSpeech" with {"url":"app:/tmp/other.wav"}
+  tap "mobile-next"
+  answer fetch "${url(A.stories[0])}" with 200 ${answer(A.stories[0])}
+  tap "mobile-read"
+  expect text "mobile-body" == ${JSON.stringify(A.stories[0].body)}
+  release fetch "${url(a)}"
+  expect text "mobile-body" == ${JSON.stringify(A.stories[0].body)}
+  expect no failures`)
+
+const live={...a,revision_id:undefined}
+const blocks=JSON.parse(answer(a))
+blocks.artifact.media_type='text/plain; charset=utf-8'
+blocks.artifact.render_model=['# '+a.title,a.body].map((text,i)=>({
+  id:'block-'+i,kind:i?'paragraph':'heading',text,start:0,end:text.length,span_id:'s'+i,text_hash:'fixture'
+}))
+blocks.references=[{target_kind:'external',title:'Source report',citation_numbers:[1]}]
+console.log(`
+test "Resolve a live-shaped front and suppress the repeated heading":
+  answer fetch "${front}" with 200 ${feed(live)}
+  answer fetch "${url(a)}" with 200 ${JSON.stringify(blocks)}
+  tap "mobile-read"
+  expect text "mobile-article-title" == ${JSON.stringify(a.title)}
+  expect tree missing "mobile-block-0"
+  expect text "mobile-block-1" == ${JSON.stringify(a.body)}
+  expect text "mobile-source-0" == "[1] Source report"
+  tap "mobile-programme"
+  expect enabled "mobile-read"
+  expect no failures
+
+test "Reject a substituted id without a front revision_id":
+  answer fetch "${front}" with 200 ${feed(live)}
+  answer fetch "${url(a)}" with 200 ${answer(a,b.revision_id)}
+  tap "mobile-read"
+  expect tree has "mobile-unavailable"
+  expect tree missing "mobile-body"
+  expect no failures`)
+for(const field of ['publication_id','revision_id'])console.log(`
+test "Reject empty ${field}":
+  answer fetch "${front}" with 200 ${feed({...a,[field]:''})}
+  expect tree missing "mobile-read"
+  expect enabled "mobile-play"
+  expect no failures`)

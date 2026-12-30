@@ -1496,3 +1496,21 @@ observer when staging. The default native stage has no DOM observer.
 Shared Exact owns the visit, cancellation and frame fallback. A failed
 observation cannot certify a paint. The Web release checks the actual
 transition and settled pixels separately.
+
+### Native Reader and shared route validation
+
+The native public queue uses the same verifiedRevision export from
+publication-route.ts as Web. The standalone compiler for Android
+looks for bin/exact-ts-build under EXACT_TS_TOOLS_DIR even when
+exact check already passed. Build the driver from js/ts-build at
+the pin and point the build at a private directory containing the
+driver and a link to the installed TypeScript pair. The driver
+and the versioned tool folder must share a root.
+
+The public resolve source takes the permalink as a single query value.
+Exact encodes it. Keep the displayed front row separate from the current
+audio selection, check the returned publication, route and revision, and
+respect withdrawal. Compare version.id to publicationVersionID from
+internal/platform/publication_versions.go (publication ID plus -v and
+the revision number). Also require any explicit front revision_id to
+agree. The live front omits this field and the K27 replay supplies it.

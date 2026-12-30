@@ -22,6 +22,17 @@ mkdir "$out"
 /usr/bin/lockf -k -t 7200 "$HOME/.cache/autoradio-mac-build.lock" /bin/bash -s -- "$here" "$host" "$out" <<'BUILD'
 set -euo pipefail
 here=$1 host=$2 out=$3
+# The standalone Contract compiler needs the same native TS driver that
+# exact check embeds. Keep the driver and the installed compiler pair
+# together without modifying the shared tool cache.
+tools=${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools}
+(cd "$EXACT3" && cargo build --locked --profile host-dev --bin exact-ts-build)
+export EXACT_TS_TOOLS_DIR="$out/ts-tools"
+mkdir -p "$EXACT_TS_TOOLS_DIR/bin"
+ln -s "$EXACT3/target/host-dev/exact-ts-build" "$EXACT_TS_TOOLS_DIR/bin/exact-ts-build"
+pair=esbuild-0.28.2-tsc-7.0.2
+if [ -d "$tools/$pair" ]; then tools="$tools/$pair"; fi
+ln -s "$tools" "$EXACT_TS_TOOLS_DIR/$pair"
 bash "$here/stage-mobile.sh" "$out/app"
 cd "$out/app"
 if [ "$host" = simulator ]; then

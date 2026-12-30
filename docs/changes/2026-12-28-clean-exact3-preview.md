@@ -2762,3 +2762,25 @@ The post-main foreground replay at b70f7950d1 observed 170 ms.
 Both Apple simulators advanced while visible and retired both files on
 Stop. On the Moto the media session still disappeared at completion
 in background. Returning to Autoradio brought up story two.
+
+### Read a native programme story
+
+The native listening build stops at a summary. Reading must query the
+displayed version, survive programme advance, and preserve the player
+on return. Fail closed on a malformed pin, substitution, withdrawal,
+or a reply from a previous selection. Test the K27 correction pair,
+including the same route with a new score. Proof pending. Revert the
+native article change to return to summary-only playback.
+
+Use the Web validator before offering Read story. Capture the row, fetch
+its versioned permalink only on demand, and compare the active route,
+published publication and version against that row. An initial review
+found that checking only an optional revision_id left live rows without
+the ID check. Compute the ID from the publication and revision using
+the producer's publicationVersionID rule and require an explicit ID to
+agree. Show plain-text blocks and numbered source titles, with the
+current programme near its independent controls.
+
+Android packaging required the pinned standalone TS driver despite
+both admission checks passing. Build it in the lead checkout under the
+existing lock and stage a private tools directory with the build.
