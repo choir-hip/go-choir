@@ -1,0 +1,57 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"github.com/yusefmosiah/go-choir/internal/newsroomfreeze"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestK27ReadinessBridge(t *testing.T) {
+	dir := os.Getenv("K27_TMP")
+	if dir == "" {
+		t.Fatal("need private temp dir")
+	}
+	const owner = "private-owner"
+	in, _, _ := cliHoldoutFixture()
+	in.Scope.OwnerScope = objectgraph.SHA256([]byte("choir.readiness.owner.v1\x00" + owner))
+	ids, err := os.ReadFile(dir + "/ids")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range strings.Split(string(ids), "\n") {
+		in.Arrivals[i].CaptureID = id
+	}
+	m, raw, err := newsroomfreeze.FreezeIntake(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := os.ReadFile(dir + "/pages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := bytes.Split(bytes.TrimSpace(pages), []byte("\n"))
+	if len(parts) != 3 {
+		t.Fatal("expected three pages")
+	}
+	for name, data := range map[string][]byte{"intake": raw, "manifest": manifest, "missing": bytes.Join([][]byte{parts[0], parts[2]}, []byte("\n"))} {
+		if err := os.WriteFile(dir+"/"+name, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]int{"pages": 0, "missing": 1} {
+		var out, diag bytes.Buffer
+		code := run([]string{"verify-readiness", "--owner", owner, "--computer", in.Scope.ComputerID, "--manifest", dir + "/manifest", "--intake", dir + "/intake", "--pages", dir + "/" + name}, &out, &diag)
+		var result readinessComparison
+		if code != want || (want == 0 && (json.Unmarshal(out.Bytes(), &result) != nil || result.Captures != 7 || result.Deliveries != 7)) || (want != 0 && out.Len() != 0) {
+			t.Fatalf("%s status %d", name, code)
+		}
+	}
+}

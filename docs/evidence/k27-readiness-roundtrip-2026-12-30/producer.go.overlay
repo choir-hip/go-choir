@@ -1,0 +1,67 @@
+package platform
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/sourcegraph"
+	"github.com/yusefmosiah/go-choir/internal/sources"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestK27ReadinessBridge(t *testing.T) {
+	dir := os.Getenv("K27_TMP")
+	if dir == "" {
+		t.Fatal("need private temp dir")
+	}
+	const owner = "private-owner"
+	const computer = "computer-paper"
+	f := newVecFixture(t)
+	ctx := context.Background()
+	start := time.Date(2026, 12, 20, 2, 0, 0, 0, time.UTC)
+	clock := setTestClock(f.store, start)
+	svc := objectgraph.NewService(objectgraph.Config{Durable: f.og})
+	var ids []string
+	for i := 0; i < 7; i++ {
+		*clock = start.AddDate(0, 0, i).Add(time.Second)
+		item := sourcegraph.CaptureItem{Item: sources.Item{ID: fmt.Sprintf("capture-%d", i), SourceID: "rss:wire-alpha", Title: fmt.Sprintf("Day %d report", i+1), URL: fmt.Sprintf("https://alpha.example/story-%d", i+1), Body: fmt.Sprintf("Verified public report for day %d.", i+1), FetchedAt: *clock, Published: *clock}}
+		res, err := sourcegraph.WriteCaptures(ctx, svc, f.svc.captureBodies, []sourcegraph.CaptureItem{item}, sourcegraph.CaptureWriteConfig{OwnerID: owner, ComputerID: computer, Now: *clock})
+		if err != nil || res.New != 1 {
+			t.Fatalf("write %d: %v", i, err)
+		}
+		ids = append(ids, res.CaptureIDs[0])
+		*clock = start.AddDate(0, 0, i).Add(5 * time.Minute)
+		if _, err := f.svc.RunVectorPass(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := url.Values{"owner_id": {owner}, "computer_id": {computer}, "capture_ids": {strings.Join(ids, ",")}, "limit": {"3"}}
+	h := NewHandler(f.svc)
+	var data bytes.Buffer
+	for i, n := range []int{3, 3, 1} {
+		req := httptest.NewRequest("GET", CaptureReadinessPath+"?"+q.Encode(), nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		req.Header.Set("X-Internal-Caller", "true")
+		rec := httptest.NewRecorder()
+		h.HandleCaptureReadiness(rec, req)
+		var p CaptureReadinessPage
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &p) != nil || p.ObservedCount != n || (p.NextCursor == "") != (i == 2) {
+			t.Fatalf("page %d status %d observed %d", i, rec.Code, p.ObservedCount)
+		}
+		data.Write(rec.Body.Bytes())
+		q.Set("after", p.NextCursor)
+	}
+	if err := os.WriteFile(dir+"/pages", data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/ids", []byte(strings.Join(ids, "\n")), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
