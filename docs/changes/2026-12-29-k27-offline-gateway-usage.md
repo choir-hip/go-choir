@@ -72,3 +72,20 @@ Coverage includes product charging, excluded-row loss, preselected bounds,
 the upper boundary, an idle writer with rows and foreign model omission.
 Live writer inventory, placement history and production proof remain open.
 Revert the VM identity commit as a unit and separate incompatible journals.
+
+## Catalog comparison
+
+For v2 the exported model and provider fingerprints are lowercase SHA-256
+of the original label bytes once. An absent name stays absent. Reject
+malformed digest tags, Jev-only metadata on unrelated routes and dispatched
+local holds. Retain cache-only usage with an unknown whole-input count
+because the relay can report that combination. Record IDs use gateway/v2.
+A 128-byte storage budget for the optional Jev cost literal limits queued
+cost text to 256 KiB across 2,048 receipts. Larger costs remain unknown.
+Other usage fields survive. No requests or model calls are limited.
+
+Red change to host evidence and offline interpretation. No new guest or
+billing authority. Three focused regressions reproduced locally before
+the fix. Uncached race suites passed for gatewayusage, gatewayruntime,
+gateway, provider and server. Live catalog linkage remains unproved.
+Revert this change together with dependent v2 evidence before reuse.

@@ -346,3 +346,11 @@ func TestAttemptRelayErrorEvent(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestAttemptCostBound(t *testing.T) {
+	var a attemptCall
+	a.jevUsage([]byte(`{"usage":{"input_tokens":7,"cost":0.` + strings.Repeat("1", 1024) + `}}`))
+	if a.row.CostUSD != "" || a.row.InputTokens == nil || *a.row.InputTokens != 7 {
+		t.Fatal("large decimal must leave only token evidence")
+	}
+}

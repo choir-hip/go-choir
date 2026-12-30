@@ -442,3 +442,29 @@ func TestClosedHostOverlap(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogFingerprint(t *testing.T) {
+	w, r := fixture()
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte("unlisted-build")))
+	for i := range r {
+		r[i].RequestedModel = "sha256:" + want
+	}
+	r[2].ServedModel = "sha256:" + want
+	got, err := Export(strings.NewReader(lines(r)), w)
+	if err != nil || len(got) != 2 || got[1].Requested != want || got[1].Served != want || got[1].Provider != digest("fixture-provider") {
+		t.Fatal("catalog fingerprint mismatch", err)
+	}
+	r[2].ServedModel = "sha256:truncated"
+	reject(t, w, lines(r))
+}
+
+func TestRejectImpossibleDispatch(t *testing.T) {
+	for _, class := range []string{"held", "limited", "receipt"} {
+		w, r := fixture()
+		r[1].ErrorClass = class
+		reject(t, w, lines(r))
+	}
+	w, r := fixture()
+	r[2].QueuedMS = new(int64)
+	reject(t, w, lines(r))
+}
