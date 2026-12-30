@@ -63,8 +63,15 @@ path mobile/AutoradioKit/Sources/AutoradioKit/TakeSession.swift the take recorde
 path mobile/AutoradioKit/Sources/AutoradioKit/Choir/ClipFingerprint.swift clip fingerprinting over decoded PCM
 path mobile/AutoradioKit/Sources/AutoradioKit/Choir/ClipLocator.swift finding a clip again in served audio by its fingerprint
 path mobile/Autoradio3/deck/apple/Provider.swift iOS/iPadOS AVAudioSession, AVPlayer, AVSpeechSynthesizer, MPNowPlayingInfoCenter and MPRemoteCommandCenter boundary for shared Autoradio 3 playback and background continuation
-path mobile/Autoradio3/deck/android/Deck.kt Android TextToSpeech.synthesizeToFile, MediaPlayer, AudioFocusRequest and MediaSession boundary for shared Autoradio 3 playback and background continuation
+path mobile/Autoradio3/deck/apple/ClipFingerprint.swift iOS/iPadOS clip fingerprinting over decoded PCM inside local/autoradio-deck
+path mobile/Autoradio3/deck/apple/ClipLocator.swift iOS/iPadOS ranged fetch, AVFoundation decode, fingerprint verification and cut of podcast clips inside local/autoradio-deck
+path mobile/Autoradio3/deck/apple/MesmDeckVoice.swift iOS/iPadOS JavaScriptCore on-device Mesm voice synthesis inside local/autoradio-deck
+path mobile/Autoradio3/deck/android/Deck.kt Android MediaPlayer, AudioFocusRequest, MediaSession and speech/clip playback boundary for shared Autoradio 3 playback and background continuation
 path mobile/Autoradio3/deck/android/DeckService.kt Android foreground mediaPlayback service exposing MediaSession lock-screen and notification transport controls for shared Autoradio 3 playback
+path mobile/Autoradio3/deck/android/ClipFingerprint.kt Android clip fingerprinting over decoded PCM inside local/autoradio-deck
+path mobile/Autoradio3/deck/android/AndroidClipDecoder.kt Android platform MediaExtractor/MediaCodec decode of fetched podcast windows to 16 kHz mono PCM inside local/autoradio-deck
+path mobile/Autoradio3/deck/android/ClipLocator.kt Android ranged fetch, fingerprint verification and whole-frame cut of podcast clips inside local/autoradio-deck
+path mobile/Autoradio3/deck/android/MesmDeckVoice.kt Android offscreen WebView on-device Mesm voice synthesis inside local/autoradio-deck
 path mobile/exact-package/android/ClipFingerprint.kt Android twin of the clip fingerprint over decoded PCM (owner clip-fingerprinting rule, same as iOS ClipFingerprint.swift)
 path mobile/exact-package/android/ClipLocator.kt Android locating of a clip again in served audio by fingerprint: ranged fetch, window shift, phase search, whole-frame MP3 cut and cache file
 path mobile/exact-package/android/AndroidClipDecoder.kt Android platform MediaExtractor/MediaCodec decode of a fetched MP3 window to 16 kHz mono PCM (only the platform has the decoder; AVFoundation on iOS)
