@@ -44,3 +44,15 @@ completion is counted at dispatch. This offline check cannot establish host
 inventory provenance, billing, overlapping host process discovery or live
 authorization. It reads no live system. Red evidence boundary, no new
 provider or guest behavior. Revert the offline change to undo.
+
+## Route identity and evidence grain, 2026-12-30
+
+At 969ef2bd59 the relay records the product identity while inference, chat
+and guest Jev use the authenticated VM. A complete journal can therefore
+give a partial result for either key. Sequence checks cannot detect this.
+Keep one guest VM identity across all four routes and distinguish the wire
+revision so an old journal cannot silently pass. Test distinct VM and product
+IDs, product-keyed charging, mixed-host selection, loss inside an excluded
+call and both interval boundaries. Treat host scoring as a separate label.
+A VM slice cannot establish continuity across replacements. A custodian
+would need independent placement history and every writer's inventory.
