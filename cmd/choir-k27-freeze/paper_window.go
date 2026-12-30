@@ -64,7 +64,7 @@ func runPaperWindow(args []string, stderr io.Writer) int {
 	}
 	window.RecordsSHA256 = hex.EncodeToString(h.Sum(nil))
 	data, err := marshalIndentedJSON(window)
-	if err != nil || publishBlindFiles([]blindOutput{{path: out, raw: data, mode: 0600}}) != nil {
+	if err != nil || publishBlindFiles([]blindOutput{{path: out, raw: data}}) != nil {
 		fmt.Fprintln(stderr, "paper-window: cannot publish private output")
 		return 1
 	}

@@ -534,3 +534,10 @@ scopes available for other workflows. Verify that an opaque ID, another
 owner, an invalid kind or suffix and a malformed scope fail before a
 readiness manifest exists. Separately refuse a claimed vector import
 refusal, since the import writer only emits stored vectors.
+
+Follow-up review found the same exposure in blind packet cited capture
+IDs, and scope fields on commitments, decision audits, label receipts,
+label audits, usage and acceptance reports. Selecting permissions at each
+caller left these siblings inconsistent. Require private staging for
+every file in this evidence tool and remove the caller's mode argument.
+Test fresh and replaced reports as well as exclusive blind outputs.

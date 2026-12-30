@@ -87,3 +87,14 @@ old freeze producer. All now fail at freeze time. The comparison also
 rejects a vector refusal attributed to the import path. Both uncached
 race suites, vet and the PostgreSQL round trip passed again locally.
 Reverting the shared scope change restores the CLI-only convention.
+
+The shared staging writer now enforces 0600 before writing any file.
+This covers the blind packet with its cited captures, the commitment,
+the label receipt, all audits, diagnostic and normal usage, and acceptance.
+Callers can no longer select wider modes. A replaced report acquires the
+new private inode. Blind publication retains exclusive creation semantics.
+Older copies elsewhere and stdout redirection remain outside this check.
+The seven additional file checks first reproduced 0644, including a
+replaced acceptance report. After the fix both uncached race suites,
+vet and the local PostgreSQL handler comparison passed. Reverting the
+shared writer change restores the different modes chosen by each caller.

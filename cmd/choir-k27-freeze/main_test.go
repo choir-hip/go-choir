@@ -299,6 +299,12 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 
 	// Single acceptance boundary CLI subcommand: MUST refuse development fixture AND withhold eligibility!
 	acceptOutPath := filepath.Join(tmp, "acceptance.json")
+	if err := os.WriteFile(acceptOutPath, []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(acceptOutPath, 0644); err != nil {
+		t.Fatal(err)
+	}
 	stdout.Reset()
 	stderr.Reset()
 	code = run([]string{
@@ -309,6 +315,15 @@ func TestCLIDevFixtureFreezeCutBlindingUsageAndStrictness(t *testing.T) {
 	}, &stdout, &stderr)
 	if code == 0 {
 		t.Fatal("evaluate-acceptance unexpectedly succeeded on development fixture / offline CLI")
+	}
+	for _, path := range []string{packetPath, keyPath, commitmentPath, receiptPath, labelsAuditPath, usageReportPath, usageDiagPath, acceptOutPath} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0600 {
+			t.Errorf("%s mode %o, want 0600", filepath.Base(path), got)
+		}
 	}
 	rawAcc, err := os.ReadFile(acceptOutPath)
 	if err != nil {

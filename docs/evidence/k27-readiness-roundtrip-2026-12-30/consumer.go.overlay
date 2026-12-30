@@ -22,7 +22,11 @@ func TestK27ReadinessBridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, id := range strings.Split(string(ids), "\n") {
+	keys := strings.Split(string(ids), "\n")
+	if len(keys) != len(in.Arrivals) {
+		t.Fatal("fixture arrival count differs from host ID count")
+	}
+	for i, id := range keys {
 		in.Arrivals[i].CaptureID = id
 	}
 	m, raw, err := newsroomfreeze.FreezeIntake(in)

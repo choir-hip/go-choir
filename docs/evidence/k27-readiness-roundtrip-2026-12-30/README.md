@@ -36,3 +36,10 @@ time was 2.66 seconds and consumer time was 0.03 seconds. This checks
 compatibility on a controlled clock, with synthetic text and a local
 handler request. It establishes neither delivery provenance nor a live
 week, model service quality, remote transport or production custody.
+
+The original measurement used an uncommitted overlay on f7a0a847aa.
+The files first appeared at e43a84cc4d and the shared owner scope at
+6fe6500e6a. Use this checkout for the reproduction. This manual test
+calls the handler directly in a local test environment. It does not
+check registered routes, middleware or enforced host authentication.
+The consumer expects one compact JSON object per line from writeJSON.

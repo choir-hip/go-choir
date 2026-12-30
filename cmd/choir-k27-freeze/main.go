@@ -56,7 +56,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "evaluate-acceptance":
 		return runEvaluateAcceptance(rest, stdout, stderr)
 	case "gaps":
-		return writeJSONOutput("", newsroomfreeze.KnownProductionSourceGaps(), 0o644, stdout, stderr)
+		return writeJSONOutput("", newsroomfreeze.KnownProductionSourceGaps(), stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "unknown subcommand %q\n", sub)
 		return 2
@@ -104,7 +104,9 @@ func loadIntakeForFreeze(intakePath, devScenarioPath string) (newsroomfreeze.Int
 	return newsroomfreeze.ParseIntakeJSON(raw)
 }
 
-func stageAtomicFile(outPath string, raw []byte, mode os.FileMode) (string, error) {
+// All evidence files can carry scope or reversible capture identifiers.
+// Keep even the staged inode private before writing the first byte.
+func stageAtomicFile(outPath string, raw []byte) (string, error) {
 	dir := filepath.Dir(outPath)
 	base := filepath.Base(outPath)
 	f, err := os.CreateTemp(dir, "."+base+".tmp-*")
@@ -116,7 +118,7 @@ func stageAtomicFile(outPath string, raw []byte, mode os.FileMode) (string, erro
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
 	}
-	if err := f.Chmod(mode); err != nil {
+	if err := f.Chmod(0o600); err != nil {
 		cleanup()
 		return "", err
 	}
@@ -137,12 +139,11 @@ func stageAtomicFile(outPath string, raw []byte, mode os.FileMode) (string, erro
 type blindOutput struct {
 	path string
 	raw  []byte
-	mode os.FileMode
 }
 
 func publishBlindFiles(outputs []blindOutput) (err error) {
 	for _, out := range outputs {
-		tmp, e := stageAtomicFile(out.path, out.raw, out.mode)
+		tmp, e := stageAtomicFile(out.path, out.raw)
 		if e != nil {
 			return e
 		}
@@ -166,8 +167,8 @@ func publishBlindFiles(outputs []blindOutput) (err error) {
 	return nil
 }
 
-func writeFileAtomic(outPath string, raw []byte, mode os.FileMode) error {
-	tmpPath, err := stageAtomicFile(outPath, raw, mode)
+func writeFileAtomic(outPath string, raw []byte) error {
+	tmpPath, err := stageAtomicFile(outPath, raw)
 	if err != nil {
 		return err
 	}
@@ -186,7 +187,7 @@ func marshalIndentedJSON(v any) ([]byte, error) {
 	return append(raw, '\n'), nil
 }
 
-func writeJSONOutput(outPath string, v any, mode os.FileMode, stdout, stderr io.Writer) int {
+func writeJSONOutput(outPath string, v any, stdout, stderr io.Writer) int {
 	raw, err := marshalIndentedJSON(v)
 	if err != nil {
 		fmt.Fprintf(stderr, "encode json: %v\n", err)
@@ -196,7 +197,7 @@ func writeJSONOutput(outPath string, v any, mode os.FileMode, stdout, stderr io.
 		_, _ = stdout.Write(raw)
 		return 0
 	}
-	if err := writeFileAtomic(outPath, raw, mode); err != nil {
+	if err := writeFileAtomic(outPath, raw); err != nil {
 		fmt.Fprintf(stderr, "write %s: %v\n", outPath, err)
 		return 1
 	}
@@ -232,12 +233,12 @@ func runFreeze(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if *canonOut != "" {
-		if err := writeFileAtomic(*canonOut, canon, 0o600); err != nil {
+		if err := writeFileAtomic(*canonOut, canon); err != nil {
 			fmt.Fprintf(stderr, "freeze: write canonical intake: %v\n", err)
 			return 1
 		}
 	}
-	return writeJSONOutput(*outPath, manifest, 0o600, stdout, stderr)
+	return writeJSONOutput(*outPath, manifest, stdout, stderr)
 }
 
 func runCertify(args []string, stdout, stderr io.Writer) int {
@@ -272,7 +273,7 @@ func runCertify(args []string, stdout, stderr io.Writer) int {
 		"window_class":           m.WindowClass,
 		"days":                   len(m.DayCoverage),
 		"total_visible_captures": m.TotalVisibleCaptures,
-	}, 0o644, stdout, stderr)
+	}, stdout, stderr)
 }
 
 func runCut(args []string, stdout, stderr io.Writer) int {
@@ -327,7 +328,7 @@ func runCut(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 	}
-	return writeJSONOutput(*outPath, cut, 0o600, stdout, stderr)
+	return writeJSONOutput(*outPath, cut, stdout, stderr)
 }
 
 func runAuditDecisions(args []string, stdout, stderr io.Writer) int {
@@ -385,7 +386,7 @@ func runAuditDecisions(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "audit-decisions: REFUSED: %v\n", err)
 		return 1
 	}
-	return writeJSONOutput(*outPath, audit, 0o644, stdout, stderr)
+	return writeJSONOutput(*outPath, audit, stdout, stderr)
 }
 
 func runBlindPack(args []string, stdout, stderr io.Writer) int {
@@ -479,7 +480,7 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if err := publishBlindFiles([]blindOutput{
-		{*keyOut, keyRaw, 0600}, {*commitmentOut, commitmentRaw, 0644}, {*packetOut, packetRaw, 0644},
+		{*keyOut, keyRaw}, {*commitmentOut, commitmentRaw}, {*packetOut, packetRaw},
 	}); err != nil {
 		fmt.Fprintf(stderr, "blind-pack: REFUSED: %v\n", err)
 		return 1
@@ -489,7 +490,7 @@ func runBlindPack(args []string, stdout, stderr io.Writer) int {
 		"key_sha256":        key.KeySHA256,
 		"commitment_sha256": commitment.CommitmentSHA256,
 		"items":             len(packet.Items),
-	}, 0o644, stdout, stderr)
+	}, stdout, stderr)
 }
 
 func runSealLabels(args []string, stdout, stderr io.Writer) int {
@@ -555,7 +556,7 @@ func runSealLabels(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "seal-labels: REFUSED: %v\n", err)
 		return 1
 	}
-	return writeJSONOutput(*receiptOut, receipt, 0o644, stdout, stderr)
+	return writeJSONOutput(*receiptOut, receipt, stdout, stderr)
 }
 
 func loadBlindInputs(packetPath, keyPath, commitmentPath, receiptPath, labelsPath string) (newsroomfreeze.BlindLabelInputs, error) {
@@ -647,7 +648,7 @@ func runAuditLabels(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "audit-labels: REFUSED: %v\n", err)
 		return 1
 	}
-	return writeJSONOutput(*outPath, report, 0o644, stdout, stderr)
+	return writeJSONOutput(*outPath, report, stdout, stderr)
 }
 
 func runAccountUsage(args []string, stdout, stderr io.Writer) int {
@@ -710,7 +711,7 @@ func runAccountUsage(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "account-usage: REFUSED: %v\n", err)
 			return 1
 		}
-		return writeJSONOutput(*outPath, report, 0o644, stdout, stderr)
+		return writeJSONOutput(*outPath, report, stdout, stderr)
 	}
 	bi, err := loadBlindInputs(*packetPath, *keyPath, *commitmentPath, *receiptPath, *labelsPath)
 	if err != nil {
@@ -722,7 +723,7 @@ func runAccountUsage(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "account-usage: REFUSED: %v\n", err)
 		return 1
 	}
-	return writeJSONOutput(*outPath, report, 0o644, stdout, stderr)
+	return writeJSONOutput(*outPath, report, stdout, stderr)
 }
 
 func runEvaluateAcceptance(args []string, stdout, stderr io.Writer) int {
@@ -793,7 +794,7 @@ func runEvaluateAcceptance(args []string, stdout, stderr io.Writer) int {
 		BlindInputs:     &bi,
 	}, nil)
 	if report.Schema != "" {
-		if code := writeJSONOutput(*outPath, report, 0o644, stdout, stderr); code != 0 {
+		if code := writeJSONOutput(*outPath, report, stdout, stderr); code != 0 {
 			return code
 		}
 	}
