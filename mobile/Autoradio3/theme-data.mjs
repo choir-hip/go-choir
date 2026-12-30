@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import { dockPaintFor } from '../AutoradioLab/app-dock.ts'
 import { groundTones, groundPaint } from '../AutoradioLab/rothko-field.ts'
+import { withAlpha } from '../AutoradioLab/theme-color.ts'
 const ids = ['rothko','rothko-daylight','newsprint','depth','gzhel','lantern','signal','chrome-pastel','liquid-metal']
 const cards = ids.map(id=>{
  const t=JSON.parse(fs.readFileSync(new URL('../AutoradioLab/themes/'+id+'.json',import.meta.url)))
@@ -51,9 +52,16 @@ function reading(selector) {
    '('+selector+' == '+literal(stack)+' ? Reading'+(i+1)+' : '+rest+')','Reading0')
 }
 // All three preview shortcuts are fixed. Calculate their paint with the
-// same address, title and palette as the full client before Web lowering.
-const alpha=new Set([1,2].flatMap(tier=>groundPaint('card|360x420',tier).coats.map(c=>c.opacity)))
+// same address, title and palette as the full client before Exact lowering
+// (stage-app.sh runs this for Web, iOS, and Android).
+const cardCoats = [1,2].flatMap(tier => [
+  ...groundPaint('card|360x420',tier).coats,
+  ...groundPaint('dock|120x52',tier).coats,
+])
+const alpha=new Set([0.1,0.12,...[1,2].flatMap(tier=>groundPaint('card|360x420',tier).coats.map(c=>c.opacity))])
 const inks=new Set()
+const fills=new Set()
+const bloomFills=new Set()
 const pigments=new Set()
 const docks=[['radio','radio:','Autoradio'],['paper','paper:front','Autopaper'],['textures','textures:','Textures']]
 for(const palette of cards.flat()){
@@ -61,9 +69,30 @@ for(const palette of cards.flat()){
  const {glow,glowWarm,halo,deep,deepWarm,dabs}=groundTones(palette,2)
  for(const dab of dabs) for(const coat of dab.coats) pigments.add(coat.fill)
  for(const color of [glow,glowWarm,halo,deep,deepWarm,palette.paper,palette.paper2]) inks.add(color)
+ // Include scumble halo coats (0.1, 0.12) in addition to standard card/dock coats.
+ for(const a of [0.1,0.12]) fills.add(withAlpha(halo,a))
+ for(const c of cardCoats){
+   const cols=c.role==='body'?[palette.paper2,palette.paper]:c.role==='halo'?[halo]:[glow,glowWarm,deep,deepWarm]
+   for(const col of cols) fills.add(withAlpha(col,c.opacity))
+   const bcols=c.role==='body'?[palette.elevated]:[palette.accent,palette.accent2]
+   for(const col of bcols) bloomFills.add(withAlpha(col,c.opacity))
+ }
+ for(const tier of [1,2]){
+   const veil=groundTones(palette,tier).veil
+   const g=groundPaint('bar|392x80~14x8',tier)
+   g.coats.forEach((c,i)=>{
+     const a=veil[i]??c.opacity
+     const cols=c.role==='body'?[palette.paper]:c.role==='halo'?[halo]:[deep,deepWarm]
+     for(const col of cols) fills.add(withAlpha(col,a))
+   })
+ }
  for(const [key,address,title] of docks){
    const {paint}=dockPaintFor(address,title,{...palette,fieldMode:palette.id.startsWith('rothko')?'color-field':''})
    for(const color of [paint.body,paint.undercoat,paint.halo]) inks.add(color)
+   for(const c of cardCoats){
+     const col=c.role==='body'?paint.body:c.role==='halo'?paint.halo:paint.undercoat
+     fills.add(withAlpha(col,c.opacity))
+   }
    palette[key+'Paint']=[paint.seed,paint.body,paint.undercoat,paint.halo].join('|')
  }
 }
@@ -106,6 +135,8 @@ const output=source.replace('// READING_STYLES',styles)
  .replaceAll('opacity=coat.alpha','opacity='+opacity([...alpha].sort((a,b)=>a-b)))
  .replace('active ? coat.ink : quietInk','active ? '+finite('coat.ink',pigments,'quietInk')+' : quietInk')
  .replace('fill=coat.ink','fill='+finite('coat.ink',inks,'body'))
+ .replace('fill=coat.fill','fill='+finite('coat.fill',fills,'body'))
+ .replace('fill=coat.bloomFill','fill='+finite('coat.bloomFill',bloomFills,'"transparent"'))
  .replaceAll('class=theme.read','class='+reading('palette_read'))
  .replaceAll('class=readClass','class='+reading('readClass'))
  .replace('// THEME_DATA',bindings.join('\n  '))

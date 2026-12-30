@@ -247,8 +247,9 @@ try {
       const base=document.querySelectorAll('[data-testid=onair-field] path')
       const lit=[...el.querySelectorAll('path')]
       const rgb=hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')'
-      return lit.length===base.length && lit.length>0 && !el.querySelector('img,[data-testid=field-strokes]') &&
-        lit.every((p,i)=>p.getAttribute('d')===base[i].getAttribute('d') && getComputedStyle(p.parentElement).opacity===getComputedStyle(base[i].parentElement).opacity) &&
+      const fillAlpha=s=>{const m=s.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([^)]+)\)$/);return m?Number(m[1]):1}
+      return el.querySelectorAll('svg').length===1 && lit.length===base.length && lit.length>0 && !el.querySelector('img,[data-testid=field-strokes]') &&
+        lit.every((p,i)=>p.getAttribute('d')===base[i].getAttribute('d') && Math.abs(fillAlpha(getComputedStyle(p).fill)-fillAlpha(getComputedStyle(base[i]).fill))<0.005) &&
         getComputedStyle(lit.at(-1)).fill===rgb(t.field.fieldElevated) && getComputedStyle(lit[0]).fill!==rgb(t.field.fieldElevated)
     },palette),'playing light reuses the measured coats without a second wash')
     await page.emulateMedia({reducedMotion:'reduce'})
@@ -1440,6 +1441,14 @@ try {
       probe.remove()
       return !!probe.style.color && expected===getComputedStyle(path).fill
     }),'expanded citation SVG uses its measured pigment')
+    check(await expanded.getByTestId('source-paint').evaluate(el=>{
+      const opacities=role=>[...el.querySelectorAll(`[data-testid="coat-${role}"]`)].map(p=>Number(getComputedStyle(p.parentElement).opacity))
+      const under=opacities('undercoat'), halo=opacities('halo'), body=opacities('body')
+      return under.length>0 && under.every(a=>a>0 && a<1) &&
+        halo.length>0 && halo.every(a=>a>0 && a<1) &&
+        body.length>=2 && body.slice(0,-1).every(a=>a>0 && a<1) && body.at(-1)===1 &&
+        new Set([...under,...halo,...body]).size>=4
+    }),'expanded citation preserves distinct per-coat translucency across undercoat, halo, body rim and solid body')
     await page.getByText('Full public evidence',{exact:true}).waitFor({timeout:3000})
     await cite.click()
     check(!await page.getByText('Full public evidence',{exact:true}).count(),'citation expands and folds in place')
@@ -1802,6 +1811,125 @@ try {
     await page.getByTestId('shows-page').waitFor({ timeout: 5000 });
     await page.getByTestId('play-episode').waitFor({ timeout: 5000 });
     check((await page.getByTestId('shows-page').innerText()).includes('Storage Deep Dive'), 'Wave 8: Hear it Open episode navigates to Shows on the matching episode');
+    await context.close();
+  }
+
+  // 6. Paper 100-story iOS Safari GPU memory regression: progressive windowing, single-SVG contours, no per-coat opacity SVGs, bounded 3x DPR backing store, anchor restore and scope resets.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 });
+    const page = await fixturePage(context);
+    const makeBatch = (prefixName, count, section) => Array.from({ length: count }, (_, i) => ({
+      title: `${prefixName} dispatch number ${i + 1}`,
+      dek: `Detailed morning report covering infrastructure and research updates for story ${i + 1}.`,
+      section: section || (i % 2 === 0 ? 'science' : 'infrastructure'),
+      latest_revision: 1,
+      route: { bare: `/pub/texture/${prefixName.toLowerCase()}-${i}`, permalink: `/pub/texture/${prefixName.toLowerCase()}-${i}/v1` },
+    }));
+    const hundred = makeBatch('Front', 100, '');
+    const sciencePage1 = makeBatch('Science1', 50, 'science');
+    const sciencePage2 = makeBatch('Science2', 50, 'science');
+    const allHundred = [...hundred, ...sciencePage1, ...sciencePage2];
+    await page.route('**/api/platform/publications/front**', (r) => {
+      const u = new URL(r.request().url());
+      const section = u.searchParams.get('section') || '';
+      const cursor = u.searchParams.get('cursor') || '';
+      if (section === 'science' && cursor === 'sci-p2') {
+        return r.fulfill({ json: { stories: sciencePage2 } });
+      }
+      if (section === 'science') {
+        return r.fulfill({ json: { stories: sciencePage1, next_cursor: 'sci-p2' } });
+      }
+      return r.fulfill({
+        json: { sections: [{ id: 'science', label: 'Science' }, { id: 'infrastructure', label: 'Infrastructure' }], stories: hundred },
+      });
+    });
+    await page.route('**/api/platform/podcast-clips**', (r) => r.fulfill({ json: { generated_at: '2026-12-30T00:00:00Z', clips: [] } }));
+    await page.route('**/api/platform/publications/resolve**', (r) => {
+      const reqRoute = new URL(r.request().url()).searchParams.get('route') || '';
+      const s = allHundred.find((x) => reqRoute === x.route.bare || reqRoute === x.route.permalink) || hundred[0];
+      return r.fulfill({
+        json: {
+          route: { path: s.route.bare, state: 'active', bare: s.route.bare, permalink: s.route.permalink },
+          publication: { id: 'pub-' + s.route.bare, title: s.title, slug: s.route.bare.split('/').pop(), state: 'published', kind: 'story' },
+          version: { id: 'ver-1', revision: 1, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-30T10:00:00Z' },
+          artifact: {
+            manifest_id: 'm1', media_type: 'text/plain; charset=utf-8', content: s.dek,
+            body_doc: { schema: 'choir.texture_doc.v1' },
+            render_model: [{ id: 'p1', kind: 'paragraph', text: s.dek, start: 0, end: s.dek.length, span_id: 's1', text_hash: 'h1' }],
+          },
+          references: [], citations: [],
+        },
+      });
+    });
+    await page.goto(base + prefix + '/paper', { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('paper-read-19').waitFor({ timeout: 10000 });
+    await page.getByTestId('paper-field-0').getByTestId('field-contour').waitFor({ timeout: 10000 });
+    check(await page.getByTestId('paper-read-20').count() === 0, '100-story Paper mounts 20 stories initially');
+    check(await page.getByTestId('paper-more').isVisible(), '100-story Paper shows More stories button');
+
+    const metrics = await page.evaluate(() => {
+      const svgs = [...document.querySelectorAll('svg')];
+      const activeSvgs = svgs.filter((svg) => !svg.closest('[inert]'));
+      const contourChildSvgs = document.querySelectorAll('[data-testid="field-contour"] svg').length;
+      const contourOpacityLayers = [...document.querySelectorAll('[data-testid="field-contour"] svg')].filter((el) => Number(getComputedStyle(el).opacity) < 1).length;
+      let areaPx = 0;
+      for (const svg of svgs) {
+        const r = svg.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) areaPx += r.width * r.height;
+      }
+      const mb3x = (areaPx * 9 * 4) / (1024 * 1024);
+      const leadStrokes = document.querySelectorAll('[data-testid="paper-field-0"] [data-testid="field-strokes"] svg').length;
+      const rowStrokes = document.querySelectorAll('[data-testid="paper-field-1"] [data-testid="field-strokes"] svg').length;
+      return { activeSvgCount: activeSvgs.length, totalSvgCount: svgs.length, contourChildSvgs, contourOpacityLayers, mb3x: Number(mb3x.toFixed(1)), leadStrokes, rowStrokes };
+    });
+    console.log('paper-100 metrics (3x DPR):', JSON.stringify(metrics));
+    check(metrics.activeSvgCount <= 60, `100-story Paper keeps active SVG count <= 60 (got ${metrics.activeSvgCount}, total DOM ${metrics.totalSvgCount})`);
+    check(metrics.contourChildSvgs === 0 && metrics.contourOpacityLayers === 0, `field-contour has zero child opacity SVGs (got ${metrics.contourChildSvgs}/${metrics.contourOpacityLayers})`);
+    check(metrics.mb3x < 250, `100-story Paper keeps 3x DPR SVG backing store < 250 MB (got ${metrics.mb3x} MB)`);
+    check(metrics.leadStrokes === 3 && metrics.rowStrokes === 0, `lead keeps 3 brush strokes while repeated paper-row omits them (got lead=${metrics.leadStrokes}, row=${metrics.rowStrokes})`);
+
+    // Expand to 40, open story #35, return to Paper -> anchor #35 restores focus cleanly.
+    await page.getByTestId('paper-more').click();
+    await page.getByTestId('paper-read-39').waitFor({ timeout: 5000 });
+    check(await page.getByTestId('paper-read-40').count() === 0, 'clicking More stories expands Paper from 20 to 40 stories');
+    await page.getByTestId('paper-read-35').scrollIntoViewIfNeeded();
+    await page.getByTestId('paper-read-35').click();
+    await page.getByTestId('reader-title').filter({ hasText: 'Front dispatch number 36' }).waitFor({ timeout: 5000 });
+    await page.getByTestId('reader-close').click();
+    await page.waitForFunction(() => document.activeElement?.dataset.testid === 'paper-read-35', null, { timeout: 3000 });
+    check(true, 'returning from Reader to expanded Paper restores focus on anchored story #35');
+
+    // Switching section clears stale paperOrigin and resets to 20 mounted cards.
+    await page.getByTestId('paper-page').evaluate((el) => { el.scrollTop = 0; });
+    await page.getByTestId('section-science').click();
+    await page.getByTestId('paper-read-0').filter({ hasText: 'Science1 dispatch number 1' }).waitFor({ timeout: 5000 });
+    await page.getByTestId('paper-read-19').waitFor({ timeout: 5000 });
+    check(await page.getByTestId('paper-read-20').count() === 0 && await page.getByTestId('paper-more').isVisible(),
+      'switching section clears stale anchor and resets Paper window to 20 stories');
+
+    // Expand science page 1 all the way to reveal Older stories, click Older stories -> page 2 resets to 20 cards.
+    await page.getByTestId('paper-more').click();
+    await page.getByTestId('paper-read-39').waitFor({ timeout: 5000 });
+    await page.getByTestId('paper-more').click();
+    await page.getByTestId('paper-read-49').waitFor({ timeout: 5000 });
+    await page.getByTestId('paper-older').waitFor({ timeout: 5000 });
+    await page.getByTestId('paper-older').click();
+    await page.getByTestId('paper-read-0').filter({ hasText: 'Science2 dispatch number 1' }).waitFor({ timeout: 5000 });
+    await page.getByTestId('paper-read-19').waitFor({ timeout: 5000 });
+    check(await page.getByTestId('paper-read-20').count() === 0 && await page.getByTestId('paper-more').isVisible(),
+      'clicking Older stories resets next cursor page to 20 mounted stories');
+
+    // Expand Paper, leave to Radio, and re-enter fresh Paper -> resets to 20 stories (no stale paperLimit/paperOrigin).
+    await page.getByTestId('paper-more').click();
+    await page.getByTestId('paper-read-39').waitFor({ timeout: 5000 });
+    await page.getByTestId('paper-page').evaluate((el) => { el.scrollTop = 0; });
+    await page.getByTestId('paper-radio').click();
+    await page.getByTestId('radio-onair-title').waitFor({ timeout: 5000 });
+    await page.getByTestId('bar-mark').click();
+    await page.getByTestId('menu-paper').click();
+    await page.getByTestId('paper-read-19').waitFor({ timeout: 5000 });
+    check(await page.getByTestId('paper-read-20').count() === 0 && await page.getByTestId('paper-more').isVisible(),
+      'leaving expanded Paper to Radio and re-entering fresh Paper resets window to 20 stories');
     await context.close();
   }
 } finally {

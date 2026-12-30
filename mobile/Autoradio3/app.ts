@@ -440,7 +440,9 @@ function scaleContour(d: string, width: number, height: number): string {
   });
 }
 
-export function fieldLayers(seed: string, width: number, height: number, body = '', inks = '', reduced = false, paper = '') {
+import { withAlpha } from '../AutoradioLab/theme-color.ts';
+
+export function fieldLayers(seed: string, width: number, height: number, body = '', inks = '', reduced = false, paper = '', elevated = '') {
   // A dock tile supplies the paint computed for its address at staging.
   const [identity, tileBody, tileUnder, tileHalo] = seed.split('|');
   const room = identity === 'bar' ? '~14x8' : identity === 'launcher-layer' ? '~20x12' : '';
@@ -450,18 +452,27 @@ export function fieldLayers(seed: string, width: number, height: number, body = 
   const tones = groundTones(palette);
   const under = tileUnder || (room ? (g.warm ? tones.deepWarm : tones.deep) : g.warm ? tones.glowWarm : tones.glow);
   const surface = tileBody || (room ? paper : body);
-  const paint = !reduced && g.hasTiles && tones.brushed ? brushPaint(`${surface}|${under}|${tileBody ? fg : room ? '' : inks}`, palette) : { pigment: '', light: '', dark: '' };
-  return g.coats.map((coat, id) => ({
-    id, d: coat.d, scaled: scaleContour(coat.d, g.fullWidth, g.fullHeight), under, role: coat.role, warm: g.warm, animated: !isSlowHost(), alpha: g.veil ? (tones.veil[+id] ?? coat.opacity) : coat.opacity,
-    ink: coat.role === 'body' ? surface : coat.role === 'halo' ? (tileHalo || tones.halo) : under,
-    view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
-    offset: -g.bleed, width: width + 2 * g.bleed, height: height + 2 * g.bleed,
-    clip: id === 0 ? g.clip : 'none',
-    pigment: paint.pigment,
-    light: paint.light, dark: paint.dark,
-    px: g.bleed + g.px, py: g.bleed + g.py, pw: g.pw, ph: g.ph,
-    wx: g.bleed + g.wx, wy: g.bleed + g.wy, ww: g.ww, wh: g.wh,
-  }));
+  // Repeated non-lead Paper rows omit the 3 oversized 1.5x brush masks while keeping all 9 Rothko contour coats.
+  const wantStrokes = identity !== 'paper-row';
+  const paint = wantStrokes && !reduced && g.hasTiles && tones.brushed ? brushPaint(`${surface}|${under}|${tileBody ? fg : room ? '' : inks}`, palette) : { pigment: '', light: '', dark: '' };
+  return g.coats.map((coat, id) => {
+    const alpha = g.veil ? (tones.veil[+id] ?? coat.opacity) : coat.opacity;
+    const ink = coat.role === 'body' ? surface : coat.role === 'halo' ? (tileHalo || tones.halo) : under;
+    const bloomInk = coat.role === 'body' ? elevated : (coat.role === 'halo' || !g.warm ? accent : accent2);
+    return {
+      id, d: coat.d, scaled: scaleContour(coat.d, g.fullWidth, g.fullHeight), under, role: coat.role, warm: g.warm, animated: !isSlowHost(), alpha,
+      ink,
+      fill: withAlpha(ink, alpha),
+      bloomFill: elevated ? withAlpha(bloomInk, alpha) : '',
+      view: `0 0 ${g.fullWidth} ${g.fullHeight}`,
+      offset: -g.bleed, width: width + 2 * g.bleed, height: height + 2 * g.bleed,
+      clip: id === 0 ? g.clip : 'none',
+      pigment: paint.pigment,
+      light: paint.light, dark: paint.dark,
+      px: g.bleed + g.px, py: g.bleed + g.py, pw: g.pw, ph: g.ph,
+      wx: g.bleed + g.wx, wy: g.bleed + g.wy, ww: g.ww, wh: g.wh,
+    };
+  });
 }
 
 export function pageCoats(paper: string, paper2: string, inks: string, reduced: boolean) {

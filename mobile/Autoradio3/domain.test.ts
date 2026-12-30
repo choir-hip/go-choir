@@ -410,3 +410,45 @@ test('Paper keeps the first displayed row but cannot open a missing or inconsist
   }
   expect(paperStories({stories:[good]})[0]).toMatchObject({route:bare,articleRevision:2,clipVersion:0})
 })
+
+import { fieldLayers } from './app.ts'
+import { withAlpha } from '../AutoradioLab/theme-color.ts'
+test('withAlpha handles #rrggbb, #rgb, clamping, NaN, and 4-decimal rounding', () => {
+  expect(withAlpha('#560D13', 1)).toBe('#560D13')
+  expect(withAlpha('#560D13', 1.5)).toBe('#560D13')
+  expect(withAlpha('#560D13', Number.NaN)).toBe('#560D13')
+  expect(withAlpha('#560D13', 0.17199999999999993)).toBe('rgba(86, 13, 19, 0.172)')
+  expect(withAlpha('#560D13', -0.2)).toBe('rgba(86, 13, 19, 0)')
+  expect(withAlpha('#f0a', 0.5)).toBe('rgba(255, 0, 170, 0.5)')
+  expect(withAlpha('#f0a', 0.99999)).toBe('#f0a')
+  expect(withAlpha('', 0.5)).toBe('')
+  expect(withAlpha('transparent', 0.5)).toBe('transparent')
+})
+
+test('fieldLayers pre-bakes rgba fill/bloomFill and omits brush strokes only on paper-row', () => {
+  const inks = '#F7ECE0;#C9B08F;#27B2AA;#E8C67D;#000000;#008800;#880000'
+  const stage = fieldLayers('radio-onair-stage', 360, 420, '#560D13', inks, false, '#37070B', '#6A121A')
+  expect(stage).toHaveLength(9)
+  expect(stage[0].pigment).not.toBe('')
+  expect(stage[0].light).not.toBe('')
+  expect(stage[0].dark).not.toBe('')
+  expect(stage[0].alpha).toBeLessThan(1)
+  expect(stage[0].fill).toMatch(/^rgba\(\d+, \d+, \d+, /)
+  expect(stage[0].bloomFill).toMatch(/^rgba\(\d+, \d+, \d+, /)
+  expect(stage.at(-1)?.alpha).toBe(1)
+  expect(stage.at(-1)?.fill).toBe('#560D13')
+  expect(stage.at(-1)?.bloomFill).toBe('#6A121A')
+
+  const lead = fieldLayers('front-page', 360, 260, '#560D13', inks, false, '#37070B')
+  expect(lead).toHaveLength(9)
+  expect(lead[0].pigment).not.toBe('')
+  expect(lead[0].bloomFill).toBe('')
+
+  const row = fieldLayers('paper-row', 360, 188, '#560D13', inks, false, '#37070B')
+  expect(row).toHaveLength(9)
+  expect(row[0].pigment).toBe('')
+  expect(row[0].light).toBe('')
+  expect(row[0].dark).toBe('')
+  expect(row[0].fill).toMatch(/^rgba\(\d+, \d+, \d+, /)
+  expect(row.at(-1)?.fill).toBe('#560D13')
+})

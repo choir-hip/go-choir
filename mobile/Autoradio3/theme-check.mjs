@@ -390,9 +390,12 @@ try {
  await page.waitForFunction(expected=>{
    const colors=[...document.querySelectorAll('[data-testid=page-field] > *')].map(el=>getComputedStyle(el).backgroundColor)
    const css=expected.colors.map(hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')')
+   const fillAlpha=s=>{const m=s.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([^)]+)\)$/);return m?Number(m[1]):1}
    return JSON.stringify(colors)===JSON.stringify(css)&&['veil-bar','veil-launcher-layer'].every(tag=>{
-     const coats=document.querySelectorAll('[data-testid='+tag+'] [data-testid=field-contour] > svg')
-     return coats.length===expected.opacity.length&&expected.opacity.every((v,i)=>Math.abs(v-Number(getComputedStyle(coats[i]).opacity))<0.000001)
+     const contour=document.querySelector('[data-testid='+tag+'] [data-testid=field-contour]')
+     const coats=contour?[...contour.querySelectorAll(':scope > path')]:[]
+     return contour?.tagName?.toLowerCase()==='svg'&&contour.querySelectorAll('svg').length===0&&
+       coats.length===expected.opacity.length&&expected.opacity.every((v,i)=>Math.abs(v-fillAlpha(getComputedStyle(coats[i]).fill))<0.005)
    })
  },expected,{timeout:5000})
  console.log('ok',name,'page colors and all 22 veil opacities match Exact 2')
@@ -557,14 +560,13 @@ try {
      const field=document.querySelector('[data-testid=onair-field]')
      if(!field || field.querySelectorAll('path').length!==9) return false
      const contour=field.querySelector('[data-testid=field-contour]'), wash=field.querySelector('[data-testid=field-strokes]')
-     const svg=contour?.querySelector('svg')
-     if(!contour || !svg) return false
+     if(!contour || contour.tagName.toLowerCase()!=='svg') return false
      const bleed=-parseFloat(getComputedStyle(contour).left), rect=field.getBoundingClientRect()
      return wash && getComputedStyle(wash).clipPath.startsWith('polygon(') &&
        [...wash.children].length===3 && [...wash.children].every((el,i)=>el.getAttribute('mask')?.includes('/assets/brush/'+['pigment','light','dark'][i]+'.') && getComputedStyle(el).color!=='rgb(0, 0, 0)') &&
        Math.abs(contour.getBoundingClientRect().width-rect.width-2*bleed)<1 &&
        Math.abs(contour.getBoundingClientRect().height-rect.height-2*bleed)<1 &&
-       svg.getAttribute('viewBox')==='0 0 4096 4096'
+       contour.getAttribute('viewBox')==='0 0 4096 4096'
    })
  // clientWidth/clientHeight round away the fraction before the four-point ceiling.
  const onairPaths=()=>id('onair-field').evaluate(el=>[...el.querySelectorAll('path')].map(p=>p.getAttribute('d')))
@@ -608,9 +610,10 @@ try {
    const ground=JSON.parse(execFileSync('bun',['-e',`import {groundPaint} from "./mobile/AutoradioLab/rothko-field.ts";const g=groundPaint("Sign in to ask Autoradio.|${dims}");const scale=(d,w,h)=>{const sx=4096/Math.max(1,w),sy=4096/Math.max(1,h);let px=0,py=0,ox=0,oy=0,a=0;return d.replace(/-?[0-9]+(?:\\.[0-9]+)?/g,t=>{const v=Number(t);if(a===0){a=1;px+=v;const n=Math.round(px*sx*1000);const r=n-ox;ox=n;return String(r/1000)}a=0;py+=v;const n=Math.round(py*sy*1000);const r=n-oy;oy=n;return String(r/1000)})};console.log(JSON.stringify({paths:g.coats.map(c=>scale(c.d,g.fullWidth,g.fullHeight)),view:"0 0 4096 4096"}))`],{cwd:path.resolve(import.meta.dirname,'../..')}))
    await page.waitForFunction(g=>{
      const contour=document.querySelector('[data-testid=notice-field] [data-testid=field-contour]')
-     const svgs=contour?[...contour.querySelectorAll(':scope > svg')]:[]
-     return svgs.length===g.paths.length && svgs.every(s=>s.getAttribute('viewBox')===g.view) &&
-       JSON.stringify(svgs.map(s=>s.querySelector('path')?.getAttribute('d')))===JSON.stringify(g.paths)
+     const paths=contour?[...contour.querySelectorAll(':scope > path')]:[]
+     return contour?.tagName?.toLowerCase()==='svg' && contour.getAttribute('viewBox')===g.view &&
+       paths.length===g.paths.length &&
+       JSON.stringify(paths.map(p=>p.getAttribute('d')))===JSON.stringify(g.paths)
    },ground)
    check(true,'signed-out card matches Exact 2 paths and view box over full-height Radio at '+width)
    await lensGeometry(false)
@@ -772,8 +775,11 @@ try {
    check(await tile.evaluate((el,colors)=>{
      const paths=[...el.querySelectorAll('path')]
      const wash=el.querySelector('[data-testid=field-strokes]')
-     return el.clientHeight===52 && paths.length===4 && paths.every((p,i)=>getComputedStyle(p).fill==='rgb('+colors[Math.min(i,2)]+')') &&
-       getComputedStyle(paths[3].parentElement).opacity==='1' && wash?.children.length===3 && getComputedStyle(wash).clipPath.startsWith('polygon(')
+     const fillRgb=p=>{const m=getComputedStyle(p).fill.match(/^rgba?\((\d+,\s*\d+,\s*\d+)/);return m?m[1]:''}
+     const fillAlpha=p=>{const m=getComputedStyle(p).fill.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([^)]+)\)$/);return m?Number(m[1]):1}
+     return el.clientHeight===52 && paths.length===4 && paths.every((p,i)=>fillRgb(p)===colors[Math.min(i,2)]) &&
+       paths.slice(0,3).every(p=>{const a=fillAlpha(p);return a>0 && a<1}) &&
+       getComputedStyle(paths[3]).fill==='rgb('+colors[2]+')' && getComputedStyle(paths[3].parentElement).opacity==='1' && wash?.children.length===3 && getComputedStyle(wash).clipPath.startsWith('polygon(')
    },colors),'Exact 2 dock colors, opaque body and clipped strokes '+address)
  }
  await id('launcher-first').getByTestId('menu-settings').waitFor()
@@ -1095,8 +1101,12 @@ try {
    check(await page.locator('[data-exact-leaving]').count()===0,'slow dismissal leaves no renderer copy')
    await id('appearance-menu').waitFor({state:'hidden'})
    await checkExit()
-   const coats=await id('onair-field').locator('path').evaluateAll(nodes=>nodes.map(el=>[getComputedStyle(el.parentElement).opacity,getComputedStyle(el).fill]))
-   check(coats.map(c=>+c[0]).every((v,i)=>Math.abs(v-[0.172,0.2692,0.8265736,1][i])<0.00001) && coats[3][1]==='rgb(86, 13, 19)' && await id('field-strokes').count()===0,'tier one keeps a solid Rothko body without washes')
+   const coats=await id('onair-field').locator('path').evaluateAll(nodes=>nodes.map(el=>{
+     const fill=getComputedStyle(el).fill
+     const m=fill.match(/^rgba\([^,]+,[^,]+,[^,]+,\s*([^)]+)\)$/)
+     return [m?Number(m[1]):1,fill]
+   }))
+   check(coats.map(c=>+c[0]).every((v,i)=>Math.abs(v-[0.172,0.2692,0.8265736,1][i])<0.005) && coats[3][1]==='rgb(86, 13, 19)' && await id('field-strokes').count()===0,'tier one keeps a solid Rothko body without washes')
  }
  check(!errors.length,'scoped assets, focus and page errors '+errors.join(', '))
 } finally {await browser.close()}

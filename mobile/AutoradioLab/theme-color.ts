@@ -28,3 +28,20 @@ export function parseColor(input: string): { rgb: [number, number, number]; a: n
 export function rgb(s: string): [number, number, number] | null { return parseColor(s)?.rgb ?? null; }
 /** The opacity a colour asks for (1 when it names none); 1 too for a string that is not a colour (rgb() refuses it before the gate looks at alpha). */
 export function alphaOf(s: string): number { return parseColor(s)?.a ?? 1; }
+/** Pre-bake an opacity into a #rgb or #rrggbb color as rgba(r, g, b, a) rounded to 4 decimals for cross-engine determinism. */
+export function withAlpha(color: string, alpha: number): string {
+  const a = Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha)) : 1;
+  if (a >= 1 || !color) return color;
+  const rounded = Math.round(a * 10000) / 10000;
+  if (rounded >= 1) return color;
+  const trimmed = color.trim();
+  const hex6 = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(trimmed);
+  if (hex6) {
+    return `rgba(${parseInt(hex6[1], 16)}, ${parseInt(hex6[2], 16)}, ${parseInt(hex6[3], 16)}, ${rounded})`;
+  }
+  const hex3 = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(trimmed);
+  if (hex3) {
+    return `rgba(${parseInt(hex3[1] + hex3[1], 16)}, ${parseInt(hex3[2] + hex3[2], 16)}, ${parseInt(hex3[3] + hex3[3], 16)}, ${rounded})`;
+  }
+  return color;
+}

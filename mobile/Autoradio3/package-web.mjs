@@ -177,7 +177,8 @@ export function scopedHTML(input) {
 [data-testid="theme-root"] [data-testid="mail-body"]{resize:none;caret-color:var(--focus-ink);font-size:max(var(--entry-minimum,17px),18px)!important}
 [data-testid="theme-root"] :is([data-testid="mail-body"],[data-testid="mail-to"],[data-testid="mail-subject"]):focus{outline:none;caret-color:var(--focus-ink)}
 /* Source colors depend on the cited text. The shared generator supplies
-   only computed hex colors, never arbitrary author CSS. */
+   only computed hex colors, never arbitrary author CSS. SourcePaintedField
+   preserves exact per-coat opacity on each coat's <svg>. */
 [data-testid="source-paint"] [data-testid="coat-body"]{fill:var(--field-body)!important}
 [data-testid="source-paint"] [data-testid="coat-undercoat"]{fill:var(--field-under)!important}
 [data-testid="source-paint"] [data-testid="coat-halo"]{fill:var(--field-halo)!important}
@@ -228,8 +229,10 @@ export function scopedHTML(input) {
  width:calc(100% + var(--field-extra))!important;
  height:calc(100% + var(--field-extra))!important;
 }
-/* Release GPU layers for minimized desktop frames while preserving DOM and scroll state,
-   and composite the visible desktop Paper scroller once instead of every story field layer. */
+/* Release GPU layers for frames covered by Paper or Reader on mobile, for Paper covered by Settings,
+   and for minimized desktop frames while preserving DOM, scroll state, and live Settings preview of Radio. */
+[data-testid="app-main"]:has(:is([data-testid="frame-paper"],[data-testid="frame-reader"]):not([inert])) [data-testid^="frame-"][inert] :is([data-testid="field-contour"],[data-testid="field-strokes"]),
+[data-testid="app-main"]:has([data-testid="frame-Settings"]:not([inert])) [data-testid="frame-paper"][inert] :is([data-testid="field-contour"],[data-testid="field-strokes"]){display:none!important}
 @media (min-width:840px){[data-testid^="frame-"][inert]{visibility:hidden!important;content-visibility:hidden!important}[data-testid="frame-paper"]:not([inert]) [data-testid="paper-page"]{transform:translateZ(0)}}
 /* Keep brushTiles' excess and seeded origins until measurement catches up. */
 [data-testid="field-contour"]~[data-testid="field-strokes"]>svg:first-child{
