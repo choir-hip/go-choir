@@ -293,6 +293,9 @@ func (s *Store) observeStoryBatchAfterCommit(batch *computerevent.ProjectionBatc
 				return
 			}
 			s.ogStore.NoteStoryKind(objectgraph.ObjectKind(head.ObjectKind))
+		case computerevent.ProjectionOpColdEdgeRetire:
+			// Neither mode removes a live document/revision pair.
+			continue
 		case computerevent.ProjectionOpColdPackRetire:
 			p, err := computerevent.DecodeColdPackRetire(op.Body)
 			if err != nil || p.ObjectKind == string(ogKindTexRev) {

@@ -397,6 +397,7 @@ URL_TABLE = [
     ("http://127.0.0.1:8087/health", True),
     ("localhost:8083/internal/vmctl/list", True),
     ("http://10.200.4.2:8085/internal/debug/pprof/procmem", False),
+    ("http://10.200.4.2:8085/internal/runtime/storage/retire-cold-edges", False),
     ("http://127.0.0.1:8085/internal/debug/pprof/procmem", False),
     ("http://127.0.0.1/internal/vmctl/list", False),
     ("http://127.0.0.1:80830/x", False),

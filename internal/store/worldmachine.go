@@ -88,6 +88,9 @@ func (s *Store) observeWorldMachineBatchAfterCommit(batch *computerevent.Project
 	byScope := map[worldmachine.Scope][]objectgraph.Object{}
 	for _, op := range batch.Ops {
 		switch strings.TrimSpace(op.Kind) {
+		case computerevent.ProjectionOpColdEdgeRetire:
+			// Snapshots derive relations from objects.
+			continue
 		case computerevent.ProjectionOpColdPackRetire:
 			p, err := computerevent.DecodeColdPackRetire(op.Body)
 			if err != nil {

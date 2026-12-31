@@ -39,6 +39,7 @@ func TestInGuestLoopbackCallerCannotActAsOwner(t *testing.T) {
 		{http.MethodPost, "/internal/runtime/hibernate/prepare", `{}`},
 		{http.MethodPost, "/internal/runtime/memory/cache-return", `{"mode":"idle","scope":"daemon"}`},
 		{http.MethodPost, "/internal/runtime/storage/retire-cold-pack", `{"computer_id":"c","batches":[]}`},
+		{http.MethodPost, "/internal/runtime/storage/retire-cold-edges", `{"computer_id":"c","batches":[]}`},
 		{http.MethodPost, "/internal/runtime/platform-update", `{}`},
 		{http.MethodPost, "/internal/runtime/runs/run-1/events?owner_id=owner-1", `{}`},
 		{http.MethodGet, "/internal/texture/documents/document-1", ""},

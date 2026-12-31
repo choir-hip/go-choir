@@ -117,19 +117,12 @@ func runApplyGuestPackPlan(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *guest != "" || !*dry {
-		u, err := url.Parse(*guest)
-		if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
-			u.Fragment != "" || u.Path != "" && u.Path != "/" || strings.HasSuffix(u.Host, ":") {
-			fmt.Fprintln(stderr, "expected --guest-url http://<private or loopback IP>[:port]")
+		endpoint, err := guestEndpoint(*guest, "/internal/runtime/storage/retire-cold-pack")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
 			return 2
 		}
-		ip, err := netip.ParseAddr(u.Hostname())
-		if err != nil || ip.Zone() != "" || !(ip.IsLoopback() || ip.IsPrivate()) {
-			fmt.Fprintln(stderr, "guest must be a private or loopback IP")
-			return 2
-		}
-		u.Path = "/internal/runtime/storage/retire-cold-pack"
-		*guest = u.String()
+		*guest = endpoint
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
@@ -286,4 +279,18 @@ func postGuestBatches(ctx context.Context, client *http.Client, endpoint string,
 		return 0, errors.New("invalid guest retirement report")
 	}
 	return report.ReclaimedPages, nil
+}
+
+func guestEndpoint(origin, path string) (string, error) {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.ForceQuery ||
+		u.Fragment != "" || u.Path != "" && u.Path != "/" || strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("expected --guest-url http://<private or loopback IP>[:port]")
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err != nil || ip.Zone() != "" || !(ip.IsLoopback() || ip.IsPrivate()) {
+		return "", errors.New("guest must be a private or loopback IP")
+	}
+	u.Path = path
+	return u.String(), nil
 }
