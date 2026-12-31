@@ -429,6 +429,13 @@ fn trackAt(tracks: Track[], at: number) -> Track:
 fn summaryOf(item: Track) -> Track:
   Track(imageUrl="", imageAlt="", imageCredit="", id=item.id, title=item.title, dek=item.dek, route=item.route, clipVersion=0, articleRevision=item.articleRevision, show="Autopaper", episodeTitle=(item.dek == "" ? "Headline" : "Story summary"), quote=item.dek, record="", start=0, end=0, durationSeconds=0)
 
+type SpeechBody = { content: string, render_model: RenderBlock[] }
+type SpeechInput = { route: ResolvedRoute, publication: ResolvedPublication, version: ResolvedVersion, artifact: SpeechBody }
+
+// Keep nested document markup out of the host argument for narration.
+fn speechInput(view: Resolved) -> SpeechInput:
+  SpeechInput(route=view.route, publication=view.publication, version=view.version, artifact=SpeechBody(content=view.artifact.content, render_model=view.artifact.render_model))
+
 fn voiceSampleText(id: string, label: string) -> string:
   id == "auto" ? "Autoradio rotates naturally across studio voices. This is how a briefing sounds." : `Hi, I'm ${label}. This is how Autoradio sounds with my voice.`
 
@@ -2299,7 +2306,7 @@ component App:
   resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice, current.route, current.articleRevision, speechChunk, current.title, current.dek) when page.platform == "web" && hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive speechRoute = page.platform != "web" && hasTrack && current.record == "" && current.articleRevision > 0 && !isVideo ? `${current.route}/v${current.articleRevision}` : ""
   resource speechView = resolveStory(speechRoute, 0) when speechRoute != "" as shape Resolved else empty()
-  resource spokenArticle = narrationTexts([current], [speechView]) when speechRoute != "" && !pending(speechView) && !failed(speechView) as shape string[] else empty()
+  resource spokenArticle = narrationTexts([current], [speechInput(speechView)]) when speechRoute != "" && !pending(speechView) && !failed(speechView) as shape string[] else empty()
   derive spokenReady = speechRoute == "" || (!pending(speechView) && !pending(spokenArticle))
   derive spokenText = speechRoute != "" && spokenReady && !failed(speechView) && !failed(spokenArticle) ? (spokenArticle.at(0) ?? "") : ""
   derive nativeDeckReady = page.platform != "web" && hasTrack && !isVideo && playSeq > 0 && status != "Failed" && status != "Finished"
@@ -2317,7 +2324,7 @@ component App:
   derive nativeQueueRows = page.platform != "web" && playSeq > 0 ? upcoming.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8) : []
   derive nativePrefetchRoutes = nativeQueueRows.filter(t => t.record == "" && t.route != "" && t.articleRevision > 0).slice(0, 2).map(t => `${t.route}/v${t.articleRevision}`)
   resource queueViews = resolveStory(route, 0) for route in nativePrefetchRoutes as shape Resolved
-  resource queueSpokenTexts = narrationTexts(nativeQueueRows, queueViews) when nativeQueueRows.length > 0 as shape string[] else empty()
+  resource queueSpokenTexts = narrationTexts(nativeQueueRows, queueViews.map(v => speechInput(v))) when nativeQueueRows.length > 0 as shape string[] else empty()
   derive queuePrefetchGen = queueSpokenTexts.map(t => t.length).join("|")
   derive safeQueueSpoken = !pending(queueSpokenTexts) && !failed(queueSpokenTexts) ? queueSpokenTexts : []
   derive nativeQueueSig = page.platform != "web" && playSeq > 0 ? `${upcoming.slice(0, 8).map(t => t.id).join("|")}|${queuePrefetchGen}` : ""

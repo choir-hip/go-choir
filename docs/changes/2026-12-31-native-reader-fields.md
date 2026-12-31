@@ -26,3 +26,8 @@ unchanged and size mobile paint with the controls. Full audio proof pending.
 The Web staging pass removed the existing reading class from three
 account deletion paragraphs. The original palette labels used system
 type. Check both cases against the generated Web and mobile contracts.
+
+Exact Web refused the whole nested Reader document as a narration list
+argument at depth 33. Pass only the fields speech consumes. The iPhone
+simulator played the reported story for 91 seconds and advanced to the
+next after the first full text fetch.
