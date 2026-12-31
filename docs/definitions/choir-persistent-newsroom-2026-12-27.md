@@ -237,6 +237,34 @@ revocation. On staging observe ordinary arrivals, one real desk program
 edit and the resulting reader views across Front and all categories.
 Do not interrupt live desks to simulate failure.
 
+### Test a hierarchy of ranking programs
+
+The editor's primary work is maintaining the program. Test whether Front
+can consume rankings produced by category Textures and return a new order
+of individual current stories without an editorial wake. Each category
+supplies stable story IDs, ordinal positions, cardinal judgments and the
+forecast references behind those judgments. Preserve the category revision
+as evidence. Do not render it as a story. The existing [live sample](../problems/live-front-story-reads-2026-12-31.md#current-links-with-a-stalled-selection)
+shows why publication identity matters across categories.
+
+Treat each desk's numeric scale as local until tested. Replay the same
+cutoffs with rank alone, then with calibrated magnitudes, then with
+category weights in the Exact source. Keep explicit placements, rights,
+withdrawals and tie handling constant. Hold out later periods. Compare
+misses, source depth and consequential thinly reported stories against
+the same independent rubric. No quota per category and no reward for a
+story simply appearing on several desks. Preserve each contributing path
+when merging a publication into one slot.
+
+For credit assignment, freeze the programs and inputs that preceded an
+outcome. Replay with one changed prediction, category order or Front weight
+at a time. Record which change would have altered placement. Distinguish
+a missed observation, a poor estimate and a composition error. These are
+counterfactual checks, not proof that the alternative would have changed
+the world. Return the measured outcomes to each responsible desk through
+the four strokes. Require a later decision to cite the lesson and test
+any learned weight on unseen cases. Do not assume a differentiable program.
+
 ### Importance is the value. Forecast observable criteria.
 
 The editorial question is what deserves a reader's attention and why.

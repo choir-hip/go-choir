@@ -55,3 +55,28 @@ Exercise the same real edition before and after archiving the first
 selection. Both responses must agree on the surviving story version in
 the artifact, top-level source and card, with the original manifest
 available only for the unchanged edition.
+
+## Current links with a stalled selection
+
+At 21:17 UTC on December 31, staging 795b4e84496c still served Front v7.
+Reading all ten section IDs from the public Front directory and then each
+desk Texture yielded 43 category placements for 38 distinct publication
+IDs. All three Front stories appeared in World v8 (ranks 1, 4 and 10).
+The third also ranked 3 in US v6 and 2 in Politics v2. World v8 already
+included a 20:47 UTC story when the newest Front story was from 16:52.
+The link repair makes corrections visible. It cannot change membership.
+
+Each category emitted a rank and a numeric prominence for every entry.
+The first-place values ranged from 0.68 in Health to 1.00 in World.
+The edition validator checks rank sequence, unique publication IDs and a
+unit interval for prominence. It cannot establish a shared scale. These
+reads were sequential and reveal neither why an editor selected a story
+nor whether Front received each nomination.
+
+Failure cases for the next isolated replay. A shared publication must
+not take multiple slots or count as independent corroboration. Changing
+a category score with order fixed must be distinguishable from swapping
+two ranks. A quiet desk's lead must not automatically outrank another
+desk's second story. A missing category update must not be treated as
+evidence against a story. A category or Front outage must not require
+a model call to serve the next program result.
