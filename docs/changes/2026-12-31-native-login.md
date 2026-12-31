@@ -12,3 +12,5 @@ Replaced: Browser-only transport assumptions and flat input backgrounds in nativ
 Proof: Native auth Bun tests and an Exact worker fixture through challenge, finish and owner resolution passed. Device confirmation pending. No server, session rules or web login changes.
 
 Undo: Revert the client change and distribute a replacement build.
+
+Paper on the same iPhone build also let a horizontal gesture shift the masthead and cards out of view. Explicitly confine the outer scroll to the vertical axis while retaining the horizontal section strip. Replace the justified native headline with left alignment. Device proof pending. Revert the Paper commit separately to undo.

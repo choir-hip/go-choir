@@ -67,3 +67,9 @@ test('launcher and bar use shared veil geometry, contrast and brush colors', () 
     }
   }
 })
+
+test('Paper scrolls vertically while its sections keep their horizontal viewport', async () => {
+  const ui = await Bun.file(import.meta.dir + '/app.contract').text()
+  expect(ui).toMatch(/scroll .*testId="paper-page" overflow-x="hidden" overflow-y="auto"/)
+  expect(ui).toMatch(/scroll testId="paper-sections".*overflow-x="auto" overflow-y="hidden"/)
+})

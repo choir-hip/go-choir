@@ -4114,7 +4114,7 @@ component App:
                                           text line.text testId="spoken-words" class=theme.read font-size=17 font-weight=400 flex=1 min-width=0 line-height=1.45 text-align="left" color=theme.fg overflow-wrap="anywhere"
 
                   if e.name == "paper" && e.id == paperEntryId:
-                    scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
+                    scroll navigationKey=`${e.id}` position="absolute" inset=0 width="100%" height="100%" id="paper-scroll" testId="paper-page" overflow-x="hidden" overflow-y="auto" opacity=(!desktop && frontWindow != "paper" ? 0 : 1) background-color=(colorField ? "transparent" : theme.paper):
                       column width="100%" align-items="center" padding=(desktop ? "48px 18px 144px" : "calc(env(safe-area-inset-top) + 6px) 18px 144px") overflow-x="clip" box-sizing="border-box":
                         column width="100%" max-width=1140 gap=8 testId="paper-edition":
                           row testId="paper-mast" width="100%" align-items="center" justify-content="space-between":
@@ -4168,7 +4168,7 @@ component App:
                                       PaintedField(tag=`paper-field-${n}`, layers=paperRowLayers, measure=rowSize, body="transparent")
                                   button id=`front-${story.route}` disabled=(story.articleRevision <= 0) press=readFront(story.route, `${story.route}/v${story.articleRevision}`) testId=`paper-read-${n}` aria-label=`Read ${story.title}` width="100%" appearance="none":
                                     column testId=`story-layout-${n}` width="100%" align-items="start" gap=6 padding="0" box-sizing="border-box":
-                                      text story.title class=theme.read font-size=(story.route == leadRoute ? (leadWidth > 850 ? 36 : leadWidth > 540 ? 30 : 25) : 20) font-weight=700 color=theme.fg text-align="justify" width="100%" line-height=1.18
+                                      text story.title class=theme.read font-size=(story.route == leadRoute ? (leadWidth > 850 ? 36 : leadWidth > 540 ? 30 : 25) : 20) font-weight=700 color=theme.fg text-align=(page.platform == "web" ? "justify" : "left") width="100%" line-height=1.18
                                       if story.imageUrl != "":
                                         column testId=`paper-figure-${n}` width="100%" gap=4:
                                           image story.imageUrl testId=`paper-art-${n}` width="100%" height=(viewport.height <= 600 && !desktop ? 140 : story.route == leadRoute ? 224 : 164) object-fit="contain" aria-label=story.imageAlt
