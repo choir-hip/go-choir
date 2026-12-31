@@ -144,11 +144,26 @@ func TestDeskBackfill(t *testing.T) {
 	for _, section := range []string{"technology/ai", "technology", ""} {
 		e.Section = section
 		if section == "" {
-			e.Omissions = []types.FrontEditionOmission{{PublicationID: types.StoryPublicationID("paper-owner", "omit"), Reason: "Routine"}}
+			e.Omissions = []types.FrontEditionOmission{{PublicationID: types.StoryPublicationID("paper-owner", "omit"), Reason: "private-editorial-reason"}}
 		}
 		if err := s.publishDesk(ctx, "paper-owner", "paper", e); err != nil {
 			t.Fatal(err)
 		}
+	}
+	desk, _, _, err := s.readDesk(ctx, "front", nil)
+	if err != nil || desk == nil {
+		t.Fatal(err)
+	}
+	bundle, err := s.GetPublicationBundleByRoute(ctx, desk.RoutePath+"/v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(public), "private-editorial-reason") || strings.Contains(string(public), e.Omissions[0].PublicationID) {
+		t.Fatal("editorial omission leaked in public bundle")
 	}
 	for _, section := range []string{"technology", "tech_ai", ""} {
 		page := sectionPage(t, s, 3, "", section)

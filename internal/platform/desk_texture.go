@@ -25,15 +25,15 @@ type DeskLink struct {
 }
 
 type DeskMetadata struct {
-	DeskSlug       string                       `json:"desk_slug"`
-	ParentDeskSlug string                       `json:"parent_desk_slug"`
-	ChildDeskSlugs []string                     `json:"child_desk_slugs"`
-	Children       []DeskLink                   `json:"children"`
-	Entries        []types.FrontEditionEntry    `json:"entries"`
-	Omissions      []types.FrontEditionOmission `json:"omissions,omitempty"`
-	ThreeCast      *types.DeskCastSummary       `json:"three_cast"`
-	DecisionID     string                       `json:"decision_id"`
-	DecisionHash   string                       `json:"decision_hash"`
+	DeskSlug       string                    `json:"desk_slug"`
+	ParentDeskSlug string                    `json:"parent_desk_slug"`
+	ChildDeskSlugs []string                  `json:"child_desk_slugs"`
+	Children       []DeskLink                `json:"children"`
+	Entries        []types.FrontEditionEntry `json:"entries"`
+	omittedIDs     []string                  // private, only persisted on versionMetadata
+	ThreeCast      *types.DeskCastSummary    `json:"three_cast"`
+	DecisionID     string                    `json:"decision_id"`
+	DecisionHash   string                    `json:"decision_hash"`
 }
 
 type DeskTexture struct {
@@ -223,7 +223,10 @@ func (s *Service) publishDesk(ctx context.Context, owner, computer string, e typ
 	if err != nil {
 		return err
 	}
-	d := &DeskMetadata{DeskSlug: slug, ParentDeskSlug: types.ParentDesk(slug), Entries: e.Entries, Omissions: e.Omissions, DecisionID: e.EditionID, DecisionHash: sha256Hex(mustJSONRaw(e)), ThreeCast: e.ThreeCast}
+	d := &DeskMetadata{DeskSlug: slug, ParentDeskSlug: types.ParentDesk(slug), Entries: e.Entries, DecisionID: e.EditionID, DecisionHash: sha256Hex(mustJSONRaw(e)), ThreeCast: e.ThreeCast}
+	for _, om := range e.Omissions {
+		d.omittedIDs = append(d.omittedIDs, om.PublicationID)
+	}
 	revision := 1
 	for _, h := range heads {
 		if h.DeskSlug == slug {
@@ -346,7 +349,7 @@ func (s *Service) readDesk(ctx context.Context, slug string, after *frontCursor)
 				bodyDoc, sourceEntities = rebuiltDoc, rebuiltEntities
 			}
 		}
-		filtered.Omissions = nil // Omission reasons are not part of the public Texture.
+		d.omittedIDs = pin.vm.DeskOmittedIDs
 		return &DeskTexture{raw: d, DeskMetadata: filtered, Version: h.Version, VersionID: pin.vm.PublicationVersionID, RoutePath: h.RoutePath, BodyDoc: bodyDoc, SourceEntities: sourceEntities}, stories, heads, nil
 	}
 	return nil, nil, heads, nil
@@ -401,12 +404,12 @@ func (s *Service) deskPage(ctx context.Context, section string, limit int, after
 			return page, nil
 		}
 	}
-	excluded := make(map[string]bool, len(d.raw.Entries)+len(d.raw.Omissions))
+	excluded := make(map[string]bool, len(d.raw.Entries)+len(d.raw.omittedIDs))
 	for _, r := range d.raw.Entries {
 		excluded[r.PublicationID] = true
 	}
-	for _, om := range d.raw.Omissions {
-		excluded[om.PublicationID] = true
+	for _, om := range d.raw.omittedIDs {
+		excluded[om] = true
 	}
 	tailSection := d.DeskSlug
 	switch tailSection {

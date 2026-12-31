@@ -46,3 +46,8 @@ the first World and Business pages respectively. Malaysia's cabinet
 appeared in US. Health led with a ransomware claim, and Technology led
 with ReactOS. These are placement observations. Inspect the relevant
 assignments and reports before attributing them to routing or selection.
+
+Failure list for the orange backfill correction. Shared desk metadata
+is embedded in the public manifest. A reason or excluded ID in a resolved
+bundle discloses the editor's private selection. Keep exclusion IDs in
+version metadata alone and check the public bundle before pagination.
