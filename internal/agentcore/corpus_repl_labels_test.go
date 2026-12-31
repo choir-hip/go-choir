@@ -15,7 +15,7 @@ func TestCorpusVerbsLabelTheRunByWhatTheyReturn(t *testing.T) {
 	if !ok || !texts.Has(types.OwnerPrivateLabel("capture")) || !texts.Has(types.LabelWorldUntrusted) {
 		t.Fatalf("corpus texts labels %v", texts)
 	}
-	for _, a := range []yaegikernel.BrokerAction{yaegikernel.ActionCorpusCaptures, yaegikernel.ActionCorpusNear, yaegikernel.ActionCorpusEdges} {
+	for _, a := range []yaegikernel.BrokerAction{yaegikernel.ActionCorpusCaptures, yaegikernel.ActionCorpusNear, yaegikernel.ActionCorpusEdges, yaegikernel.ActionRelatedStories, yaegikernel.ActionReadStory} {
 		got, ok := egressReadLabels(a, nil, nil)
 		if !ok || got.Has(types.OwnerPrivateLabel("capture")) || !got.Has(types.LabelWorldUntrusted) {
 			t.Fatalf("%s labels %v", a, got)

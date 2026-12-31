@@ -56,7 +56,7 @@ var allActions = []BrokerAction{
 	ActionSourceAPI, ActionReadCapture, ActionSearchWireCorpus, ActionResearch, ActionReadEvidence,
 	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories,
 	ActionRelate, ActionRequestLease, ActionTextureSearch, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
-	ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionTextureCheck,
+	ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory, ActionTextureCheck,
 	ActionEntityVisual, ActionWikiQuery, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage,
 }
 
@@ -111,7 +111,7 @@ func decodePayloads(raw json.RawMessage) {
 		&ReadCapturePayload{}, &SearchWireCorpusPayload{}, &ReadEvidencePayload{}, &ListEvidencePayload{},
 		&GetRunMemoryEntryPayload{}, &SearchStartPayload{}, &System1Payload{}, &RelatePayload{}, &RelateStoriesPayload{},
 		&ObjectGetPayload{}, &ObjectListPayload{}, &TextureSearchPayload{},
-		&CorpusCapturesPayload{}, &CorpusTextsPayload{}, &CorpusNearPayload{}, &CorpusEdgesPayload{}, &EntityVisualPayload{}, &WikiQueryPayload{},
+		&CorpusCapturesPayload{}, &CorpusTextsPayload{}, &CorpusNearPayload{}, &CorpusEdgesPayload{}, &RelatedStoriesPayload{}, &ReadStoryPayload{}, &EntityVisualPayload{}, &WikiQueryPayload{},
 		&ImageSearchPayload{}, &ViewImagePayload{}, &ForecastImagePayload{}, &ImagePriorsPayload{}, &SelectStoryImagePayload{}, &RefuseStoryImagePayload{}} {
 		_ = json.Unmarshal(raw, dst)
 	}

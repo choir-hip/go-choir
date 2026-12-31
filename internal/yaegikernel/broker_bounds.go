@@ -69,20 +69,22 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 	ActionSearchStart: {"query": strMax(8192), "verb": strMax(32),
 		"earlier": numRange(0, 1e6), "returned": numRange(0, 1e6), "tried": numRange(0, 1e6), "read": numRange(0, 1e6),
 		"outlets": numRange(0, 1e6)},
-	ActionSearchWireCorpus:  {"query": strMax(8192), "limit": numRange(0, 1000)},
-	ActionCorpusCaptures:    {"since": strMax(64), "until": strMax(64), "source_id": strMax(256), "kind": strMax(16), "cursor": strMax(MaxCorpusCursorBytes), "limit": numRange(0, 5000)},
-	ActionCorpusTexts:       {"max_chars": numRange(0, 200000)},
-	ActionCorpusNear:        {"of": strMax(8192), "k": numRange(0, 500), "since": strMax(64), "until": strMax(64)},
-	ActionCorpusEdges:       {"ref": strMax(256)},
-	ActionTextureSearch:     {"query": strMax(8192), "limit": numRange(0, 1000)},
-	ActionTextureCheck:      {"edits": strMax(maxPayloadString), "body_doc": strMax(maxPayloadString), "source_entities": strMax(maxPayloadString)},
-	ActionReadCapture:       {"capture_id": strMax(256), "from_block": numRange(0, 1_000_000), "max_chars": numRange(0, 1_000_000)},
-	ActionPollSource:        {"source_id": strMax(256), "max_items": numRange(0, 1000)},
-	ActionSourceAPI:         {"provider": strMax(128), "endpoint": strMax(256)},
-	ActionEntityVisual:      {"entity": strMax(512)},
-	ActionWikiQuery:         {"site": strMax(64)},
-	ActionImageSearch: {"query": strMax(8192), "limit": numRange(0, 50)},
-	ActionViewImage:   {},
+	ActionSearchWireCorpus: {"query": strMax(8192), "limit": numRange(0, 1000)},
+	ActionCorpusCaptures:   {"since": strMax(64), "until": strMax(64), "source_id": strMax(256), "kind": strMax(16), "cursor": strMax(MaxCorpusCursorBytes), "limit": numRange(0, 5000)},
+	ActionCorpusTexts:      {"max_chars": numRange(0, 200000)},
+	ActionCorpusNear:       {"of": strMax(8192), "k": numRange(0, 500), "since": strMax(64), "until": strMax(64)},
+	ActionCorpusEdges:      {"ref": strMax(256)},
+	ActionRelatedStories:   {"query": strMax(8192), "limit": numRange(0, 100)},
+	ActionReadStory:        {"ref": strMax(512), "max_chars": numRange(0, 200000)},
+	ActionTextureSearch:    {"query": strMax(8192), "limit": numRange(0, 1000)},
+	ActionTextureCheck:     {"edits": strMax(maxPayloadString), "body_doc": strMax(maxPayloadString), "source_entities": strMax(maxPayloadString)},
+	ActionReadCapture:      {"capture_id": strMax(256), "from_block": numRange(0, 1_000_000), "max_chars": numRange(0, 1_000_000)},
+	ActionPollSource:       {"source_id": strMax(256), "max_items": numRange(0, 1000)},
+	ActionSourceAPI:        {"provider": strMax(128), "endpoint": strMax(256)},
+	ActionEntityVisual:     {"entity": strMax(512)},
+	ActionWikiQuery:        {"site": strMax(64)},
+	ActionImageSearch:      {"query": strMax(8192), "limit": numRange(0, 50)},
+	ActionViewImage:        {},
 	ActionForecastImage: {
 		"stage": strMax(32), "section": strMax(128), "expected_fit": numRange(0, 1),
 		"expected_multi_photo": numRange(0, 1), "predicted_action": strMax(32),
@@ -115,10 +117,11 @@ var payloadBounds = map[BrokerAction]map[string]payloadFieldBound{
 // payloadListBounds limit the number of elements of a top-level array field
 // and the length of each string element.
 var payloadListBounds = map[BrokerAction]map[string]struct{ n, elemLen int }{
-	ActionImageSearch:   {"entities": {16, 256}},
-	ActionViewImage:     {"candidate_ids": {6, 512}},
-	ActionForecastImage: {"entities": {16, 256}, "candidate_ids": {6, 512}},
-	ActionCorpusTexts: {"ids": {200, 256}},
+	ActionImageSearch:    {"entities": {16, 256}},
+	ActionViewImage:      {"candidate_ids": {6, 512}},
+	ActionForecastImage:  {"entities": {16, 256}, "candidate_ids": {6, 512}},
+	ActionCorpusTexts:    {"ids": {200, 256}},
+	ActionRelatedStories: {"seed_refs": {16, 256}},
 	ActionRequestLease: {
 		"grants":         {maxLeaseListItems, 128},
 		"refs":           {maxLeaseListItems, 256},
@@ -247,7 +250,7 @@ func ValidatePayload(action BrokerAction, raw json.RawMessage) error {
 	// case-insensitive struct decoder cannot bypass validation.
 	switch action {
 	case ActionRead, ActionReadCapture, ActionSearchStart, ActionSearchWireCorpus, ActionTextureSearch,
-		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges:
+		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory:
 		var envelope map[string]json.RawMessage
 		if json.Unmarshal(raw, &envelope) == nil {
 			for k, expRaw := range envelope {

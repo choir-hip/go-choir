@@ -596,7 +596,7 @@ func (rt *Runtime) resolveEventsWithOptions(ctx context.Context, ownerID, comput
 	report.vec = rt.eventNeighbours(ctx, ownerID, computerID, waiting)
 	rt.eventFetchUnmappedPeers(ctx, ownerID, computerID, idx, waiting, report.vec)
 	if len(waiting) > 0 {
-		report.stories = rt.eventStoryCandidates(ctx, ownerID, computerID)
+		report.stories = rt.eventStoryCandidatesFor(ctx, ownerID, computerID, waiting)
 	}
 	report.VecDur = time.Since(phase)
 	phase = time.Now()

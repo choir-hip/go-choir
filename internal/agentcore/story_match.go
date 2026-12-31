@@ -46,7 +46,19 @@ const (
 	eventStoryScan          = 240
 	eventStoryHeadlineRunes = 200
 	eventStoryTextRunes     = 240
+	// The tri-modal shortlist widens the matchable horizon to 168h so a
+	// story pushed past the 60 chronological slots by newer unrelated stories
+	// still matches by BM25, object graph or vector; at most
+	// eventStoryMatchLimit matches are prepended ahead of the chronological
+	// list (deduped by doc id) in the same single Jev call.
+	eventStoryMatchHorizon    = 168 * time.Hour
+	eventStoryMatchLimit      = 12
+	eventStoryMatchPerChannel = 12
 )
+
+// eventStoryMatchTimeout bounds the tri-modal candidate lookup of one flush;
+// it fails open to the chronological list when corpusd or a channel is slow.
+var eventStoryMatchTimeout = 4 * time.Second
 
 // storyCandidate is one held story as a flush offers it to Jev.
 type storyCandidate struct {
@@ -54,6 +66,24 @@ type storyCandidate struct {
 	// Headline, MainPoint and Lede are the opening Cast's own words.
 	Headline, MainPoint, Lede string
 	Updated                   time.Time
+	// Signals are the tri-modal retrieval channels that matched this story
+	// (bm25, vector, graph); empty for the chronological scan. Never shown to
+	// Jev.
+	Signals []string
+}
+
+// storyOpeningOfferable reports whether an opening Cast makes story offerable
+// to Jev and the router: live publish-auto, admitter-opened, no owner-private
+// label beyond publish-auto's own.
+func storyOpeningOfferable(story store.StoryDocument, opening *types.CommitmentRecord, ownerID string) bool {
+	trajectory := story.Trajectory
+	if !types.StoryPublishesAuto(trajectory) || trajectory.SubjectRefs[types.StoryRefOriginDesk] != deskmanifest.AdmitterName() {
+		return false
+	}
+	if opening == nil || opening.Cast == nil || opening.Cast.Publish != types.CastPublishAuto || !castFromAdmitter(*opening, ownerID) {
+		return false
+	}
+	return onlyPublishAutoPrivate(opening.Provenance.Labels)
 }
 
 // storyOpeningIfOfferable returns a live story's opening Cast when the story
@@ -68,13 +98,10 @@ func (rt *Runtime) storyOpeningIfOfferable(ctx context.Context, ownerID, compute
 		return nil, false, nil
 	}
 	opening, err := rt.store.GetCommitmentRecord(ctx, ownerID, computerID, openingID)
-	if err != nil {
-		return nil, false, err
+	if err != nil || opening == nil {
+		return opening, false, err
 	}
-	if opening == nil || opening.Cast == nil || opening.Cast.Publish != types.CastPublishAuto || !castFromAdmitter(*opening, ownerID) {
-		return nil, false, nil
-	}
-	if !onlyPublishAutoPrivate(opening.Provenance.Labels) {
+	if !storyOpeningOfferable(story, opening, ownerID) {
 		return nil, false, nil
 	}
 	return opening, true, nil
@@ -131,9 +158,32 @@ func storyCandidateOf(doc types.Document, opening types.CommitmentRecord) (story
 // eventStoryCandidates are the recent stories one flush offers, newest first.
 // Keep only checked openings, even if a later lookup fails.
 func (rt *Runtime) eventStoryCandidates(ctx context.Context, ownerID, computerID string) []storyCandidate {
+	return rt.eventStoryCandidatesFor(ctx, ownerID, computerID, nil)
+}
+
+// eventStoryCandidatesFor is eventStoryCandidates for one waiting capture
+// batch: up to eventStoryMatchLimit tri-modal matches (BM25 keywords + object
+// graph + pgvector, verified locally through storyOpeningIfOfferable) are
+// prepended ahead of up to eventStoryCandidates newer chronological stories,
+// deduplicated by doc id. Retrieval is bounded and fails open.
+func (rt *Runtime) eventStoryCandidatesFor(ctx context.Context, ownerID, computerID string, waiting []eventInput) []storyCandidate {
 	ctx, cancel := context.WithTimeout(withKernelReader(ctx), eventStoryListTimeout)
 	defer cancel()
-	out := make([]storyCandidate, 0, eventStoryCandidates)
+	out := make([]storyCandidate, 0, eventStoryCandidates+eventStoryMatchLimit)
+	seen := map[string]bool{}
+	if len(waiting) > 0 {
+		for _, c := range rt.eventStoryMatchesForBatch(ctx, ownerID, computerID, waiting) {
+			if c.DocID == "" || seen[c.DocID] {
+				continue
+			}
+			seen[c.DocID] = true
+			out = append(out, c)
+			if len(out) >= eventStoryMatchLimit {
+				break
+			}
+		}
+	}
+	recentAdded := 0
 	err := rt.store.VisitRecentStoryDocuments(ctx, ownerID, computerID, time.Now().UTC().Add(-eventStoryHorizon), eventStoryScan, eventStoryCandidates, func(story store.StoryDocument) bool {
 		opening, ok, err := rt.storyOpeningIfOfferable(ctx, ownerID, computerID, story)
 		if err != nil {
@@ -143,15 +193,103 @@ func (rt *Runtime) eventStoryCandidates(ctx context.Context, ownerID, computerID
 		if !ok {
 			return true
 		}
-		if c, ok := storyCandidateOf(story.Document, *opening); ok {
+		if c, ok := storyCandidateOf(story.Document, *opening); ok && !seen[c.DocID] {
+			seen[c.DocID] = true
 			out = append(out, c)
+			recentAdded++
 		}
-		return len(out) < eventStoryCandidates && ctx.Err() == nil
+		return recentAdded < eventStoryCandidates && ctx.Err() == nil
 	})
 	if err != nil {
 		log.Printf("event layer: story candidate scan stopped after %d eligible stories: %v", len(out), err)
 	}
 	return out
+}
+
+// eventStoryMatchesForBatch runs the tri-modal published-story retriever for
+// the waiting captures, maps hits to this computer's live stories in the
+// widened 168h horizon, and verifies every candidate through its opening Cast
+// (fail closed: foreign, private or non-offerable stories are dropped).
+func (rt *Runtime) eventStoryMatchesForBatch(ctx context.Context, ownerID, computerID string, waiting []eventInput) []storyCandidate {
+	q := relatedStoryQueryFromWaiting(waiting)
+	if strings.TrimSpace(q.Query) == "" && len(q.CaptureIDs) == 0 {
+		return nil
+	}
+	mctx, cancel := context.WithTimeout(ctx, eventStoryMatchTimeout)
+	defer cancel()
+	res := rt.retrieveRelatedStories(mctx, ownerID, computerID, q)
+	if len(res.Stories) == 0 {
+		return nil
+	}
+	var out []storyCandidate
+	seen := map[string]bool{}
+	for _, hit := range res.Stories {
+		if len(out) >= eventStoryMatchLimit {
+			break
+		}
+		docID := strings.TrimSpace(hit.DocID)
+		if docID == "" || seen[docID] {
+			continue
+		}
+		story, ok, err := rt.store.LiveStoryDocument(ctx, ownerID, computerID, docID)
+		if err != nil || !ok {
+			continue
+		}
+		opening, ok, err := rt.storyOpeningIfOfferable(ctx, ownerID, computerID, story)
+		if err != nil || !ok {
+			continue
+		}
+		c, ok := storyCandidateOf(story.Document, *opening)
+		if !ok {
+			continue
+		}
+		c.Signals = append([]string(nil), hit.Signals...)
+		seen[docID] = true
+		out = append(out, c)
+	}
+	return out
+}
+
+// relatedStoryQueryFromWaiting builds the tri-modal query and capture seeds
+// from one flush's waiting captures (bounded to the first few).
+func relatedStoryQueryFromWaiting(waiting []eventInput) relatedStoryQuery {
+	q := relatedStoryQuery{Limit: eventStoryMatchLimit}
+	parts := make([]string, 0, 16)
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		k := strings.ToLower(s)
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		parts = append(parts, s)
+	}
+	for i, in := range waiting {
+		if i >= 8 {
+			break
+		}
+		if id := strings.TrimSpace(in.Item.CaptureID); id != "" && len(q.CaptureIDs) < 12 {
+			q.CaptureIDs = append(q.CaptureIDs, id)
+		}
+		add(clipRunes(in.Item.Title, 200))
+		if i < 5 {
+			add(clipRunes(in.Item.Summary, 240))
+		}
+	}
+	for _, in := range waiting {
+		if len(parts) >= 24 {
+			break
+		}
+		for _, e := range wmExtractCaptureMentions(in.Item.Title, in.Item.Summary) {
+			add(e)
+		}
+	}
+	q.Query = clipRunes(strings.Join(parts, " "), 2000)
+	return q
 }
 
 // storyMatchable reports whether a matched story may still be acted on: the

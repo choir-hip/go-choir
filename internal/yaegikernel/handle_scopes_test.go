@@ -89,6 +89,7 @@ var verbDispatch = map[string]BrokerAction{
 	"CheckWrite":     ActionTextureCheck,
 	"CheckWriteV2":   ActionTextureCheck,
 	"CorpusCaptures": ActionCorpusCaptures, "CorpusTexts": ActionCorpusTexts, "CorpusNear": ActionCorpusNear, "CorpusEdges": ActionCorpusEdges,
+	"RelatedStories": ActionRelatedStories, "ReadStory": ActionReadStory,
 	"EntityVisual": ActionEntityVisual, "WikiQuery": ActionWikiQuery,
 	"SearchImages": ActionImageSearch, "ViewImage": ActionViewImage, "ForecastImage": ActionForecastImage, "ImagePriors": ActionImagePriors, "SelectStoryImage": ActionSelectStoryImage, "RefuseStoryImage": ActionRefuseStoryImage,
 }

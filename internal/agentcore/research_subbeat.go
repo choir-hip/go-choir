@@ -31,8 +31,9 @@ import (
 const (
 	runMetadataResearchSubbeat      = "research_subbeat"
 	maxPeerSubbeatCastsPerHostRound = 3
+	researchSubbeatRelatedMax       = 10
 
-	subbeatResearchInboxPrompt = "Your inbox has a host or peer research assignment for your persistent subbeat Research desk: read it with choir.Records() (each record has seq, kind, from, objective and body; a host subbeat assignment Cast carries assignment_id, subbeat, question, optional candidate_story_id and verified evidence capture_ids; a peer subbeat Cast from research:subbeat:<peer> asks for cross-subbeat context through the four-stroke protocol). The first message normally opens with your continuing beat 3-cast (pastcast/nowcast/forecast) and a corpus brief for the assigned question and evidence, or a sentence saying why there is none; if neither is there, search the corpus yourself first. Start from what the brief holds, read every assigned and cited capture with choir.ReadCapture(capture_id), read individual factors of peer or story 3-casts when helpful with choir.ReadDeskCast(desk_id, \"pastcast\"|\"nowcast\"|\"forecast\"), search this computer's corpus (including published Textures at exact revisions) with choir.SearchWireCorpus and choir.Read(read_url) for what the brief lacks, then search the web with choir.SearchAll only for what the corpus lacks, and read every page before citing it. When a development spans another subbeat and you need context from that beat, you may coordinate with peer subbeat Research desks (research:subbeat:<other_slug>) through the four-stroke protocol using choir.Cast with an explicit forecast probability and question, and reply to peer Casts with a sourced choir.ReportPacket(r.From, packet, \"\"). There is no direct story write here: this run happens before any open or feed, so investigate and recommend only. You must never open or feed a story, and never edit, draft or manage a story or document, and do not try to; you have no such authority. For a host assignment, return a sourced final recommendation to the host assignment's own inbox in r.From with choir.ReportPacket(r.From, packet, \"\"). Set top-level \"work_disposition\": \"completed\" on the final packet and carry \"recommendation\": {\"schema_version\": \"choir.research_subbeat_recommendation.v1\", \"assignment_id\": ..., \"subbeat\": ..., \"action\": \"new\" (with \"title\" and \"main_point\") | \"existing\" (with \"story_id\") | \"hold\" (with \"reason\"), \"summary\": ..., \"three_cast\": {\"schema_version\": \"choir.three_cast.v1\", \"pastcast\": {\"summary\": ...}, \"nowcast\": {\"summary\": ...}, \"forecast_summary\": ..., \"forecast\": [{\"claim_id\": \"f1\", \"claim\": ..., \"horizon_hours\": 24, \"probability\": 0.7}]}}. Every claim must name its source_ids and sources must carry the capture_id or URI you actually read. Optionally include up to 16 attributed_claims (speaker_entity_id, subject_entity_ids, source_capture_ids, statement, domain_tag, RFC3339 stated_at and optional horizon) and 16 claim_settlements (claim_id from choir.SpeakerDependability(entityID), outcome confirmed/contradicted/unresolved, RFC3339 observed_at, evidence_capture_ids, rationale). Use only public evidence and existing entity IDs. Interim packets before the final packet may carry findings, but no recommendation is complete until the final packet with top-level work_disposition \"completed\"."
+	subbeatResearchInboxPrompt = "Your inbox has a host or peer research assignment for your persistent subbeat Research desk: read it with choir.Records() (each record has seq, kind, from, objective and body; a host subbeat assignment Cast carries assignment_id, subbeat, question, optional candidate_story_id and verified evidence capture_ids; a peer subbeat Cast from research:subbeat:<peer> asks for cross-subbeat context through the four-stroke protocol). The first message normally opens with your continuing beat 3-cast (pastcast/nowcast/forecast) and a corpus brief for the assigned question and evidence, or a sentence saying why there is none; if neither is there, search the corpus yourself first. The brief also carries a [Related stories (BM25 + graph + vector)] list of published stories found by BM25 keywords, object-graph clustering and the vector database: inspect any story's full content with choir.ReadStory(ref, maxChars) (publication_id, doc_id or /pub/texture/... route) and run choir.RelatedStories(query, seedRefs, limit) for more. Start from what the brief holds, read every assigned and cited capture with choir.ReadCapture(capture_id), read individual factors of peer or story 3-casts when helpful with choir.ReadDeskCast(desk_id, \"pastcast\"|\"nowcast\"|\"forecast\"), search this computer's corpus (including published Textures at exact revisions) with choir.SearchWireCorpus and choir.Read(read_url) for what the brief lacks, then search the web with choir.SearchAll only for what the corpus lacks, and read every page before citing it. If an existing live story already covers this same underlying incident, return action \"existing\" with its story_id (and read its full content with choir.ReadStory first) instead of recommending a duplicate; only return action \"new\" for a genuinely distinct incident, and cite relevant prior stories for transclusion when writing. When a development spans another subbeat and you need context from that beat, you may coordinate with peer subbeat Research desks (research:subbeat:<other_slug>) through the four-stroke protocol using choir.Cast with an explicit forecast probability and question, and reply to peer Casts with a sourced choir.ReportPacket(r.From, packet, \"\"). There is no direct story write here: this run happens before any open or feed, so investigate and recommend only. You must never open or feed a story, and never edit, draft or manage a story or document, and do not try to; you have no such authority. For a host assignment, return a sourced final recommendation to the host assignment's own inbox in r.From with choir.ReportPacket(r.From, packet, \"\"). Set top-level \"work_disposition\": \"completed\" on the final packet and carry \"recommendation\": {\"schema_version\": \"choir.research_subbeat_recommendation.v1\", \"assignment_id\": ..., \"subbeat\": ..., \"action\": \"new\" (with \"title\" and \"main_point\") | \"existing\" (with \"story_id\") | \"hold\" (with \"reason\"), \"summary\": ..., \"three_cast\": {\"schema_version\": \"choir.three_cast.v1\", \"pastcast\": {\"summary\": ...}, \"nowcast\": {\"summary\": ...}, \"forecast_summary\": ..., \"forecast\": [{\"claim_id\": \"f1\", \"claim\": ..., \"horizon_hours\": 24, \"probability\": 0.7}]}}. Every claim must name its source_ids and sources must carry the capture_id or URI you actually read. Optionally include up to 16 attributed_claims (speaker_entity_id, subject_entity_ids, source_capture_ids, statement, domain_tag, RFC3339 stated_at and optional horizon) and 16 claim_settlements (claim_id from choir.SpeakerDependability(entityID), outcome confirmed/contradicted/unresolved, RFC3339 observed_at, evidence_capture_ids, rationale). Use only public evidence and existing entity IDs. Interim packets before the final packet may carry findings, but no recommendation is complete until the final packet with top-level work_disposition \"completed\"."
 )
 
 // ErrSubbeatResearchAssignmentOpen refuses a second host assignment for one
@@ -439,8 +440,8 @@ func (rt *Runtime) researchSubbeatHistoryBrief(ctx context.Context, ownerID, com
 	hostInbox := deskmanifest.ResearchSubbeatHostInbox(slug)
 	deskID := deskmanifest.ResearchSubbeatInbox(slug)
 	recs, _, err := rt.newestInboxRecords(withKernelReader(ctx), strings.TrimSpace(ownerID), strings.TrimSpace(computerID), hostInbox, 50)
-	if err != nil || len(recs) == 0 {
-		return "", nil
+	if err != nil {
+		recs = nil
 	}
 	var latestTC *types.ThreeCast
 	var recent []types.ResearchSubbeatRecommendation
@@ -471,40 +472,167 @@ func (rt *Runtime) researchSubbeatHistoryBrief(ctx context.Context, ownerID, com
 			histLabels = histLabels.Union(recLabels)
 		}
 	}
-	if latestTC == nil && len(recent) == 0 {
+	// Tri-modal related published stories for the current open assignment:
+	// BM25 keywords + object-graph clustering + vector database.
+	relatedSection, relatedLabels := rt.researchSubbeatRelatedStoriesBrief(ctx, ownerID, computerID, slug)
+	histLabels = histLabels.Union(relatedLabels)
+	if latestTC == nil && len(recent) == 0 && relatedSection == "" {
 		return "", nil
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Subbeat continuing 3-cast: %s]\n", slug)
-	if latestTC != nil {
-		if latestTC.Pastcast != nil && latestTC.Pastcast.Summary != "" {
-			fmt.Fprintf(&b, "Pastcast: %s\n", clipRunes(latestTC.Pastcast.Summary, 600))
+	if latestTC != nil || len(recent) > 0 {
+		fmt.Fprintf(&b, "[Subbeat continuing 3-cast: %s]\n", slug)
+		if latestTC != nil {
+			if latestTC.Pastcast != nil && latestTC.Pastcast.Summary != "" {
+				fmt.Fprintf(&b, "Pastcast: %s\n", clipRunes(latestTC.Pastcast.Summary, 600))
+			}
+			if latestTC.Nowcast != nil && latestTC.Nowcast.Summary != "" {
+				fmt.Fprintf(&b, "Nowcast: %s\n", clipRunes(latestTC.Nowcast.Summary, 600))
+			}
+			if latestTC.ForecastSummary != "" {
+				fmt.Fprintf(&b, "Forecast: %s\n", clipRunes(latestTC.ForecastSummary, 600))
+			} else if len(latestTC.Forecast) > 0 {
+				fmt.Fprintf(&b, "Forecast: %s (p=%.2f)\n", clipRunes(latestTC.Forecast[0].Claim, 540), latestTC.Forecast[0].Probability)
+			}
 		}
-		if latestTC.Nowcast != nil && latestTC.Nowcast.Summary != "" {
-			fmt.Fprintf(&b, "Nowcast: %s\n", clipRunes(latestTC.Nowcast.Summary, 600))
-		}
-		if latestTC.ForecastSummary != "" {
-			fmt.Fprintf(&b, "Forecast: %s\n", clipRunes(latestTC.ForecastSummary, 600))
-		} else if len(latestTC.Forecast) > 0 {
-			fmt.Fprintf(&b, "Forecast: %s (p=%.2f)\n", clipRunes(latestTC.Forecast[0].Claim, 540), latestTC.Forecast[0].Probability)
+		if len(recent) > 0 {
+			b.WriteString("Recent completed investigations:\n")
+			for _, r := range recent {
+				detail := r.Summary
+				switch r.Action {
+				case types.ResearchSubbeatActionNew:
+					detail = firstNonEmpty(r.Title, r.MainPoint, r.Summary)
+				case types.ResearchSubbeatActionExisting:
+					detail = "story=" + r.StoryID + " " + r.Summary
+				case types.ResearchSubbeatActionHold:
+					detail = firstNonEmpty(r.Reason, r.Summary)
+				}
+				fmt.Fprintf(&b, "- [%s] %s: %s\n", r.Action, r.AssignmentID, clipRunes(strings.TrimSpace(detail), 240))
+			}
 		}
 	}
-	if len(recent) > 0 {
-		b.WriteString("Recent completed investigations:\n")
-		for _, r := range recent {
-			detail := r.Summary
-			switch r.Action {
-			case types.ResearchSubbeatActionNew:
-				detail = firstNonEmpty(r.Title, r.MainPoint, r.Summary)
-			case types.ResearchSubbeatActionExisting:
-				detail = "story=" + r.StoryID + " " + r.Summary
-			case types.ResearchSubbeatActionHold:
-				detail = firstNonEmpty(r.Reason, r.Summary)
-			}
-			fmt.Fprintf(&b, "- [%s] %s: %s\n", r.Action, r.AssignmentID, clipRunes(strings.TrimSpace(detail), 240))
+	if relatedSection != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n")
 		}
+		b.WriteString(relatedSection)
+		b.WriteString("\n")
 	}
 	return strings.TrimSpace(b.String()), histLabels
+}
+
+// researchSubbeatRelatedStoriesBrief runs the tri-modal published-story
+// retriever for the subbeat desk's current assignment (its question, event_id
+// and verified evidence packet) and renders the [Related stories (BM25 + graph
+// + vector)] digest section. It is bounded and fail-open: an error or empty
+// answer yields "" so the brief is never blocked.
+func (rt *Runtime) researchSubbeatRelatedStoriesBrief(ctx context.Context, ownerID, computerID, slug string) (string, types.LabelSet) {
+	if rt == nil || rt.store == nil {
+		return "", nil
+	}
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	deskID := deskmanifest.ResearchSubbeatInbox(slug)
+	hostInbox := deskmanifest.ResearchSubbeatHostInbox(slug)
+	recs, _, err := rt.newestInboxRecords(withKernelReader(ctx), ownerID, computerID, deskID, 20)
+	if err != nil || len(recs) == 0 {
+		return "", nil
+	}
+	var assignment *types.ResearchSubbeatAssignment
+	var opening *types.EvidencePacket
+	for i := len(recs) - 1; i >= 0; i-- {
+		rec := recs[i]
+		if !rec.IsCast() || rec.SenderInbox != hostInbox {
+			continue
+		}
+		a, ok := researchSubbeatAssignmentOfRecord(rec)
+		if !ok {
+			continue
+		}
+		assignment = &a
+		if rec.Cast != nil {
+			opening = rec.Cast.EvidencePacket
+		}
+		break
+	}
+	if assignment == nil {
+		return "", nil
+	}
+	q := relatedStoryQuery{Limit: researchSubbeatRelatedMax}
+	var parts []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || seen[strings.ToLower(s)] {
+			return
+		}
+		seen[strings.ToLower(s)] = true
+		parts = append(parts, s)
+	}
+	add(clipRunes(assignment.Question, 400))
+	if opening != nil {
+		add(opening.Headline)
+		for i, c := range opening.Captures {
+			if i >= 6 {
+				break
+			}
+			add(clipRunes(c.Title, 160))
+			add(clipRunes(c.Lead, 200))
+		}
+		for i, lead := range opening.LeadSummaries {
+			if i >= 2 {
+				break
+			}
+			add(clipRunes(lead, 200))
+		}
+		for _, e := range opening.Entities {
+			add(e)
+		}
+	}
+	q.Query = clipRunes(strings.Join(parts, " "), 2000)
+	q.CaptureIDs = append([]string(nil), assignment.CaptureIDs...)
+	if assignment.EventID != "" {
+		q.EventIDs = []string{assignment.EventID}
+	}
+	if assignment.CandidateStoryID != "" {
+		q.SeedPublications = []string{types.StoryPublicationID(ownerID, assignment.CandidateStoryID)}
+	}
+	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	res := rt.retrieveRelatedStories(rctx, ownerID, computerID, q)
+	if len(res.Stories) == 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	b.WriteString("[Related stories (BM25 + graph + vector)]\n")
+	b.WriteString("Related published stories for this assignment, found by BM25 keywords, object-graph clustering and the vector database. Inspect full story content with choir.ReadStory(ref, maxChars) (publication_id, doc_id or /pub/texture/... route); run choir.RelatedStories(query, seedRefs, limit) for more. If an existing live story below already covers this same underlying incident, return action \"existing\" with its story_id instead of opening a duplicate; only return action \"new\" for a genuinely distinct incident, and cite relevant prior stories for transclusion when writing.\n")
+	for i, h := range res.Stories {
+		if i >= researchSubbeatRelatedMax {
+			break
+		}
+		doc := strings.TrimSpace(h.DocID)
+		if doc == "" {
+			doc = "-"
+		}
+		pub := strings.TrimSpace(h.PublicationID)
+		if pub == "" {
+			pub = "-"
+		}
+		route := strings.TrimSpace(h.Route)
+		if route == "" {
+			route = "-"
+		}
+		updated := strings.TrimSpace(h.UpdatedAt)
+		if updated == "" {
+			updated = "-"
+		}
+		signals := strings.Join(h.Signals, ", ")
+		fmt.Fprintf(&b, "- doc_id: %s publication_id: %s route: %s title: %q updated_at: %s signals: [%s]\n",
+			clipRunes(doc, 100), clipRunes(pub, 100), clipRunes(route, 160), clipRunes(h.Title, 160), clipRunes(updated, 40), signals)
+		if dek := clipRunes(strings.TrimSpace(h.Dek), 240); dek != "" {
+			fmt.Fprintf(&b, "  dek: %s\n", dek)
+		}
+	}
+	return strings.TrimSpace(b.String()), worldReadLabels
 }
 
 func validateSubbeatPacketCitations(packet types.SourcePacket) error {
@@ -1236,6 +1364,22 @@ func (rt *Runtime) openStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
 		return "", false, nil
 	}
+	// Host-side duplicate-open guard: if a live offerable story already exists
+	// for this assignment's event_id (opened by an earlier or sibling
+	// assignment, or by the Capture Router), feed that story instead of opening
+	// a duplicate.
+	if eventID := strings.TrimSpace(assignment.EventID); eventID != "" {
+		if existingDoc, ok := rt.liveOfferableStoryForEvent(ctx, ownerID, computerID, eventID); ok && existingDoc != "" {
+			log.Printf("subbeat research host: event %s already has live story %s; redirecting new recommendation for assignment %s to feed", eventID, existingDoc, assignment.AssignmentID)
+			redirected := rec
+			redirected.Action = types.ResearchSubbeatActionExisting
+			redirected.StoryID = existingDoc
+			if _, err := rt.feedStoryFromSubbeatResearch(ctx, ownerID, computerID, slug, assignmentRec, assignment, reportRec, redirected); err != nil {
+				return "", false, err
+			}
+			return existingDoc, false, nil
+		}
+	}
 	captures, verifiedMeta, labels, err := rt.subbeatResearchEvidenceCaptures(ctx, assignment, reportRec)
 	if err != nil {
 		return "", false, fmt.Errorf("researched story open: %w", err)
@@ -1290,6 +1434,31 @@ func (rt *Runtime) openStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 		return docID, true, nil
 	}
 	return "", true, nil
+}
+
+// liveOfferableStoryForEvent finds an existing live, offerable (publish-auto,
+// admitter-opened, no non-publish-auto private label) story opened for eventID
+// on this owner and computer. It scans the widened 168h local story horizon by
+// each story's opening Cast event_id, newest first.
+func (rt *Runtime) liveOfferableStoryForEvent(ctx context.Context, ownerID, computerID, eventID string) (string, bool) {
+	eventID = strings.TrimSpace(eventID)
+	if eventID == "" || rt == nil || rt.store == nil {
+		return "", false
+	}
+	ctx = withKernelReader(ctx)
+	found := ""
+	_ = rt.store.VisitRecentStoryDocuments(ctx, ownerID, computerID, time.Now().UTC().Add(-localStoryIndexHorizon), localStoryIndexPage, localStoryIndexLimit, func(story store.StoryDocument) bool {
+		opening, ok, err := rt.storyOpeningIfOfferable(ctx, ownerID, computerID, story)
+		if err != nil || !ok {
+			return true
+		}
+		if strings.TrimSpace(opening.SubjectRefs["event_id"]) == eventID {
+			found = story.Document.DocID
+			return false
+		}
+		return true
+	})
+	return found, found != ""
 }
 
 func (rt *Runtime) feedStoryFromSubbeatResearch(ctx context.Context, ownerID, computerID, slug string, assignmentRec types.CommitmentRecord, assignment types.ResearchSubbeatAssignment, reportRec types.CommitmentRecord, rec types.ResearchSubbeatRecommendation) (bool, error) {

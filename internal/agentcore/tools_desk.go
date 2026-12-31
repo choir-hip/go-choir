@@ -1603,6 +1603,12 @@ func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellE
 	if action == yaegikernel.ActionReadDeskCast {
 		return rt.readDeskCastEgress(egrCtx, deskRole, cellExec, payload)
 	}
+	if action == yaegikernel.ActionRelatedStories {
+		return rt.relatedStoriesEgress(egrCtx, deskRole, cellExec, payload)
+	}
+	if action == yaegikernel.ActionReadStory {
+		return rt.readStoryEgress(egrCtx, deskRole, cellExec, payload)
+	}
 	if action == yaegikernel.ActionSourceAPI {
 		if err := gateAppDeskSourceAPI(deskRole, payload); err != nil {
 			return nil, err

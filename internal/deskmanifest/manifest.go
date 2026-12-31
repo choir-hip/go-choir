@@ -315,6 +315,8 @@ var verbDispatch = map[string]dispatch{
 	"CorpusTexts":      {"corpus_texts", false},
 	"CorpusNear":       {"corpus_near", false},
 	"CorpusEdges":      {"corpus_edges", false},
+	"RelatedStories":   {"related_stories", false},
+	"ReadStory":        {"read_story", false},
 	"EntityVisual":     {"entity_visual", false},
 	"WikiQuery":        {"wiki_query", false},
 	"SearchImages":     {"image_search", false},

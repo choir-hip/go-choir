@@ -43,6 +43,10 @@ func corpusCell(t *testing.T, role, source string) (SessionResult, map[BrokerAct
 				return json.RawMessage(`{"captures":[{"capture_id":"obj:choir.web_capture:o:a","title":"A","url":"u","kind":"source","has_text":true,"score":0.91}],"stories":[{"publication_id":"pub-0123456789abcdef0123456789abcdef","version_id":"v","revision":2,"title":"S","score":0.8}],"state":"exact"}`), nil
 			case ActionCorpusEdges:
 				return json.RawMessage(`{"ref":"r","kind":"story","sources":[{"capture_id":"s1","url":"u","kind":"source","has_text":true}],"related":[{"publication_id":"p2","relation":"same_subject"}]}`), nil
+			case ActionRelatedStories:
+				return json.RawMessage(`{"stories":[{"publication_id":"pub-0123456789abcdef0123456789abcdef","doc_id":"doc-1","route":"/pub/texture/harbor-fire","title":"Harbor fire","dek":"fire contained","updated_at":"2026-12-31T10:00:00Z","signals":["bm25","vector","graph"],"score":2.5}],"partial":false}`), nil
+			case ActionReadStory:
+				return json.RawMessage(`{"source_kind":"publication_version","publication_id":"pub-0123456789abcdef0123456789abcdef","publication_version_id":"obj:choir.publication_version:o:v2","route_path":"/pub/texture/harbor-fire","permalink_path":"/pub/texture/harbor-fire/v2","title":"Harbor fire","published_at":"2026-12-31T10:00:00Z","revision":2,"block_count":2,"blocks":[{"id":"p1","kind":"paragraph","text":"first paragraph"},{"id":"p2","kind":"paragraph","text":"second paragraph"}],"text":"first paragraph\n\nsecond paragraph","chars":32,"sources":["https://example.org/source"]}`), nil
 			}
 			return json.RawMessage(`{}`), nil
 		}}, issuer)
@@ -124,7 +128,7 @@ func TestCorpusVerbsBelongToTheDesksThatHoldTheGrant(t *testing.T) { // Y4
 		if !ok || !d.HasGrant("corpus.read") {
 			t.Fatalf("%s does not hold corpus.read", desk)
 		}
-		for _, a := range []string{"corpus_captures", "corpus_texts", "corpus_near", "corpus_edges"} {
+		for _, a := range []string{"corpus_captures", "corpus_texts", "corpus_near", "corpus_edges", "related_stories", "read_story"} {
 			if !d.AllowsFrame(a) {
 				t.Fatalf("%s does not allow %s", desk, a)
 			}
@@ -132,9 +136,49 @@ func TestCorpusVerbsBelongToTheDesksThatHoldTheGrant(t *testing.T) { // Y4
 	}
 	for _, desk := range []string{deskmanifest.DocumentCustodianName(), deskmanifest.ResearchWeb, deskmanifest.ResearchTexture, deskmanifest.TaskRoleName()} {
 		d, ok := deskmanifest.Lookup(desk)
-		if ok && (d.HasGrant("corpus.read") || d.AllowsFrame("corpus_texts")) {
+		if ok && (d.HasGrant("corpus.read") || d.AllowsFrame("corpus_texts") || d.AllowsFrame("related_stories") || d.AllowsFrame("read_story")) {
 			t.Fatalf("%s holds the corpus verbs", desk)
 		}
+	}
+}
+
+const corpusStoryCellSource = `stories, err := choir.RelatedStories("harbor fire", []string{"pub-0123456789abcdef0123456789abcdef"}, 7)
+if err != nil { panic(err) }
+fmt.Println(stories)
+func() {
+	first := stories.Stories[0]
+	story, err := choir.ReadStory(first.Route, 4000)
+	if err != nil { panic(err) }
+	fmt.Println(story)
+	fmt.Println("hit", first.PublicationID, first.DocID, first.Route, first.Signals[0], first.Signals[1], first.Signals[2], int(first.Score*10))
+	fmt.Println("text", story.Text(), "blocks", len(story.Blocks), "rev", story.Revision, "src", story.Sources[0], "chars", story.Chars, "trunc", story.Truncated)
+}()`
+
+func TestRelatedStoriesAndReadStoryReturnValuesAndPrintOneLine(t *testing.T) {
+	out, seen := corpusCell(t, SessionRoleResearch, corpusStoryCellSource)
+	if out.Error != "" {
+		t.Fatalf("cell: %s", out.Error)
+	}
+	if strings.Contains(out.Stdout, "fire contained") {
+		t.Fatalf("a value printed its rows: %s", out.Stdout)
+	}
+	for _, want := range []string{
+		"related stories: 1 stories",
+		"published story pub-0123456789abcdef0123456789abcdef \"Harbor fire\": 2 blocks",
+		"hit pub-0123456789abcdef0123456789abcdef doc-1 /pub/texture/harbor-fire bm25 vector graph 25",
+		"text first paragraph\n\nsecond paragraph blocks 2 rev 2 src https://example.org/source chars 32 trunc false",
+	} {
+		if !strings.Contains(out.Stdout, want) {
+			t.Fatalf("stdout lacks %q:\n%s", want, out.Stdout)
+		}
+	}
+	var rel RelatedStoriesPayload
+	if err := json.Unmarshal(seen[ActionRelatedStories][0], &rel); err != nil || rel.Query != "harbor fire" || len(rel.SeedRefs) != 1 || rel.Limit != 7 {
+		t.Fatalf("related stories payload %+v %v", rel, err)
+	}
+	var read ReadStoryPayload
+	if err := json.Unmarshal(seen[ActionReadStory][0], &read); err != nil || read.Ref != "/pub/texture/harbor-fire" || read.MaxChars != 4000 {
+		t.Fatalf("read story payload %+v %v", read, err)
 	}
 }
 

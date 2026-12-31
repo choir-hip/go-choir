@@ -484,6 +484,8 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"CorpusTexts":      func() reflect.Value { return reflect.ValueOf(s.CorpusTexts) },
 		"CorpusNear":       func() reflect.Value { return reflect.ValueOf(s.CorpusNear) },
 		"CorpusEdges":      func() reflect.Value { return reflect.ValueOf(s.CorpusEdges) },
+		"RelatedStories":   func() reflect.Value { return reflect.ValueOf(s.RelatedStories) },
+		"ReadStory":        func() reflect.Value { return reflect.ValueOf(s.ReadStory) },
 		"SearchTexture":    func() reflect.Value { return reflect.ValueOf(s.SearchTexture) },
 		"System1":          func() reflect.Value { return reflect.ValueOf(s.System1) },
 		"RelateStories":    func() reflect.Value { return reflect.ValueOf(s.RelateStories) },

@@ -1703,7 +1703,8 @@ func extractReadExpect(action yaegikernel.BrokerAction, payload json.RawMessage)
 	case yaegikernel.ActionRead, yaegikernel.ActionReadCapture, yaegikernel.ActionSearchStart,
 		yaegikernel.ActionSearchWireCorpus, yaegikernel.ActionTextureSearch,
 		yaegikernel.ActionCorpusCaptures, yaegikernel.ActionCorpusTexts,
-		yaegikernel.ActionCorpusNear, yaegikernel.ActionCorpusEdges:
+		yaegikernel.ActionCorpusNear, yaegikernel.ActionCorpusEdges,
+		yaegikernel.ActionRelatedStories, yaegikernel.ActionReadStory:
 	default:
 		return nil, "", nil
 	}
@@ -1852,6 +1853,27 @@ func observeEgressOutcome(action yaegikernel.BrokerAction, out json.RawMessage, 
 		if json.Unmarshal(out, &r) == nil {
 			count = len(r.Stories) + len(r.Sources) + len(r.Related) + len(r.SamePage)
 			found = strings.TrimSpace(r.Missing) == "" && count > 0
+		}
+	case yaegikernel.ActionRelatedStories:
+		var r struct {
+			Stories []json.RawMessage `json:"stories"`
+		}
+		if json.Unmarshal(out, &r) == nil {
+			count = len(r.Stories)
+			found = count > 0
+		}
+	case yaegikernel.ActionReadStory:
+		var r struct {
+			PublicationID string            `json:"publication_id"`
+			Blocks        []json.RawMessage `json:"blocks"`
+			BlockCount    int               `json:"block_count"`
+		}
+		if json.Unmarshal(out, &r) == nil {
+			count = len(r.Blocks)
+			if r.BlockCount > count {
+				count = r.BlockCount
+			}
+			found = strings.TrimSpace(r.PublicationID) != "" && count > 0
 		}
 	}
 	return found, count

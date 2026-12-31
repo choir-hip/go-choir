@@ -209,6 +209,7 @@ var actionPayloads = map[BrokerAction]any{
 	ActionSystem1: System1Payload{}, ActionRelateStories: RelateStoriesPayload{}, ActionRelate: RelatePayload{},
 	ActionRequestLease: RequestLeasePayload{}, ActionObjectGet: ObjectGetPayload{}, ActionObjectList: ObjectListPayload{}, ActionReadMail: ReadMailPayload{}, ActionWorldView: WorldViewPayload{}, ActionReadDeskCast: ReadDeskCastPayload{},
 	ActionCorpusCaptures: CorpusCapturesPayload{}, ActionCorpusTexts: CorpusTextsPayload{}, ActionCorpusNear: CorpusNearPayload{}, ActionCorpusEdges: CorpusEdgesPayload{},
+	ActionRelatedStories: RelatedStoriesPayload{}, ActionReadStory: ReadStoryPayload{},
 	ActionEntityVisual: EntityVisualPayload{}, ActionWikiQuery: WikiQueryPayload{},
 	ActionImageSearch: ImageSearchPayload{}, ActionViewImage: ViewImagePayload{}, ActionForecastImage: ForecastImagePayload{}, ActionImagePriors: ImagePriorsPayload{}, ActionSelectStoryImage: SelectStoryImagePayload{}, ActionRefuseStoryImage: RefuseStoryImagePayload{},
 }
@@ -230,6 +231,8 @@ var boundElsewhere = map[BrokerAction]map[string]string{
 	ActionCorpusTexts:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
 	ActionCorpusNear:       {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
 	ActionCorpusEdges:      {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionRelatedStories:   {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
+	ActionReadStory:        {"expect": "admission: types.ParseReadExpect (probability, min/max bounds, entities, summary, anti-spoof)"},
 	ActionProductAPI:       {"body": "handler: productAPIMaxBodyBytes"},
 	ActionSourceAPI:        {"params": "structural; the gateway checks each provider's endpoint params"},
 	ActionRequestLease:     {"req": "handler: the lease service validates the request fields (types.RequestFields)"},

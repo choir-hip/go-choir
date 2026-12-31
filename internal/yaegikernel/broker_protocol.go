@@ -35,6 +35,11 @@ const (
 	ActionCorpusTexts    BrokerAction = "corpus_texts"
 	ActionCorpusNear     BrokerAction = "corpus_near"
 	ActionCorpusEdges    BrokerAction = "corpus_edges"
+	// Tri-modal published-story retrieval (BM25 keywords + object graph +
+	// pgvector) and full-content public published-story reading (corpus_repl.go,
+	// 2026-12-31). Both belong to grant corpus.read.
+	ActionRelatedStories BrokerAction = "related_stories"
+	ActionReadStory      BrokerAction = "read_story"
 	// Real pictures and Wikipedia for the research desk's cell (wiki_repl.go):
 	// an entity's rights-filtered Wikidata/Commons picture, and one read-only
 	// Wikimedia Action API query.
@@ -555,7 +560,7 @@ func (r *BrokerRequest) Validate() error {
 		ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionTextureSearch,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
 		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
-		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionTextureCheck,
+		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory, ActionTextureCheck,
 		ActionEntityVisual, ActionWikiQuery,
 		ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage:
 		return nil

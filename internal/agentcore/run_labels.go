@@ -293,9 +293,10 @@ func egressReadLabels(action yaegikernel.BrokerAction, payload, result json.RawM
 		// plus every label a capture record itself carries (corpusd serves no
 		// owner-private capture in bulk).
 		return captureReadLabels.Union(worldReadLabels, types.NewLabelSet(researchtools.CorpusTextLabels(result)...)), true
-	case yaegikernel.ActionCorpusCaptures, yaegikernel.ActionCorpusNear, yaegikernel.ActionCorpusEdges:
-		// Titles, URLs and ids of captures and published stories: web text, the
-		// world's; no passage of a stored page.
+	case yaegikernel.ActionCorpusCaptures, yaegikernel.ActionCorpusNear, yaegikernel.ActionCorpusEdges, yaegikernel.ActionRelatedStories, yaegikernel.ActionReadStory:
+		// Titles, URLs and ids of captures and published stories, and the
+		// full public content of a published story: public world text, the
+		// world's untrusted data; never an owner-private stored page.
 		return worldReadLabels, true
 	case yaegikernel.ActionRead, yaegikernel.ActionPollSource, yaegikernel.ActionSourceAPI,
 		yaegikernel.ActionSearchStart, yaegikernel.ActionWikiQuery, yaegikernel.ActionEntityVisual,
