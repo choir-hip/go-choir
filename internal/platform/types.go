@@ -67,6 +67,7 @@ type PublishTextureRequest struct {
 
 // Publish modes (PublishTextureRequest.PublishMode).
 const (
+	PublishModeDesk  = "desk"
 	PublishModeAuto  = "auto"
 	PublishModeOwner = "owner"
 	// PublishModeOpinion is a signed-in user's labelled opinion piece, listed
@@ -75,6 +76,7 @@ const (
 )
 
 type PublishTextureResponse struct {
+	Section              string   `json:"section,omitempty"`
 	PublicationID        string   `json:"publication_id"`
 	ProposalID           string   `json:"proposal_id"`
 	PublicationVersionID string   `json:"publication_version_id"`

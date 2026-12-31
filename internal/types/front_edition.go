@@ -19,6 +19,7 @@ type FrontEditionRequest struct {
 }
 
 type FrontEdition struct {
+	ThreeCast            *DeskCastSummary       `json:"three_cast,omitempty"`
 	Section              string                 `json:"section,omitempty"`
 	SchemaVersion        string                 `json:"schema_version"`
 	EditionID            string                 `json:"edition_id"`
@@ -94,7 +95,7 @@ var frontEditionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,191}$`)
 var frontEditionSection = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 func ValidFrontEditionSection(s string) bool {
-	return s != "head" && s != "front" && s != "opinion" && frontEditionSection.MatchString(s)
+	return CanonicalBeat(s) != "" || s != "head" && s != "front" && s != "opinion" && frontEditionSection.MatchString(s)
 }
 
 // Reserve every mutable pointer key in the otherwise immutable ID namespace.

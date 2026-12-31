@@ -174,3 +174,31 @@ func TestTransclusionPublicViewAndRefsKept(t *testing.T) {
 		t.Fatalf("ComputeChanged(retired) = %+v, want retired=[tr1]", retired)
 	}
 }
+
+// Failure list: the seventh pin becomes prose or the new quota ships under the old lock.
+func TestDeskTransclusionVocabulary(t *testing.T) {
+	if MaxTransclusions != 36 || V2Version != "4.1.0" {
+		t.Fatal(MaxTransclusions, V2Version)
+	}
+}
+
+// A full broadsheet and its six selected child desks must fit together.
+func TestDeskDocumentFullPage(t *testing.T) {
+	var pins []DeskPin
+	for i := 1; i <= 36; i++ {
+		id := fmt.Sprintf("pub-%d", i)
+		pins = append(pins, DeskPin{PublicationID: id, RevisionID: "rev-" + id, Route: "/pub/texture/" + id, Quote: "Pinned headline", Version: i})
+	}
+	doc, es, err := DeskDocument("beat-index:front", pins)
+	if err != nil || len(doc.Doc.Content) != 36 || len(es) != 36 {
+		t.Fatal(len(es), err)
+	}
+	for i, b := range doc.Doc.Content {
+		if b.Transclusion == nil || b.Transclusion.Ref.SourceEntityID != es[i].SourceEntityID || !strings.HasSuffix(es[i].Target.URI, fmt.Sprintf("/v%d", i+1)) {
+			t.Fatal(i, b)
+		}
+	}
+	if _, _, err := DeskDocument("beat-index:front", append(pins, pins[0])); err == nil {
+		t.Fatal("accepted 37 blocks")
+	}
+}

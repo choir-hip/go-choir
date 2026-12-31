@@ -43,7 +43,8 @@ func (h *Handler) HandleFrontEdition(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{Error: err.Error()})
 		return
 	}
-	e, err := h.service.putFrontEdition(r.Context(), owner, req.Edition)
+	e := types.NormalizeFrontEdition(req.Edition)
+	err = h.service.publishDesk(r.Context(), owner, computer, e)
 	switch {
 	case errors.Is(err, ErrFrontEditionConflict):
 		writeJSON(w, http.StatusConflict, apiError{Error: err.Error()})

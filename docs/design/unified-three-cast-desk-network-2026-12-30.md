@@ -65,14 +65,14 @@ Capture-to-Texture routing descriptions.
    - **Scale 3 — Persistent Beat RLM Desks (`beat:<slug>`):**
      Woken on successful story publication (`publishVersionWithRetry`);
      maintains its beat `ThreeCast`; nominates, updates, or withdraws stories
-     with predictions to Front.
+     with predictions to its immediate parent.
    - **Scale 4 — Persistent Front Page RLM Desk (`front:front`):**
      Strictly reader-isolated (zero clicks, plays, or subscriptions);
      reconciles cross-beat nominations, challenges omissions, maintains the
-     global `ThreeCast`, materializes `beat-index:front`, and exports an
-     immutable predecessor-CAS `choir.front_edition` to Store B.
+     global `ThreeCast`, materializes `beat-index:front`, and publishes an
+     immutable Exact Texture version to Store B after checking the predecessor.
    - **Surfaces & Private Personalization:**
-     Logged-out `choir.news` serves the exact committed `choir.front_edition`.
+     Logged-out `choir.news` serves the current published Front Texture.
      Signed-in user computers compose personal editions and Autoradio queues
      locally using the shared Front baseline plus editable plain-text user
      preferences (no hidden dossiers, no reader feedback to Front).
@@ -149,7 +149,7 @@ baseline without it:
 ### Ratified 3-Wave Rollout (with Wave 4 open for data-driven follow-on)
 - **Wave 1 (Active now):** Live 3-cast newsroom (`research:subbeat:*`,
   `texture:*`, `beat:*`, reader-isolated `front:front`), individual cross-desk
-  `choir.ReadDeskCast`, pinned Store B `choir.front_edition` and beat
+  `choir.ReadDeskCast`, pinned Store B Front Texture and beat
   category ordering, and K23 Paper disk shrink (`B2` + `Z1` + `Z2` + orphan
   `source_entity` retirement).
 - **Wave 2 (Capture Learning Desk + World-Graph Seed):** Capture becomes a
@@ -174,3 +174,41 @@ The existing Choir Desk app (`mobile/AutoradioLab/choir-desk.*`,
 - Retire the static pre-K27 snapshot assumptions ("two independent outlets open
   a story") and build the replacement Choir Desk view in Exact 3
   (`mobile/Autoradio3`) coordinated with K26.
+
+## Owner rulings of 2026-12-31
+
+Every desk continuously writes a living published Exact Texture. The front
+page is the current Front Texture. The same rule holds for world, technology
+and other beats and their nested desks such as technology/ai and
+technology/cybersecurity. Store B holds choir.publication and immutable
+choir.publication_version revisions. Each choir.texture_doc.v2 uses
+BlockTransclusion to pin public story and child desk versions. Children
+nominate to their immediate parent. Only roots nominate to front:front,
+which remains isolated from reader signals. /api/platform/publications/front
+projects that ordered document. Legacy choir.front_edition is a read fallback
+only until the first publication for a slug.
+
+Programmatic retrieval combines BM25 keywords, object-graph clustering and
+vector DB neighbors before Jev receives its batched event_layer context.
+The same three channels feed both the research:subbeat:<slug> digest and
+Research REPL, with full-content story retrieval available to Research.
+The [production counts](../problems/k27-ranking-duplicate-stories-and-zero-transclusion-2026-12-31.md)
+are the baseline for the separate retrieval work.
+
+### Publication and cutover
+
+The Paper sends its decision through the existing authenticated commit path.
+Corpusd resolves the pins against the Paper's public manifests, builds the
+public document from those titles, and checks the live edges and policies
+again under the graph write transaction. The local beat index keeps its
+story excerpts. Public transclusions use the exact published titles.
+The 4.1.0 vocabulary fits 36 blocks. Ranked stories take the first 30 slots
+at most, then immediate children fill the remaining slots in slug order.
+All published nested desks remain discoverable in the section list.
+
+A canonical WorldMachine parent takes precedence. Otherwise use the host
+section score when already available, then revision classification, then
+public subject and story terms while scoring catches up. Unclassified
+stories go to Offbeats. This last classification is heuristic and needs
+comparison with live scores. The Technology route accepts both tech_ai and
+technology. No historical duplicate is merged as part of this cutover.

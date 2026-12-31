@@ -642,3 +642,26 @@ func (h *Handler) HandlePlatformEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, page)
 }
+
+func (h *Handler) HandlePlatformDeskTexture(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		writeJSON(w, 405, errorResponse{Error: "method not allowed"})
+		return
+	}
+	target, err := joinBasePath(h.cfg.CorpusdURL, "/internal/platform/desks/texture")
+	if err != nil {
+		writeJSON(w, 502, errorResponse{Error: "invalid platform URL"})
+		return
+	}
+	var out platform.DeskTexture
+	status, err := h.getPlatformJSON(r, target+"?slug="+url.QueryEscape(r.URL.Query().Get("slug")), &out)
+	if err != nil {
+		if status != 400 && status != 404 {
+			status = 502
+		}
+		writeJSON(w, status, errorResponse{Error: "desk unavailable"})
+		return
+	}
+	writeJSON(w, status, out)
+}

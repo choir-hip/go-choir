@@ -498,3 +498,24 @@ func TestPlatformPublicResolveAndFrontCacheControlAndNoCredentialLeak(t *testing
 		}
 	}
 }
+
+// Failure list: anonymous nested desk reads require a computer or drop the slug.
+func TestPublicDeskTexture(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(nil)
+	corpus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/platform/desks/texture" || r.URL.Query().Get("slug") != "technology/ai" || r.Header.Get("X-Internal-Caller") != "true" {
+			t.Error(r.URL)
+		}
+		w.Write([]byte(`{"desk_slug":"technology/ai","version":2}`))
+	}))
+	defer corpus.Close()
+	h, err := NewHandler(&Config{AllowDirectAutoputerForTests: true, Port: "0", ComputerURL: corpus.URL, AuthPublicKeyPath: "/unused/in/test", CorpusdURL: corpus.URL}, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.HandleAPI(w, httptest.NewRequest("GET", "/api/platform/desks/texture?slug=technology%2Fai", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "technology/ai") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

@@ -66,7 +66,7 @@ func TestLiveNewsroom(t *testing.T) {
 	claim := types.ThreeCastForecastClaim{Claim: "Ships return", HorizonHours: 24, Probability: .72, Falsifier: "No ships", SettlementRule: "Port register"}
 	claims := []types.ThreeCastForecastClaim{claim}
 	tc := types.ThreeCast{SchemaVersion: types.ThreeCastSchemaV1, Pastcast: &types.CastFactor{Summary: "Closed"}, Nowcast: &types.CastFactor{Summary: "Open"}, Forecast: claims}
-	for _, slug := range []string{"tech", "world"} {
+	for _, slug := range []string{"technology", "world"} {
 		desk := "beat:" + slug
 		if _, err := rt.RegisterNewsroomBeat(ctx, o, c, worldmachine.NewsroomBeatSpec{Slug: slug, Label: slug, BeatOrigin: worldmachine.BeatOriginOwnerSeed}, time.Now()); err != nil {
 			t.Fatal(err)
@@ -91,10 +91,10 @@ func TestLiveNewsroom(t *testing.T) {
 			t.Fatal("shared identity")
 		}
 	}
-	// Two acknowledged publications before the first tech decision. Rank
+	// Two acknowledged publications before the first technology decision. Rank
 	// the older story first so the export cannot pass by sorting by recency.
 	second := seedStory(t, s, o, c, "second", "Freight", "Freight resumes.", mustCanonicalJSON(map[string]any{"three_cast": tc}))
-	if _, err := rt.RegisterNewsroomStory(ctx, o, c, second, "tech", "Freight", time.Now()); err != nil {
+	if _, err := rt.RegisterNewsroomStory(ctx, o, c, second, "technology", "Freight", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	rt.publishStoryVersion(ctx, pub, StoryVersion{o, c, second, "rev-" + second, 1})
@@ -108,11 +108,11 @@ func TestLiveNewsroom(t *testing.T) {
 		}
 		if desk == "front:front" {
 			body := checkNewsroomCell(t, rt, run, "front", 1)
-			checkNewsroomStories(t, o, body, map[string]string{"tech": "Harbor opens today.", second: "Freight resumes."})
+			checkNewsroomStories(t, o, body, map[string]string{"technology": "Harbor opens today.", second: "Freight resumes."})
 		}
 		page, err := rt.loadCellRecords(ctx, o, c, desk, run.RunID)
 		want := 1
-		if desk == "beat:tech" {
+		if desk == "beat:technology" {
 			want = 2
 		}
 		if err != nil || len(page.view) != want || strings.Contains(page.view[want-1].Body, "private-signal") {
@@ -137,8 +137,8 @@ func TestLiveNewsroom(t *testing.T) {
 		}
 		return rs[0].RecordID
 	}
-	pin := types.NewsroomEntry{PublicationID: types.StoryPublicationID(o, "tech"), RevisionID: "rev-tech", VersionNumber: 1, Rank: 1, Prominence: .8}
-	beat := types.BeatDecision{SchemaVersion: types.BeatDecisionSchemaV1, BeatSlug: "tech", OrderedEntries: []types.NewsroomEntry{pin}, ThreeCast: tc, Nominations: []types.BeatNomination{{PublicationID: pin.PublicationID, Significance: "Trade", Uncertainty: "Weather", Falsifier: "Storm", Predictions: claims}}}
+	pin := types.NewsroomEntry{PublicationID: types.StoryPublicationID(o, "technology"), RevisionID: "rev-technology", VersionNumber: 1, Rank: 1, Prominence: .8}
+	beat := types.BeatDecision{SchemaVersion: types.BeatDecisionSchemaV1, BeatSlug: "technology", OrderedEntries: []types.NewsroomEntry{pin}, ThreeCast: tc, Nominations: []types.BeatNomination{{PublicationID: pin.PublicationID, Significance: "Trade", Uncertainty: "Weather", Falsifier: "Storm", Predictions: claims}}}
 	secondPin := types.NewsroomEntry{PublicationID: types.StoryPublicationID(o, second), RevisionID: "rev-" + second, VersionNumber: 1, Rank: 2, Prominence: .5}
 	beat.OrderedEntries = append(beat.OrderedEntries, secondPin)
 	nom := beat.Nominations[0]
@@ -146,7 +146,7 @@ func TestLiveNewsroom(t *testing.T) {
 	beat.Nominations = append(beat.Nominations, nom)
 	forged := pin
 	forged.VersionNumber++
-	if _, err := rt.publishedPin(ctx, o, c, "tech", forged); err == nil {
+	if _, err := rt.publishedPin(ctx, o, c, "technology", forged); err == nil {
 		t.Fatal("unpublished version passed")
 	}
 	world := beat
@@ -158,18 +158,18 @@ func TestLiveNewsroom(t *testing.T) {
 	if err := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:world"); err != nil {
 		t.Fatal(err)
 	}
-	ref := reply("beat:tech", "beat-host:tech", "beat_decision", beat)
-	if e := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:tech"); e != nil {
+	ref := reply("beat:technology", "beat-host:technology", "beat_decision", beat)
+	if e := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:technology"); e != nil {
 		t.Fatal(e)
 	}
-	if len(pub.editions) != 2 || pub.editions[0].Edition.Section != "world" || pub.editions[1].Edition.Section != "tech" || pub.editions[1].Edition.Entries[0].BeatSlug != "tech" {
+	if len(pub.editions) != 2 || pub.editions[0].Edition.Section != "world" || pub.editions[1].Edition.Section != "technology" || pub.editions[1].Edition.Entries[0].BeatSlug != "technology" {
 		t.Fatal(pub.editions)
 	}
-	legacyID := newsDigest([]string{o, c, "beat:tech", ref})
+	legacyID := newsDigest([]string{o, c, "beat:technology", ref})
 	if pub.editions[1].Edition.FrontRevisionID == "rev-beat-"+shortHashHex(legacyID) {
 		t.Fatal("export reused a pre-cutover revision without an edition receipt")
 	}
-	prior, err := rt.previousBeatEdition(withKernelReader(ctx), o, c, "beat:tech")
+	prior, err := rt.previousBeatEdition(withKernelReader(ctx), o, c, "beat:technology")
 	if err != nil || prior != pub.editions[1].Edition.EditionID {
 		t.Fatal(prior, err)
 	}
@@ -178,8 +178,8 @@ func TestLiveNewsroom(t *testing.T) {
 		t.Fatal("missing nomination")
 	}
 	pin.Lead = true
-	pin.BeatSlug = "tech"
-	secondPin.BeatSlug = "tech"
+	pin.BeatSlug = "technology"
+	secondPin.BeatSlug = "technology"
 	front := types.FrontDecision{SchemaVersion: types.FrontDecisionSchemaV1, EditionID: "edition-1", Entries: []types.NewsroomEntry{pin, secondPin}, ThreeCast: tc, NominationRefs: []string{ref}, Forecasts: claims}
 	bad := front
 	bad.NominationRefs = []string{"invented"}
@@ -188,7 +188,7 @@ func TestLiveNewsroom(t *testing.T) {
 		t.Fatal("forged nomination admitted")
 	}
 	candidate.Report.FrontDecision = &front
-	candidate.SenderInbox = "beat:tech"
+	candidate.SenderInbox = "beat:technology"
 	if err := rt.validateNewsReply(ctx, o, c, "front:front", candidate); err == nil {
 		t.Fatal("wrong sender admitted")
 	}
@@ -229,7 +229,7 @@ func TestLiveNewsroom(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitSubbeatFinalReportForTest(t, rt, o, c, "port", "port-1", types.ResearchSubbeatRecommendation{AssignmentID: "port-1", Subbeat: "port", Action: types.ResearchSubbeatActionHold, Reason: "Monitoring", ThreeCast: &tc})
-	for desk, id := range map[string]string{"beat:tech": ref, "beat:world": wid, "front:front": fid, "texture:tech": "rev-tech", "research:subbeat:port": "port-1"} {
+	for desk, id := range map[string]string{"beat:technology": ref, "beat:world": wid, "front:front": fid, "texture:technology": "rev-technology", "research:subbeat:port": "port-1"} {
 		if strings.HasPrefix(desk, "beat:") || desk == "front:front" {
 			ev, found, err := s.WorldMachine(o, c).GetEvent(wmKernelContext(ctx), "news:"+id+":0")
 			if err != nil || !found || ev.Envelope.AuthorEntityID != newsEntity(desk) || ev.Envelope.Horizon.Sub(ev.Envelope.CreatedAt) != 24*time.Hour {
@@ -427,7 +427,7 @@ func TestNewsroomBroadsheet(t *testing.T) {
 			continue
 		}
 		_, sources, _, raw, err := buildNewsIndex(BeatIndexDocPrefix+"world", stories)
-		if err != nil || len(sources) != i || strings.Count(raw, `"type":"paragraph"`) != i-6 || !strings.HasSuffix(sources[i-1].Target.URI, fmt.Sprintf("/%s/v%d", id, i)) {
+		if err != nil || len(sources) != i || strings.Count(raw, `"type":"transclusion"`) != i || !strings.HasSuffix(sources[i-1].Target.URI, fmt.Sprintf("/%s/v%d", id, i)) {
 			t.Fatal(i, err)
 		}
 	}
@@ -631,5 +631,66 @@ func TestNewsroomDirectTextureReadsDenied(t *testing.T) {
 		if _, err := s.GetLifecycleRevision(ctx, o, c, "rev-"+doc); !errors.Is(err, objectgraph.ErrWrongReader) {
 			t.Errorf("%s revision: %v", role, err)
 		}
+	}
+}
+
+// Failure list: emergent names steal a section, nested desks flatten, reader signals influence routing.
+func TestNewsroomCanonicalRouting(t *testing.T) {
+	for _, slug := range []string{"bet365", "wztv", "aest-date-time-share", "englan", "google-adicionar-uma"} {
+		if got := publicationBeat(slug, types.Revision{Metadata: json.RawMessage(`{"section":"tech_ai","clicks":100,"autoradio":"sports"}`)}); got != "technology" {
+			t.Fatal(slug, got)
+		}
+	}
+	for _, slug := range []string{"technology/ai", "technology/cybersecurity", "world/europe", "world/europe/france"} {
+		if got := publicationBeat(slug, types.Revision{}); got != slug {
+			t.Fatal(slug, got)
+		}
+	}
+}
+
+// A child decision must reach its parent with verified pins and no guest
+// prose in system records. It must not notify Front directly.
+func TestNewsroomNestedNomination(t *testing.T) {
+	ctx := newsKernelReader(t.Context())
+	rt, s := testRuntime(t)
+	o, c := "nested-test", rt.cfg.ComputerID
+	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	p := &newsroomPublisher{}
+	rt.SetStoryPublisher(p)
+	doc := seedStory(t, s, o, c, "model", "Model", "Model released.", mustCanonicalJSON(map[string]any{"section": "technology/ai"}))
+	rt.publishStoryVersion(ctx, p, StoryVersion{o, c, doc, "rev-" + doc, 1})
+	pin := types.NewsroomEntry{PublicationID: types.StoryPublicationID(o, doc), RevisionID: "rev-" + doc, VersionNumber: 1, Rank: 1, Prominence: .8}
+	claim := types.ThreeCastForecastClaim{Claim: "More models", HorizonHours: 24, Probability: .7, Falsifier: "None", SettlementRule: "Count"}
+	tc := types.ThreeCast{SchemaVersion: types.ThreeCastSchemaV1, Pastcast: &types.CastFactor{Summary: "Past"}, Nowcast: &types.CastFactor{Summary: "Now"}, Forecast: []types.ThreeCastForecastClaim{claim}}
+	b := types.BeatDecision{SchemaVersion: types.BeatDecisionSchemaV1, BeatSlug: "technology/ai", OrderedEntries: []types.NewsroomEntry{pin}, ThreeCast: tc, Nominations: []types.BeatNomination{{PublicationID: pin.PublicationID, Significance: "guest-prose", Uncertainty: "Time", Falsifier: "None", Predictions: tc.Forecast}}}
+	desk := "beat:technology/ai"
+	run, err := rt.WakeRecordsInbox(ctx, o, c, desk)
+	if err != nil || run == nil {
+		t.Fatal(run, err)
+	}
+	page, err := rt.loadCellRecords(ctx, o, c, desk, run.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet := mustCanonicalJSON(map[string]any{"kind": "evidence_update", "summary": "Update", "work_disposition": "completed", "beat_decision": b})
+	reduction := rlmCallReduction{mb: rt, ledger: s, records: page, scope: ReductionScope{OwnerID: o, ComputerID: c, FromAgentID: desk, DeskAgentID: desk, FromRole: run.AgentProfile, RunID: run.RunID, CellID: "nested"}, rec: run}
+	if err := reduction.commitTray(ctx, []yaegikernel.StagedIntent{{Kind: yaegikernel.IntentReport, LocalID: "r1", ToDesk: newsHost(desk), Packet: string(packet)}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.HandleNewsroomHostInbox(ctx, o, c, newsHost(desk)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListInboxRecords(ctx, o, c, "beat:technology", 0, 10)
+	if err != nil || len(rows) != 2 || strings.Contains(string(mustCanonicalJSON(rows)), "guest-prose") {
+		t.Fatal(rows, err)
+	}
+	if _, err := rt.publishedPin(ctx, o, c, "technology", pin); err != nil {
+		t.Fatal(err)
+	}
+	if head, err := s.InboxHead(ctx, o, c, "front:front"); err != nil || head != 0 {
+		t.Fatal(head, err)
+	}
+	if len(p.editions) != 1 || p.editions[0].Edition.Section != b.BeatSlug || p.editions[0].Edition.ThreeCast.Nowcast != "Now" {
+		t.Fatal(p.editions)
 	}
 }

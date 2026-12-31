@@ -7,11 +7,14 @@ package platform
 // non-Paper guest writes the global edition.
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,6 +175,15 @@ func TestFrontEditionPolicyRevocationFailClosed(t *testing.T) {
 	if _, err := f.svc.PutFrontEdition(ctx, a); err != nil {
 		t.Fatal(err)
 	}
+	desk := a
+	desk.Section = "technology"
+	if err := f.svc.publishDesk(ctx, "paper-owner", "paper", desk); err != nil {
+		t.Fatal(err)
+	}
+	d, _, _, err := f.svc.readDesk(ctx, "technology", nil)
+	if err != nil || d == nil {
+		t.Fatal(err)
+	}
 	versionID, err := publicationVersionCanonicalID("paper-owner", publicationVersionID(a.Entries[0].PublicationID, a.Entries[0].VersionNumber))
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +212,31 @@ func TestFrontEditionPolicyRevocationFailClosed(t *testing.T) {
 	page, _ := frontPageJSON(t, f.svc)
 	if len(page.Stories) != 2 || page.Stories[0].Title != "Harbor reopens" || page.Stories[0].Rank != 2 || page.Stories[1].Rank != 0 || page.Stories[1].Title == "Bridge closes" {
 		t.Fatalf("restricted policy leaked story: %+v", storyIDs(page))
+	}
+	// Read-time revocation on a living Desk Texture: the revoked story
+	// disappears cleanly from the desk route, desk API, and section projection
+	// (no 500 outage) while write admission stays fail-closed.
+	bundle, err := f.svc.GetPublicationBundleByRoute(ctx, d.RoutePath)
+	if err != nil {
+		t.Fatalf("desk route 500/404 after single-pin revocation: %v", err)
+	}
+	rawBundle, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawBundle), "Bridge closes") || !strings.Contains(string(bundle.Artifact.BodyDoc), "Harbor reopens") {
+		t.Fatalf("desk route leaked revoked story anywhere in bundle or dropped surviving story: bundle=%s", string(rawBundle))
+	}
+	techPage, err := f.svc.ListFrontStoriesInSection(ctx, 10, "", "technology")
+	if err != nil {
+		t.Fatalf("desk section returned error after single-pin revocation: %v", err)
+	}
+	if len(techPage.Stories) != 1 || techPage.Stories[0].Title != "Harbor reopens" || techPage.Stories[0].Rank != 2 {
+		t.Fatalf("desk section after revocation = %+v, want only surviving Harbor reopens", storyIDs(techPage))
+	}
+	desk.PredecessorEditionID, desk.EditionID = "a", "after-revoke"
+	if err := f.svc.publishDesk(ctx, "paper-owner", "paper", desk); !errors.Is(err, errInvalidFrontEdition) {
+		t.Fatal("private desk pin", err)
 	}
 	// Admission refusal: a new edition referencing the restricted version fails.
 	next := a
@@ -326,7 +363,7 @@ func TestFrontEditionBeforeSectionScores(t *testing.T) {
 func TestFrontEditionDiscoveryAndRender(t *testing.T) {
 	f, e := editionFixture(t)
 	ctx := t.Context()
-	e.Section = "space-flight"
+	e.Section = "technology"
 	if _, err := f.svc.PutFrontEdition(ctx, e); err != nil {
 		t.Fatal(err)
 	}
@@ -650,4 +687,125 @@ func TestFrontEditionSectionTailScanCapContinues(t *testing.T) {
 			t.Fatalf("lim=%d: section edition tail stopped at frontSectionScanMax without reaching oldest section story", lim)
 		}
 	}
+}
+
+// Legacy fixtures only. Production has no edition object writer.
+func (s *Service) PutFrontEdition(ctx context.Context, e types.FrontEdition) (*types.FrontEdition, error) {
+	return s.putFrontEdition(ctx, "", e)
+}
+
+func (s *Service) putFrontEdition(ctx context.Context, owner string, e types.FrontEdition) (*types.FrontEdition, error) {
+	e = types.NormalizeFrontEdition(e)
+	if err := types.ValidateFrontEdition(e); err != nil {
+		return nil, fmt.Errorf("%w: %v", errInvalidFrontEdition, err)
+	}
+	body, err := json.Marshal(e)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.store.corpus().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// A row lock alone cannot serialize two attempts to create the first head.
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(?,0))`, frontEditionPrefix+frontHeadID(e.Section)); err != nil {
+		return nil, err
+	}
+	var existing []byte
+	var priorOwner string
+	err = tx.QueryRowContext(ctx, `SELECT owner_id,body FROM og_objects WHERE canonical_id=? AND object_kind='choir.front_edition' AND NOT tombstone`, frontEditionPrefix+e.EditionID).Scan(&priorOwner, &existing)
+	if err == nil {
+		if (owner != "" && owner != priorOwner) || !bytes.Equal(existing, body) {
+			return nil, ErrFrontEditionConflict
+		}
+		return &e, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	head, err := readFrontHeadForSection(ctx, tx, e.Section)
+	if err != nil {
+		return nil, err
+	}
+	if head != e.PredecessorEditionID {
+		return nil, ErrFrontEditionConflict
+	}
+	if head != "" {
+		var prior []byte
+		err = tx.QueryRowContext(ctx, `SELECT body FROM og_objects WHERE canonical_id=? AND object_kind='choir.front_edition' AND NOT tombstone FOR SHARE`, frontEditionPrefix+head).Scan(&prior)
+		if err != nil {
+			return nil, err
+		}
+		var predecessor types.FrontEdition
+		if json.Unmarshal(prior, &predecessor) != nil || predecessor.EditionID != head || predecessor.Section != e.Section || types.ValidateFrontEdition(predecessor) != nil {
+			return nil, ErrFrontEditionConflict
+		}
+	}
+	if owner == "" {
+		// Direct service callers have no guest envelope. Resolve the publisher
+		// once, then require all pins to belong to that same Paper.
+		rows, err := tx.QueryContext(ctx, `SELECT owner_id, metadata FROM og_objects WHERE object_kind='choir.publication' AND NOT tombstone AND position(? in metadata) > 0`, e.Entries[0].PublicationID)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var rowOwner, rawMeta string
+			if err := rows.Scan(&rowOwner, &rawMeta); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			var pm struct {
+				PublicationID string `json:"publication_id"`
+			}
+			if json.Unmarshal([]byte(rawMeta), &pm) == nil && pm.PublicationID == e.Entries[0].PublicationID {
+				owner = rowOwner
+				break
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+		if owner == "" {
+			return nil, errInvalidFrontEdition
+		}
+	}
+	for _, r := range e.Entries {
+		pin, err := s.frontPin(ctx, tx, owner, r)
+		if err != nil {
+			return nil, err
+		}
+		if pin == nil {
+			return nil, fmt.Errorf("%w: rank %d is not a public story version", errInvalidFrontEdition, r.Rank)
+		}
+	}
+	og := s.ogStore()
+	if err = og.insertFrontObject(ctx, tx, owner, e.EditionID, body); err != nil {
+		return nil, err
+	}
+	if err = og.insertFrontObject(ctx, tx, owner, frontHeadID(e.Section), mustJSONRaw(frontHead{e.EditionID})); err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+// insertFrontObject keeps the bounded edition and its pointer inline so their
+// visibility and lifetime are entirely transactional. Only the pointer can move.
+func (o *ObjectGraphStore) insertFrontObject(ctx context.Context, tx *sql.Tx, owner, id string, body []byte) error {
+	obj := objectgraph.Object{CanonicalID: frontEditionPrefix + id, ObjectKind: "choir.front_edition", OwnerID: owner, Body: body, Metadata: json.RawMessage("{}")}
+	if err := objectgraph.CheckWriteAs(corpusdWriter(ctx), []objectgraph.Object{obj}, nil); err != nil {
+		return err
+	}
+	query := `INSERT INTO og_objects (canonical_id,object_kind,owner_id,content_hash,body,body_size,metadata,created_at,updated_at)
+ VALUES (?,?,?,?,?,?,'{}',now(),now())`
+	if id == "head" || strings.HasPrefix(id, "head:") {
+		query += ` ON CONFLICT (canonical_id) DO UPDATE SET owner_id=excluded.owner_id,content_hash=excluded.content_hash,body=excluded.body,body_size=excluded.body_size,tombstone=FALSE,updated_at=excluded.updated_at`
+	}
+	_, err := tx.ExecContext(ctx, query, obj.CanonicalID, string(obj.ObjectKind), owner, objectgraph.ContentHash(obj.ObjectKind, body, obj.Metadata), body, len(body))
+	return err
 }

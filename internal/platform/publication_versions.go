@@ -220,6 +220,7 @@ func (s *Service) checkOverlay(ctx context.Context, version CheckOverlayVersion,
 // reader needs to verify the version is here or hashed here, and nothing
 // live (nav, check results) is.
 type publicationManifest struct {
+	*DeskMetadata
 	Schema                   string                         `json:"schema"`
 	SubjectKind              string                         `json:"subject_kind"`
 	PublicationID            string                         `json:"publication_id"`
@@ -395,6 +396,7 @@ func navFor(versions []publishedVersion, revision int) PublicationNav {
 
 // versionMetadata is the stored metadata of a choir.publication_version.
 type versionMetadata struct {
+	*DeskMetadata
 	EditionLabel         string `json:"edition_label"`
 	Revision             int    `json:"revision"`
 	PublicationID        string `json:"publication_id"`

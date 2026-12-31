@@ -595,7 +595,7 @@ func (rt *Runtime) knownWMOwnersForBoot(ctx context.Context) []string {
 }
 
 // bootstrapNewsroomTreesAtBoot runs once at Runtime.Start to idempotently
-// ensure front + offbeats entities exist for every known owner on this
+// ensure front, canonical beats and offbeats exist for every known owner on this
 // computer. It never resumes or starts in-flight work (Law L6). It registers
 // entities only: ground forecasts need a full scope snapshot, which would
 // stall Start, so the horizon sweep records them after boot.
@@ -607,9 +607,13 @@ func (rt *Runtime) bootstrapNewsroomTreesAtBoot(ctx context.Context) {
 	if computerID == "" {
 		return
 	}
+	var beats []worldmachine.NewsroomBeatSpec
+	for _, slug := range types.CanonicalSections() {
+		beats = append(beats, worldmachine.NewsroomBeatSpec{Slug: slug, TopicTags: []string{slug}, BeatOrigin: worldmachine.BeatOriginOwnerSeed})
+	}
 	for _, ownerID := range rt.knownWMOwnersForBoot(ctx) {
 		wm := rt.store.WorldMachine(ownerID, computerID)
-		if _, err := worldmachine.BootstrapNewsroomTree(wmKernelContext(ctx), wm, nil, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
+		if _, err := worldmachine.BootstrapNewsroomTree(wmKernelContext(ctx), wm, beats, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("worldmachine: boot newsroom bootstrap owner=%s computer=%s: %v", ownerID, computerID, err)
 		}
 	}

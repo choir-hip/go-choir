@@ -1200,6 +1200,9 @@ func (h *Handler) HandleAPI(w http.ResponseWriter, r *http.Request) {
 	case path == types.PublicEventsPath:
 		h.HandlePlatformEvents(w, r)
 		return
+	case path == "/api/platform/desks/texture":
+		h.HandlePlatformDeskTexture(w, r)
+		return
 	case path == "/api/platform/publications/front":
 		h.HandlePlatformFrontStories(w, r)
 		return

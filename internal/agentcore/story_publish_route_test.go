@@ -33,7 +33,7 @@ func fakeHostService(t *testing.T, routes ...string) (*httptest.Server, chan str
 			if route == types.StoryPublishPath {
 				var req types.StoryPublishRequest
 				_ = json.NewDecoder(r.Body).Decode(&req)
-				_ = json.NewEncoder(w).Encode(map[string]any{"revision": 2, "permalink_path": "/p/" + req.DocID + "/v2"})
+				_ = json.NewEncoder(w).Encode(map[string]any{"revision": 2, "section": "tech_ai", "permalink_path": "/pub/texture/" + req.DocID + "/v2"})
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"recorded": 1})
@@ -58,6 +58,13 @@ func TestStoryVersionsGoToTheProxyAndVerdictsToTheComputersPlatformURL(t *testin
 	ctx := context.Background()
 	if _, err := publisher.PublishVersion(ctx, StoryVersion{OwnerID: "o", ComputerID: "c", DocID: "doc-1", RevisionID: "rev-2", Revision: 2}); err != nil {
 		t.Fatalf("publish version: %v", err)
+	}
+	// A real section score must survive the acknowledgement without crossing owner scopes.
+	if got := publisher.(*httpStoryPublisher).PublishedSection("o", "c", "doc-1"); got != "technology" {
+		t.Fatal(got)
+	}
+	if got := publisher.(*httpStoryPublisher).PublishedSection("other", "c", "doc-1"); got != "" {
+		t.Fatal(got)
 	}
 	if got := <-proxyHits; got != types.StoryPublishPath {
 		t.Fatalf("version reached the proxy at %s", got)

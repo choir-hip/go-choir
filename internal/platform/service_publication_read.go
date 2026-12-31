@@ -13,6 +13,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/embedder"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -34,6 +35,7 @@ type publicationHead struct {
 		TargetID string `json:"target_id"`
 	}
 	pubMeta struct {
+		DeskSlug        string `json:"desk_slug"`
 		PublicationID   string `json:"publication_id"`
 		Slug            string `json:"slug"`
 		Title           string `json:"title"`
@@ -51,6 +53,7 @@ type publicationHead struct {
 	// story is the server's record that this is an Autopaper story
 	// (isAutopaperStory), set where the head is resolved.
 	story    bool
+	desk     *DeskTexture
 	versions []publishedVersion
 	ref      publishedVersion
 }
@@ -119,6 +122,17 @@ func (s *Service) resolvePublicationHead(ctx context.Context, routePath string, 
 	if !ok {
 		return nil, sql.ErrNoRows
 	}
+	if h.pubMeta.PublishMode == PublishModeDesk {
+		// The HTML, export and nav reads must honor the same live revocations
+		// as the desk API, including for a historical permalink, without
+		// letting a single revoked/merged pin 500 the whole desk route.
+		id := publicationVersionID(h.pubMeta.PublicationID, h.revision)
+		d, _, _, err := s.readDesk(ctx, h.pubMeta.DeskSlug, &frontCursor{EditionID: id})
+		if err != nil || d == nil || d.RoutePath != bare || len(d.BodyDoc) == 0 {
+			return nil, sql.ErrNoRows
+		}
+		h.desk = d
+	}
 	return h, nil
 }
 
@@ -128,7 +142,9 @@ func (h *publicationHead) route() PublicationRoute {
 
 func (h *publicationHead) publication() PublicationSummary {
 	out := PublicationSummary{ID: h.pubMeta.PublicationID, Title: h.pubMeta.Title, Slug: h.pubMeta.Slug, State: h.pubMeta.State}
-	if h.pubMeta.PublishMode == PublishModeOpinion {
+	if h.pubMeta.PublishMode == PublishModeDesk {
+		out.Kind = PublishModeDesk
+	} else if h.pubMeta.PublishMode == PublishModeOpinion {
 		out.Kind, out.AuthorLabel = "opinion", h.pubMeta.AuthorLabel
 	} else if h.story {
 		out.Kind = "story"
@@ -251,7 +267,32 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 	steps.mark("transclusions")
 	provenance := s.graphProvenanceSummary(ctx, og, versionObj.CanonicalID)
 	steps.mark("provenance")
+	manifestRaw := manifestObj.Body
 	bodyDoc, structuredSourceEntities := structuredArtifactFieldsFromManifest(string(manifestObj.Body))
+	if h.desk != nil && (string(h.desk.BodyDoc) != string(bodyDoc) || string(h.desk.SourceEntities) != string(structuredSourceEntities)) {
+		// One or more pinned entries were later revoked or merged: serve the
+		// live-filtered desk Texture and drop the unfiltered manifest/anchors
+		// so no revoked title/quote/ref leaks in any field of the bundle.
+		manifestRaw = nil
+		bodyDoc = h.desk.BodyDoc
+		structuredSourceEntities = h.desk.SourceEntities
+		if parsed, parseErr := texturedoc.ParseV2(bodyDoc); parseErr == nil {
+			var ents []texturedoc.SourceEntity
+			_ = json.Unmarshal(structuredSourceEntities, &ents)
+			if proj, projErr := texturedoc.ProjectV2(parsed, ents, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic}); projErr == nil {
+				content = []byte(proj.Text)
+			} else {
+				content = nil
+			}
+		} else {
+			content = nil
+		}
+		resolvedBlocks = nil
+		spans = nil
+		citations = nil
+		sourceEntities = nil
+		transclusions = nil
+	}
 
 	if !publicationAccessPolicyAllowsPublicRoute(policy.Access) {
 		return nil, sql.ErrNoRows
@@ -261,13 +302,17 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 
 	// 5. The live fields: nav among the published versions, and the check
 	// overlay keyed by this version and its citations.
+	anchors := manifestAnchors(nil)
+	if len(manifestRaw) > 0 {
+		anchors = manifestAnchors(manifestRaw)
+	}
 	overlay := s.checkOverlay(ctx, CheckOverlayVersion{
 		OwnerID:              versionObj.OwnerID,
 		PublicationID:        versionMeta.PublicationID,
 		PublicationVersionID: versionMeta.PublicationVersionID,
 		Revision:             revision,
 		ManifestHash:         versionMeta.ManifestHash,
-	}, manifestAnchors(manifestObj.Body))
+	}, anchors)
 	steps.mark("overlay")
 
 	mergedInto, mergedIntoRoute := h.mergedFields()
@@ -316,7 +361,7 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 		Payload: PublicationVersionPayload{
 			Revision:       revision,
 			Text:           string(content),
-			Manifest:       json.RawMessage(manifestObj.Body),
+			Manifest:       json.RawMessage(manifestRaw),
 			ManifestHash:   versionMeta.ManifestHash,
 			Signatures:     signatures,
 			ResolvedBlocks: resolvedBlocks,

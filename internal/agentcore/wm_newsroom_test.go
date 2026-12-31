@@ -114,7 +114,11 @@ func TestBootstrapNewsroomTreesAtBootSkipsFullSnapshot(t *testing.T) {
 
 	rt.bootstrapNewsroomTreesAtBoot(ctx)
 
-	for _, id := range []string{worldmachine.NewsroomFrontEntityID, worldmachine.NewsroomOffbeatsEntityID} {
+	ids := []string{worldmachine.NewsroomFrontEntityID, worldmachine.NewsroomOffbeatsEntityID}
+	for _, slug := range types.CanonicalSections() {
+		ids = append(ids, worldmachine.NewsroomBeatEntityID(slug))
+	}
+	for _, id := range ids {
 		if _, ok, err := wm.GetEntity(wmCtx, id); err != nil || !ok {
 			t.Fatalf("boot bootstrap did not register %s (ok=%v err=%v)", id, ok, err)
 		}

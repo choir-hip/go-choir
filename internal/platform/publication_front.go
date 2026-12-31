@@ -201,6 +201,7 @@ var ErrInvalidFrontCursor = errors.New("invalid cursor")
 // frontPublicationMeta is the part of a choir.publication's metadata the
 // front list reads.
 type frontPublicationMeta struct {
+	DeskSlug      string `json:"desk_slug"`
 	PublicationID string `json:"publication_id"`
 	Title         string `json:"title"`
 	State         string `json:"state"`
@@ -325,13 +326,40 @@ func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, curs
 	if err != nil {
 		return nil, ErrInvalidFrontCursor
 	}
+	if attachImportance && (section == "" || types.CanonicalBeat(section) != "") {
+		if page, err := s.deskPage(ctx, section, limit, after); err != nil || page != nil {
+			return page, err
+		}
+	}
+	// During cutover either Technology spelling may name the old head.
+	if attachImportance && (section == "tech_ai" || section == "technology") {
+		alt := "technology"
+		if section == "technology" {
+			alt = "tech_ai"
+		}
+		id, err := readFrontHeadForSection(ctx, s.store.corpus(), section)
+		if err != nil {
+			return nil, err
+		}
+		if id == "" {
+			other, err := readFrontHeadForSection(ctx, s.store.corpus(), alt)
+			if err != nil {
+				return nil, err
+			}
+			if other != "" {
+				section = alt
+			} else {
+				section = "tech_ai"
+			}
+		}
+	}
 	if after != nil && after.EditionID != "" {
 		if section == FrontSectionOpinion || !attachImportance {
 			return nil, ErrInvalidFrontCursor
 		}
 		return s.listFrontEdition(ctx, og, limit, section, after.EditionID, after)
 	}
-	if attachImportance && (section == "" || types.ValidFrontEditionSection(section)) {
+	if attachImportance && (section == "" || types.CanonicalBeat(section) != "") {
 		id, err := readFrontHeadForSection(ctx, s.store.corpus(), section)
 		if err != nil {
 			return nil, err
@@ -1000,13 +1028,14 @@ func opinionRespondsTo(manifest *types.OpedRespondsTo, meta *versionLink) *types
 
 // frontManifestFields is the part of a version manifest a front row reads.
 type frontManifestFields struct {
-	Title        string                `json:"title"`
-	StorageRef   string                `json:"storage_ref"`
-	BodyDoc      json.RawMessage       `json:"body_doc"`
-	AccessPolicy json.RawMessage       `json:"access_policy"`
-	Anchors      []PublicationAnchor   `json:"anchors"`
-	Prominence   *float64              `json:"prominence,omitempty"`
-	RespondsTo   *types.OpedRespondsTo `json:"responds_to,omitempty"`
+	StructuredSourceEntities json.RawMessage       `json:"structured_source_entities"`
+	Title                    string                `json:"title"`
+	StorageRef               string                `json:"storage_ref"`
+	BodyDoc                  json.RawMessage       `json:"body_doc"`
+	AccessPolicy             json.RawMessage       `json:"access_policy"`
+	Anchors                  []PublicationAnchor   `json:"anchors"`
+	Prominence               *float64              `json:"prominence,omitempty"`
+	RespondsTo               *types.OpedRespondsTo `json:"responds_to,omitempty"`
 }
 
 func (s *Service) frontManifest(ctx context.Context, og *ObjectGraphStore, versionCanonicalID string) (frontManifestFields, error) {

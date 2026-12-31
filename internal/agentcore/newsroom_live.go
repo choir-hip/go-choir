@@ -313,19 +313,23 @@ func (rt *Runtime) assignPublication(ctx context.Context, p StoryPublisher, v St
 	if err != nil {
 		return err
 	}
-	slug := worldmachine.NewsroomBeatSlug(ent.ParentEntityID)
-	if slug == "" {
-		slug = worldmachine.NewsroomRoleOffbeats
+	rev, err := rt.liveStoryRevision(ctx, o, c, v.DocID, v.RevisionID, v.Revision)
+	if err != nil {
+		return err
 	}
+	parent := worldmachine.NewsroomBeatSlug(ent.ParentEntityID)
+	if scorer, ok := p.(interface {
+		PublishedSection(string, string, string) string
+	}); ok && types.CanonicalBeat(parent) == "" {
+		parent = scorer.PublishedSection(o, c, v.DocID)
+	}
+	slug := publicationBeat(parent, rev)
 	desk := deskmanifest.Beat + ":" + slug
 	pub := types.StoryPublicationID(o, v.DocID)
 	id := publicationAssignmentID(o, c, slug, pub, v.Revision, v.RevisionID)
 	if rec, err := rt.store.GetCommitmentRecord(ctx, o, c, id); err == nil && rec != nil {
 		return nil
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	if _, err := rt.liveStoryRevision(ctx, o, c, v.DocID, v.RevisionID, v.Revision); err != nil {
 		return err
 	}
 	if _, err = rt.ensureNewsDesk(ctx, o, c, desk); err != nil {
@@ -436,6 +440,18 @@ func (rt *Runtime) newsAssignmentView(ctx context.Context, o, c, desk string, re
 			return err
 		}
 		brief.Stories = stories
+		if child := rec.SubjectRefs["child_slug"]; child != "" && types.ParentDesk(child) == slug {
+			ref := rec.SubjectRefs["nomination_ref"]
+			decision, err := rt.appliedNews(ctx, o, c, deskmanifest.Beat+":"+child, ref)
+			if err != nil {
+				return err
+			}
+			if decision != nil && decision.Report != nil && decision.Report.BeatDecision != nil {
+				brief.NominationRef = ref
+				brief.Nominations = decision.Report.BeatDecision.Nominations
+				brief.Withdrawals = decision.Report.BeatDecision.Withdrawals
+			}
+		}
 		if priorRef := strings.TrimSpace(rec.SubjectRefs["prior_beat_ref"]); priorRef != "" {
 			if prior, err := rt.appliedNews(ctx, o, c, desk, priorRef); err == nil && prior != nil && prior.Report != nil {
 				brief.PriorBeat = prior.Report.BeatDecision
@@ -612,8 +628,7 @@ type liveNomination struct {
 	story     newsStory
 }
 
-func (rt *Runtime) activeNominations(ctx context.Context, o, c string, round int, ids []string) (map[string]liveNomination, error) {
-	desk := deskmanifest.FrontInbox
+func (rt *Runtime) activeNominations(ctx context.Context, o, c, desk string, round int, ids []string) (map[string]liveNomination, error) {
 	head, err := rt.store.InboxHead(ctx, o, c, desk)
 	if err != nil {
 		return nil, err
@@ -642,6 +657,11 @@ func (rt *Runtime) activeNominations(ctx context.Context, o, c string, round int
 				continue
 			}
 			slug := strings.TrimSpace(r.SubjectRefs["beat_slug"])
+			if desk != deskmanifest.FrontInbox {
+				slug = r.SubjectRefs["child_slug"]
+			} else if slug != "offbeats" && (types.CanonicalBeat(slug) != slug || strings.Contains(slug, "/")) {
+				continue
+			}
 			nomRef := strings.TrimSpace(r.SubjectRefs["nomination_ref"])
 			if slug == "" || nomRef == "" {
 				continue
@@ -711,7 +731,11 @@ func (rt *Runtime) validateNewsReply(ctx context.Context, o, c, desk string, r t
 			}
 		}
 		if len(b.Withdrawals) > 0 {
-			active, err := rt.activeNominations(ctx, o, c, 0, b.Withdrawals)
+			parent := deskmanifest.FrontInbox
+			if slug := types.ParentDesk(b.BeatSlug); slug != "front" {
+				parent = deskmanifest.Beat + ":" + slug
+			}
+			active, err := rt.activeNominations(ctx, o, c, parent, 0, b.Withdrawals)
 			if err != nil {
 				return err
 			}
@@ -748,7 +772,7 @@ func (rt *Runtime) validateNewsReply(ctx context.Context, o, c, desk string, r t
 	for _, om := range f.Omissions {
 		ids = append(ids, om.PublicationID)
 	}
-	active, err := rt.activeNominations(ctx, o, c, r.Round, ids)
+	active, err := rt.activeNominations(ctx, o, c, desk, r.Round, ids)
 	if err != nil {
 		return err
 	}
@@ -884,7 +908,7 @@ func (rt *Runtime) previousBeatEdition(ctx context.Context, o, c, desk string) (
 	if err := json.Unmarshal(rev.Provenance, &receipt); err != nil {
 		return "", err
 	}
-	if receipt.EditionID != "beat-"+prior.Report.BeatDecision.BeatSlug+"-"+identity[:24] {
+	if receipt.EditionID != beatReceiptID(prior.Report.BeatDecision.BeatSlug, identity) {
 		return "", fmt.Errorf("invalid Beat export receipt")
 	}
 	return receipt.EditionID, nil
@@ -924,11 +948,10 @@ func (rt *Runtime) applyNews(ctx context.Context, o, c, desk string, r types.Com
 	}
 	refs := newsClaimRefs(r.RecordID, len(claims))
 	identity := newsDigest([]string{o, c, desk, r.RecordID})
-	// Only visible single-segment beats export. Nested desks and Offbeats
-	// retain their own local index and nomination path.
+	// Entity clusters and the Offbeats incubator have no public desk route.
 	beatEditionID := ""
-	if b != nil && len(entries) > 0 && types.ValidFrontEditionSection(slug) && slug != worldmachine.NewsroomRoleOffbeats {
-		beatEditionID = "beat-" + slug + "-" + identity[:24]
+	if b != nil && len(entries) > 0 && types.CanonicalBeat(slug) == slug && slug != "" {
+		beatEditionID = beatReceiptID(slug, identity)
 		// A pre-upgrade crash may already have persisted the local-only revision.
 		identity = "edition:" + identity
 	}
@@ -968,6 +991,16 @@ func (rt *Runtime) applyNews(ctx context.Context, o, c, desk string, r types.Com
 			}
 			edition.Entries = append(edition.Entries, e.EditionEntry(stories[i].Route))
 		}
+		var cast types.ThreeCast
+		if b != nil {
+			cast = b.ThreeCast
+		} else {
+			cast = f.ThreeCast
+		}
+		edition.ThreeCast = &types.DeskCastSummary{Pastcast: cast.Pastcast.Summary, Nowcast: cast.Nowcast.Summary, Forecast: cast.ForecastSummary}
+		if edition.ThreeCast.Forecast == "" && len(cast.Forecast) > 0 {
+			edition.ThreeCast.Forecast = cast.Forecast[0].Claim
+		}
 		edition = types.NormalizeFrontEdition(edition)
 		if err = types.ValidateFrontEdition(edition); err != nil {
 			return nil, permanentNewsErr(err)
@@ -989,6 +1022,12 @@ func (rt *Runtime) applyNews(ctx context.Context, o, c, desk string, r types.Com
 		}
 	}
 	if b == nil || len(b.Nominations)+len(b.Withdrawals) == 0 {
+		return nil, nil
+	}
+	if parent := types.ParentDesk(slug); parent != "front" && types.CanonicalBeat(slug) == slug {
+		return rt.rollUpBeat(ctx, o, c, parent, r, stories)
+	}
+	if slug != worldmachine.NewsroomRoleOffbeats && types.CanonicalBeat(slug) != slug {
 		return nil, nil
 	}
 	if _, err = rt.ensureNewsDesk(ctx, o, c, deskmanifest.FrontInbox); err != nil {
@@ -1054,30 +1093,52 @@ func (rt *Runtime) recordNewsClaims(ctx context.Context, o, c, desk, id string, 
 	return nil
 }
 
-func buildNewsIndex(docID string, stories []newsStory) (texturedoc.DocV2, []texturedoc.SourceEntity, texturedoc.Projection, string, error) {
-	var blocks []any
-	var sources []texturedoc.SourceEntity
-	for i, s := range stories {
-		id := fmt.Sprintf("src_%d", i+1)
-		ref := map[string]string{"source_entity_id": id}
-		quote := beatPlain(s.Text, 36, texturedoc.MaxTransclusionRunes)
-		if i < texturedoc.MaxTransclusions {
-			blocks = append(blocks, map[string]any{"type": texturedoc.BlockTransclusion, "id": fmt.Sprintf("story%d", i+1), "ref": ref, "quote": quote, "derived_from": []any{ref}})
-		} else {
-			blocks = append(blocks, texturedoc.Node{Type: "paragraph", Attrs: map[string]any{"id": fmt.Sprintf("story%d", i+1)}, Content: []texturedoc.Node{
-				{Type: "text", Text: quote + " "},
-				{Type: "source_ref", Attrs: map[string]any{"id": fmt.Sprintf("pin%d", i+1), "source_entity_id": id, "display_mode": "numbered_ref"}},
-			}})
-		}
-		sources = append(sources, texturedoc.SourceEntity{
-			SourceEntityID: id,
-			Target:         texturedoc.SourceTarget{Kind: "web_url", URI: fmt.Sprintf("https://choir.news%s/v%d", s.Route, s.VersionNumber), ID: s.RevisionID, Metadata: map[string]any{"publication_id": s.PublicationID, "revision_id": s.RevisionID, "version_number": s.VersionNumber}},
-			Display:        texturedoc.SourceDisplay{Mode: "numbered_ref", Title: s.PublicationID},
-			Evidence:       texturedoc.SourceEvidence{State: "available", OpenSurface: "source"},
-			Provenance:     texturedoc.SourceEntityProvenance{CreatedBy: "newsroom"},
-		})
+func buildNewsIndex(docID string, stories []newsStory, children ...texturedoc.DeskPin) (texturedoc.DocV2, []texturedoc.SourceEntity, texturedoc.Projection, string, error) {
+	var pins []texturedoc.DeskPin
+	for _, s := range stories {
+		pins = append(pins, texturedoc.DeskPin{PublicationID: s.PublicationID, RevisionID: s.RevisionID, Route: s.Route, Version: s.VersionNumber, Quote: beatPlain(s.Text, 36, texturedoc.MaxTransclusionRunes)})
 	}
-	raw := string(mustCanonicalJSON(map[string]any{"schema": texturedoc.SchemaV2, "doc": map[string]any{"type": "doc", "attrs": map[string]string{"id": docID}, "content": blocks}}))
-	d, es, p, _, err := validateTextureV2Document(raw, string(mustCanonicalJSON(sources)))
+	doc, entities, err := texturedoc.DeskDocument(docID, append(pins, children...))
+	if err != nil {
+		return doc, nil, texturedoc.Projection{}, "", err
+	}
+	raw := string(mustCanonicalJSON(doc))
+	d, es, p, _, err := validateTextureV2Document(raw, string(mustCanonicalJSON(entities)))
 	return d, es, p, raw, err
+}
+
+func beatReceiptID(slug, identity string) string {
+	return "beat-" + strings.ReplaceAll(slug, "/", ".") + "-" + identity[:24]
+}
+
+// A nominated child pin becomes a verified publication acknowledgement in
+// its immediate parent's inbox. Only the parent can nominate it further.
+func (rt *Runtime) rollUpBeat(ctx context.Context, o, c, parent string, r types.CommitmentRecord, stories []newsStory) ([]types.CommitmentRecord, error) {
+	desk := deskmanifest.Beat + ":" + parent
+	if _, err := rt.ensureNewsDesk(ctx, o, c, desk); err != nil {
+		return nil, err
+	}
+	b := r.Report.BeatDecision
+	nominated := map[string]bool{}
+	for _, n := range b.Nominations {
+		nominated[n.PublicationID] = true
+	}
+	var out []types.CommitmentRecord
+	for _, s := range stories {
+		if !nominated[s.PublicationID] {
+			continue
+		}
+		id := publicationAssignmentID(o, c, parent, s.PublicationID, s.VersionNumber, s.RevisionID)
+		if prior, err := rt.store.GetCommitmentRecord(ctx, o, c, id); err == nil && prior != nil {
+			continue
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		refs := map[string]string{"beat_slug": parent, "doc_id": s.DocID, "publication_id": s.PublicationID, "version_number": strconv.Itoa(s.VersionNumber), "revision_id": s.RevisionID, "route_path": s.Route}
+		out = append(out, newsAssignment(c, desk, id, refs, []string{r.RecordID}))
+	}
+	// A repeat nomination or withdrawal still wakes the parent. Resolve the
+	// child decision in the read projection, never in the system Cast body.
+	refs := map[string]string{"beat_slug": parent, "child_slug": b.BeatSlug, "nomination_ref": r.RecordID}
+	return append(out, newsAssignment(c, desk, "nomination:"+r.RecordID, refs, []string{r.RecordID})), nil
 }

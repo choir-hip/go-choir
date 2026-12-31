@@ -23,7 +23,7 @@ const SchemaV2 = "choir.texture_doc.v2"
 
 // V2Version is the locked vocabulary version, MAJOR.MINOR.PATCH. It names the lock the current source must equal: lock/<V2Version>.json. It moves when the
 // extracted surface moves, by at least the bump the change classifies as (a closed enum gaining a value is major, as in internal/deskprotocol).
-const V2Version = "4.0.0"
+const V2Version = "4.1.0"
 
 // The block kinds a v2/v4 document adds to the v1 prose subset.
 const (
@@ -116,7 +116,7 @@ const (
 	MaxMatrices          = 3
 	MaxScenarios         = 2
 	MaxClaimsList        = 2 // claims ledgers per document
-	MaxTransclusions     = 6
+	MaxTransclusions     = 36
 	MaxTransclusionRunes = 1600
 
 	MaxMatrixColumns   = 6

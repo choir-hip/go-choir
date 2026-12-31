@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -87,110 +86,6 @@ func (s *Service) frontEditionByID(ctx context.Context, id string) (*types.Front
 	return &e, obj.OwnerID, nil
 }
 
-func (s *Service) PutFrontEdition(ctx context.Context, e types.FrontEdition) (*types.FrontEdition, error) {
-	return s.putFrontEdition(ctx, "", e)
-}
-
-func (s *Service) putFrontEdition(ctx context.Context, owner string, e types.FrontEdition) (*types.FrontEdition, error) {
-	e = types.NormalizeFrontEdition(e)
-	if err := types.ValidateFrontEdition(e); err != nil {
-		return nil, fmt.Errorf("%w: %v", errInvalidFrontEdition, err)
-	}
-	body, err := json.Marshal(e)
-	if err != nil {
-		return nil, err
-	}
-	tx, err := s.store.corpus().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	// A row lock alone cannot serialize two attempts to create the first head.
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(?,0))`, frontEditionPrefix+frontHeadID(e.Section)); err != nil {
-		return nil, err
-	}
-	var existing []byte
-	var priorOwner string
-	err = tx.QueryRowContext(ctx, `SELECT owner_id,body FROM og_objects WHERE canonical_id=? AND object_kind='choir.front_edition' AND NOT tombstone`, frontEditionPrefix+e.EditionID).Scan(&priorOwner, &existing)
-	if err == nil {
-		if (owner != "" && owner != priorOwner) || !bytes.Equal(existing, body) {
-			return nil, ErrFrontEditionConflict
-		}
-		return &e, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	head, err := readFrontHeadForSection(ctx, tx, e.Section)
-	if err != nil {
-		return nil, err
-	}
-	if head != e.PredecessorEditionID {
-		return nil, ErrFrontEditionConflict
-	}
-	if head != "" {
-		var prior []byte
-		err = tx.QueryRowContext(ctx, `SELECT body FROM og_objects WHERE canonical_id=? AND object_kind='choir.front_edition' AND NOT tombstone FOR SHARE`, frontEditionPrefix+head).Scan(&prior)
-		if err != nil {
-			return nil, err
-		}
-		var predecessor types.FrontEdition
-		if json.Unmarshal(prior, &predecessor) != nil || predecessor.EditionID != head || predecessor.Section != e.Section || types.ValidateFrontEdition(predecessor) != nil {
-			return nil, ErrFrontEditionConflict
-		}
-	}
-	if owner == "" {
-		// Direct service callers have no guest envelope. Resolve the publisher
-		// once, then require all pins to belong to that same Paper.
-		rows, err := tx.QueryContext(ctx, `SELECT owner_id, metadata FROM og_objects WHERE object_kind='choir.publication' AND NOT tombstone AND position(? in metadata) > 0`, e.Entries[0].PublicationID)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var rowOwner, rawMeta string
-			if err := rows.Scan(&rowOwner, &rawMeta); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			var pm struct {
-				PublicationID string `json:"publication_id"`
-			}
-			if json.Unmarshal([]byte(rawMeta), &pm) == nil && pm.PublicationID == e.Entries[0].PublicationID {
-				owner = rowOwner
-				break
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-		if owner == "" {
-			return nil, errInvalidFrontEdition
-		}
-	}
-	for _, r := range e.Entries {
-		pin, err := s.frontPin(ctx, tx, owner, r)
-		if err != nil {
-			return nil, err
-		}
-		if pin == nil {
-			return nil, fmt.Errorf("%w: rank %d is not a public story version", errInvalidFrontEdition, r.Rank)
-		}
-	}
-	og := s.ogStore()
-	if err = og.insertFrontObject(ctx, tx, owner, e.EditionID, body); err != nil {
-		return nil, err
-	}
-	if err = og.insertFrontObject(ctx, tx, owner, frontHeadID(e.Section), mustJSONRaw(frontHead{e.EditionID})); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	return &e, nil
-}
-
 type pinnedFrontStory struct {
 	pub      frontPublicationRow
 	meta     frontPublicationMeta
@@ -228,6 +123,9 @@ func frontPinSQL(lock bool, pubID, versionID, routeID, routePath string, version
 // frontPin reads the publication and both live edges at one snapshot. On
 // admission, hold shared locks through the head commit against revocations.
 func (s *Service) frontPin(ctx context.Context, tx *sql.Tx, owner string, r types.FrontEditionEntry) (*pinnedFrontStory, error) {
+	return s.publicPin(ctx, tx, owner, r, "")
+}
+func (s *Service) publicPin(ctx context.Context, tx *sql.Tx, owner string, r types.FrontEditionEntry, deskSlug string) (*pinnedFrontStory, error) {
 	pubID, err := publicationCanonicalFor(owner, r.PublicationID)
 	if err != nil {
 		return nil, nil
@@ -263,7 +161,11 @@ func (s *Service) frontPin(ctx context.Context, tx *sql.Tx, owner string, r type
 	if err = json.Unmarshal([]byte(vm), &p.vm); err != nil {
 		return nil, err
 	}
-	if p.meta.OwnerID != owner || p.meta.PublicationID != r.PublicationID || p.meta.State != "published" || !s.isAutopaperStory(p.meta) ||
+	valid := s.isAutopaperStory(p.meta)
+	if deskSlug != "" {
+		valid = p.meta.PublishMode == PublishModeDesk && p.meta.DeskSlug == deskSlug && p.vm.DeskMetadata != nil && p.vm.DeskSlug == deskSlug && r.PublicationID == types.StoryPublicationID(owner, deskDocPrefix+deskSlug)
+	}
+	if p.meta.OwnerID != owner || p.meta.PublicationID != r.PublicationID || p.meta.State != "published" || !valid ||
 		p.vm.PublicationID != r.PublicationID || p.vm.Revision != r.VersionNumber || p.vm.SourceRevisionID != r.RevisionID ||
 		normalizePublicationRoutePath(p.meta.RoutePath) != r.RoutePath {
 		return nil, nil
@@ -346,20 +248,28 @@ func (s *Service) addBeatSections(ctx context.Context, page *FrontPage) (*FrontP
 	}
 	defer rows.Close()
 	seen := map[string]bool{}
+	clean := page.Sections[:0]
 	for _, section := range page.Sections {
-		seen[section.ID] = true
+		id := types.CanonicalBeat(section.ID)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		clean = append(clean, section)
 	}
+	page.Sections = clean
 	for rows.Next() {
 		var key string
 		if err := rows.Scan(&key); err != nil {
 			return nil, err
 		}
 		id, ok := strings.CutPrefix(key, prefix)
-		if !ok || !types.ValidFrontEditionSection(id) || seen[id] || id == "offbeats" {
+		id = types.CanonicalBeat(id)
+		if !ok || id == "" || seen[id] {
 			continue
 		}
-		label := strings.NewReplacer("-", " ", "_", " ").Replace(id)
-		page.Sections = append(page.Sections, FrontSectionInfo{ID: id, Label: strings.ToUpper(label[:1]) + label[1:]})
+		seen[id] = true
+		page.Sections = append(page.Sections, FrontSectionInfo{ID: id, Label: deskLabel(id)})
 	}
 	return page, rows.Err()
 }

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -115,6 +116,12 @@ func (p *PublicationGraphStore) PublishTextureToGraph(ctx context.Context, param
 		"publish_mode":   params.PublishMode,
 		"owner_id":       params.PublicationOwnerID,
 		"author_label":   params.AuthorLabel,
+	}
+	if d := params.VersionMetadata.DeskMetadata; d != nil {
+		publicationMeta["desk_slug"] = d.DeskSlug
+		publicationMeta["parent_desk_slug"] = d.ParentDeskSlug
+		publicationMeta["desk_version"] = params.Revision
+		publicationMeta["desk_revision_id"] = params.SourceRevisionID
 	}
 	if params.FrontUpdatedAt != "" {
 		publicationMeta["front_updated_at"] = params.FrontUpdatedAt
@@ -620,13 +627,14 @@ func (p *PublicationGraphStore) PublishTextureToGraph(ctx context.Context, param
 	}
 
 	batch.Objects = append(batch.Objects, params.ExtraObjects...)
-	return p.store.PutBatch(ctx, batch)
+	return p.store.putCheckedBatch(ctx, batch, params.checkDesk)
 }
 
 // PublishGraphParams holds the parameters for publishing a texture to the
 // object graph. It mirrors the logical data that Service.PublishTexture
 // writes to relational tables.
 type PublishGraphParams struct {
+	checkDesk          func(*sql.Tx) error
 	OwnerID            string
 	RequestedBy        string
 	SourceDocID        string

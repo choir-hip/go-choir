@@ -38,3 +38,15 @@ func TestFrontEditionValidation(t *testing.T) {
 		t.Fatal("duplicate")
 	}
 }
+
+// Failure list: unrooted, ambiguous or over-depth paths become public.
+func TestCanonicalBeat(t *testing.T) {
+	for _, bad := range []string{"wztv", "world//france", "world/europe/france/paris", "technology/../ai", "world/front", "world/a--b"} {
+		if CanonicalBeat(bad) != "" {
+			t.Fatal(bad)
+		}
+	}
+	if CanonicalBeat("tech_ai/ai") != "technology/ai" || ParentDesk("technology/ai") != "technology" || ParentDesk("technology") != "front" {
+		t.Fatal("hierarchy")
+	}
+}

@@ -97,6 +97,7 @@ func RegisterRoutes(s *server.Server, h *Handler) {
 	s.HandleFunc("/internal/platform/publications/export", h.HandleInternalExportPublication)
 	s.HandleFunc("/internal/platform/publications/versions/", h.HandleInternalPublicationVersion)
 	s.HandleFunc(types.InternalEventsPath, h.HandleInternalEvents)
+	s.HandleFunc("/internal/platform/desks/texture", h.HandleDeskTexture)
 	s.HandleFunc("/internal/platform/publications/front", h.HandleInternalFrontStories)
 	s.HandleFunc(PodcastClipsPath, h.HandlePodcastClips)
 	s.HandleFunc(PodcastEpisodesPath, h.HandlePodcastEpisodes)

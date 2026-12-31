@@ -583,6 +583,7 @@ type httpStoryPublisher struct {
 	client      *http.Client
 	routeMu     sync.Mutex
 	routes      map[string]string
+	sections    map[string]string
 }
 
 // StoryRoutePublisher is the optional route memory of a StoryPublisher: the
@@ -606,6 +607,14 @@ func (p *httpStoryPublisher) PublishedRoute(ownerID, computerID, docID string) (
 	defer p.routeMu.Unlock()
 	route, ok := p.routes[publishedRouteKey(ownerID, computerID, docID)]
 	return route, ok && route != ""
+}
+
+// PublishedSection carries the paper scorer's most recent classification
+// when available at publish time. It contains no reader or ranking signals.
+func (p *httpStoryPublisher) PublishedSection(owner, computer, doc string) string {
+	p.routeMu.Lock()
+	defer p.routeMu.Unlock()
+	return p.sections[publishedRouteKey(owner, computer, doc)]
 }
 
 // NewHTTPStoryPublisher publishes versions to proxyURL (choir.proxy_url) and
@@ -677,6 +686,7 @@ func (p *httpStoryPublisher) post(ctx context.Context, baseURL, path string, bod
 func (p *httpStoryPublisher) PublishVersion(ctx context.Context, v StoryVersion) (bool, error) {
 	var resp struct {
 		Revision            int    `json:"revision"`
+		Section             string `json:"section"`
 		PermalinkPath       string `json:"permalink_path"`
 		SupersedesVersionID string `json:"supersedes_version_id"`
 	}
@@ -694,7 +704,14 @@ func (p *httpStoryPublisher) PublishVersion(ctx context.Context, v StoryVersion)
 		if p.routes == nil {
 			p.routes = map[string]string{}
 		}
-		p.routes[publishedRouteKey(v.OwnerID, v.ComputerID, v.DocID)] = bare
+		key := publishedRouteKey(v.OwnerID, v.ComputerID, v.DocID)
+		p.routes[key] = bare
+		if slug := types.CanonicalBeat(resp.Section); slug != "" {
+			if p.sections == nil {
+				p.sections = map[string]string{}
+			}
+			p.sections[key] = slug
+		}
 		p.routeMu.Unlock()
 	}
 	return strings.TrimSpace(resp.SupersedesVersionID) == "", nil

@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -355,6 +356,14 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
+	resp, err := s.publishTextureLocked(ctx, req, nil)
+	if err == nil && req.PublishMode == PublishModeAuto {
+		resp.Section = s.frontImportance.load(time.Now())[resp.PublicationID].Section
+	}
+	return resp, err
+}
+
+func (s *Service) publishTextureLocked(ctx context.Context, req PublishTextureRequest, desk *DeskMetadata) (*PublishTextureResponse, error) {
 	req.OwnerID = strings.TrimSpace(req.OwnerID)
 	req.ComputerID = strings.TrimSpace(req.ComputerID)
 	req.SourceDocID = strings.TrimSpace(req.SourceDocID)
@@ -370,6 +379,10 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	switch req.PublishMode {
 	case "":
 		req.PublishMode = PublishModeOwner
+	case PublishModeDesk:
+		if desk == nil {
+			return nil, errInvalidFrontEdition
+		}
 	case PublishModeAuto, PublishModeOwner, PublishModeOpinion:
 	default:
 		return nil, fmt.Errorf("publish_mode %q is not %q, %q or %q", req.PublishMode, PublishModeAuto, PublishModeOwner, PublishModeOpinion)
@@ -441,6 +454,9 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	og := s.ogStore()
 	if og == nil {
 		return nil, fmt.Errorf("platform service: object graph store unavailable")
+	}
+	if strings.HasPrefix(req.SourceDocID, deskDocPrefix) && desk == nil {
+		return nil, errInvalidFrontEdition
 	}
 	ident, err := publicationIdentityFor(req.OwnerID, req.SourceDocID)
 	if err != nil {
@@ -616,6 +632,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		}
 	}
 	manifestJSON, err := json.Marshal(publicationManifest{
+		DeskMetadata:             desk,
 		Schema:                   publicationManifestSchema,
 		SubjectKind:              "publication_version",
 		PublicationID:            ident.PublicationID,
@@ -705,6 +722,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		FrontUpdatedAt:             frontUpdatedAt,
 		PublicationUpdatedAt:       publicationUpdatedAt,
 		VersionMetadata: versionMetadata{
+			DeskMetadata:          desk,
 			EditionLabel:          "v" + strconv.Itoa(revision),
 			Revision:              revision,
 			PublicationID:         ident.PublicationID,
@@ -843,13 +861,18 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	})
 	citationIDs = append(citationIDs, sourceCitationID)
 
+	if desk != nil {
+		graphParams.checkDesk = func(tx *sql.Tx) error {
+			return s.checkDeskWrite(ctx, tx, req.OwnerID, ident.CanonicalID, revision, desk)
+		}
+	}
 	if err := s.graphStore.PublishTextureToGraph(ctx, graphParams); err != nil {
 		return nil, fmt.Errorf("platform publish: graph write: %w", err)
 	}
 	// The version is committed: hand its id to the vector worker (non-blocking;
 	// the gap derives it again after a restart). Fast step only; the full pass
 	// covers what a restart forgot.
-	if s.store != nil {
+	if s.store != nil && desk == nil {
 		s.store.NoteStoryVersionsWritten(versionCanonicalID)
 	}
 	// A minor update keeps og_objects.updated_at, so the derived piece index's
@@ -874,7 +897,7 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 		log.Printf("platform publish: %s checks: %v", versionID, err)
 	}
 
-	if publicationAccessPolicyAllowsPublicRoute(sourceMetadata.AccessPolicy) {
+	if desk == nil && publicationAccessPolicyAllowsPublicRoute(sourceMetadata.AccessPolicy) {
 		// An explicit editorial choice or refusal recorded on the document
 		// (including before first publication) applies to this newly
 		// published version. Otherwise an existing non-AI attachment on the
@@ -895,7 +918,9 @@ func (s *Service) PublishTexture(ctx context.Context, req PublishTextureRequest)
 	}
 	// K16 Track 4b: enqueue an Automatic Media Team draft off the publish
 	// response path. Idempotent on (publication_id, version_id).
-	s.queueDistributionFromPublication(req.OwnerID, versionID)
+	if desk == nil {
+		s.queueDistributionFromPublication(req.OwnerID, versionID)
+	}
 
 	return &PublishTextureResponse{
 		PublicationID:        ident.PublicationID,
