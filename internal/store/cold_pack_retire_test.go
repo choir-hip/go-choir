@@ -49,7 +49,7 @@ func TestColdPackRetireEmptyVersion(t *testing.T) {
 func testColdPackRetireReplay(t *testing.T, version string) {
 	t.Helper()
 	for _, kind := range []string{"choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture",
-		"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record"} {
+		"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record", "choir.lifecycle_command", "choir.management_task", "choir.texture_revision", "choir.run"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			s, path, replay := store.ColdPackTestHarness(t)
@@ -87,9 +87,25 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 			}
 			var objs []og.Object
 			at := time.Unix(123, 0).UTC()
-			for _, id := range []string{"a", "b", "c"} {
+			ids := []string{"a", "b", "c"}
+			if kind == "choir.run" {
+				ids = append(ids, "d", "e")
+			}
+			for _, id := range ids {
 				o := og.Object{ObjectKind: og.ObjectKind(kind), OwnerID: "o", ComputerID: "pc", VersionID: version, Metadata: []byte(`{"doc_id":"doc"}`), Body: []byte(`{"x":1}`), CreatedAt: at, UpdatedAt: at}
 				switch kind {
+				case "choir.run":
+					o.Metadata = []byte(fmt.Sprintf(`{"run_id":%q,"agent_id":"a","trajectory_id":"tr","state":"completed"}`, id))
+					o.Body = []byte(fmt.Sprintf(`{"loop_id":%q,"agent_id":"a","trajectory_id":"tr","state":"completed"}`, id))
+				case "choir.management_task":
+					o.Metadata = []byte(fmt.Sprintf(`{"task_id":%q,"state":"closed"}`, id))
+					o.Body = o.Metadata
+				case "choir.lifecycle_command":
+					o.Metadata = []byte(fmt.Sprintf(`{"command_id":%q,"trajectory_id":"tr","kind":"start"}`, id))
+					o.Body = o.Metadata
+				case "choir.texture_revision":
+					o.Metadata = []byte(fmt.Sprintf(`{"revision_id":%q,"doc_id":"doc"}`, id))
+					o.Body = o.Metadata
 				case "choir.capture_label":
 					o.Metadata = []byte(fmt.Sprintf(`{"capture_id":%q}`, id))
 				case "choir.citation_check":
@@ -109,6 +125,10 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 				objs = append(objs, o)
 			}
 			before := snapshot(db)
+			key := map[string]string{"choir.run": og.KeyRunAgentID, "choir.texture_revision": og.KeyTextureRevisionDependency}[kind]
+			if key != "" && count("SELECT count(*) FROM og_key_index WHERE key_name='"+key+"' AND derive_ok=1") != len(ids) {
+				t.Fatal("fixture missing derived keys")
+			}
 			if kind == "choir.source_ref" && count("SELECT count(*) FROM og_key_index WHERE canonical_id LIKE 'obj:%'") == 0 {
 				t.Fatal("missing fixture keys")
 			}
@@ -167,11 +187,17 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 					t.Fatal("post-retirement snapshot differs from replay")
 				}
 			}
-			survivors := 0
+			survivors, keys := 0, 0
+			if kind == "choir.run" {
+				survivors, keys = 2, 2
+			}
+			if count("SELECT count(*) FROM og_key_index k LEFT JOIN og_objects h USING(canonical_id) WHERE h.obj_id IS NULL AND k.canonical_id LIKE 'obj:%'") != 0 {
+				t.Fatal("orphan keys")
+			}
 			if kind == "choir.citation_check" {
 				survivors = 3
 			}
-			for q, want := range map[string]int{"SELECT count(*) FROM og_objects": survivors, "SELECT count(*) FROM og_bodies": survivors, "SELECT count(*) FROM og_key_index WHERE canonical_id LIKE 'obj:%'": 0} {
+			for q, want := range map[string]int{"SELECT count(*) FROM og_objects": survivors, "SELECT count(*) FROM og_bodies": survivors, "SELECT count(*) FROM og_key_index WHERE canonical_id LIKE 'obj:%'": keys} {
 				if got := count(q); got != want {
 					t.Fatalf("%s = %d, want %d", q, got, want)
 				}
@@ -309,4 +335,45 @@ func TestColdPackCaptureLabelVersions(t *testing.T) {
 	if v, found, err := s.LatestCaptureLabel(ctx, "o", "pc", "A"); err != nil || !found || v.Version != 2 {
 		t.Fatal(v, found, err)
 	}
+}
+
+func TestColdPackCommandRetirementReleasesRevision(t *testing.T) {
+	ctx := t.Context()
+	s, path, replay := store.ColdPackTestHarness(t)
+	at := time.Unix(123, 0).UTC()
+	for kind, body := range map[og.ObjectKind]string{
+		"choir.lifecycle_command": `{"command_id":"c","trajectory_id":"tr","kind":"start","stored_result":{"revision_id":"r"}}`,
+		"choir.texture_revision":  `{"revision_id":"r","doc_id":"d"}`,
+	} {
+		o := og.Object{ObjectKind: kind, OwnerID: "o", ComputerID: "pc", Metadata: []byte(body), Body: []byte(body), CreatedAt: at, UpdatedAt: at}
+		o.CanonicalID, _ = og.BuildCanonicalID(kind, "o", "id")
+		o.ContentHash = og.ContentHash(kind, o.Body, o.Metadata)
+		raw, err := json.Marshal(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.AppendProjectionOps(ctx, []ce.ProjectionOp{{Kind: ce.ProjectionOpObject, CanonicalID: o.CanonicalID, Body: raw}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := archive{}
+	export := func(kind string, want int) []string {
+		t.Helper()
+		r, err := coldpack.ExportAgedGuestKindPacks(ctx, path, a, coldpack.ExportOptions{Computer: "pc", Kind: kind, Before: at.Add(time.Hour), MaxObjects: 1})
+		if err != nil || len(r.PackIDs) != want {
+			t.Fatalf("%s: %+v %v", kind, r, err)
+		}
+		return r.PackIDs
+	}
+	export("choir.texture_revision", 0)
+	id := export("choir.lifecycle_command", 1)[0]
+	plan, err := coldpack.BuildRetirePlan(ctx, a, "pc", "choir.lifecycle_command", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RetireColdPackBatches(ctx, plan.Batches); err != nil {
+		t.Fatal(err)
+	}
+	export("choir.texture_revision", 1)
+	replay()
 }

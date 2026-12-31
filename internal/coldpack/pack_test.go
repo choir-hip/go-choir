@@ -105,12 +105,12 @@ func TestOversizedFrame(t *testing.T) {
 	}
 }
 func TestPolicy(t *testing.T) {
-	for _, k := range []string{"run", "commitment_record", "lifecycle_command", "lifecycle_event", "management_task", "capture_disposition", "agent", "inbox_cursor", "story_library_head", "story_index", "lease", "texture_document", "texture_revision", "event", "unknown"} {
+	for _, k := range []string{"trajectory", "commitment_record", "lifecycle_event", "capture_disposition", "agent", "inbox_cursor", "story_library_head", "story_index", "lease", "texture_document", "event", "unknown"} {
 		if ValidateScope("computer", "choir."+k) == nil {
 			t.Fatal(k)
 		}
 	}
-	for _, k := range []string{"source_ref", "source_entity", "wm_backing", "wm_citation", "web_capture"} {
+	for _, k := range []string{"source_ref", "source_entity", "wm_backing", "wm_citation", "web_capture", "run", "management_task", "lifecycle_command", "texture_revision"} {
 		if ValidateScope("computer", "choir."+k) != nil || ValidateScope("../bad", "choir."+k) == nil {
 			t.Fatal(k)
 		}

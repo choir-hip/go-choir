@@ -15,8 +15,6 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	og "github.com/yusefmosiah/go-choir/internal/objectgraph"
-	// Registers guest derived key families and their SQLite functions.
-	_ "github.com/yusefmosiah/go-choir/internal/store"
 )
 
 type ExportOptions struct {
@@ -82,6 +80,15 @@ func ExportAgedGuestKindPacks(ctx context.Context, path string, s Store, opt Exp
 		return r, err
 	}
 	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil) // mode=ro, one snapshot for all references and candidates
+	if err != nil {
+		return r, err
+	}
+	defer tx.Rollback()
+	guard, err := buildGuard(ctx, tx, opt)
+	if err != nil {
+		return r, err
+	}
 	query := logicalSelect + `WHERE h.object_kind=? AND h.computer_id=? AND h.updated_at < ?`
 	args := []any{opt.Kind, opt.Computer, opt.Before.UTC()}
 	labels := opt.Kind == "choir.capture_label"
@@ -101,6 +108,9 @@ func ExportAgedGuestKindPacks(ctx context.Context, path string, s Store, opt Exp
         WHERE l.newest < ? OR l.id_type IS NOT 'text' OR trim(l.capture)=''
         ORDER BY h.owner_id,l.capture,h.canonical_id`
 	} else {
+		if opt.Kind == "choir.management_task" {
+			query += ` AND json_extract(h.metadata,'$.state')='closed'`
+		}
 		if opt.Kind == "choir.citation_check" {
 			query += ` AND EXISTS (SELECT 1 FROM og_objects v
                 WHERE v.canonical_id='obj:choir.support_verdict:' || substr(h.canonical_id,length('obj:choir.citation_check:')+1)
@@ -110,7 +120,7 @@ func ExportAgedGuestKindPacks(ctx context.Context, path string, s Store, opt Exp
 		}
 		query += ` ORDER BY h.owner_id,h.canonical_id`
 	}
-	rows, err := db.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return r, err
 	}
@@ -198,6 +208,15 @@ func ExportAgedGuestKindPacks(ctx context.Context, path string, s Store, opt Exp
 				return r, errors.New("capture label chain includes recent version")
 			}
 			continue
+		}
+		if guard != nil {
+			ok, err := guard(o)
+			if err != nil {
+				return r, fmt.Errorf("guard %s: %w", o.CanonicalID, err)
+			}
+			if !ok {
+				continue
+			}
 		}
 		h, err := frameHeader(o)
 		if err != nil {

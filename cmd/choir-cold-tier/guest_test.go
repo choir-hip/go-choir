@@ -220,8 +220,8 @@ func TestGuestPacksHistoricalAgeFloor(t *testing.T) {
 	if err := og.NewSQLStore(db).EnsureSchema(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record"} {
-		for age, want := range map[string]int{"0": 2, "24h": 2, "168h": 0, "720h": 0} {
+	for kind, floor := range map[string]int{"choir.capture_label": 168, "choir.inbox_command": 168, "choir.citation_check": 168, "choir.support_verdict": 168, "choir.decision_record": 168, "choir.management_task": 336, "choir.texture_revision": 336, "choir.lifecycle_command": 720, "choir.run": 720} {
+		for age, want := range map[string]int{"0": 2, fmt.Sprintf("%dh", floor-1): 2, fmt.Sprintf("%dh", floor): 0, "721h": 0} {
 			var out, stderr bytes.Buffer
 			if got := runGuest("guest-packs", []string{"--db", path, "--computer", "pc", "--kind", kind, "--dry-run", "--min-age", age}, &out, &stderr); got != want {
 				t.Errorf("%s age %s: exit %d want %d: %s", kind, age, got, want, stderr.String())

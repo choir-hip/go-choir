@@ -294,8 +294,11 @@ func (s *Store) observeStoryBatchAfterCommit(batch *computerevent.ProjectionBatc
 			}
 			s.ogStore.NoteStoryKind(objectgraph.ObjectKind(head.ObjectKind))
 		case computerevent.ProjectionOpColdPackRetire:
-			// No eligible v1 cold-pack kind is a story source or index row.
-			continue
+			p, err := computerevent.DecodeColdPackRetire(op.Body)
+			if err != nil || p.ObjectKind == string(ogKindTexRev) {
+				s.ogStore.NoteStoryDelete()
+				return
+			}
 		case computerevent.ProjectionOpObjectRetire, computerevent.ProjectionOpActorWakeRetire, computerevent.ProjectionOpTextureSourceSetRetire, computerevent.ProjectionOpTextureSourceEntityRetire:
 			s.ogStore.NoteStoryDelete()
 			return

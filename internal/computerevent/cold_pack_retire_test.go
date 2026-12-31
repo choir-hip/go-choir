@@ -131,10 +131,10 @@ func TestColdPackRetireKinds(t *testing.T) {
 			t.Errorf("%s: eligible=%t, validation error=%v", kind, eligible, err)
 		}
 	}
-	for _, kind := range []string{"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record"} {
+	for _, kind := range []string{"choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture", "choir.run", "choir.management_task", "choir.lifecycle_command", "choir.texture_revision", "choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record"} {
 		check(kind, true)
 	}
-	for _, suffix := range []string{"run", "commitment_record", "lifecycle_command", "lifecycle_event", "management_task", "capture_disposition", "agent", "inbox_cursor", "story_library_head", "story_index", "lease", "texture_document", "texture_revision", "event", "unknown"} {
+	for _, suffix := range []string{"trajectory", "commitment_record", "lifecycle_event", "capture_disposition", "agent", "inbox_cursor", "story_library_head", "story_index", "lease", "texture_document", "event", "unknown"} {
 		check("choir."+suffix, false)
 	}
 }

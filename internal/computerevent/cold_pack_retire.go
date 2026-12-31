@@ -60,11 +60,12 @@ type ColdPackRetireProjection struct {
 }
 
 // ColdPackEligibleKind keeps guest export and tape replay in lockstep.
-// Only include historical kinds that can retire by age without head or cursor checks.
+// Export enforces state and reference guards. Replay uses recorded identities.
 func ColdPackEligibleKind(kind string) bool {
 	switch kind {
 	case "choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture",
-		"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record":
+		"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record",
+		"choir.management_task", "choir.lifecycle_command", "choir.texture_revision", "choir.run":
 		return true
 	}
 	return false
