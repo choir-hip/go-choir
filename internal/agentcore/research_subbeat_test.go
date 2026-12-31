@@ -120,8 +120,15 @@ func TestSubbeatAssignmentWakesPersistentResearchWithoutStory(t *testing.T) {
 	if run.AgentID != desk || run.AgentProfile != agentprofile.Research {
 		t.Fatalf("woken run = %+v", run)
 	}
+	record, err := s.GetCommitmentRecord(withKernelReader(ctx), owner, computer, receipt.RecordID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if brief, _ := researchSubbeatAssignmentBrief([]types.CommitmentRecord{*record}); !strings.Contains(brief, "subbeat: sports\nreply_to: research-host:sports\n") {
+		t.Errorf("missing reply address: %s", brief)
+	}
 	prompt := run.Prompt
-	for _, want := range []string{"persistent", "subbeat", "recommendation", "new", "existing", "hold", "never open or feed", `choir.ReportPacket(r.From`} {
+	for _, want := range []string{"persistent", "subbeat", "recommendation", "new", "existing", "hold", "never open or feed", `choir.ReportPacket(r.From`, "json.Marshal", "map[string]any", `"claims": [{"text":`, `"sources": [{"source_id": "s1"`, "live_story_id"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("subbeat prompt lacks %q: %s", want, prompt)
 		}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -254,5 +255,29 @@ func TestCitationReferencesRejectForgedPublicationVersionMetadata(t *testing.T) 
 	}
 	if len(ents2) != 1 || ents2[0].TargetRoute != "" {
 		t.Fatalf("external web_url with forged real pubVersionID backfilled target_route: %+v", ents2)
+	}
+}
+
+// Failure list: an old route, version or publication loses the merge target,
+// redirects its blocks to the survivor, or reports a merge on a live publication.
+func TestPublishedStoryMergeMetadata(t *testing.T) {
+	svc, _ := newMergeFixture(t)
+	ctx := context.Background()
+	dup := publishStoryRevision(t, svc, "doc-dup", 1, "Duplicate quake report", "The duplicate report opened.", nil)
+	survivor := publishStoryRevision(t, svc, "doc-survivor", 1, "Canonical quake report", "The canonical report opened.", nil)
+	q := PublishedStoryQuery{PublicationID: dup.PublicationID}
+	before, err := svc.ReadPublishedStoryBlocks(ctx, q)
+	if err != nil || before.MergedInto != "" {
+		t.Fatalf("before merge: %+v %v", before, err)
+	}
+	_, err = svc.MergeDuplicatePublication(ctx, MergeDuplicateRequest{DuplicatePublicationID: dup.PublicationID, SurvivorPublicationID: survivor.PublicationID, Reason: "same quake", ActorID: "operator-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []PublishedStoryQuery{q, {VersionID: before.PublicationVersionID}, {Route: before.RoutePath}} {
+		got, err := svc.ReadPublishedStoryBlocks(ctx, query)
+		if err != nil || got.MergedInto != survivor.PublicationID || got.SourceDocID != before.SourceDocID || got.PublicationVersionID != before.PublicationVersionID || !slices.Equal(got.Blocks, before.Blocks) {
+			t.Errorf("%+v: %+v %v", query, got, err)
+		}
 	}
 }

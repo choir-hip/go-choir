@@ -48,6 +48,7 @@ type PublishedStoryBlocksResponse struct {
 	PublicationID        string                `json:"publication_id"`
 	PublicationVersionID string                `json:"publication_version_id"`
 	SourceDocID          string                `json:"source_doc_id,omitempty"`
+	MergedInto           string                `json:"merged_into,omitempty"`
 	ManifestHash         string                `json:"manifest_hash"`
 	Revision             int                   `json:"revision"`
 	RoutePath            string                `json:"route_path"`
@@ -67,7 +68,7 @@ type canonicalPublishedStory struct {
 	ownerID            string
 	meta               versionMetadata
 	pubTitle           string
-	pubState           string
+	mergedInto         string
 	routePath          string
 	permalinkPath      string
 	content            string
@@ -135,8 +136,9 @@ func (s *Service) canonicalStoryFromVersionObject(ctx context.Context, og *Objec
 		return nil, err
 	}
 	var pub struct {
-		Title string `json:"title"`
-		State string `json:"state"`
+		Title      string `json:"title"`
+		State      string `json:"state"`
+		MergedInto string `json:"merged_into"`
 	}
 	if pubObj.Tombstone || json.Unmarshal(pubObj.Metadata, &pub) != nil || (pub.State != "published" && pub.State != "merged") {
 		return nil, errVersionNotReadable
@@ -198,13 +200,16 @@ func (s *Service) canonicalStoryFromVersionObject(ctx context.Context, og *Objec
 	if permalink == "" {
 		permalink = bareRoute
 	}
+	if pub.State != "merged" {
+		pub.MergedInto = ""
+	}
 	return &canonicalPublishedStory{
 		versionCanonicalID: versionObj.CanonicalID,
 		pubCanonicalID:     pubObj.CanonicalID,
 		ownerID:            versionObj.OwnerID,
 		meta:               meta,
 		pubTitle:           pub.Title,
-		pubState:           pub.State,
+		mergedInto:         strings.TrimSpace(pub.MergedInto),
 		routePath:          bareRoute,
 		permalinkPath:      permalink,
 		content:            string(content),
@@ -320,6 +325,7 @@ func (s *Service) ReadPublishedStoryBlocks(ctx context.Context, q PublishedStory
 		PublicationID:        story.meta.PublicationID,
 		PublicationVersionID: story.versionCanonicalID,
 		SourceDocID:          story.meta.SourceDocID,
+		MergedInto:           story.mergedInto,
 		ManifestHash:         story.meta.ManifestHash,
 		Revision:             story.meta.Revision,
 		RoutePath:            story.routePath,

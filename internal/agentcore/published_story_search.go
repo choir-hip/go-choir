@@ -540,6 +540,7 @@ func (rt *Runtime) retrieveRelatedStories(ctx context.Context, ownerID, computer
 
 	type acc struct {
 		hit         RelatedStoryHit
+		publication *researchtools.PublishedStoryResult
 		signals     map[string]bool
 		signalScore map[string]float64
 		order       int
@@ -785,17 +786,20 @@ func (rt *Runtime) retrieveRelatedStories(ctx context.Context, ownerID, computer
 			if a.hit.Title == "" {
 				a.hit.Title = strings.TrimSpace(res2.Title)
 			}
-			if a.hit.DocID == "" {
-				if e, ok := localByPub[a.hit.PublicationID]; ok {
-					a.hit.DocID = e.story.Document.DocID
-				}
-			}
+			a.publication = res2
 			enriched++
 		}
 	}
 
 	res.Stories = make([]RelatedStoryHit, 0, len(ranked))
 	for _, a := range ranked {
+		// Only ranked hits need lifecycle reads. A public hit stays readable
+		// even when its local update target cannot be verified.
+		if a.publication != nil {
+			a.hit.DocID, _ = rt.livePublishedStoryDoc(ctx, ownerID, computerID, backend, a.publication)
+		} else if a.hit.DocID != "" && rt.verifyLiveStoryTarget(ctx, ownerID, computerID, a.hit.DocID) != nil {
+			a.hit.DocID = ""
+		}
 		res.Stories = append(res.Stories, a.hit)
 	}
 	return res
@@ -892,7 +896,7 @@ func (rt *Runtime) readPublishedStoryFull(ctx context.Context, ownerID, computer
 	}
 	out := PublishedStoryFull{
 		SourceKind: res.SourceKind, PublicationID: res.PublicationID, PublicationVersionID: res.PublicationVersionID,
-		DocID: docID, Route: normalizeStoryRoute(firstNonEmpty(res.RoutePath, res.PermalinkPath)),
+		Route:     normalizeStoryRoute(firstNonEmpty(res.RoutePath, res.PermalinkPath)),
 		Permalink: res.PermalinkPath, URL: res.URL, Title: res.Title, PublishedAt: res.PublishedAt,
 		Revision: res.Revision, BlockCount: res.BlockCount, NextBlock: res.NextBlock,
 	}
@@ -923,10 +927,8 @@ func (rt *Runtime) readPublishedStoryFull(ctx context.Context, ownerID, computer
 	if out.PublicationID == "" && parsed.PublicationID != "" {
 		out.PublicationID = parsed.PublicationID
 	}
-	if out.DocID == "" && ownerID != "" && computerID != "" {
-		if e, ok := rt.localStoryForPublication(ctx, ownerID, computerID, out.PublicationID); ok {
-			out.DocID = e
-		}
+	if rt.store != nil && ownerID != "" && computerID != "" {
+		out.DocID, _ = rt.livePublishedStoryDoc(ctx, ownerID, computerID, backend, res)
 	}
 	return out, nil
 }

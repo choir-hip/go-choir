@@ -25,6 +25,7 @@ type PublishedStoryResult struct {
 	PublicationID        string                `json:"publication_id"`
 	PublicationVersionID string                `json:"publication_version_id"`
 	SourceDocID          string                `json:"source_doc_id,omitempty"`
+	MergedInto           string                `json:"merged_into,omitempty"`
 	ManifestHash         string                `json:"manifest_hash"`
 	Revision             int                   `json:"revision"`
 	RoutePath            string                `json:"route_path"`

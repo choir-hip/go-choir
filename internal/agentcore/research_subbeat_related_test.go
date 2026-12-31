@@ -36,6 +36,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/researchtools"
 	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
@@ -50,7 +51,7 @@ func TestSubbeatResearchDigestIncludesTriModalRelatedStories(t *testing.T) {
 			PublicationID: pubID, RoutePath: "/pub/texture/gemini-christmas-breach",
 			Title: "Gemini Christmas breach", Snippet: "lead about the breach", Kind: "story",
 		}},
-		vectorHits: []publishedStoryVectorHit{{PublicationID: pubID, Title: "Gemini Christmas breach", Score: 0.9}},
+		vectorHits: []publishedStoryVectorHit{{PublicationID: "pub-read-only", Title: "Prior report", Score: 0.5}, {PublicationID: pubID, Title: "Gemini Christmas breach", Score: 0.9}},
 		graphLinks: []publishedStoryRelatedLink{{
 			PublicationID: pubID, Route: "/pub/texture/gemini-christmas-breach",
 			Title: "Gemini Christmas breach", Dek: "lead about the breach", Reason: "entity",
@@ -86,7 +87,8 @@ func TestSubbeatResearchDigestIncludesTriModalRelatedStories(t *testing.T) {
 	opening := b.openingText()
 	for _, want := range []string{
 		"[Related stories (BM25 + graph + vector)]",
-		"doc_id: " + docID,
+		"live_story_id: " + docID,
+		`live_story_id: none (read-only/archived; do not use action "existing")`,
 		"publication_id: " + pubID,
 		"route: /pub/texture/gemini-christmas-breach",
 		"title: \"Gemini Christmas breach\"",
@@ -534,5 +536,90 @@ func TestRelatedStoryHitJSONShape(t *testing.T) {
 		if !strings.Contains(string(raw), key) {
 			t.Errorf("hit JSON lacks %s: %s", key, raw)
 		}
+	}
+}
+
+// Failure list: publication reads drop old live documents, surface archived or
+// foreign IDs, follow a cycle indefinitely, or hide a transient backend error.
+// ReadStory and vector enrichment must agree with final report validation.
+type subbeatMergeBackend struct {
+	fakePublishedStoryBackend
+	results map[string]*researchtools.PublishedStoryResult
+	calls   int
+}
+
+func (b *subbeatMergeBackend) ReadPublishedStory(ctx context.Context, ref texturewrite.PublishedStoryRef, _, _ int) (*researchtools.PublishedStoryResult, error) {
+	b.calls++
+	if b.calls > 5 {
+		return nil, errors.New("too many reads")
+	}
+	if res := b.results[ref.PublicationID]; res != nil {
+		return res, nil
+	}
+	return nil, context.DeadlineExceeded
+}
+func TestSubbeatPublishedStorySurvivor(t *testing.T) {
+	ctx := context.Background()
+	rt, owner, computer := eventRuntime(t, &eventJudge{})
+	old := time.Now().UTC().Add(-200 * time.Hour)
+	live := seedSubbeatExistingStoryFixture(t, rt, owner, computer, "cell-1:cast:old", old)
+	setStoryDocumentUpdatedAt(t, rt, map[string]time.Time{live: old})
+	archived := openStoryOf(t, rt.store, owner, computer, "cell-1:cast:dup", "Duplicate", "Point", "", []string{"d1"}, old)
+	archiveSubbeatStoryForTest(t, rt, owner, computer, archived)
+	foreign := openStoryOf(t, rt.store, "other-owner", computer, "cell-1:cast:foreign", "Foreign", "Point", "", []string{"d1"}, old)
+	other := openStoryOf(t, rt.store, owner, "other-computer", "cell-1:cast:other", "Other", "Point", "", []string{"d1"}, old)
+	if err := rt.store.CreateDocument(objectgraph.WithWriter(ctx, objectgraph.WriterTexture), types.Document{DocID: "notebook", OwnerID: owner, ComputerID: computer, Title: "Notebook", CreatedAt: old, UpdatedAt: old}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, doc string
+		hops      int
+		want      string
+	}{
+		{"source", live, 0, live}, {"single", live, 1, live}, {"multi", live, 4, live}, {"too long", live, 5, ""}, {"cycle", "", 2, ""}, {"archived", archived, 1, ""}, {"foreign", foreign, 1, ""}, {"other computer", other, 1, ""}, {"nonstory", "notebook", 1, ""}, {"timeout", "", 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &subbeatMergeBackend{results: map[string]*researchtools.PublishedStoryResult{}}
+			setPublishedStorySearchBackend(rt, b)
+			defer setPublishedStorySearchBackend(rt, nil)
+			first := types.StoryPublicationID(owner, archived)
+			id := first
+			for i := 0; i < tc.hops; i++ {
+				next := types.StoryPublicationID(owner, string(rune('a'+i)))
+				if tc.name == "cycle" && i == 1 {
+					next = first
+				}
+				b.results[id] = &researchtools.PublishedStoryResult{PublicationID: id, SourceDocID: archived, MergedInto: next}
+				id = next
+			}
+			if tc.doc != "" {
+				b.results[id] = &researchtools.PublishedStoryResult{PublicationID: id, SourceDocID: tc.doc}
+			}
+			got, err := rt.resolveLiveStoryTarget(ctx, owner, computer, first)
+			if got != tc.want || (err == nil) != (tc.want != "") {
+				t.Fatalf("resolve = %q %v", got, err)
+			}
+			if tc.name == "timeout" {
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("lost timeout: %v", err)
+				}
+			} else if err != nil && !strings.Contains(err.Error(), `use action "hold"`) {
+				t.Fatalf("missing guidance: %v", err)
+			}
+			if b.calls > 5 || tc.name == "cycle" && b.calls != 2 {
+				t.Fatalf("reads = %d", b.calls)
+			}
+			b.calls = 0
+			story, err := rt.readPublishedStoryFull(ctx, owner, computer, first, 100)
+			if err != nil || story.DocID != tc.want || story.PublicationID != first {
+				t.Fatalf("read = %+v %v", story, err)
+			}
+			b.calls = 0
+			b.vectorHits = []publishedStoryVectorHit{{PublicationID: first, Title: "Historical", Score: 1}}
+			hits := rt.retrieveRelatedStories(ctx, owner, computer, relatedStoryQuery{Query: "Historical"}).Stories
+			if len(hits) != 1 || hits[0].DocID != tc.want {
+				t.Fatalf("hits = %+v", hits)
+			}
+		})
 	}
 }
