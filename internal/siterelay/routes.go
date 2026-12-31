@@ -137,6 +137,7 @@ var relayedRoutes = map[int][]route{
 		exact("/internal/platform/search-leads", "POST"),
 		prefix("/internal/platform/search-leads", "POST"),
 		prefix("/internal/platform/publications/versions", "GET"),
+		exact("/internal/platform/publications/related", "GET"),
 		// the story pipeline's writes: each handler admits only the guest
 		// vmctl binds to exactly the owner and computer the body names
 		// (requireInternalOrBoundGuestWrite), writes under that owner, and

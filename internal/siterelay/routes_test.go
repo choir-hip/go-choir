@@ -48,6 +48,7 @@ func TestEveryListedRouteIsRelayedWithItsMethods(t *testing.T) {
 		{8086, "GET", "/internal/platform/captures/search?q=x"},
 		{8086, "GET", "/internal/platform/objects?owner=o&computer=c"},
 		{8086, "GET", "/internal/platform/published/search?q=x"},
+		{8086, "GET", "/internal/platform/publications/related?route=/pub/texture/a&limit=5"},
 		{8086, "GET", "/internal/platform/published/podcast-clips?route=a&limit=200"},
 		{8086, "GET", "/internal/platform/opeds"},
 		{8086, "GET", "/internal/platform/notices"},
