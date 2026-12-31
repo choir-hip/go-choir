@@ -36,6 +36,8 @@ type SessionFrame struct {
 	// (R3d): the bound doc's current revision id + content, so the cell
 	// reads it via choir.ReadDoc() without a network roundtrip.
 	Doc *DocSnapshot `json:"doc,omitempty"`
+	// Only the same editor worker may retain a previously delivered immutable index.
+	EditorRevision string `json:"editor_revision,omitempty"`
 	// Pack carries the acting desk's score-free commitment context (R4):
 	// its own committed/addressed acts joined with resolution observations
 	// and discrepancies — never score fields, by construction — read inside
@@ -95,12 +97,15 @@ type CellClock struct {
 // alias (b1..bN) in the Write grammar. Sources are the frame's record
 // sources by handle (r2.c1), the handles a {{cite}} may name.
 type DocSnapshot struct {
-	DocID      string                `json:"doc_id"`
-	RevisionID string                `json:"revision_id"`
-	AuthorKind string                `json:"author_kind,omitempty"`
-	Content    string                `json:"content"`
-	Blocks     []texturewrite.Block  `json:"blocks,omitempty"`
-	Sources    []texturewrite.Source `json:"sources,omitempty"`
+	// Immutable editor JSON. A model cannot mutate the retained pins through a slice.
+	BodyDoc        string                `json:"body_doc,omitempty"`
+	SourceEntities string                `json:"source_entities,omitempty"`
+	DocID          string                `json:"doc_id"`
+	RevisionID     string                `json:"revision_id"`
+	AuthorKind     string                `json:"author_kind,omitempty"`
+	Content        string                `json:"content"`
+	Blocks         []texturewrite.Block  `json:"blocks,omitempty"`
+	Sources        []texturewrite.Source `json:"sources,omitempty"`
 	// OwnerRevision is the revision that woke this run when the owner wrote
 	// it, empty otherwise. A Cast names it as owner_revision and the
 	// reducer attaches the owner's words, so the cell never retypes them
@@ -424,5 +429,28 @@ func runSessionLoopMux(mux *workerMux, fc *FramedConn, newSession func() (*Sessi
 		if evalErr != nil {
 			return fmt.Errorf("session: cell poisoned worker: %w", evalErr)
 		}
+	}
+}
+
+func (d *DocSnapshot) editorKey() string {
+	if d == nil || d.BodyDoc == "" || d.DocID == "" || d.RevisionID == "" {
+		return ""
+	}
+	return d.DocID + "\x00" + d.RevisionID
+}
+
+// EditorUnavailable is an explicit read failure, never a revision or a turn base.
+// Actual keys contain a NUL separator and cannot equal this sentinel.
+const EditorUnavailable = "Editor document unavailable. Retry ReadDoc in another cell. Do not assume an empty edition."
+
+func (f *SessionFrame) prepareEditorDocument(previous string) {
+	if f.Doc != nil && f.Doc.DocID == "" && f.Doc.RevisionID == "" && f.Doc.Content == EditorUnavailable {
+		f.Doc = nil
+		f.EditorRevision = EditorUnavailable
+		return
+	}
+	f.EditorRevision = f.Doc.editorKey()
+	if f.EditorRevision != "" && f.EditorRevision == previous {
+		f.Doc = nil
 	}
 }

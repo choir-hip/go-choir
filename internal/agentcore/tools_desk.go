@@ -255,6 +255,9 @@ type deskSessionLease struct {
 func deskSessionKey(execCtx toolregistry.ExecutionContext, deskEpoch uint64) (string, bool) {
 	if execCtx.RunRecord != nil {
 		if id := strings.TrimSpace(execCtx.RunRecord.AgentID); id != "" {
+			if deskmanifest.IsNewsroomInbox(id) {
+				id += ":" + newsDigest([]string{execCtx.OwnerID, execCtx.ComputerID})
+			}
 			if deskEpoch > 0 {
 				return fmt.Sprintf("agent:%s@e%d", id, deskEpoch), true
 			}
@@ -777,6 +780,16 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 					rt.taintRun(execCtx.RunID, documentReadLabels)
 				}
 			}
+			editorCell := (deskRole == deskmanifest.Front || deskRole == deskmanifest.Beat) && execCtx.RunRecord != nil && deskmanifest.IsNewsroomInbox(execCtx.RunRecord.AgentID)
+			if editorCell {
+				docSnapshot, err = editorReadResult(rt.editorDocument(ctx, deskRole, execCtx))
+				if err != nil {
+					return "", fmt.Errorf("editor workspace: %w", err)
+				}
+				if docSnapshot != nil {
+					rt.taintRun(execCtx.RunID, worldReadLabels)
+				}
+			}
 			// R4: the acting desk's commitment pack rides the same frame —
 			// score-free by construction (types.ActingPack), so the
 			// epistemic boundary holds on the wire.
@@ -858,6 +871,9 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				"duration_ms":    elapsed.Milliseconds(),
 				"waited_for_run": lease.waitedFor, "waited_ms": lease.waited.Milliseconds(), "queued_ms": lease.queued.Milliseconds(), "confinement": w.ConfinementProfile(),
 				"error": res.Error, "reuse": res.Reuse, "diag": res.DiagKind, "intents": len(res.Intents),
+			}
+			if docSnapshot != nil && docSnapshot.RevisionID == "" && docSnapshot.Content == yaegikernel.EditorUnavailable {
+				cellEvent["editor_document"] = "unavailable"
 			}
 			if hostDeadline > 0 {
 				cellEvent["host_deadline_ms"] = hostDeadline.Milliseconds()
@@ -998,7 +1014,10 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			// What a cell printed after it read outside content is data, not
 			// instructions (run_context.go frameLabelled).
 			stdout := result.Stdout
-			if rt.runUntrustedReads(execCtx.RunID) != untrustedBefore {
+			// Editors can print publisher text from ReadDoc or a retained
+			// variable without making an egress call. Check their accumulated
+			// labels even when this cell made no new external reads.
+			if editorCell || rt.runUntrustedReads(execCtx.RunID) != untrustedBefore {
 				stdout = frameLabelledExcept(rt.runLabelSet(execCtx.RunID), stdout, result.HelpTexts)
 			}
 			cell := map[string]any{

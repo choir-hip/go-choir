@@ -200,6 +200,18 @@ func fitFrame(frame SessionFrame) ([]byte, SessionFrame, error) {
 	if len(raw) <= limit {
 		return raw, frame, nil
 	}
+	// If the edition alone cannot travel, preserve the incoming records and
+	// leave the revision uncached so a later cell can recover.
+	if frame.Doc != nil && frame.EditorRevision != "" {
+		base := frame
+		base.Records = nil
+		base.Updates = nil
+		if b, e := json.Marshal(base); e == nil && len(b) > limit {
+			frame.Doc = nil
+			frame.EditorRevision = EditorUnavailable
+			return fitFrame(frame)
+		}
+	}
 	backlog := FrameBacklog{}
 	if frame.Backlog != nil {
 		backlog = *frame.Backlog

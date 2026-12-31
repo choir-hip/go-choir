@@ -1,0 +1,41 @@
+# Editor REPL continuity
+
+On a0b9631ceb, two runs with the same Front or Technology worker retained
+a Go variable while ReadDoc returned an empty revision after a fixture
+publication. The grant exists. tools_desk binds only story custodians and
+BindCell resets the document every cell. Reconstructing briefs risks losing
+pins and cannot establish continuity. Short public pages matched their
+committed pins. Individual editorial motives remain unknown.
+
+Failure list before implementation
+
+- Cold Front or Beat cannot inspect its own accepted ordered pins.
+- A warm cell loses the document, resends its body or misses a changed head.
+- An unrelated cell inherits the binding. A forged or mismatched scope reads
+  another editor, a private document or an unapplied draft.
+- Eviction loses committed work. Existing story binding or labels regress.
+
+Prove worker continuity first. Separate three-cast-only commits, direct
+editing, stale-write rejection and deployed recovery remain open under K27.
+
+## Dec 31 incident and recovery failures
+
+At 17:41 UTC on a0b9631ceb the health gate reported 751.5 minutes since
+the newest Front story. Version 4 had seven pins. Version 5 had three, all
+offbeats, matching the three public stories. Its published nowcast names
+those three. The deployed assignment supplies one Beat's nominations and a
+previous decision. That explains a constraint on the desk, not why it voted
+as it did. In the preceding ten minutes the console also showed 316 busy
+Research assignment attempts across 25 events. Causation is unproved.
+
+Review of the first proposed repair found further failure cases. A missing
+or unusable accepted revision must not prevent the desk from running its
+repair cell. Never represent it as an initial edition, revive a stale cached
+document or let a mismatched scope read anything. Check worker divergence
+and an oversized editor document separately from a normal cold read.
+
+ReadDoc alone can print untrusted publisher text. The first binding counted
+the document read before measuring this cell's untrusted reads. Check the
+whole stdout envelope on both fresh and retained workers without calling
+Records or any other egress. The repair notice must also never let retained
+variables masquerade as trusted output.
