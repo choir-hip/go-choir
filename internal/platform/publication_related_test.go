@@ -534,6 +534,28 @@ func TestRelatedRouteIsInternalGetOnlyAndAlwaysAList(t *testing.T) { // W11
 	if unknown.Code != http.StatusOK || !strings.Contains(unknown.Body.String(), `"links":[]`) {
 		t.Fatalf("unknown route = %d %s, want 200 with links []", unknown.Code, unknown.Body.String())
 	}
+
+	// Bound Firecracker guests are admitted through admitPublishedRead (same as
+	// published/search and published/story); unbound remote callers stay 403.
+	h.guestLookup = fakeGuestLookup{"10.200.0.12": {Found: true, UserID: "paper-owner", ComputerID: "computer-paper"}}
+	guestReq := httptest.NewRequest(http.MethodGet, "/internal/platform/publications/related?route="+a.RoutePath+"&limit=5", nil)
+	guestReq.RemoteAddr = "10.200.0.12:41234"
+	guestW := httptest.NewRecorder()
+	h.HandleInternalRelatedStories(guestW, guestReq)
+	if guestW.Code != http.StatusOK {
+		t.Fatalf("bound guest = %d %s, want 200", guestW.Code, guestW.Body.String())
+	}
+	var guestBody RelatedStories
+	if err := json.Unmarshal(guestW.Body.Bytes(), &guestBody); err != nil || len(guestBody.Links) != 1 {
+		t.Fatalf("bound guest body = %s (%v)", guestW.Body.String(), err)
+	}
+	unboundReq := httptest.NewRequest(http.MethodGet, "/internal/platform/publications/related?route="+a.RoutePath+"&limit=5", nil)
+	unboundReq.RemoteAddr = "10.200.0.99:41234"
+	unboundW := httptest.NewRecorder()
+	h.HandleInternalRelatedStories(unboundW, unboundReq)
+	if unboundW.Code != http.StatusForbidden {
+		t.Fatalf("unbound guest = %d, want 403", unboundW.Code)
+	}
 }
 
 func TestRelatedLivePageGivesNoVote(t *testing.T) { // W14

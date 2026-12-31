@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -251,12 +252,74 @@ func chunkOf(group []types.Ref, cited types.Ref) []types.Ref {
 	return nil
 }
 
+// typedBodyForCitations parses a choir.texture_doc.v2/v4 revision for
+// read-only citation inspection (CitesSource / CitedCaptureRefs). Base(rev)
+// still refuses typed schemas so v1 Write cannot overwrite a typed document.
+func typedBodyForCitations(rev types.Revision) (texturedoc.DocV2, []texturedoc.SourceEntity, bool, error) {
+	raw := strings.TrimSpace(string(rev.BodyDoc))
+	if raw == "" || raw == "null" {
+		return texturedoc.DocV2{}, nil, false, nil
+	}
+	var head struct {
+		Schema string `json:"schema"`
+	}
+	if json.Unmarshal(rev.BodyDoc, &head) != nil || !texturedoc.IsTypedSchema(head.Schema) {
+		return texturedoc.DocV2{}, nil, false, nil
+	}
+	var entities []texturedoc.SourceEntity
+	if eraw := strings.TrimSpace(string(rev.SourceEntities)); eraw != "" && eraw != "null" {
+		if err := json.Unmarshal(rev.SourceEntities, &entities); err != nil {
+			return texturedoc.DocV2{}, nil, true, fmt.Errorf("revision %s source entities: %w", rev.RevisionID, err)
+		}
+	}
+	doc, err := texturedoc.ParseTyped(rev.BodyDoc)
+	if err != nil {
+		return texturedoc.DocV2{}, nil, true, fmt.Errorf("revision %s typed body: %w", rev.RevisionID, err)
+	}
+	return doc, entities, true, nil
+}
+
+func entityCaptureDocID(ent texturedoc.SourceEntity) string {
+	if ent.Target.Metadata != nil {
+		if s, ok := ent.Target.Metadata["capture_doc"].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return strings.TrimSpace(ent.Target.ID)
+}
+
 // CitesSource reports whether rev cites at least one source: a citation
 // in its body that carries a Write Ref (Write refuses a cite or embed of
 // anything not captured) or names one of the revision's source entities (a
-// citation made before Write). A revision that cites nothing has no
-// evidence a reader could check.
+// citation made before Write). Supports v1 as well as typed v2/v4 documents.
+// A revision that cites nothing has no evidence a reader could check.
 func CitesSource(rev types.Revision) (bool, error) {
+	if docV2, entities, isTyped, err := typedBodyForCitations(rev); isTyped {
+		if err != nil {
+			return false, err
+		}
+		known := make(map[string]bool, len(entities))
+		for _, e := range entities {
+			if id := strings.TrimSpace(e.SourceEntityID); id != "" {
+				known[id] = true
+			}
+		}
+		for _, b := range docV2.Doc.Content {
+			if b.Prose != nil {
+				for _, ref := range sourceRefs(*b.Prose) {
+					if _, ok := RefOf(ref); ok || known[strings.TrimSpace(stringAttr(ref, "source_entity_id"))] {
+						return true, nil
+					}
+				}
+			}
+		}
+		for _, occ := range texturedoc.WalkTypedSourceRefs(docV2) {
+			if known[strings.TrimSpace(occ.SourceEntityID)] {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
 	doc, entities, err := Base(rev)
 	if err != nil {
 		return false, err
@@ -281,9 +344,56 @@ type CitedCaptureRef struct {
 }
 
 // CitedCaptureRefs returns the distinct capture refs a revision's body cites
-// through Write Refs, in first-citation order, with URI populated from the
-// revision's source entities when present.
+// through Write Refs or typed v2/v4 source entities, in first-citation order,
+// with URI populated from the revision's source entities when present.
 func CitedCaptureRefs(rev types.Revision) ([]CitedCaptureRef, error) {
+	if docV2, entities, isTyped, err := typedBodyForCitations(rev); isTyped {
+		if err != nil {
+			return nil, err
+		}
+		entByID := make(map[string]texturedoc.SourceEntity, len(entities))
+		for _, ent := range entities {
+			if id := strings.TrimSpace(ent.SourceEntityID); id != "" {
+				entByID[id] = ent
+			}
+		}
+		var out []CitedCaptureRef
+		seen := map[string]bool{}
+		add := func(docID, uri string) {
+			docID = strings.TrimSpace(docID)
+			if docID == "" {
+				return
+			}
+			uri = strings.TrimSpace(uri)
+			key := docID + "\x00" + uri
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+			out = append(out, CitedCaptureRef{Doc: docID, URI: uri})
+		}
+		for _, b := range docV2.Doc.Content {
+			if b.Prose != nil {
+				for _, node := range sourceRefs(*b.Prose) {
+					seID := strings.TrimSpace(stringAttr(node, "source_entity_id"))
+					ent, hasEnt := entByID[seID]
+					if ref, ok := RefOf(node); ok {
+						add(ref.Doc, firstNonEmpty(strings.TrimSpace(ref.URI), strings.TrimSpace(ent.Target.URI)))
+					} else if hasEnt {
+						add(entityCaptureDocID(ent), ent.Target.URI)
+					}
+				}
+				continue
+			}
+			one := texturedoc.DocV2{Schema: docV2.Schema, Doc: texturedoc.RootV2{Content: []texturedoc.BlockV2{b}}}
+			for _, occ := range texturedoc.WalkTypedSourceRefs(one) {
+				if ent, ok := entByID[strings.TrimSpace(occ.SourceEntityID)]; ok {
+					add(entityCaptureDocID(ent), ent.Target.URI)
+				}
+			}
+		}
+		return out, nil
+	}
 	doc, entities, err := Base(rev)
 	if err != nil {
 		return nil, err

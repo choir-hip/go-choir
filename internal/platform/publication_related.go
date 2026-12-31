@@ -1297,15 +1297,12 @@ func (s *Service) relatedStoryCount(ctx context.Context, t relatedTuning, now ti
 
 // HandleInternalRelatedStories handles GET
 // /internal/platform/publications/related?route=<bare or /v<n> route>&limit=<n>.
-// The proxy forwards the public route here. Unknown, held and
-// non-Autopaper routes answer 200 with links [].
+// The proxy forwards the public route here, and bound guests (Texture and
+// Research) read public related Autopaper stories through the same
+// admitPublishedRead gate used by published/search and published/story.
+// Unknown, held and non-Autopaper routes answer 200 with links [].
 func (h *Handler) HandleInternalRelatedStories(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, apiError{Error: "method not allowed"})
-		return
-	}
-	if !trustedInternalCaller(r) {
-		writeJSON(w, http.StatusForbidden, apiError{Error: "internal caller required"})
+	if !h.admitPublishedRead(w, r) {
 		return
 	}
 	routePath := strings.TrimSpace(r.URL.Query().Get("route"))

@@ -227,7 +227,7 @@ func (rt *Runtime) buildTextureFrame(ctx context.Context, rec *types.RunRecord, 
 	}
 	lessons, related, predictions, wmLabels := rt.worldMachineFrameContext(ctx, rec.OwnerID, rec.ComputerID, doc.DocID)
 	frame.WorldModelLessons = lessons
-	frame.RelatedStories = related
+	frame.RelatedStories = rt.textureRelatedStories(ctx, rec, doc, related)
 	frame.Predictions = predictions
 	frame.CaptureTrustBudget = rt.textureCaptureTrustBudget(ctx, rec, doc.DocID, rev.RevisionID, frame.ThroughSeq, handles)
 	if len(wmLabels) > 0 && rec != nil {

@@ -27,9 +27,28 @@ func TestBaseRefusesAV2Body(t *testing.T) {
 		if len(doc.Doc.Content) != 0 {
 			t.Fatalf("returned blocks beside the refusal: %+v", doc)
 		}
-		if _, err := CitesSource(rev); !errors.As(err, &schema) {
-			t.Fatalf("CitesSource: %v", err)
+		if cites, err := CitesSource(rev); err != nil || cites {
+			t.Fatalf("CitesSource(uncited v2) = %v, %v; want false, nil", cites, err)
 		}
+		if refs, err := CitedCaptureRefs(rev); err != nil || len(refs) != 0 {
+			t.Fatalf("CitedCaptureRefs(uncited v2) = %+v, %v; want empty, nil", refs, err)
+		}
+	}
+	citedV2 := types.Revision{
+		RevisionID: "rev-10",
+		DocID:      "doc",
+		Content:    "The harbor reopened.",
+		BodyDoc: json.RawMessage(`{"schema":"choir.texture_doc.v2","doc":{"type":"doc","attrs":{"id":"d"},"content":[
+			{"type":"transclusion","id":"tr1","ref":{"source_entity_id":"se1"},"quote":"The harbor reopened.","derived_from":[{"source_entity_id":"se1"}]}
+		]}}`),
+		SourceEntities: json.RawMessage(`[{"source_entity_id":"se1","target":{"kind":"web_url","uri":"https://reuters.com/news","id":"cap-1","metadata":{"capture_doc":"cap-1"}}}]`),
+	}
+	if cites, err := CitesSource(citedV2); err != nil || !cites {
+		t.Fatalf("CitesSource(cited v2 transclusion) = %v, %v; want true, nil", cites, err)
+	}
+	refs, err := CitedCaptureRefs(citedV2)
+	if err != nil || len(refs) != 1 || refs[0].Doc != "cap-1" || refs[0].URI != "https://reuters.com/news" {
+		t.Fatalf("CitedCaptureRefs(cited v2 transclusion) = %+v, %v", refs, err)
 	}
 	rev := types.Revision{RevisionID: "rev-1", DocID: "doc", Content: "Prose.", BodyDoc: json.RawMessage(`{"schema":"choir.texture_doc.v1","doc":{"type":"doc","attrs":{"id":"d"},"content":[{"type":"paragraph","attrs":{"id":"p1"},"content":[{"type":"text","text":"Prose."}]}]}}`)}
 	if doc, _, err := Base(rev); err != nil || len(doc.Doc.Content) != 1 {
