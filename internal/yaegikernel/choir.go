@@ -63,7 +63,8 @@ type ChoirScope struct {
 	awaited []string
 	// doc is the cell-start texture document snapshot (R3d) a texture cell
 	// reads via ReadDoc(): the bound doc's current revision id + content.
-	doc *DocSnapshot
+	doc       *DocSnapshot
+	editorDoc *DocSnapshot // ReadDoc only. Never provides a lifecycle turn base.
 	// pack is the acting desk's cell-start commitment context (R4): its
 	// committed/addressed acts joined with resolution observations —
 	// score-free by construction (types.ActingPack has no score fields).
@@ -250,6 +251,7 @@ func normalizeDeskRole(role string) string {
 // BindCell binds one cell: installs the inbox snapshot and a fresh tray,
 // returning hooks the session loop drives around evaluation.
 func (s *ChoirScope) BindCell() CellHooks {
+	var retained *DocSnapshot
 	return CellHooks{
 		Begin: func(frame SessionFrame) {
 			s.reissueHandle()
@@ -259,6 +261,21 @@ func (s *ChoirScope) BindCell() CellHooks {
 			s.tray.Store(&Tray{})
 			s.inbox = append([]IncomingMessage(nil), frame.Inbox...)
 			s.doc = frame.Doc
+			s.editorDoc = nil
+			if frame.EditorRevision == "" {
+				retained = nil
+			} else {
+				s.doc = nil
+				if frame.Doc != nil {
+					retained = frame.Doc
+				}
+				if retained.editorKey() != frame.EditorRevision {
+					retained = nil
+					s.editorDoc = &DocSnapshot{Content: EditorUnavailable}
+				} else {
+					s.editorDoc = retained
+				}
+			}
 			s.pack = frame.Pack
 			s.analysis = frame.Analysis
 			s.calibration = frame.Calibration
@@ -278,6 +295,7 @@ func (s *ChoirScope) BindCell() CellHooks {
 				out = t.Close()
 			}
 			s.inbox = nil
+			s.editorDoc = nil
 			s.doc = nil
 			s.pack = nil
 			s.analysis = nil
@@ -1611,6 +1629,9 @@ func (s *ChoirScope) Context() map[string]string {
 // Side-effect-free inside the cell; the snapshot is injected at cell launch.
 // Empty for non-texture scopes.
 func (s *ChoirScope) ReadDoc() DocSnapshot {
+	if s != nil && s.editorDoc != nil {
+		return *s.editorDoc
+	}
 	if s == nil || s.doc == nil {
 		return DocSnapshot{}
 	}

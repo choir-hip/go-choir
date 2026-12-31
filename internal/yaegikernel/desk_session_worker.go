@@ -110,6 +110,7 @@ type DeskSessionWorker struct {
 	cfg        DeskSessionWorkerConfig
 	// lastUpdatesSent is set by EvalFrame under mu (LastUpdatesSent).
 	lastUpdatesSent []string
+	editorRevision  string
 	// stderr carries only crash diagnostics; it is read once the process
 	// is reaped, when the copy into it has finished.
 	stderr *lockedBuffer
@@ -479,6 +480,7 @@ func (w *DeskSessionWorker) EvalFrame(ctx context.Context, frame SessionFrame) (
 		return SessionResult{}, fmt.Errorf("desk session worker dead")
 	}
 	frame.ID = nextDeskSessionFrameID()
+	frame.prepareEditorDocument(w.editorRevision)
 	w.lastUpdatesSent = nil
 	// fitFrame cuts the backlog parts to the transport bound, so a desk's
 	// backlog can never make its cells fail to start.
@@ -491,6 +493,7 @@ func (w *DeskSessionWorker) EvalFrame(ctx context.Context, frame SessionFrame) (
 		w.transportLost = true
 		return SessionResult{}, fmt.Errorf("desk eval write: %w", err)
 	}
+	w.editorRevision = sent.EditorRevision
 	// Recorded only once the frame is on the wire: the host consumes what a
 	// cell was shown, and a frame that was never written showed nothing.
 	for _, u := range sent.Updates {

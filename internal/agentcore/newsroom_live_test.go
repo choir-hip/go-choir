@@ -250,6 +250,60 @@ func TestLiveNewsroom(t *testing.T) {
 			}
 		}
 	}
+	deskTestWorkerBin(t)
+	for _, desk := range []string{"front:front", "beat:technology"} {
+		role, _, _ := strings.Cut(desk, ":")
+		did, err := BeatIndexDocID(strings.TrimPrefix(desk, role+":"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := s.GetTextureDocumentOG(newsKernelReader(ctx), o, did)
+		if err != nil || doc.CurrentRevisionID == "" {
+			t.Fatal("missing committed index", desk, did, err)
+		}
+		root := t.TempDir()
+		for cycle := 0; cycle < 2; cycle++ {
+			workers := newDeskSessionWorkers()
+			t.Cleanup(workers.closeAll)
+			tool := newDeskGoEvalTool(rt, workers, role)
+			for i, src := range []string{
+				"marker := 42; print(choir.ReadDoc().RevisionID)",
+				"print(marker); print(choir.ReadDoc().RevisionID); print(choir.ReadDoc().BodyDoc); print(choir.ReadDoc().SourceEntities)",
+			} {
+				run := fmt.Sprintf("workspace-%s-%d-%d", role, cycle, i)
+				rec := &types.RunRecord{RunID: run, AgentID: desk, OwnerID: o, ComputerID: c, AgentProfile: role, AgentRole: role}
+				ec := toolregistry.WithExecutionContext(ctx, toolregistry.ExecutionContext{RunID: run, AgentID: desk, OwnerID: o, ComputerID: c, Profile: role, Role: role, WorkingDir: root, RunRecord: rec})
+				out := evalDeskCell(t, tool, ec, src)
+				want := doc.CurrentRevisionID
+				if i == 1 {
+					stored, err := s.GetTextureRevisionOG(newsKernelReader(ctx), o, want)
+					if err != nil {
+						t.Fatal(err)
+					}
+					want = "42" + want + string(stored.BodyDoc) + string(stored.SourceEntities)
+				}
+				want = frameLabelled(worldReadLabels, want)
+				if out.Error != "" || out.Stdout != want {
+					t.Fatalf("%s cycle %d run %d read %q want %q error %s", desk, cycle, i, out.Stdout, want, out.Error)
+				}
+			}
+			if cycle == 1 {
+				now := time.Now().UTC()
+				doc.ArchivedAt = &now
+				if err := s.UpdateTextureDocumentOG(newsKernelReader(ctx), doc); err != nil {
+					t.Fatal(err)
+				}
+				run := "workspace-archived-" + role
+				rec := &types.RunRecord{RunID: run, AgentID: desk, OwnerID: o, ComputerID: c, AgentProfile: role, AgentRole: role}
+				ec := toolregistry.WithExecutionContext(ctx, toolregistry.ExecutionContext{RunID: run, AgentID: desk, OwnerID: o, ComputerID: c, Profile: role, Role: role, WorkingDir: root, RunRecord: rec})
+				out := evalDeskCell(t, tool, ec, "print(marker); print(choir.ReadDoc().Content); print(choir.ReadDoc().BodyDoc)")
+				if out.Error != "" || out.Stdout != frameLabelled(worldReadLabels, "42"+yaegikernel.EditorUnavailable) {
+					t.Fatalf("archived edition blocked repair or exposed cached pins: %q %s", out.Stdout, out.Error)
+				}
+			}
+			workers.closeAll()
+		}
+	}
 }
 
 func TestNewsroomIsolation(t *testing.T) {
@@ -739,5 +793,50 @@ func TestNewsroomFrontCutover(t *testing.T) {
 	}
 	if len(b.Nominations)+len(b.Stories)+len(b.Withdrawals) != 0 || b.NominationRef != "" || b.Previous == nil || b.Previous.EditionID != "prior" || len(b.Previous.Entries) != 2 || b.Previous.Entries[0].BeatSlug != "world" || b.Previous.Entries[1].BeatSlug != "offbeats" {
 		t.Fatal(v.Body)
+	}
+}
+
+func TestNewsroomWorkspaceScope(t *testing.T) {
+	const desk = "beat:technology"
+	rec := &types.RunRecord{AgentID: desk, AgentProfile: "beat", ComputerID: "paper", OwnerID: "editor"}
+	e := toolregistry.ExecutionContext{AgentID: desk, ComputerID: rec.ComputerID, OwnerID: rec.OwnerID, RunRecord: rec}
+	key, _ := deskSessionKey(e, 0)
+	for _, field := range []string{"owner", "computer", "desk", "profile"} {
+		other := e
+		switch field {
+		case "owner":
+			other.OwnerID = "other"
+		case "computer":
+			other.ComputerID = "other"
+		case "desk":
+			other.AgentID = "beat:science"
+		case "profile":
+			copyRec := *rec
+			copyRec.AgentProfile = "front"
+			other.RunRecord = &copyRec
+		}
+		if field == "owner" || field == "computer" {
+			if k, _ := deskSessionKey(other, 0); k == key {
+				t.Fatal("shared editor interpreter", field)
+			}
+		}
+		if d, err := (&Runtime{}).editorDocument(context.Background(), "beat", other); err == nil || d != nil {
+			t.Fatal("accepted mismatched", field)
+		}
+	}
+}
+
+func TestNewsroomUnavailableWorkspace(t *testing.T) {
+	for _, err := range []error{errors.New("private storage details"), context.DeadlineExceeded} {
+		d, e := editorReadResult(nil, err)
+		if e != nil || d == nil || d.Content != yaegikernel.EditorUnavailable || d.BodyDoc != "" || d.RevisionID != "" {
+			t.Fatal("repair blocked or ambiguous")
+		}
+	}
+	if d, e := editorReadResult(nil, errEditorScope); e == nil || d != nil {
+		t.Fatal("scope failure degraded")
+	}
+	if d, e := editorReadResult(nil, nil); e != nil || d != nil {
+		t.Fatal("first edition unavailable")
 	}
 }
