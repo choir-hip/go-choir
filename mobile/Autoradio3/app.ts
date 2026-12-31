@@ -562,17 +562,20 @@ export async function showEpisodes(feed:string):Promise<{rows:Track[],summary:st
 }
 
 import {authFetch,browserOrigin,webAccount,selectedPassage,nativePasskeyBegin,nativePasskeyFinish,nativeReviewerLogin} from './account-host.ts'
-export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string,label?:string}>{
-  return webAccount(op,address,owner)
+function accountResult(result:{state:string,owner:string,message:string,label?:string}){
+  return {...result,label:result.label ?? ''}
+}
+export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string,label:string}>{
+  return accountResult(await webAccount(op,address,owner))
 }
 export async function passkeyBegin(mode:string,code:string,nonce:number):Promise<{ok:boolean,options:string,message:string}>{
   return nativePasskeyBegin(mode,code,nonce)
 }
-export async function passkeyFinish(mode:string,credential:string):Promise<{state:string,owner:string,message:string,label?:string}>{
-  return nativePasskeyFinish(mode,credential)
+export async function passkeyFinish(mode:string,credential:string):Promise<{state:string,owner:string,message:string,label:string}>{
+  return accountResult(await nativePasskeyFinish(mode,credential))
 }
-export async function reviewerSignIn(username:string,password:string):Promise<{state:string,owner:string,message:string,label?:string}>{
-  return nativeReviewerLogin(username,password)
+export async function reviewerSignIn(username:string,password:string):Promise<{state:string,owner:string,message:string,label:string}>{
+  return accountResult(await nativeReviewerLogin(username,password))
 }
 
 import {ask,articleContext} from './ask.ts'

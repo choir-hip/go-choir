@@ -354,7 +354,7 @@ type MailOriginal = {ticket:string, slot:string}
 type LibraryPage = { hasOriginal: bool, crumbs: FolderCrumb[], unreadCount: number, structured: bool, panels: DeskRow[], envelope: string, slot: string, reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type MemberRow = { id: string, email: string, active: bool }
 type MemberList = { owner: string, tick: number, rows: MemberRow[] }
-type AccountResult = { state: string, owner: string, message: string, label: string? }
+type AccountResult = { state: string, owner: string, message: string, label: string }
 
 type LauncherPage = { address: string, title: string }
 type SearchHit = { address: string, title: string, kind: string, detail: string }
