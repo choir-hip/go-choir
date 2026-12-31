@@ -1,7 +1,7 @@
 ---
 definition_version: 7
 readiness: executable
-authority: Owner direction on 2026-12-27 to couple the newsroom and storage redesign in the campaign. Each protected change requires separate review.
+authority: Owner direction on 2026-12-27 and 2026-12-31 for persistent desk RLMs, editorial autonomy and three-cast continuity. Each protected change requires separate review.
 review: {reviewer: none, frozen_ref: none, verdict: none, evidence_ref: none}
 start:
   captured_at: 2026-12-27T15:19Z
@@ -18,8 +18,14 @@ start:
     - {path: all other worktrees including storage implementation, status: unknown, class: other_agent_wip, owner: other agents, touch: forbidden, recovery: leave in place}
 finish:
   deliver: Autopaper ranks consequential news first and sustains deeply sourced unfolding stories without increasing inference per useful outcome.
-  artifact: Deployed beat and front trajectories, shared investigations, event and revision lineage, ranked editions, storage contracts and reproducible comparison and restore receipts.
+  artifact: Deployed desk-owned REPL workspaces with versioned three-casts, accountable conversations, living editorial Textures, pinned editions and comparison and restore receipts.
   acceptance:
+    - action: Run the wake and recovery cases below on the real desk workers and verify a new public edition against the committed editor revision.
+      proves: A desk continues its work, can revise its understanding independently of publication and retains unanswered commitments.
+      evidence_class: linked activation records, workspace revisions, inbox rounds, public pins and isolated restart receipts
+    - action: Audit Front and all ten categories against contemporaneous independent web reporting as described below.
+      proves: Editors cover consequential developments in depth and surface significant underreported stories.
+      evidence_class: timestamped external sources, frozen desk editions and independently checked omissions
     - action: Freeze the N0 stream and evaluate the paired arms under the protocol below.
       proves: Better coverage of consequential events and less redundant reader-facing coverage at lower inference per correctly covered incident.
       evidence_class: hashed input manifest, blind labels, paired replay and usage ledger
@@ -29,7 +35,7 @@ finish:
     - action: Compare incremental, cold and full rebuild results at the same head and clock, then drill interruption and restore on d@e.
       proves: A bounded working set preserves authority, editorial state and historical reads across restart.
       evidence_class: K23 isolated measurement, witness comparison, fault receipts and resource profiles
-    - action: Verify seven consecutive daily editions on choir.news after rollout with client parity, cost, latency, health and editorial checks below.
+    - action: Verify successive changed editions on choir.news after rollout with client parity, cost, latency, health and editorial checks below.
       proves: The improvement survives ordinary intake and reaches readers.
       evidence_class: pinned deploy, edition receipts, independent rubric, client captures and health series
   rollback: Revert consumers before producers. Retain compatible readers, prior projection and validated tail. Restore the previous edition path and verify health and references. Never erase published history or replay effects.
@@ -39,7 +45,7 @@ finish:
     required_receipts: [pushed_commit, ci, deploy, environment_identity, deployed_acceptance, replay, restore, editorial_comparison]
 value:
   better_means: More consequential developments reach readers as well sourced continuing stories with less repeated investigation and bounded recovery cost.
-  goodharting_would_be: Suppress stories, merge distinct incidents, count calls while prompts grow, manufacture score variance or discard evidence to shrink the database.
+  goodharting_would_be: Pad pages automatically, count cosmetic three-cast rewrites, suppress stories, merge distinct incidents, count calls while prompts grow, manufacture score variance or discard evidence to shrink the database.
 homotopy:
   realism_axis: Same contracts from one recorded beat and front through held-out multi-beat replay, isolated recovery and live editions.
 boundaries:
@@ -52,20 +58,26 @@ boundaries:
 stations:
   - {id: N0, name: Freeze editorial baseline, scope: Freeze ordered evidence and blind labels with total usage and replay one revision-pinned development edition with K26, class: yellow, review: none, depends_on: [], carrier: none, status: working}
   - {id: S0, name: K23 storage contract, scope: Measure an isolated sealed copy and inventory desk readers and restore classes, class: yellow, review: none, depends_on: [], carrier: K23, status: working}
-  - {id: N1, name: Persistent desk runtime, scope: Run model turns with separate beat and front histories and measured inference, class: red, review: two seats, depends_on: [N0, S0], carrier: none, status: pending}
+  - {id: N1, name: Persistent desk runtime, scope: Continue the same desk thread and REPL with its own Texture and three-cast across warm and cold wakes, class: red, review: two seats, depends_on: [], carrier: none, status: working}
+  - {id: N1a, name: Accountable inbox rounds, scope: Preserve unanswered host and peer obligations independently of the read cursor, class: red, review: two seats, depends_on: [], carrier: none, status: pending}
+  - {id: N1b, name: Desk-authored editions, scope: Edit existing transclusions directly in subbeat and category and Front Textures and verify published pins, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
   - {id: N2, name: Beat world models, scope: Maintain incidents and beliefs with uncertainty and contrary evidence, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
   - {id: N3, name: Predictive subscriptions, scope: Match forecasts to later evidence and explain wakes and deferrals, class: red, review: two seats, depends_on: [N2], carrier: none, status: pending}
-  - {id: N4, name: Shared Research, scope: Coalesce equivalent inquiries and return attributed answers across beats, class: red, review: two seats, depends_on: [N3], carrier: none, status: pending}
+  - {id: N4, name: Shared Research, scope: Coalesce equivalent inquiries and return attributed answers across beats, class: red, review: two seats, depends_on: [N1, N1a], carrier: none, status: pending}
   - {id: N5, name: Continuing publications, scope: Revise through Texture and preserve legitimate distinct angles, class: red, review: two seats, depends_on: [N4], carrier: none, status: pending}
-  - {id: N6, name: Front world model, scope: Deliberate across beats and challenge omissions and commission missing coverage, class: red, review: two seats, depends_on: [N5], carrier: none, status: pending}
-  - {id: N7, name: Nowcasting and learning, scope: Test current judgments and settle predictions and demonstrate changed decisions, class: red, review: two seats, depends_on: [N6], carrier: none, status: pending}
-  - {id: N8, name: Shared edition, scope: Publish the front Texture with ordered pinned transclusions and verify the K26 and digest projections, class: red, review: two seats, depends_on: [N7], carrier: none, status: pending}
+  - {id: N6, name: Front world model, scope: Deliberate across beats and challenge omissions and commission missing coverage, class: red, review: two seats, depends_on: [N1b, N5], carrier: none, status: pending}
+  - {id: N7, name: Nowcasting and learning, scope: Test current judgments and settle predictions and demonstrate changed decisions, class: red, review: two seats, depends_on: [N3, N6], carrier: none, status: pending}
+  - {id: N8, name: Shared edition, scope: Publish the front Texture with ordered pinned transclusions and verify the K26 and digest projections, class: red, review: two seats, depends_on: [N1b], carrier: none, status: pending}
   - {id: N9, name: Private personalization, scope: Preserve a shared editorial baseline through selection and listening, class: red, review: two seats, depends_on: [N8], carrier: none, status: pending}
   - {id: S1, name: K23 recovery proof, scope: Consume the K23 recovery receipt for newsroom state, class: red, review: two seats, depends_on: [S0], carrier: K23, status: pending}
-  - {id: N10, name: Paired decision and release, scope: Compare held-out arms before activation and prove seven live editions and learning, class: red, review: two seats, depends_on: [N9, S1], carrier: none, status: pending}
+  - {id: N10, name: Paired decision and release, scope: Compare held-out arms and verify live editorial results and learning, class: red, review: two seats, depends_on: [N0, N7, N9, S1], carrier: none, status: pending}
 decisions_for_the_owner:
   - {id: D1, question: "May private world state change home?", why: Moving authority changes privacy and restore, options: [retain current authority, authorize a separate migration], default: Keep private state on its computer and expose only authorized derived views.}
 owner_rulings:
+  - on: 2026-12-31
+    decision: Continue the desk in its REPL and usually revise its three-cast on wake
+    said: "desks should also usually update their 3cast on a wake, not just the texture that is visible in the ui."
+    read_as: Each desk maintains its own understanding and makes a separate decision about what readers should see.
   - on: 2026-12-29
     decision: Forecast attribution at every scale
     said: "the precommitted forecast is essential. the nowcast and pastcast are means of calibrating a forecast. the forecast scoring is a proxy to assign trust to nowcasts and pastcasts"
@@ -75,32 +87,32 @@ owner_rulings:
     said: "it is important that beat desks (and front page) have their own trajectories, processing and modeling the world over time, making predictions which are effectively subscriptions to get more information from the world."
 now:
   status: working
-  slice: N0 and S0
-  source_ref: 'origin/main 1add4ffc72'
-  deploy_identity: '2026-12-29 staging and Paper be11389edeeb, health OK, disk warning 85.7%, no open alerts'
+  slice: N1 and N1a
+  source_ref: origin/main a0b9631ceb
+  deploy_identity: Staging and Paper a0b9631cebe5 on December 31, health OK, no alerts
   candidate: {id: none, state: none, ref: none, base: none, digest: none, scope: []}
   conjecture:
-    id: K27-C1
-    calibration_claim: 20261227T1519Z-newsroom-shared-evidence
-    claim: Persistent desks reduce redundant reader-facing coverage and inference per correctly covered incident without sacrificing recall or merging unrelated events.
-    test: Run the first frozen held-out comparison under the protocol below.
+    id: K27-C2
+    calibration_claim: 20261231T1720Z-k27-desk-continuity
+    claim: A desk can revise its understanding without republishing and use that revision on a later editorial turn after worker loss.
+    test: Replay the three linked wakes below for Front and one category on deployed workers.
     edge: independence
-    delta_o: Blind incident labels and account for every inference in both arms.
-    scope_if_supported: The frozen stream and measured beat mix only.
+    delta_o: Compare durable records and independent reader results with the second and third cells, including after eviction.
+    scope_if_supported: Desk continuity on the tested paths only. K27-C1 remains open for comparative value.
     status: proposed
     evidence_refs: []
   decision:
-    what: Start with one beat and a front editor while K23 measures the store.
+    what: Repair desk continuity and obligations immediately. Run editorial comparisons alongside delivery.
     kind: operational
     status: settled
     evidence_ref: docs/definitions/choir-campaign.md
-    owner_ratification_ref: Owner direction 2026-12-27
+    owner_ratification_ref: Owner direction 2026-12-31
   belief:
-    believed_state: 'Scripted replay landed separately at 330a72ebbf. The durable adapter is under K23 reconciliation. Live beat and front deliberation remain unproved.'
-    main_uncertainty: Will trajectory maintenance and front deliberation consume more than they save?
-    next_observation: Compare ordered publication and revision pairs at selection, render and open for one costed development edition at a sealed head.
-  blocker_or_risk: Missing historical traces can bias comparisons. Freeze prospective arrivals before scoring.
-  next_action: 'Compare K26 opens with the frozen edition-2 and edition-3 projections. Reconcile N0 freeze and K23 S0 before changing ranking.'
+    believed_state: A warm worker retained a variable while ReadDoc returned no revision for Front and Technology.
+    main_uncertainty: Can the next cell recover the accepted desk state independently of publication and process lifetime?
+    next_observation: Read the same saved pins and a newer three-cast after a wake with no publication.
+  blocker_or_risk: A shared read cursor can pass an unanswered peer request. A replacement edition can lose untouched pins.
+  next_action: Turn the missing ReadDoc revision into a failing integration test and exercise mixed host and peer rounds in parallel.
 receipts: []
 ---
 
@@ -111,6 +123,78 @@ Standing: governing | kind: decided | settled-by: owner direction 2026-12-27
 A beat desk should know what changed since yesterday. The front desk should
 know which developments it overlooked. Neither should need to reread every
 capture to answer those questions.
+
+## December 31 operating contract
+
+This revision governs execution. The December 27 start and December 29
+replay remain historical controls. Start N1 and N1a immediately. N0 and
+K23 measurements run alongside them. The earlier K27-C1 comparison
+([claim](../calibration/claims/20261227T1519Z-newsroom-shared-evidence.md))
+still tests the editorial and economic benefit.
+
+**Failure cluster.** A local two-run probe after a published fixture retained
+a Go variable but returned an empty ReadDoc revision in both Front and
+Technology. The cell resets its document each time and only the story
+custodian gets a snapshot. The assignment brief and the nomination validator
+also see different sets of decisions. On staging at a0b9631cebe5 the seven
+Front stories and the stories on eight category pages matched their edition
+pins. Climate and Sports each returned 20 unranked items without a desk
+Texture. These observations identify missing continuity and mixed serving
+paths. Consult run ledgers before attributing any particular omission.
+
+### A normal wake
+
+1. Wake the existing subject's agent, thread and REPL. Deliver changes and
+   outstanding work. Its living Texture, transclusions and three-cast already
+   belong to the workspace. Keep them available between cells. Reconcile a
+   changed head by revision. Never inject the whole page on every wake.
+2. The RLM reviews what the evidence changes. **Usually revise the three-cast.**
+   Correct the pastcast as facts become clearer, update the nowcast and
+   uncertainty, and revise forecasts or subscriptions as warranted. Retain
+   unchanged factors by reference. Preserve each original forecast, basis
+   revisions, probability, horizon, falsifier and settlement rule. A duplicate
+   or administrative wake can leave all three unchanged with a brief reason.
+3. Decide separately whether to edit the visible Texture, investigate,
+   commission a peer, report or hold. A changed outlook alone can be the
+   entire result. Persist it even when publication stays unchanged. Keep
+   private working material out of public versions and historical summaries.
+4. Commit through the existing custodian with revision checks. Track each
+   request through a reply, explicit deferral or terminal disposition. Showing
+   records never settles them. Return independent outcomes to the responsible
+   desks and link lessons and trust changes to subsequent decisions.
+
+Capture routes evidence by content to persistent subbeat Research. Research
+uses retrieval, web investigation and authorized revision-pinned peer
+Textures, coordinating through four-stroke Cast and ReportPacket records.
+Only after investigation may it recommend opening or updating a story.
+Story owns its article. Subbeats, categories and Front edit their own
+ordered transclusions and commission gaps. The runtime validates rights,
+pins, provenance and predecessors. The platform serves the accepted editorial
+selection. Remove replacement briefs and legacy automatic filling as each
+desk takes over. No software ranking, forced carry-forward or page quota.
+
+### Proof on real paths
+
+- For a category and Front, start with an editor-authored edition of 20 pins.
+  On a second, warm wake supply contrary evidence that changes the outlook
+  alone. Verify a durable three-cast revision, unchanged public version and
+  identical ordered pins. On a third wake after eviction, verify the RLM can
+  read both heads and edit one pin. Check the other 19 and the exact revision
+  opened by the reader. Repeat with a competing edit and reject stale writes.
+  The count belongs to the fixture. Editors control the live page length.
+- On d@e repeat across planned refresh and crash. Recover committed state,
+  preserve labels and recheck authority. Resume once only with a planned
+  marker. Close interrupted obligations on crash. Never resume crashed work.
+- Interleave a host assignment and peer Cast. Answer one and prove the other
+  remains actionable on the next wake. Repeat with two Capture assignments.
+  Trace each role through a belief change, a justified hold and a later
+  settlement. Separate absent observations from negative outcomes.
+- After deployment check Front and all canonical sections for desk authorship,
+  exact pinned order and working links. Independently search the web by topic
+  at the same cutoff. Record major misses, misplaced stories, source depth,
+  developments beyond the headline and consequential long-tail discoveries.
+  Trace gaps back through intake, Research, writing and selection. Recheck
+  after the responsible editor acts. Page length alone proves nothing.
 
 ## Starting evidence
 
@@ -248,7 +332,7 @@ The front editor moves to N6 and the release decision to N10.
   Web, phone, digest and radio. Account for private skips, preferences and
   additions without silently losing shared lead coverage. Prove no private
   signal enters public judgment. K26 owns client code and release routing.
-- N10 requires the paired protocol below and K23 S1 before activation.
+- N10 requires the paired protocol below and K23 S1 for final comparative acceptance.
   Coordinate deployment with K26 and preserve the previous edition on rollback.
 
 ## Who decides and when
@@ -261,7 +345,7 @@ The front editor moves to N6 and the release decision to N10.
    incident links, beliefs, disputed facts, open questions and prior decisions.
    Start with Sports and the front, then add World and US for competing
    nominations. Allow sparse sub-beats to emerge, split or retire when the
-   evidence supports it. A section label need not create a desk.
+   evidence supports it. Every canonical section needs an active editor.
 3. **Research** coalesces equivalent questions across desks and follows the
    combined evidence. Return one attributed result through authorized records
    to all interested desks. Reuse a sufficient answer. A new capture need
@@ -450,7 +534,7 @@ hold the ranker fixed to test story formation, before comparing both together.
 
 ## Decision protocol
 
-Before either arm sees the holdout, freeze a consecutive seven-day intake
+Before either arm sees the holdout, freeze a prospectively specified intake
 window, ordered arrival and availability times, baseline SHA, judge and model
 versions, cost schedule, edition clocks and input hashes. Preserve privacy.
 Use one earlier development window to fix the rubric, minimum informative
@@ -475,18 +559,18 @@ section errors. Check lead choices and missed stories by beat, forecast
 calibration against neutral predictions at matured horizons, delivery delay
 and queue age under bursts. Require no sustained backlog growth or worse
 p95 time to a material update. Fail closed on privacy, recovery or parity
-errors. An inconclusive comparison does not authorize rollout. If quality
+errors. An inconclusive comparison leaves comparative value open. If quality
 improves but costs rise, inspect redundant wakes and shared investigation
 reuse before expanding. If distinct incidents collapse, revisit identity
 before changing ranking weights.
 
-Land reviewed stations separately via scripts/land. Keep production writes
-on the existing path until the paired and recovery proofs pass. Verify
+Land reviewed stations separately via scripts/land. Prove each reviewed repair on staging as soon as ready.
+Keep restore gates for storage changes. Verify
 staging identity, both nodes, scripts/check-live-paper-health after deploy
 and after minute seven for guest changes. Stop on P0. Compare Web, phone,
 digest and Autoradio against the same edition with documented personalization
-and playback differences. Repeat editorial and cost checks for seven live
-days and wait for outstanding forecast horizons before claiming learning.
+and playback differences. Repeat editorial and cost checks across changed
+editions. Score learning only as the relevant forecasts mature.
 Archive evidence by input hash, deployed SHA, desk trajectory and edition.
 
 ### Desk protocol and concurrency

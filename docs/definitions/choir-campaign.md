@@ -21,7 +21,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Active in parallel with K26 under the ratified 3-Wave Unified 3-Cast + System 1 (Jev) + Learned Ontology plan (docs/design/unified-three-cast-desk-network-2026-12-30.md). UPDATE 2026-12-30: Wave 1 milestones landed on origin/main: real 4-horizon Texture prominence with zero synthetic 0.5 defaults (e936341bd7, live on Paper), Slice 1 pre-story persistent Subbeat Research + choir.three_cast.v1 + cross-desk REPL choir.ReadDeskCast (93dbafc63f, protocol 29.0.0, epoch 130), and Slice 2b-1 Store B choir.front_edition + predecessor CAS + pinned public Front serving + live Choir Desk v4 graph (af4cd4cf2c). Next: Slice 2b-2 live Beat (beat:<slug>) and reader-isolated Front (front:front) 3-cast RLM desks exporting Front and beat ordering; Wave 2 Capture Learning Desk owning System 1 (Jev) + G1 global events + G6 Claim/Do-Say + OntologyConcept shadow learning; Wave 3 unified hypergraph traversal.'
+    note: 'Owner revision 2026-12-31. Run the persistent newsroom throughline alongside K26. Each desk continues its REPL and usually updates its three-cast even when its public Texture stays unchanged.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
@@ -439,15 +439,11 @@ subscribe through predictions and learn when to deliberate. Compare editorial
 quality and total inference on the same arrivals. Couple K9 research with
 [K23 storage](choir-delivery-and-paper-substrate-2026-12-22.md) through
 one reader inventory, replay proof and recovery boundary. K27 owns editorial
-outcomes. K23 owns physical storage changes. Start K23 SR/S0 and K27 N0 together.
-K27 N0 and K26 share a two-revision development example now. Trace actual
-reader order and historical article targets before changing ranking.
-K27 N1–N7 test precommitted forecasts at Capture, story, beat and front.
-N8–N9 verify shared and private editions with K26. N10 requires K23 S1. K26 remains primary
-and owns clients, routing and releases. Coordinate API changes and deploys
-with its lead. Owner direction on December 29 assigns K23 and K27 to one
-lead with Astra medium and Neon high implementing, Gemini Helium and
-DeepSeek reviewing. Use both independent seats for protected changes.
+outcomes. K23 owns physical storage changes. Start with persistent desk workspaces
+and accountable inbox rounds. Editors own the ordered transclusions.
+Run baseline and storage work alongside repairs. No seven-day wait gates
+delivery. K26 owns clients and releases. K23 recovery and the independent
+editorial comparison remain required for final K27 acceptance.
 
 **K27 editorial objective (owner, December 29).** Give the most consequential
 developments the best placement and sustain a deeply sourced account as
