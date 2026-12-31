@@ -4,21 +4,23 @@ import { test, expect } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { scopedHTML } from './package-web.mjs'
 const minimal = `<meta charset="utf-8"><img src="/assets/a.png"><script>import("/exact-modules.a.mjs");import("/exact-app-modules/f/index.mjs");pinned("/exact-pkg/local/autoradio-deck/0123456789ab.mjs");const routeAddress=()=>location.pathname+location.search;history[push?'pushState':'replaceState'](null,'',published?url:url+location.hash)</script>`
-test('site assets and history are scoped exactly once',()=>{
+test('site assets and history are scoped to root exactly once',()=>{
  const html=scopedHTML(minimal)
- expect(html).toContain('/exact3/assets/a.png')
- expect(html).toContain('/exact3/exact-app-modules/f/index.mjs')
- expect(html).toContain('/exact3/exact-pkg/local/autoradio-deck/0123456789ab.mjs')
+ expect(html).toContain('<base href="/">')
+ expect(html).toContain('"/assets/a.png"')
+ expect(html).toContain('"/exact-app-modules/f/index.mjs"')
+ expect(html).toContain('"/exact-pkg/local/autoradio-deck/0123456789ab.mjs"')
+ expect(html).not.toContain('"/exact3/')
  expect(()=>scopedHTML(html)).toThrow()
  expect(()=>scopedHTML(minimal.replace('location.pathname','changed'))).toThrow()
 })
-test('exact-pkg URLs are rewritten to /exact3/exact-pkg/ and unscoped /exact-pkg/ fails closed',()=>{
+test('exact-pkg URLs stay at root and legacy /exact3 assets or manifests fail closed',()=>{
  const html=scopedHTML(minimal)
- expect(html).toContain('pinned("/exact3/exact-pkg/local/autoradio-deck/0123456789ab.mjs")')
- expect(html).not.toContain('"/exact-pkg/')
+ expect(html).toContain('pinned("/exact-pkg/local/autoradio-deck/0123456789ab.mjs")')
  expect(()=>scopedHTML(minimal.replace('"/exact-pkg/','"/other/'))).toThrow()
- expect(()=>scopedHTML(minimal+"'/exact-pkg/local/autoradio-deck/a.mjs'")).toThrow()
- expect(()=>scopedHTML(minimal+'`/exact-pkg/local/autoradio-deck/a.mjs`')).toThrow()
+ expect(()=>scopedHTML(minimal+`'/exact3/exact-pkg/local/autoradio-deck/a.mjs'`)).toThrow()
+ expect(()=>scopedHTML(minimal+'`/exact3/exact-pkg/local/autoradio-deck/a.mjs`')).toThrow()
+ expect(()=>scopedHTML(minimal+'<link rel="manifest" href="/app.webmanifest">')).toThrow()
 })
 test('minimized desktop frames release GPU layers and Ask heights are non-negative',()=>{
  const html=scopedHTML(minimal)
@@ -32,18 +34,18 @@ test('release builds clean client only',()=>{
  expect(build).toContain('Autoradio3/build-web.sh')
  expect(build).not.toContain('stage.ts')
 })
-test('generated media and image helpers stay on the preview and unknown asset forms fail closed',()=>{
+test('generated media, reader wasm and mask URLs stay at root and reject legacy /exact3 assets',()=>{
  for(const name of ['$mediaAssets','$imageAssets']){
-  expect(scopedHTML(minimal+"'/'+ "+name+"[k]")).toContain("'/exact3/'+"+name+"[k]")
+  expect(scopedHTML(minimal+"'/'+ "+name+"[k]")).toContain("'/'+ "+name+"[k]")
  }
- expect(scopedHTML(minimal+`fetch('/assets/reader.7f509f0b4b56.wasm')`)).toContain(`fetch('/exact3/assets/reader.7f509f0b4b56.wasm')`)
- expect(scopedHTML(minimal+`href=\\"/assets/brush/block.78dca05f8f04.png\\"`)).toContain(`href=\\"/exact3/assets/brush/block.78dca05f8f04.png\\"`)
- expect(()=>scopedHTML(minimal+"'/assets/missing.png'")).toThrow()
+ expect(scopedHTML(minimal+`fetch('/assets/reader.7f509f0b4b56.wasm')`)).toContain(`fetch('/assets/reader.7f509f0b4b56.wasm')`)
+ expect(scopedHTML(minimal+`href=\\"/assets/brush/block.78dca05f8f04.png\\"`)).toContain(`href=\\"/assets/brush/block.78dca05f8f04.png\\"`)
+ expect(()=>scopedHTML(minimal+"'/exact3/assets/missing.png'")).toThrow()
  expect(()=>scopedHTML(minimal+'<link rel="manifest" href="/app.webmanifest">')).toThrow()
 })
-test('template mask URLs stay inside the preview',()=>{
- expect(scopedHTML(minimal+'url(/assets/brush/light.123.png)')).toContain('url(/exact3/assets/brush/light.123.png)')
- expect(()=>scopedHTML(minimal+'url( /assets/brush/light.png)')).toThrow()
+test('template mask URLs stay at root and reject legacy /exact3 mask URLs',()=>{
+ expect(scopedHTML(minimal+'url(/assets/brush/light.123.png)')).toContain('url(/assets/brush/light.123.png)')
+ expect(()=>scopedHTML(minimal+'url( /exact3/assets/brush/light.png)')).toThrow()
 })
 
 test('slow-host decision runs before the first application script',()=>{
@@ -96,8 +98,9 @@ test('Web keeps field paint attached to its live box before measurement',()=>{
  expect(html).toContain('[data-testid="field-contour"]~[data-testid="field-strokes"]')
  for(const axis of ['width','height'])expect(html).toContain(axis+':calc(100% + var(--field-extra))!important')
 })
-test('the list drag runtime loads beside the preview, including single-quoted dynamic imports',()=>{
- expect(scopedHTML(minimal+"import('/exact-motion.abc.mjs')")).toContain("import('/exact3/exact-motion.abc.mjs')")
+test('the list drag runtime loads at root without /exact3 prefix',()=>{
+ expect(scopedHTML(minimal+"import('/exact-motion.abc.mjs')")).toContain("import('/exact-motion.abc.mjs')")
+ expect(()=>scopedHTML(minimal+"import('/exact3/exact-motion.abc.mjs')")).toThrow()
 })
 
 import { keyboardLayout } from './package-web.mjs'
@@ -173,24 +176,44 @@ test('Story Viewer keyboard arrows advance prev/next only outside editable field
  expect(nextClicks).toBe(1)
 })
 
-test('bookmarks preserve revision identity without claiming other entry points',()=>{
+test('bookmarks preserve revision identity at root and with legacy /exact3 prefix',()=>{
  const html=scopedHTML(minimal)
  const address=html.split('const routeAddress=')[1].split(';history[')[0]
- const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/exact3/'+path))
- for(const target of ['pub/texture/東京-1/v4','pub/texture/v2','pub/texture/v2/v2']){
-   const expected='/read?page='+encodeURIComponent('/'+target)
-   for(const path of [target,target+'/','?page='+encodeURIComponent('/'+target),'#/'+target])expect(read(path)).toBe(expected)
+ const readAt=(prefix:string,path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news'+prefix+path))
+ for(const prefix of ['/','/exact3/']){
+  const read=(path:string)=>readAt(prefix,path)
+  for(const target of ['pub/texture/東京-1/v4','pub/texture/v2','pub/texture/v2/v2']){
+    const expected='/read?page='+encodeURIComponent('/'+target)
+    for(const path of [target,target+'/','?page='+encodeURIComponent('/'+target),'#/'+target])expect(read(path)).toBe(expected)
+  }
+  for(const path of ['recover','signin/email','support','terms','privacy','paper','shows'])expect(read(path+'/#/pub/texture/a')).toBe('/'+path)
+  for(const path of ['pub/texture/a/v0','pub/texture/a%2Fv1','pub/texture/%ZZ','pub/texture/a//v2','pub/texture/a/v1/extra'])expect(read(path)).not.toStartWith('/read?')
+  expect(read('read?page=%2Fpub%2Ftexture%2Fa')).toBe('/read?page=%2Fpub%2Ftexture%2Fa')
+  expect(read('radio')).toBe('/?app=1')
+  expect(read('radio/')).toBe('/?app=1')
+  expect(read('?app=1')).toBe('/?app=1')
  }
- for(const path of ['recover','signin/email','support','terms','privacy','paper','shows'])expect(read(path+'/#/pub/texture/a')).toBe('/'+path)
- for(const path of ['pub/texture/a/v0','pub/texture/a%2Fv1','pub/texture/%ZZ','pub/texture/a//v2','pub/texture/a/v1/extra'])expect(read(path)).not.toStartWith('/read?')
- expect(read('read?page=%2Fpub%2Ftexture%2Fa')).toBe('/read?page=%2Fpub%2Ftexture%2Fa')
+})
+
+test('history writes clean /pub/texture URLs with zero /exact3 prefix',()=>{
+ const html=scopedHTML(minimal)
+ const expr=html.split("history[push?'pushState':'replaceState'](null,'',")[1].split(')</script>')[0]
+ const write=(url:string,published:boolean,hash='')=>Function('url','published','location','return '+expr)(url,published,{hash})
+ expect(write('/read?page=%2Fpub%2Ftexture%2Fhello-world%2Fv3',true)).toBe('/pub/texture/hello-world/v3')
+ expect(write('/read?page=%2Fpub%2Ftexture%2Fhello-world',true)).toBe('/pub/texture/hello-world')
+ expect(write('/read?page=%2Fpub%2Ftexture%2F%E6%9D%B1%E4%BA%AC-1%2Fv4',true)).toBe('/pub/texture/%E6%9D%B1%E4%BA%AC-1/v4')
+ expect(write('/read?page=%2Fpub%2Ftexture%2Fhello-world%2Fv2',false,'#sec')).toBe('/pub/texture/hello-world/v2#sec')
+ expect(write('/?app=1',true)).toBe('/?app=1')
+ expect(write('/paper?section=science',true)).toBe('/paper?section=science')
+ expect(write('/',true)).toBe('/')
+ expect(write('/read?page=bad',true)).toBe('/read?page=bad')
 })
 
 test('Exact app roots accept only known destinations and leave unrelated pages alone',()=>{
  const address=scopedHTML(minimal).split('const routeAddress=')[1].split(';history[')[0]
- const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/exact3/'+path))
+ const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/'+path))
  for(const key of ['paper','shows','radio','mailbox','file','settings','textures','notebook','imported','choir-desk']){
-   const expected=key==='radio'?'/':key==='paper'||key==='shows'?'/'+key:'/?entry='+key
+   const expected=key==='radio'?'/?app=1':key==='paper'||key==='shows'?'/'+key:'/?entry='+key
    for(const path of ['p/'+key,'p/'+key+'/','?page='+key,'?page=/p/'+key,'#/p/'+key])expect(read(path)).toBe(expected)
  }
  for(const path of ['p/mailbox/a','p/file/../../bad','privacy?page=mailbox','p/unknown','recover#/p/mailbox','read?page=shows'])expect(read(path)).not.toStartWith('/?entry=')
@@ -198,7 +221,7 @@ test('Exact app roots accept only known destinations and leave unrelated pages a
 
 test('legacy navigation never feeds an unknown route to the renderer',()=>{
  const address=scopedHTML(minimal).split('const routeAddress=')[1].split(';history[')[0]
- const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/exact3/'+path))
+ const read=(path:string)=>Function('location','return ('+address+')()')(new URL('https://choir.news/'+path))
  for(const name of ['takes','activity','computers'])expect(read('p/'+name)).toBe('/')
  expect(read('p/notebook/topics/x')).toBe('/?entry=notebook')
  expect(read('p/shows/latest')).toBe('/shows?tab=Latest')

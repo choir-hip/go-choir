@@ -32,7 +32,7 @@ function check(ok, message) {
 }
 
 const staticRoot = process.env.STATIC_WEB && path.resolve(process.env.STATIC_WEB);
-const prefix = staticRoot && fs.existsSync(path.join(staticRoot, 'shell.html')) ? '/exact3' : '';
+const prefix = '';
 async function fixturePage(context) {
   const page = await context.newPage();
   if (staticRoot) await page.route('**/*', route => {
@@ -41,11 +41,16 @@ async function fixturePage(context) {
     // Exercise the actual signed-out layout. On an untrusted origin the
     // client refuses cookie access, so no notice is mounted.
     if(url.pathname==='/auth/session')return route.fulfill({json:{authenticated:false}})
-    if (!url.pathname.startsWith(prefix+'/')) return route.abort();
-    const local=url.pathname.slice(prefix.length);
-    const file = path.resolve(staticRoot, '.' + (local === '/' ? '/index.html' : ['/read','/paper'].includes(local) && prefix ? '/shell.html' : local));
-    return file.startsWith(staticRoot + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()
-      ? route.fulfill({ path: file }) : route.abort();
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/mesm-tts/')) return route.abort();
+    const local=url.pathname;
+    const file = path.resolve(staticRoot, '.' + (local === '/' ? '/index.html' : local));
+    if (file.startsWith(staticRoot + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
+      return route.fulfill({ path: file });
+    }
+    if (/^\/(radio|paper|shows|read|privacy|terms|support|recover|signin\/email|pub\/texture\/|p\/)/.test(local)) {
+      return route.fulfill({ path: path.join(staticRoot, 'shell.html') });
+    }
+    return route.abort();
   });
   if (staticRoot) {
     const root = path.resolve(process.env.MESM_ROOT);
@@ -78,7 +83,7 @@ try {
       return r.fulfill({json:{stories:[{title:'Fresh air',dek:'News',latest_revision:1,route:{bare:'/pub/texture/fresh',permalink:'/pub/texture/fresh/v1'}}]}})
     })
     await page.route('**/api/platform/podcast-clips**',r=>r.fulfill({json:{clips:[],generated_at:''}}))
-    await page.goto(base+prefix+'/')
+    await page.goto(base+prefix+'/?app=1')
     await page.getByTestId('radio-retry').click({timeout:4000})
     await page.getByTestId('radio-onair-title').filter({hasText:'Fresh air'}).waitFor({timeout:4000})
     check(reads===1,'a failed projection retries the same front without fetching again')
@@ -135,7 +140,7 @@ try {
       return r.fulfill({json:section ? {stories:section==='tech_ai'?[extra,...stories]:[]} : {stories,sections}})
     });
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({status:503,body:'Unavailable'}));
-    await page.goto(base + prefix + '/');
+    await page.goto(base + prefix + '/?app=1');
     await page.waitForSelector('[data-testid="radio-next-6"]', {timeout:5000});
     check((await page.locator('[data-testid="radio-up-next"]').innerText()).includes(' · 17'), 'seventeen upcoming summaries despite failed podcast catalogue');
     check(await page.getByTestId("radio-next-7").count()===0,"queue initially shows seven rows")
@@ -378,7 +383,7 @@ try {
     check(await covered('paper-page') && await covered('radio-page') && await transparent('reader-window'),'reader over Paper hides both retained pages')
     check(await page.getByTestId('reader-title').innerText()==='Report 14','front supplies only the matching headline when the resolved title is empty')
     await page.getByTestId('reader-window').waitFor()
-    check(new URL(page.url()).searchParams.get('page')===stories[14].route.permalink,'Paper pins the displayed revision even with an empty resolved title')
+    check(decodeURIComponent(new URL(page.url()).pathname)===stories[14].route.permalink,'Paper pins the displayed revision even with an empty resolved title')
     await page.goBack()
     await page.getByTestId('paper-read-14').waitFor()
     await page.waitForFunction(()=>document.activeElement?.dataset.testid==='paper-read-14',null,{timeout:2000})
@@ -674,7 +679,7 @@ try {
       await r.fulfill({json:{generated_at:'', clips:clipRows}});
     });
     await page.route('**/api/platform/publications/resolve*', r => r.fulfill({ json: { route: { bare: '/other', permalink: '/other/v1' }, publication: { title: 'Wrong story', kind: 'story', slug: 'other' }, version: { revision: 1 }, artifact: { render_model: [], body_doc: { schema: 'v1' } }, citations: [] } }));
-    await page.goto(base + prefix + '/');
+    await page.goto(base + prefix + '/?app=1');
     await (await frontDone).finished();
     await page.evaluate(()=>{
       window.emptyFrames=0
@@ -850,7 +855,7 @@ try {
     // preloads media, or loses a headline-only row during a low-queue refresh.
     frontRows.push({...story,title:'Headline only',route:{bare:'/pub/texture/short',permalink:'/pub/texture/short/v1'}})
     const beforeReload = ranges
-    await page.goto(base + prefix + '/')
+    await page.goto(base + prefix + '/?app=1')
     await page.getByTestId('radio-onair-title').waitFor()
     check(ranges===beforeReload && await page.locator('audio').count()===0,'restoring speed does not start playback or fetch audio')
     await page.getByTestId('radio-play').click()
@@ -906,7 +911,7 @@ try {
     let refusedRequests = 0;
     page.on('request', req => { if (req.url().startsWith('https://media.example/')) refusedRequests++; });
     await page.route('https://media.example/**', r => r.fulfill({status:200, body:bytes, headers:{'Access-Control-Allow-Origin':'*'}}));
-    await page.goto(base + prefix + '/');
+    await page.goto(base + prefix + '/?app=1');
     await page.locator('[data-testid="radio-play"]').click();
     await page.waitForSelector('[data-testid="radio-retry-track"]', { timeout: 5000 });
     check(await page.locator('audio').count() === 0, 'ignored Range refused without episode playback');
@@ -969,7 +974,7 @@ try {
     } }));
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story, next] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip, other] } }));
-    await page.goto(base + prefix + '/');
+    await page.goto(base + prefix + '/?app=1');
     const requested = page.waitForRequest(clip.audio_url, { timeout: 5000 });
     await page.getByTestId('radio-play').click();
     await requested;
@@ -1014,7 +1019,7 @@ try {
     });
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
-    await page.goto(base + prefix + '/');
+    await page.goto(base + prefix + '/?app=1');
     await page.locator('[data-testid="radio-play"]').click();
     await heldFirst;
     await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Starting', null, { timeout: 5000 });
@@ -1062,7 +1067,7 @@ try {
     });
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '', clips: [clip] } }));
-    await page.goto(base + prefix + '/');
+    await page.goto(base + prefix + '/?app=1');
     await page.locator('[data-testid="radio-play"]').click();
     await heldFirst;
     await page.waitForFunction(() => document.querySelector('[data-testid="radio-status"]')?.textContent?.trim() === 'Starting', null, { timeout: 5000 });
@@ -1104,7 +1109,7 @@ try {
     });
     await page.route('**/api/platform/publications/front**', r => r.fulfill({ json: { stories: [story] } }));
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ status: 503, body: 'Unavailable' }));
-    await page.goto(base + prefix + '/');
+    await page.goto(base + prefix + '/?app=1');
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 5000 });
     await page.locator('[data-testid="radio-play"]').click();
     await heldFirst;
@@ -1148,7 +1153,7 @@ try {
     });
     await page.route('**/api/platform/podcast-clips**', r => r.fulfill({ json: { generated_at: '2026-12-27T20:09:00Z', clips } }));
     await page.route('https://media.example/**', r => r.abort());
-    await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(base + prefix + '/?app=1', { waitUntil: 'domcontentloaded' });
     await page.getByTestId('radio-next-6').waitFor({timeout:15000})
     const all=page.getByTestId('radio-next-all')
     check(await page.getByTestId('radio-next-7').count()===0 && (await all.innerText()).includes('9'),'seven rows initially, all nine queued')
@@ -1272,7 +1277,7 @@ try {
       }
       try { await route.continue(); } catch { /* the browser may have cancelled it */ }
     });
-    await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(base + prefix + '/?app=1', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 20000 });
     const titleA = await page.locator('[data-testid="radio-onair-title"]').innerText();
     const clipA = await page.getByTestId('radio-onair-title').getAttribute('id');
@@ -1357,7 +1362,7 @@ try {
       const payload = reqRoute.startsWith('/pub/texture/earlier') ? earlierResolved : resolvedFixture;
       return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(payload) });
     });
-    await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(base + prefix + '/?app=1', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-testid="radio-onair-title"]', { timeout: 15000 });
     check((await page.getByTestId('radio-onair-title').getAttribute('id')).endsWith('track-3-4'), 'version: clip v3 and front v4 stay separate on home');
     await page.locator('[data-testid="radio-onair-cta"]').click();
@@ -1376,8 +1381,8 @@ try {
     await page.getByTestId('reader-versions-close').click()
 
     check(await page.locator('[data-testid="reader-failed"]').count() === 0, 'version: resolved route identity matches');
-    if (prefix) {
-      check(new URL(page.url()).pathname === prefix+'/read', 'reader stays under the preview base');
+    if (staticRoot) {
+      check(new URL(page.url()).pathname === route, 'reader uses clean root /pub/texture URL without /exact3');
       await page.reload()
       await page.getByTestId('reader-title').waitFor({timeout:5000})
       check(await page.getByTestId('reader-title').isVisible(), 'direct reader reload resolves in the clean shell')
@@ -2070,7 +2075,7 @@ try {
         },
       });
     });
-    await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
+    await page.goto(base + prefix + '/?app=1', { waitUntil: 'domcontentloaded' });
     await page.getByTestId('radio-onair-title').filter({ hasText: 'Streamed Full Article' }).waitFor({ timeout: 5000 });
     await page.getByTestId('radio-play').click();
     await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.1, null, { timeout: 15000 });

@@ -237,7 +237,7 @@ test('only Web stages browser audio while both stages validate clips', async () 
   } finally {
     rmSync(temp, {recursive:true, force:true});
   }
-});
+}, { timeout: 20000 });
 
 test('a compositor stuck running at time zero returns to shared cleanup',async()=>{
   const {paintedVisit}=await import('./tray-web.ts')

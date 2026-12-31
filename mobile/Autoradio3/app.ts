@@ -817,3 +817,9 @@ export function rememberDesktop(owner:string,computer:string,visits:Visit[],orde
   storeDesktop(packDesktop(owner,computer,visits,order,minimized,desk,maximized))
   return true
 }
+
+import {composeLandingEdition as composeEdition,landingInfo as getLandingInfo,type LandingEditionResult,type LandingMeta} from './landing.ts'
+export function landingInfo():LandingMeta{return getLandingInfo()}
+export async function composeLandingEdition(query:string,tick:number):Promise<LandingEditionResult>{
+  return composeEdition(query,tick,{origin:browserOrigin()})
+}

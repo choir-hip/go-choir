@@ -613,8 +613,11 @@ route at `/exact/` beside the desktop (`internal/proxy/exact_web.go`);
 deploy (the live one carries `4359ebc64`: a multi-column Autopaper front page
 by window width and the expanding Rothko transclusion fields of `34e126389`,
 checked in a browser at 1440x900 on 2026-12-23). The same code has a route for an
-Exact 3 build at `/exact3/`, installed apart with `--site exact3`. The preview now targets
-the clean Autoradio3 public radio and reader (owner, 2026-12-28). The voice files are served under
+Exact 3 build installed with `--site exact3`. Since M3.5, when `exact3-current/routes.json`
+declares `"base": "/"`, the proxy serves Exact 3 directly at `/` (native Exact 3 Public
+Landing Page when signed out; Exact 3 app when signed in) and `/pub/texture/*`, and
+redirects `/exact3/*` `308` to `/*` (rolling back to a `"base": "/exact3/"` bundle restores
+the legacy prefix atomically). The voice files are served under
 `/mesm-tts/` and installed the same way by `scripts/deploy-mesm-tts`.
 The proxy answers platform routes and forwards other `/api/*` to the
 owner's computer with identity headers it alone sets. The `choir` CLI

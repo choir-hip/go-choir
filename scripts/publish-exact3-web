@@ -16,17 +16,19 @@ test -x "$EXACT3/target/release/exact" && test -d "$FRONTEND/node_modules/.pnpm"
 unset BASE STATIC_WEB
 scripts/check-live-paper-health
 /usr/bin/lockf -k -t 7200 "$HOME/.cache/autoradio-mac-build.lock" nice -n 15 scripts/build-exact3-web --out "$work/web"
+base=$(python3 -c 'import json,sys; b=json.load(open(sys.argv[1]))["base"]; sys.exit(1) if b != "/" else print(b)' "$work/web/routes.json")
 bun test mobile/Autoradio3
 STATIC_WEB="$work/web" node mobile/Autoradio3/regressions.mjs
+STATIC_WEB="$work/web" node mobile/Autoradio3/landing-check.mjs
 for engine in chromium webkit; do
-  STATIC_WEB="$work/web" THEME_BROWSER="$engine" node mobile/Autoradio3/theme-check.mjs
+  STATIC_WEB="$work/web" BASE="https://choir.news${base}" THEME_BROWSER="$engine" node mobile/Autoradio3/theme-check.mjs
 done
 test "$sha" = "$(git rev-parse HEAD)"
 test -z "$(git status --porcelain)"
 scripts/deploy-exact-web --site exact3 --dist "$work/web"
 scripts/check-live-paper-health
-curl -fsS --max-time 15 "https://choir.news/exact3/app.version.json?verify=$sha" | python3 -c 'import json,sys; v=json.load(sys.stdin); sys.exit(0 if v["commit"]==sys.argv[1] and v["client"]=="Autoradio3" else 1)' "$sha"
+curl -fsS --max-time 15 "https://choir.news${base}app.version.json?verify=$sha" | python3 -c 'import json,sys; v=json.load(sys.stdin); sys.exit(0 if v["commit"]==sys.argv[1] and v["client"]=="Autoradio3" else 1)' "$sha"
 for engine in chromium webkit; do
-  THEME_BROWSER="$engine" node mobile/Autoradio3/theme-check.mjs
+  BASE="https://choir.news${base}" THEME_BROWSER="$engine" node mobile/Autoradio3/theme-check.mjs
 done
-echo "Verified /exact3/ $sha"
+echo "Verified ${base} $sha"

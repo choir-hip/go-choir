@@ -102,7 +102,7 @@ export async function desktopCheck(page, base) {
   await id('bar-mark').click()
   await id('menu-radio').click()
   await id('move-home').waitFor()
-  await page.goto(base)
+  await page.goto(base+'?app=1')
   const launchPaper=async()=>{
     await id('bar-mark').click()
     await id('menu-paper').click()
@@ -162,7 +162,8 @@ export async function revisionCheck(page,base){
       await id('appearance-menu').waitFor({state:'hidden'})
       await page.waitForFunction(()=>document.activeElement?.dataset.testid==='reader-page' && !document.activeElement.closest('[inert]'))
       await page.waitForFunction(()=>Math.abs(document.querySelector('[data-testid=reader-page]')?.scrollTop-620)<2)
-      assert.equal(new URL(page.url()).searchParams.get('page'),bare+'/v2',app)
+      const u=new URL(page.url())
+      assert.equal(u.pathname.startsWith('/pub/texture/')?decodeURIComponent(u.pathname):u.searchParams.get('page'),bare+'/v2',app)
     }
     // Several visits share a single Paper window. Close it once.
     for(let visit=0;visit<2;visit++){
@@ -179,13 +180,14 @@ export async function revisionCheck(page,base){
     await page.waitForURL(base)
     assert.equal(await id('frame-paper').count(),0)
     await page.addInitScript(()=>{
-      if(location.search.includes('compare%2Fv'))Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}})
-      if(location.search.includes('compare%2Fv2')){
+      const addr=location.pathname+location.search
+      if(addr.includes('compare/v')||addr.includes('compare%2Fv'))Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}})
+      if(addr.includes('compare/v2')||addr.includes('compare%2Fv2')){
         Object.defineProperty(navigator,'share',{value:async data=>{
           window.shared=data
           throw new DOMException('Cancelled','AbortError')
         }})
-      }else if(location.search.includes('compare%2Fv4')){
+      }else if(addr.includes('compare/v4')||addr.includes('compare%2Fv4')){
         Object.defineProperty(navigator,'share',{value:undefined})
       }
     })
@@ -227,7 +229,7 @@ export async function revisionCheck(page,base){
     await id('reader-version-current').waitFor()
     await id('reader-step-1').click()
     await id('reader-title').filter({hasText:'Edition 1'}).waitFor()
-    assert.equal(new URL(page.url()).searchParams.get('page'),bare+'/v1')
+    assert.equal(decodeURIComponent(new URL(page.url()).pathname),bare+'/v1')
     await id('reader-versions').click()
     await id('reader-versions-sheet').waitFor()
     assert.equal(await id('reader-step-3').count(),0)
@@ -258,7 +260,7 @@ export async function revisionCheck(page,base){
       await id(app==='paper'?'frame-paper':'frame-shows').waitFor()
       await id('bar-mark').click()
       await id('dock-open-reader').click()
-      await page.waitForURL(url=>url.searchParams.get('page')===bare+'/v2')
+      await page.waitForURL(url=>decodeURIComponent(url.pathname)===bare+'/v2')
       await page.waitForFunction(()=>Math.abs(document.querySelector('[data-testid=reader-page]')?.scrollTop-650)<2)
       assert.equal(await id('frame-reader').count(),1)
       await id('frame-paper').waitFor()
@@ -266,12 +268,12 @@ export async function revisionCheck(page,base){
     await page.goBack()
     await page.waitForURL(base+'shows')
     await page.goForward()
-    await page.waitForURL(url=>url.searchParams.get('page')===bare+'/v2')
+    await page.waitForURL(url=>decodeURIComponent(url.pathname)===bare+'/v2')
     await page.waitForFunction(()=>Math.abs(document.querySelector('[data-testid=reader-page]')?.scrollTop-650)<2)
     await page.goBack()
     await page.waitForURL(base+'shows')
     await id('raise-reader').press('Enter')
-    await page.waitForURL(url=>url.searchParams.get('page')===bare+'/v2')
+    await page.waitForURL(url=>decodeURIComponent(url.pathname)===bare+'/v2')
     await page.waitForFunction(()=>Math.abs(document.querySelector('[data-testid=reader-page]')?.scrollTop-650)<2)
     await page.goBack()
     await page.waitForURL(base+'shows')
@@ -282,7 +284,7 @@ export async function revisionCheck(page,base){
     await page.mouse.down()
     await page.mouse.move(lift.x-35,lift.y+28,{steps:8})
     await page.mouse.up()
-    await page.waitForURL(url=>url.searchParams.get('page')===bare+'/v2')
+    await page.waitForURL(url=>decodeURIComponent(url.pathname)===bare+'/v2')
     await page.waitForFunction(()=>Math.abs(document.querySelector('[data-testid=reader-page]')?.scrollTop-650)<2)
     assert.ok(Math.abs((await id('frame-reader').boundingBox()).x-startX+50)<3)
     await page.reload()

@@ -8,8 +8,8 @@ import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 
 function verifyScope(text) {
-  if (/url\(\s*\/assets\/|["'\x60]\\?\/(?:assets\/|exact-(?:app-)?modules[./]|exact-pkg\/)|["']\/["']\s*\+\s*\$\w+Assets|\.webmanifest\b|rel=["']manifest["']/i.test(text))
-    throw Error('Unscoped static asset or unsupported manifest')
+  if (/\.webmanifest\b|rel=["']manifest["']|url\(\s*\/exact3\/assets\/|["'\x60]\\?\/exact3\/(?:assets\/|exact-(?:app-)?modules[./]|exact-pkg\/|exact-motion\.|exact-app\.)/i.test(text))
+    throw Error('Unsupported manifest or legacy /exact3 asset scope')
   return text
 }
 // Safari applies the site's page zoom before deciding whether to enlarge
@@ -46,6 +46,17 @@ export function keyboardLayout(win) {
     event.preventDefault()
     if(!event.repeat && !send.disabled)send.click()
   })
+  doc.addEventListener('click',event=>{
+    const el=event.target instanceof Element?event.target.closest('[data-testid="landing-explore"],[data-testid="landing-back"]'):null
+    if(!el)return
+    const reduced=win.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+    const behavior=reduced?'auto':'smooth'
+    if(el.getAttribute('data-testid')==='landing-explore'){
+      doc.getElementById('landing-desktop')?.scrollIntoView({behavior,block:'start'})
+    }else{
+      doc.getElementById('landing-scroll')?.scrollTo({top:0,behavior})
+    }
+  },true)
   if(!view)return
   let baseline=view.scale, scheduled=false
   function layout(){
@@ -73,16 +84,21 @@ export function keyboardLayout(win) {
   view.addEventListener('scroll',schedule)
 }
 
-// Read legacy bookmarks only at the preview root. In particular, never
-// reinterpret an account fragment as a public navigation request.
+// Read root and legacy bookmarks cleanly. Never reinterpret an account
+// fragment as a public navigation request.
 function previewAddress(location) {
-  const path=location.pathname.slice('/exact3'.length).replace(/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read)[/]$/,'/$1') || '/'
+  const path=(location.pathname.replace(/^\/exact3(?=\/|$)/,'') || '/').replace(/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read|radio)[/]$/,'/$1')
+  if(path==='/radio'){
+    const params=new URLSearchParams(location.search)
+    params.set('app','1')
+    return '/?'+params.toString()
+  }
   const root=path==='/'
   const page=root ? new URLSearchParams(location.search).get('page') : ''
   const hash=root && location.hash.startsWith('#/pub/texture/')
   const appPath=root ? (location.hash.startsWith('#/p/') ? location.hash.slice(1) : !hash && page ? (page.startsWith('/') ? page : '/p/'+page) : '') : path
   const app=appPath.match(/^[/]p[/](radio|paper|shows|settings|textures|mailbox|file|imported|notebook|choir-desk)[/]?$/)?.[1]
-  if(app)return app==='radio'?'/':app==='paper'||app==='shows'?'/'+app:'/?entry='+app
+  if(app)return app==='radio'?'/?app=1':app==='paper'||app==='shows'?'/'+app:'/?entry='+app
   const entry=(area,key)=>'/?entry='+area+(key?'&target='+encodeURIComponent(key):'')
   if(appPath.startsWith('/p/')){
     let tail
@@ -119,48 +135,54 @@ function previewAddress(location) {
   return root||/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read)$/.test(path)?path+location.search:'/'
 }
 
+function historyAddress(url, published, hash) {
+  let out=url
+  if(typeof url==='string'&&url.startsWith('/read?')){
+    const page=new URLSearchParams(url.slice(6)).get('page')
+    const match=page&&page.match(/^\/pub\/texture\/([^/]+)(\/v[1-9][0-9]{0,8})?$/)
+    if(match&&/^[\p{L}\p{N}_-]+$/u.test(match[1])){
+      out='/pub/texture/'+encodeURIComponent(match[1])+(match[2]||'')
+    }
+  }
+  return out+(published?'':hash)
+}
+
 export function scopedHTML(input) {
   function once(text, from, to) {
     const parts=text.split(from)
     if(parts.length!==2) throw Error('Expected one generated '+from)
     return parts.join(to)
   }
-  let html=once(input,'<meta charset="utf-8">','<meta charset="utf-8"><base href="/exact3/">')
+  if(input.includes('<base href=')) throw Error('Already scoped')
+  let html=once(input,'<meta charset="utf-8">','<meta charset="utf-8"><base href="/">')
   html=once(html,'routeAddress=()=>location.pathname+location.search',
     `routeAddress=()=>(${previewAddress})(location)`)
-  html=once(html,"(null,'',published?url:url+location.hash)", "(null,'','/exact3'+url+(published?'':location.hash))")
+  html=once(html,"(null,'',published?url:url+location.hash)", `(null,'',(${historyAddress})(url,published,location.hash))`)
   // Exact intercepts same-origin History replacements as in-app links.
   // A host-only fragment scrub on a one-use link page must reach the browser.
   // Exact treats same-document hash pushes as HTML anchors. A legacy
   // bookmark pasted over an already open Radio page is a route change.
   const traverse="if(navigationType!=='traverse'){if(!publishing&&navigationType)pending=null;return;}"
   if(html.includes(traverse))html=once(html,traverse,
-    "if(navigationType!=='traverse'&&(publishing||!['push','replace'].includes(navigationType)||location.pathname!=='/exact3/'||!/^#[/](p|pub[/]texture)[/]/.test(location.hash)||routeAddress()==='/')){if(!publishing&&navigationType)pending=null;return;}")
+    "if(navigationType!=='traverse'&&(publishing||!['push','replace'].includes(navigationType)||(location.pathname!=='/'&&location.pathname!=='/exact3/')||!/^#[/](p|pub[/]texture)[/]/.test(location.hash)||routeAddress()==='/')){if(!publishing&&navigationType)pending=null;return;}")
   const navigation="navigation.addEventListener('navigate',event=>{"
   if(html.includes(navigation))html=once(html,navigation,navigation+
-    "if(event.navigationType==='replace'&&location.hash&&['/exact3/recover','/exact3/signin/email'].includes(location.pathname.replace(/\\/$/,''))&&event.destination.url===location.origin+location.pathname)return;")
+    "if(event.navigationType==='replace'&&location.hash&&['/recover','/signin/email','/exact3/recover','/exact3/signin/email'].includes(location.pathname.replace(/\\/$/,''))&&event.destination.url===location.origin+location.pathname)return;")
   for(const prefix of ['assets/','exact-modules.','exact-app-modules/','exact-pkg/']) {
     if(!html.includes('"/'+prefix)) throw Error('Missing '+prefix)
-    html=html.replaceAll('"/'+prefix,'"/exact3/'+prefix)
   }
-  html=html.replaceAll('\\"/'+'assets/','\\"/'+'exact3/assets/')
-  html=html.replaceAll("fetch('/assets/reader.","fetch('/exact3/assets/reader.")
-  html=html.replaceAll("'/exact-motion.","'/exact3/exact-motion.").replaceAll('"/exact-motion.','"/exact3/exact-motion.')
-  // Template masks are CSS URLs. Exact exports --wash on each card but
-  // static Web only admits literal clip-path values in Contract styles.
-  html=html.replaceAll('url(/assets/','url(/exact3/assets/')
   // Keep the two translucent stacks on separate compositing layers.
   // Ordinary cards can be thousands of pixels tall and need no extra layer.
-  html=once(html,'<base href="/exact3/">','<base href="/exact3/"><style>[data-testid="mark-glyph"] polygon:nth-of-type(1){fill-opacity:var(--blade-a)}[data-testid="mark-glyph"] polygon:nth-of-type(2){fill-opacity:var(--blade-b)}[data-testid="mark-glyph"] polygon:nth-of-type(3){fill-opacity:var(--blade-c)}[data-testid="veil-bar"],[data-testid="veil-launcher-layer"]{will-change:opacity}[data-testid="field-strokes"]{clip-path:var(--wash)}:is([data-testid="field-strokes"],[data-testid="page-field"])>svg{--exact-mask-size:100% 100%!important;background-color:currentColor}</style>')
+  html=once(html,'<base href="/">','<base href="/"><style>[data-testid="mark-glyph"] polygon:nth-of-type(1){fill-opacity:var(--blade-a)}[data-testid="mark-glyph"] polygon:nth-of-type(2){fill-opacity:var(--blade-b)}[data-testid="mark-glyph"] polygon:nth-of-type(3){fill-opacity:var(--blade-c)}[data-testid="veil-bar"],[data-testid="veil-launcher-layer"]{will-change:opacity}[data-testid="field-strokes"]{clip-path:var(--wash)}:is([data-testid="field-strokes"],[data-testid="page-field"])>svg{--exact-mask-size:100% 100%!important;background-color:currentColor}</style>')
   // Run the same standalone detector as Exact 2 before fieldTier is cached.
   const masks=['pigment','light','dark'].map(name=>fs.readFileSync(new URL('../AutoradioLab/assets/brush/'+name+'.png',import.meta.url),'base64'))
   const detect=slowHost.toString()
   if(/<\/script/i.test(detect)) throw Error('Unsafe inline detector')
-  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')};(${keyboardLayout.toString()})(window)</script>`)
+  html=once(html,'<base href="/">',`<base href="/"><script>(${detect})(window);window.choirWeb={masks:${JSON.stringify(masks)},slow:()=>document.documentElement.hasAttribute('data-slow')};(${keyboardLayout.toString()})(window)</script>`)
   // Match FieldGround while the observer is still measuring the new box.
-  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
+  html=once(html,'<base href="/">',`<base href="/"><style>
 [data-testid="launcher-scroll"],[data-testid="launcher-pages"],[data-testid="launcher-dock"],[data-testid="radio-page"],[data-testid="radio-axis-view"],[data-testid="reader-page"]{overscroll-behavior-x:none}
-[data-testid="app-main"][aria-hidden="true"],[data-testid="bottom-overlay"][aria-hidden="true"],[data-testid="radio-loading"][aria-hidden="false"]~[data-testid="radio-page"]{display:none!important}
+[data-testid="app-shell"][aria-hidden="true"],[data-testid="app-main"][aria-hidden="true"],[data-testid="bottom-overlay"][aria-hidden="true"],[data-testid="radio-loading"][aria-hidden="false"]~[data-testid="radio-page"]{display:none!important}
 [data-testid="radio-page"]{scroll-padding-bottom:var(--radio-clear)}
 #radio-panes{scroll-behavior:var(--panes-scroll)}
 [data-testid="reader-page"]{user-select:text}
@@ -242,11 +264,20 @@ export function scopedHTML(input) {
 [data-testid="field-contour"]~[data-testid="field-strokes"]>svg:not(:first-child){
  min-width:calc(100% + var(--grain-x));min-height:calc(100% + var(--grain-y))
 }
+[data-testid="public-landing"]{container-type:inline-size}
+[data-testid="landing-edition"]{container-type:inline-size}
+[data-testid="landing-edition"] [data-testid^="landing-story-"] :is(span,p,div){hyphens:auto;-webkit-hyphens:auto}
+@container (min-width:680px){
+  [data-testid="landing-top-grid"]{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px!important}
+}
+@container (min-width:760px){
+  [data-testid="landing-lead-body"]:has([data-testid="landing-lead-art"]){display:grid!important;grid-template-columns:minmax(0,1fr) 42%;column-gap:24px!important;align-items:center}
+}
 </style>`)
   // Seed only a newly mounted sheet. A reversal keeps the presented alpha.
   const tray='[data-testid="appearance-menu"]'
   const moving='html:not([data-slow]) '+tray
-  html=once(html,'<base href="/exact3/">',`<base href="/exact3/"><style>
+  html=once(html,'<base href="/">',`<base href="/"><style>
 ${tray}{animation:none!important;opacity:1;transition:${fadeIn.transition}}
 ${tray}[inert]{opacity:0;transition:${fadeOut.transition}}
 /* Leave the restored notice and player in flow. Anchor the retiring
@@ -259,7 +290,7 @@ ${moving}[inert]{translate:${riseOut.offset};transition-duration:${riseOut.ms}ms
 @starting-style{${moving}{opacity:0;translate:${riseIn.offset}}}
 }
 </style>`)
-  return verifyScope(html.replace(/'\/'\s*\+\s*(\$(?:media|image)Assets\[k\])/g,"'/exact3/'+$1"))
+  return verifyScope(html)
 }
 export function externalizeRuntimeScript(html, dir, files) {
   const lower = html.toLowerCase()
@@ -329,7 +360,7 @@ export function externalizeRuntimeScript(html, dir, files) {
         fs.writeFileSync(path.join(dir, asset), body)
         files[asset] = asset
       }
-      out += html.slice(pos, start) + `<script src="/exact3/${asset}"></script>`
+      out += html.slice(pos, start) + `<script src="/${asset}"></script>`
     } else {
       out += html.slice(pos, closeEnd)
     }
@@ -356,6 +387,6 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     }
   }
   fs.copyFileSync(path.join(dir,'index.html'),path.join(dir,'shell.html'))
-  fs.writeFileSync(path.join(dir,'routes.json'),JSON.stringify({base:'/exact3/',files}))
+  fs.writeFileSync(path.join(dir,'routes.json'),JSON.stringify({base:'/',files}))
   fs.writeFileSync(path.join(dir,'app.version.json'),JSON.stringify({commit,client:'Autoradio3'})+'\n')
 }

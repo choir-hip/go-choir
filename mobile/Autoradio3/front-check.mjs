@@ -43,7 +43,9 @@ export async function frontCheck(browser,base,intercept){
     async function opened(s){
       await id('reader-title').waitFor()
       assert.equal(reads.at(-1),s.route.permalink)
-      assert.equal(new URL(page.url()).searchParams.get('page'),s.route.permalink)
+      const u=new URL(page.url())
+      const route=u.pathname.startsWith('/pub/texture/')?decodeURIComponent(u.pathname):u.searchParams.get('page')
+      assert.equal(route,s.route.permalink)
       assert.equal(await id('reader-title').innerText(),s.title)
       assert.equal(s.part,'body')
       assert.ok((await id('reader-page').innerText()).includes(s.body))
@@ -155,7 +157,7 @@ export async function frontCheck(browser,base,intercept){
     await page.route(clipsPattern,waitForClips)
     const barTop=()=>id('bar-now').evaluate(el=>el.getBoundingClientRect().top)
     try{
-      await page.goto(base)
+      await page.goto(base+'?app=1')
       await id('launch-field').getByTestId('coat-body').first().waitFor()
       assert.deepEqual(await id('launch-field').boundingBox(),await id('radio-loading').boundingBox())
       assert.equal(await id('launch-field').locator('[data-testid=field-strokes] svg').count(),3)

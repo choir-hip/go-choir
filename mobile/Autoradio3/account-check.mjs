@@ -64,7 +64,7 @@ export async function accountCheck(page,base){
   return r.abort()
  })
  try{
-  await page.goto(base)
+  await page.goto(base+'?app=1')
   await page.evaluate(async()=>{await navigator.credentials.create({publicKey:{challenge:new Uint8Array(32),rp:{name:'Fixture'},user:{id:new Uint8Array([1]),name:'fixture',displayName:'Fixture'},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{residentKey:'required'}}})})
   await id('bar-mark').click()
   await id('menu-settings').click()

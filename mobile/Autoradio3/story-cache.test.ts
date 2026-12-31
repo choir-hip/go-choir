@@ -544,7 +544,7 @@ describe('package-web externalizeRuntimeScript (E1-E4)', () => {
       const bigBody = `(()=>{const $symbols=${JSON.stringify('x'.repeat(120_000))};console.log($symbols.length)})();`;
       const smallBody = 'window.choirWeb={slow:()=>false};';
       const moduleBody = `export const x=${JSON.stringify('y'.repeat(120_000))};`;
-      const html = `<!doctype html><html><head><script>${smallBody}</script><script type="module">${moduleBody}</script><script src="/exact3/keep.js"></script></head><body><script>${bigBody}</script></body></html>`;
+      const html = `<!doctype html><html><head><script>${smallBody}</script><script type="module">${moduleBody}</script><script src="/keep.js"></script></head><body><script>${bigBody}</script></body></html>`;
       const files: Record<string, string> = {};
 
       const out1 = externalizeRuntimeScript(html, tmp, files);
@@ -554,10 +554,10 @@ describe('package-web externalizeRuntimeScript (E1-E4)', () => {
       expect(asset).toMatch(/^exact-app\.[0-9a-f]{12}\.js$/);
       expect(files[asset]).toBe(asset);
       expect(fs.readFileSync(path.join(tmp, asset), 'utf8')).toBe(bigBody);
-      expect(out1).toContain(`<script src="/exact3/${asset}"></script>`);
+      expect(out1).toContain(`<script src="/${asset}"></script>`);
       expect(out1).toContain(`<script>${smallBody}</script>`);
       expect(out1).toContain(`<script type="module">${moduleBody}</script>`);
-      expect(out1).toContain(`<script src="/exact3/keep.js"></script>`);
+      expect(out1).toContain(`<script src="/keep.js"></script>`);
       expect(out1).not.toContain(bigBody);
 
       // Deduplicates across a second HTML page
@@ -585,7 +585,7 @@ describe('package-web externalizeRuntimeScript (E1-E4)', () => {
       expect(fs.readFileSync(path.join(tmp, asset), 'utf8')).toBe(bigBody);
       expect(out).toContain(`<script>${trickySmall}</script>`);
       expect(out).toContain(`<script data-note="a>b">${trickyAttr}</script>`);
-      expect(out).toContain(`<script src="/exact3/${asset}"></script>`);
+      expect(out).toContain(`<script src="/${asset}"></script>`);
       expect(out).not.toContain(bigBody);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

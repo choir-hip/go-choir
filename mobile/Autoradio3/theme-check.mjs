@@ -17,9 +17,9 @@ function rootArgs(){
  return process.env.STATIC_WEB && process.env.THEME_BROWSER!=='webkit' ? {args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']} : {}
 }
 const root = process.env.STATIC_WEB
-const base = process.env.BASE || 'https://choir.news/exact3/'
+const base = process.env.BASE || 'https://choir.news/'
 const prefix=new URL(base).pathname
-if(!prefix.endsWith('/') || prefix==='/') throw Error('Expected isolated preview directory')
+if(!prefix.endsWith('/')) throw Error('Expected trailing slash on base URL')
 try {
  const page = await browser.newPage({viewport:{width:390,height:844},colorScheme:'light'})
  page.setDefaultTimeout(3500)
@@ -42,8 +42,8 @@ try {
  const checkExit=async()=>check(await page.evaluate(()=>window.exitCompleted && !window.exitCancelled),'tray reaches zero opacity before retirement')
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message.slice(0,100)))
- page.on('request',r=>{if(/^\/(assets\/|exact-(?:app-)?modules[./]|exact-pkg\/)/.test(new URL(r.url()).pathname)) errors.push('escaped asset')})
- page.on('response',r=>{if(new URL(r.url()).pathname.startsWith(prefix) && r.status()>=400)errors.push('missing preview resource')})
+ page.on('request',r=>{if(/^\/exact3\/(?:assets\/|exact-(?:app-)?modules[./]|exact-pkg\/)/.test(new URL(r.url()).pathname)) errors.push('legacy exact3 asset')})
+ page.on('response',r=>{const u=new URL(r.url());if(u.origin===new URL(base).origin && u.pathname.startsWith(prefix) && !u.pathname.startsWith('/api/') && !u.pathname.startsWith('/auth/') && r.status()>=400)errors.push('missing preview resource '+u.pathname)})
  const intercept=r=>{
    const p=new URL(r.request().url()).pathname
    if(p==='/auth/session')return r.fulfill({json:{authenticated:false}})
@@ -186,15 +186,17 @@ try {
      }
      const archive='**/api/platform/retrieval/search?*'
      await page.route(archive,r=>r.fulfill({json:{results:[{title:'Outside this edition',route_path:'/pub/texture/past',snippet:'A buried phrase'}]}}))
-     await page.goto(base)
+     await page.goto(base+'?app=1')
      await id('bar-mark').click()
      await id('launcher-search').fill('buried phrase')
      await id('launcher-hit').filter({hasText:'Outside this edition'}).click()
-     await page.waitForURL(url=>url.searchParams.get('page')==='/pub/texture/past')
+     await page.waitForURL(url=>decodeURIComponent(url.pathname)==='/pub/texture/past')
      await page.unroute(archive)
      await page.goto(base+'p/settings/account')
      await id('account-login').waitFor()
      await page.goto(base+'unrecognized')
+     await id('public-landing').waitFor()
+     await page.goto(base+'?app=1')
      await id('bar-mark').waitFor()
      await page.setViewportSize({width:1200,height:800})
      await id('bar-mark').click()
@@ -270,7 +272,7 @@ try {
      let tier='owner'
      await page.route(endpoint,r=>r.fulfill({json:{schemaVersion:'choir.desk.textures.v4',tier,textures,stale:true}}))
      await page.setViewportSize({width:390,height:844})
-     await page.goto(base)
+     await page.goto(base+'?app=1')
      await id('bar-mark').click()
      await id('launcher-grid').getByTestId('menu-choir-desk').click()
      await id('desk-error').waitFor()
@@ -339,7 +341,7 @@ try {
    await cpu.detach()
    await page.setViewportSize({width:390,height:844})
  }
- await page.goto(base)
+ await page.goto(base+'?app=1')
  await id('bar-mark').waitFor()
  const viewportMeta=await page.locator('meta[name=viewport]').getAttribute('content')
  check(['viewport-fit=cover','interactive-widget=resizes-content'].every(v=>viewportMeta.split(',').map(x=>x.trim()).includes(v)),'shell requests edge-to-edge layout and keyboard resize')
@@ -960,7 +962,7 @@ try {
      await id('reader-title').waitFor()
      check(await id('reader-larger').count()===0,'no extra text size controls')
      const address=new URL(page.url())
-     check(address.pathname===prefix+'read' && !!address.searchParams.get('page'),'public story address')
+     check(address.pathname.startsWith('/pub/texture/') && !address.pathname.includes('/exact3'),'public story address')
      await id('reader-menu').click()
      await id('reader-menu-share').click()
      await id('reader-share-sheet').waitFor()
@@ -1004,7 +1006,7 @@ try {
    }))
    const populated=r=>r.fulfill({json:r.request().url().includes('clips')?{clips:[]}:{stories}})
    await page.route('**/api/**',populated)
-   await page.goto(base)
+   await page.goto(base+'?app=1')
    await id('radio-next-6').waitFor()
    await page.waitForFunction(()=>document.querySelector('[data-testid=radio-axis-view]')?.clientHeight===402)
    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
@@ -1084,7 +1086,7 @@ try {
    check(!errors.length,'populated queue settles without resize errors '+errors.join(', '))
    await page.unroute('**/api/**',populated)
    await page.addInitScript(()=>{Object.defineProperty(navigator,'deviceMemory',{value:4})})
-   await page.goto(base)
+   await page.goto(base+'?app=1')
    await page.waitForFunction(()=>document.querySelectorAll('[data-testid=onair-field] path').length===4)
    check(await page.evaluate(()=>document.documentElement.hasAttribute('data-slow') && getComputedStyle(document.querySelector('[data-testid=onair-bloom]')).transitionDuration==='0s'),'shared slow-host detector disables playing transitions')
    await page.waitForTimeout(550)
