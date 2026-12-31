@@ -220,9 +220,14 @@ test('only Web stages browser audio while both stages validate clips', async () 
     expect((await staged.voicePreview('heart','sample')).url).toBe('');
     expect((await staged.verifiedCut('episode:javascript:bad','bad','','')).url).toBe('');
     expect((await staged.verifiedCut('episode:https://media.example/one.mp3','one','','')).url).toBe('https://media.example/one.mp3');
-    for(const key of ['privacy','terms','support']){
+    for(const key of ['privacy','terms','support','contact']){
       expect(staged.publicPolicy(key)[0].kind).toBe('h1')
     }
+    const contactText = staged.publicPolicy('contact').map((line:{runs:{text:string}[]})=>line.runs.map(r=>r.text).join('')).join('\n')
+    expect(contactText).toContain('Choir Harmonic Intelligence Platform, Inc.')
+    expect(contactText).toContain('Yusef Nathanson')
+    expect(contactText).toContain('000@choir.news')
+    expect(contactText).toContain('+1 617 710 3740')
     expect(staged.publicPolicy('home')).toEqual([])
     expect(staged.publicPolicy('constructor')).toEqual([])
     const stagedCache = await import(join(root, 'story-cache.ts'));

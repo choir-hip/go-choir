@@ -385,6 +385,36 @@ try {
     check(true, '6. Signed-in GET / skips landing page with zero flash and opens full-screen Exact 3 at /');
     await context.close();
   }
+
+  // 7. Public /contact route and landing footer Contact link render entity contact info without landing page
+  {
+    const { context, page, errors, exact3Requests } = await createFixturePage(browser, { signedIn: false });
+    const id = (name) => page.getByTestId(name);
+    await page.goto(`${base}/`);
+    await id('public-landing').waitFor();
+    await id('landing-contact').click();
+    await id('policy-page').waitFor();
+    await id('policy-body').getByRole('heading').first().filter({ hasText: 'Contact Choir' }).waitFor();
+    assert.equal(new URL(page.url()).pathname, '/contact');
+    const bodyText = await id('policy-body').innerText();
+    for (const expected of [
+      'Choir Harmonic Intelligence Platform, Inc.',
+      'Yusef Nathanson',
+      '000@choir.news',
+      '+1 617 710 3740',
+      '1414 Andover St, Tewksbury, MA 01876',
+    ]) {
+      assert.ok(bodyText.includes(expected), `contact page missing ${expected}`);
+    }
+    await page.goto(`${base}/contact`);
+    await id('policy-page').waitFor();
+    await id('policy-body').getByRole('heading').first().filter({ hasText: 'Contact Choir' }).waitFor();
+    assert.equal(await id('public-landing').count(), 0);
+    assert.deepEqual(exact3Requests, []);
+    assert.deepEqual(errors, [], `zero console/page errors: ${errors.join('; ')}`);
+    check(true, '7. Landing Contact footer button and direct GET /contact render entity contact details');
+    await context.close();
+  }
 } finally {
   await browser.close();
 }

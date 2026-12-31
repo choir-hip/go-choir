@@ -186,7 +186,9 @@ test('bookmarks preserve revision identity at root and with legacy /exact3 prefi
     const expected='/read?page='+encodeURIComponent('/'+target)
     for(const path of [target,target+'/','?page='+encodeURIComponent('/'+target),'#/'+target])expect(read(path)).toBe(expected)
   }
-  for(const path of ['recover','signin/email','support','terms','privacy','paper','shows'])expect(read(path+'/#/pub/texture/a')).toBe('/'+path)
+  for(const path of ['recover','signin/email','support','contact','terms','privacy','paper','shows'])expect(read(path+'/#/pub/texture/a')).toBe('/'+path)
+  expect(read('contact')).toBe('/contact')
+  expect(read('contact/')).toBe('/contact')
   for(const path of ['pub/texture/a/v0','pub/texture/a%2Fv1','pub/texture/%ZZ','pub/texture/a//v2','pub/texture/a/v1/extra'])expect(read(path)).not.toStartWith('/read?')
   expect(read('read?page=%2Fpub%2Ftexture%2Fa')).toBe('/read?page=%2Fpub%2Ftexture%2Fa')
   expect(read('radio')).toBe('/?app=1')

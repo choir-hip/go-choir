@@ -471,7 +471,7 @@ func TestExact3RootServesSiteAndRedirectsExact3Prefix(t *testing.T) {
 	}
 	for _, target := range []string{
 		"/radio", "/paper", "/shows", "/read", "/privacy", "/terms",
-		"/support", "/recover", "/signin/email", "/desktop",
+		"/support", "/contact", "/recover", "/signin/email", "/desktop",
 		"/p/choir-desk:root", "/p/file/docs/a.md", "/pub/other/item",
 	} {
 		rec := s.get(target)

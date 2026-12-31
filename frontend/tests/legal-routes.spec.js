@@ -24,6 +24,17 @@ test('public support route renders the support page', async ({ page }) => {
   await expect(page.locator('[data-legal-reader] nav a[href="/support"]')).toHaveAttribute('aria-current', 'page');
 });
 
+test('public contact route renders the contact page', async ({ page }) => {
+  await page.goto('/contact');
+  await expect(page.locator('[data-legal-reader][data-legal-kind="contact"]')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Contact Choir' })).toBeVisible();
+  await expect(page.getByText('Choir Harmonic Intelligence Platform, Inc.').first()).toBeVisible();
+  await expect(page.getByText('Yusef Nathanson').first()).toBeVisible();
+  await expect(page.getByText('000@choir.news').first()).toBeVisible();
+  await expect(page.getByText('+1 617 710 3740').first()).toBeVisible();
+  await expect(page.locator('[data-legal-reader] nav a[href="/contact"]')).toHaveAttribute('aria-current', 'page');
+});
+
 test('auth entry exposes privacy and terms links before registration', async ({ page }) => {
   await page.route('**/auth/session', async (route) => {
     await route.fulfill({

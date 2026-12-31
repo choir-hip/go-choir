@@ -81,7 +81,7 @@
   let landingCandidate = false;
   /** A session was seen signed in on this page: the landing never replaces its desktop. */
   let sawSignedIn = false;
-  let legalDocumentKind: 'privacy' | 'terms' | 'support' = 'privacy';
+  let legalDocumentKind: 'privacy' | 'terms' | 'support' | 'contact' = 'privacy';
   let isLegalDocumentRoute = false;
   /** /recover: landing page for an account-recovery email link. */
   let isRecoverRoute = false;
@@ -530,10 +530,11 @@
     return pathname === '/account/delete' || pathname === '/account/delete/';
   }
 
-  function legalDocumentKindFromPath(pathname): '' | 'privacy' | 'terms' | 'support' {
+  function legalDocumentKindFromPath(pathname): '' | 'privacy' | 'terms' | 'support' | 'contact' {
     if (pathname === '/privacy' || pathname === '/privacy/') return 'privacy';
     if (pathname === '/terms' || pathname === '/terms/') return 'terms';
     if (pathname === '/support' || pathname === '/support/') return 'support';
+    if (pathname === '/contact' || pathname === '/contact/') return 'contact';
     return '';
   }
 

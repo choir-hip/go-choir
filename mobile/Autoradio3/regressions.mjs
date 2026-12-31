@@ -47,7 +47,7 @@ async function fixturePage(context) {
     if (file.startsWith(staticRoot + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
       return route.fulfill({ path: file });
     }
-    if (/^\/(radio|paper|shows|read|privacy|terms|support|recover|signin\/email|pub\/texture\/|p\/)/.test(local)) {
+    if (/^\/(radio|paper|shows|read|privacy|terms|support|contact|recover|signin\/email|pub\/texture\/|p\/)/.test(local)) {
       return route.fulfill({ path: path.join(staticRoot, 'shell.html') });
     }
     return route.abort();
