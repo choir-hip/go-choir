@@ -1,3 +1,4 @@
+export const hasFileViewer = true
 // The pinned Web renderer does not yet admit input type=file. Never
 // serialize a selected file into the view model or store its contents.
 export function chooseFile():Promise<File|null>{

@@ -17,8 +17,17 @@ All compact layouts use the visible visit for Mail, Files and Textures.
 The desktop keeps independent concurrent reads for each window. Native and
 Web use the same Ask input, desk, subscription, video and transcript commands.
 The iOS viewport already excludes the keyboard. Radio uses the same explicit
-height and vertical overflow as Paper. Public Apple podcast search has a
-separate credential-free GET grant. No new origin accepts account data.
+height and vertical overflow as Paper. Public Apple podcast search uses a
+declared read without adding a grant to the authenticated HTTP client. No new origin accepts account data.
 
 The first Exact fixture resolved the computer and refused a mismatched
 computer. Expanded fixture and device confirmation pending.
+
+The expanded native worker returned a Mail subject, Files folder, Texture
+title and podcast title. Simulator 402pt showed the Radio masthead, controls
+and prompt on launch and during a second story. The first review identified
+a residual Web guard in Reader Ask, a signed-out draft reset, unimplemented
+file presenters and a missing failed ticket. Use the existing shared file
+description and extraction path where the host has no inline viewer.
+External publisher RSS and media previews still require transport or viewer
+support. Do not grant arbitrary hosts to the signed request client.

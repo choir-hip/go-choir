@@ -16,7 +16,7 @@ export async function verifyWorkspace(): Promise<string> {
   const mail = await openWorkspace('listener-id','desktop','Mail','','mail')
   const files = await openWorkspace('listener-id','desktop','Files','','files')
   const textures = await openWorkspace('listener-id','desktop','Textures','','textures')
-  const shows = await findShows('',true)
+  const shows = await findShows()
   return [mail.rows[0]?.title,files.rows[0]?.title,textures.rows[0]?.title,shows[0]?.title].join('/') + '/' + scope.computer + '/' + (wrong.error ? 'refused' : 'wrong')
 }
 export async function complete(): Promise<string> {

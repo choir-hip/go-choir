@@ -1562,13 +1562,15 @@ Native page bounds already exclude the keyboard on this nonmodal screen.
 Run mobile/Autoradio3/check-account-http.sh to exercise the staged worker
 against fixture replies. This does not test the system sheet or a live account.
 
-The device mutation port takes only fixed Choir requests with JSON and plain
-headers. Exact controls redirect and timeout behavior. It can follow same-origin
+The device mutation port takes Choir requests with plain headers and text
+bodies. It presents buffered replies to the shared readers as one chunk. Exact controls redirect and timeout behavior. It can follow same-origin
 redirects, including 307/308 with the body, within the sole HTTPS grant. The
 account endpoints must serve their responses directly. Browser redirect, cache
-and deadline options do not configure this native transport. Resource callers
-retain their previous transport. Native workspace resource networking and
-multi-step registration state are separate gaps, outside the sign-in proof.
+and deadline options do not configure this native transport. Use sent mutations for signed reads too. The compact shell loads the
+focused visit, while desktop windows can each retain their own browser
+resource. Public podcast search uses a declared URL source, so private
+requests retain the single Choir origin. Multi-step registration still
+requires durable ceremony state.
 
 ### Standalone Reader and Appearance
 

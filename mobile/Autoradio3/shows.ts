@@ -1,4 +1,4 @@
-import {decodePopular,decodeSearch,searchURL,episodeKey,parseEpisodeKey,decodeTranscript} from '../AutoradioLab/podcast-model.ts'
+import {decodePopular,decodeSearch,episodeKey,parseEpisodeKey,decodeTranscript} from '../AutoradioLab/podcast-model.ts'
 import {parseFeed} from '../AutoradioLab/podcast-feed.ts'
 import {startTimeout,withDeadline} from './timeout-host.ts'
 
@@ -67,15 +67,11 @@ function loader(){
     }
   }
 }
-import {publicDirectory} from './account-http.ts'
+import {accountHTTP} from './account-http.ts'
 const readFeed=loader()
-export async function directory(query:string,active:boolean){
-  if(!active)return []
-  const reply=await publicDirectory(query?searchURL(query):'https://choir.news/api/platform/podcast-popular?limit=30')
-  if(!reply.ok)throw Error('Directory unavailable')
-  const text=await reply.text()
-  if(new TextEncoder().encode(text).length>maxBytes)throw Error('Directory too large')
-  return directoryRows(JSON.parse(text),query)
+export async function directory(){
+  const reply=await accountHTTP('https://choir.news/api/platform/podcast-popular?limit=30',{credentials:'omit',referrerPolicy:'no-referrer'})
+  return directoryRows(JSON.parse(await readPublisher(reply)),'')
 }
 export async function episodes(feed:string){
   const text=await readFeed(publicURL(feed))

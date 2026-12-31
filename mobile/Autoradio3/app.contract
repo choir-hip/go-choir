@@ -392,6 +392,12 @@ type LandingEditionResult = {
   chipId: string,
 }
 
+type DirectoryHit = { feedUrl: string?, collectionName: string?, trackName: string?, artistName: string? }
+type SearchResponse = { results: DirectoryHit[] }
+source searchDirectory(term: string) -> SearchResponse:
+  url "https://itunes.apple.com/search?media=podcast&entity=podcast&term={term}&limit=15"
+  timeout 15000
+
 source publicFront() -> FrontFeed:
   origin serving
   url "/api/platform/publications/front?limit=100"
@@ -1490,13 +1496,15 @@ component App:
   derive activeArea = focusedVisit?.area ?? ""
   derive activePath = (focusedVisit?.trail ?? []).at(-1) ?? ""
   derive activeTicket = activeArea == "" || (activeArea == "Textures" && activePath == "new:") ? "" : `${currentOwner}|${confirmedComputer}|${activeArea}|${focusedVisit?.generation ?? 0}|${activePath}`
+  state sentListing = ""
   mutation listingReply as shape LibraryPage
   action readListing:
     if activeTicket != "":
+      sentListing = activeTicket
       send listingReply = openWorkspace(currentOwner, confirmedComputer, activeArea, activePath, activeTicket)
   task loadListing when activeTicket != "" key=activeTicket:
     after(1, readListing)
-  derive foregroundListing = activeTicket != "" && !pending(listingReply) && !failed(listingReply) && (listingReply?.ticket ?? "") == activeTicket ? (listingReply ?? blankLibrary("")) : blankLibrary("")
+  derive foregroundListing = activeTicket == "" || activeTicket != sentListing || pending(listingReply) ? blankLibrary("") : (failed(listingReply) ? blankLibrary(activeTicket) : (listingReply ?? blankLibrary(activeTicket)))
   mutation computerReceipt as shape UploadResult
   state computerTicket = ""
   action changeComputer(op: string, ticket: string):
@@ -2240,8 +2248,8 @@ component App:
     videoList = id
     videoPages = []
   action nextVideos:
-    videoTick = videoTick + 1
     videoPages = videoPages.concat([videos.next])
+    videoTick = videoTick + 1
   action previousVideos:
     videoTick = videoTick + 1
     videoPages = videoPages.slice(0, videoPages.length - 1)
@@ -2283,13 +2291,15 @@ component App:
       following = following.concat([show])
   state listening: ReaderPlace[] = [] persist
   derive directoryActive = showsOpen && feed == "" && showsTab == "Podcasts"
+  resource hits = searchDirectory(showQuery) when directoryActive && showQuery != "" as shape SearchResponse else empty()
+  resource matchesFound = searchResults(hits.results) when directoryActive && showQuery != "" && !pending(hits) && !failed(hits) as shape ShowEntry[] else empty()
   mutation directoryReply as shape ShowEntry[]
   action loadDirectory:
-    if directoryActive:
-      send directoryReply = findShows(showQuery, true)
-  task discoverShows when directoryActive key=showQuery:
+    if directoryActive && showQuery == "":
+      send directoryReply = findShows()
+  task discoverShows when directoryActive && showQuery == "":
     after(1, loadDirectory)
-  derive directory = directoryReply ?? []
+  derive directory = showQuery == "" ? (directoryReply ?? []) : matchesFound
   resource publisher = showEpisodes(showsOpen ? feed : "") as shape EpisodeFeed else empty()
   derive episodes = publisher.rows
   state transcriptFilter = ""
@@ -2336,7 +2346,10 @@ component App:
     showText = value
   action searchShows:
     if showQuery == showText.trim():
-      loadDirectory()
+      if showQuery == "":
+        loadDirectory()
+      else:
+        refresh hits
     else:
       showQuery = showText.trim()
   action launchShows:
@@ -3321,27 +3334,26 @@ component App:
       scrollBy("reader-scroll", 0, readerLeadH - readerScrollTop)
   action menuAskDocument:
     closeReaderSheets()
-    if page.platform == "web":
-      exitThreads()
-      if !asking:
-        accountRequest("check")
-      if frontWindow == "Settings":
-        if desktop:
-          minimizeWindow("Settings")
-          focusRequested = false
-        else:
-          settingsHome()
-          settingsOpen = false
-      let targetAddress = revisionUrl != "" ? revisionUrl : `pub:${readerPage}`
-      if !pending(response):
-        if sourceAddress != targetAddress && (question != "" || ownsReply || resumedThread != ""):
-          forgetAsk()
-        sourceVisit = sourceVisit + 1
-        sourceAddress = targetAddress
-        sourceTitle = articleTitle
-        sourceContent = resolved.artifact.content
-      asking = true
-      focus("ask-draft")
+    exitThreads()
+    if !asking:
+      accountRequest("check")
+    if frontWindow == "Settings":
+      if desktop:
+        minimizeWindow("Settings")
+        focusRequested = false
+      else:
+        settingsHome()
+        settingsOpen = false
+    let targetAddress = revisionUrl != "" ? revisionUrl : `pub:${readerPage}`
+    if !pending(response):
+      if sourceAddress != targetAddress && (question != "" || ownsReply || resumedThread != ""):
+        forgetAsk()
+      sourceVisit = sourceVisit + 1
+      sourceAddress = targetAddress
+      sourceTitle = articleTitle
+      sourceContent = resolved.artifact.content
+    asking = true
+    focus("ask-draft")
   action menuReloadStory:
     closeReaderSheets()
     retryReader()
@@ -4157,9 +4169,9 @@ component App:
                                 for show, i in following key=show.feed:
                                   button show.title press=selectShow(show.feed, show.title) testId=`followed-${i}` min-height=44 text-align="left" appearance="none" color=theme.accent
                               text (showQuery == "" ? "Popular on Choir" : `Results for “${showQuery}”`) font-family="system-ui" font-size=15 font-weight=600 color=theme.fg
-                              if pending(directoryReply):
+                              if (showQuery == "" ? pending(directoryReply) : pending(hits) || pending(matchesFound)):
                                 text "Finding shows…" color=theme.muted
-                              elif failed(directoryReply):
+                              elif (showQuery == "" ? failed(directoryReply) : failed(hits) || failed(matchesFound)):
                                 button "Directory unavailable · Retry" appearance="none" press=searchShows min-height=44 color=theme.accent
                               elif directory.length == 0:
                                 text "No shows found." color=theme.muted
@@ -5119,7 +5131,7 @@ component App:
                   row width="100%" height="100%" align-items="center" justify-content="center" pointer-events="none":
                     SimplexMark(hero=false, size=36, active=playing, tray=trayOpen, closedAt=trayClosedAt, calm=reduced, ink=theme.accent)
                 if !trayOpen:
-                  textarea value=(ownsDraft && !pending(account) ? draft : "") focus=startAsk input=editDraft testId="ask-draft" font-family="system-ui" placeholder=`Ask ${deskName}…` aria-label=`Ask ${deskName}` flex=1 min-width=0 min-height=48 max-height=(asking ? max(48, min(144, (viewport.height - keyboardInset) * 0.24)) : 48) line-height=1.35 padding="12px 10px" box-sizing="border-box" border-width=0 font-size=17 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
+                  textarea value=(draftOwner == currentOwner && !pending(account) ? draft : "") focus=startAsk input=editDraft testId="ask-draft" font-family="system-ui" placeholder=`Ask ${deskName}…` aria-label=`Ask ${deskName}` flex=1 min-width=0 min-height=48 max-height=(asking ? max(48, min(144, (viewport.height - keyboardInset) * 0.24)) : 48) line-height=1.35 padding="12px 10px" box-sizing="border-box" border-width=0 font-size=17 color=theme.fg background-color=(colorField ? "transparent" : theme.paper2)
                   if asking && !browsing && currentOwner != "" && !pending(account):
                     button "Send" testId="ask-send" press=postAsk disabled=(!passageReady || !ownsDraft || draft.trim() == "" || pending(response) || uncertainAsk) min-width=48 min-height=44 appearance="none" color=theme.accent
                 else:

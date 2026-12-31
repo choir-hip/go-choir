@@ -14,3 +14,14 @@ test('signed shelves, transcripts and live desk use the same sent request path',
   for(const name of ['listVideos','computerPodcasts','showTranscript','deskReading'])
     expect(contract).toMatch(new RegExp('send \\w+ = '+name+'\\('))
 })
+test('Apple search is a public source outside the account transport',()=>{
+  expect(contract).toContain('source searchDirectory(term: string)')
+  expect(readFileSync(new URL('./stage-app.sh',import.meta.url),'utf8')).not.toContain('itunes.apple.com')
+})
+test('Ask works from the reader and failures settle for the current ticket',()=>{
+  const ask=contract.slice(contract.indexOf('  action menuAskDocument:'),contract.indexOf('  action menuReloadStory:'))
+  expect(ask).not.toContain('page.platform')
+  expect(ask).toContain('focus("ask-draft")')
+  expect(contract).toContain('failed(listingReply) ? blankLibrary(activeTicket)')
+  expect(contract).toContain('draftOwner == currentOwner && !pending(account) ? draft')
+})
