@@ -196,7 +196,7 @@ desk takes over. No software ranking, forced carry-forward or page quota.
   Trace gaps back through intake, Research, writing and selection. Recheck
   after the responsible editor acts. Page length alone proves nothing.
 
-## Starting evidence
+## Starting evidence on December 27 (historical)
 
 The 27 December 14:50 UTC diagnostic found 57 neutral scores, two at 0.475
 and one absent among 60 front rows. With 59 usable values, the half-coverage
@@ -213,8 +213,9 @@ Audit evolving figures, incompatible claims and legitimate separate angles.
 A shared URL alone cannot decide identity. Test sports reporting alongside
 watch guides, cross-border stories and genuinely political sports events.
 
-The event layer already batches arrivals. Some corroborated events go
-straight to Texture without a Research cast. Inspect the live routing ledger
+On December 27 the event layer batched arrivals. Some corroborated events
+went straight to Texture without a Research cast. The December 31 router
+sends qualifying new and update decisions to subbeat Research. Inspect the live routing ledger
 and `internal/agentcore/wm_beat_rlm.go` before extending either. Registered
 roles and emergent beat nodes alone do not establish editorial activity.
 These observations guide diagnostics and cannot score the holdout.
@@ -260,7 +261,7 @@ Include a promising newcomer and a dissenting account. Report lost discoveries
 as well as savings. No live allocation, new spend or change to the acceptance
 criteria below follows from this proposed comparison.
 
-## First implementation — one front Texture across two revisions
+## Historical reader control — one front Texture across two revisions
 
 [Scripted reader control](../evidence/k27-front-replay-2026-12-29.md).
 Both prefix runs matched the full replay. This supplies ordered historical
@@ -305,7 +306,7 @@ testing a layout change with order fixed. N8 publishes the approved public
 projection. Reuse the same contract for category Textures. General execution
 of new Exact source and live trust-based spending remain separate decisions.
 
-## December 29 acceptance by station
+## Acceptance by station
 
 The owner requires each beat and the front to know what is happening,
 what matters and what is likely next. N1–N10 expand the previous N1–N3.
@@ -343,7 +344,7 @@ The front editor moves to N6 and the release decision to N10.
    evidence for discovery. One capture may inform several beats.
 2. **Beat desks** maintain a trajectory per continuing domain, including
    incident links, beliefs, disputed facts, open questions and prior decisions.
-   Start with Sports and the front, then add World and US for competing
+   Exercise Sports and the front, then World and US for competing
    nominations. Allow sparse sub-beats to emerge, split or retire when the
    evidence supports it. Every canonical section needs an active editor.
 3. **Research** coalesces equivalent questions across desks and follows the
