@@ -735,10 +735,15 @@ component App:
   state nativeDeleteReady = ""
   derive nameLogin = page.platform != "web" && addressInput.trim() == "reviewer"
   mutation nativeLoginOpts as shape PasskeyOptions then loginPrepared
+    on failed(e):
+      nativeAuthNote = "Could not prepare sign-in. Try again."
   action loginPrepared:
-    if nativeAuthNote == "Retrying sign-in…":
-      nativeAuthNote = (nativeLoginOpts?.ok ?? false) ? "Ready. Tap Sign in with a passkey." : "Could not prepare sign-in. Try again."
-  task prepareLogin when page.platform != "web" && settingsOpen && accountOpen && !pending(account) && (account?.state ?? "") != "signed" && (account?.state ?? "") != "code" key=nativeAuthNonce:
+    if settingsOpen && accountOpen && !nameLogin:
+      if !(nativeLoginOpts?.ok ?? false):
+        nativeAuthNote = nativeLoginOpts?.message ?? "Could not prepare sign-in. Try again."
+      elif nativeAuthNote == "Retrying sign-in…":
+        nativeAuthNote = "Ready. Tap Sign in with a passkey."
+  task prepareLogin when page.platform != "web" && settingsOpen && accountOpen && !pending(account) && (account?.state ?? "") == "out" key=nativeAuthNonce:
     after(1, loadLogin)
   action loadLogin:
     send nativeLoginOpts = passkeyBegin("login", "", nativeAuthNonce)

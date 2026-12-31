@@ -38,10 +38,10 @@ type Whoami =
   | { state: 'out' }
   | { state: 'unavailable' }
 
-async function fetchWhoami(key: string): Promise<Whoami> {
+async function fetchWhoami(transport: typeof fetch, key: string): Promise<Whoami> {
   if (!key) return { state: 'out' }
   try {
-    const r = await accountHTTP(ORIGIN + '/auth/whoami', {
+    const r = await transport(ORIGIN + '/auth/whoami', {
       method: 'GET',
       cache: 'no-store',
       redirect: 'manual',
@@ -69,9 +69,9 @@ async function fetchWhoami(key: string): Promise<Whoami> {
   }
 }
 
-async function discoverComputerId(key: string): Promise<string> {
+async function discoverComputerId(transport: typeof fetch, key: string): Promise<string> {
   try {
-    const r = await accountHTTP(ORIGIN + '/api/compute/status', {
+    const r = await transport(ORIGIN + '/api/compute/status', {
       method: 'GET',
       cache: 'no-store',
       redirect: 'manual',
@@ -95,10 +95,10 @@ async function discoverComputerId(key: string): Promise<string> {
   }
 }
 
-async function fetchOwnerId(key: string, computerId: string): Promise<string> {
+async function fetchOwnerId(transport: typeof fetch, key: string, computerId: string): Promise<string> {
   if (!computerId) return ''
   try {
-    const r = await accountHTTP(ORIGIN + '/api/desktop/state', {
+    const r = await transport(ORIGIN + '/api/desktop/state', {
       method: 'GET',
       cache: 'no-store',
       redirect: 'manual',
@@ -122,7 +122,7 @@ type Resolved =
   | { state: 'out' }
   | { state: 'unavailable' }
 
-async function resolveSession(key: string, force = false): Promise<Resolved> {
+async function resolveSession(transport: typeof fetch, key: string, force = false): Promise<Resolved> {
   if (!key) {
     cachedSession = undefined
     return { state: 'out' }
@@ -130,18 +130,18 @@ async function resolveSession(key: string, force = false): Promise<Resolved> {
   if (!force && cachedSession && cachedSession.key === key && cachedSession.ownerId && (!cachedSession.computerEntitled || cachedSession.computerId)) {
     return { state: 'signed', session: cachedSession }
   }
-  const w = await fetchWhoami(key)
+  const w = await fetchWhoami(transport, key)
   if (w.state !== 'signed') {
     if (w.state === 'out') cachedSession = undefined
     return w
   }
   let computerId = w.computerId
   if (!computerId && w.computerEntitled) {
-    computerId = await discoverComputerId(key)
+    computerId = await discoverComputerId(transport, key)
   }
   let ownerId = ''
   if (computerId) {
-    ownerId = await fetchOwnerId(key, computerId)
+    ownerId = await fetchOwnerId(transport, key, computerId)
   }
   if (w.computerEntitled) {
     if (!computerId || !ownerId) {
@@ -186,6 +186,7 @@ function buildAuthHeaders(reqHeaders: HeadersInit | undefined, initHeaders: Head
   return headers
 }
 
+// Resource callers must never enter the mutation-only Exact HTTP port.
 export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
   let parsed: URL
@@ -208,7 +209,7 @@ export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): 
   const key = kr.state === 'present' ? kr.key : ''
 
   if (pathname === '/auth/session') {
-    const r = await resolveSession(key)
+    const r = await resolveSession(fetch, key)
     if (r.state === 'signed') {
       const s = r.session
       const label = s.reviewer ? 'App Review account' : s.handle
@@ -217,7 +218,7 @@ export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): 
     return jsonResponse({ authenticated: false }, r.state === 'out' ? 200 : 503)
   }
   if (pathname === '/auth/accounts') {
-    const r = await resolveSession(key)
+    const r = await resolveSession(fetch, key)
     if (r.state === 'signed') {
       const s = r.session
       const label = s.reviewer ? 'App Review account' : s.handle
@@ -239,7 +240,7 @@ export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): 
     if (cachedSession && cachedSession.key === key && cachedSession.computerId) {
       computerId = cachedSession.computerId
     } else {
-      const resolved = await resolveSession(key)
+      const resolved = await resolveSession(fetch, key)
       if (resolved.state === 'signed') computerId = resolved.session.computerId
     }
   }
@@ -298,7 +299,7 @@ export async function webAccount(op: string, email: string, _owner: string): Pro
     const key = kr.key
     let keyId = await readKeyId()
     if (!keyId) {
-      const w = await fetchWhoami(key)
+      const w = await fetchWhoami(accountHTTP, key)
       if (w.state === 'signed') keyId = w.keyId
       else if (w.state === 'out') {
         try {
@@ -365,7 +366,7 @@ export async function webAccount(op: string, email: string, _owner: string): Pro
         await writeKeyPair(apiKey, keyId)
         pendingDeleteCancel = undefined
         cachedSession = undefined
-        const resolved = await resolveSession(apiKey, true)
+        const resolved = await resolveSession(accountHTTP, apiKey, true)
         if (resolved.state === 'signed') return res('signed', 'Signed in to Choir', resolved.session.ownerId)
         return res('unavailable', 'Deletion cancelled, but could not reach Choir. Tap Check again.')
       }
@@ -406,7 +407,7 @@ export async function webAccount(op: string, email: string, _owner: string): Pro
     cachedSession = undefined
     return out
   }
-  const resolved = await resolveSession(kr.key, op === 'check')
+  const resolved = await resolveSession(accountHTTP, kr.key, op === 'check')
   if (resolved.state === 'signed') return res('signed', 'Signed in to Choir', resolved.session.ownerId)
   if (resolved.state === 'out') {
     // Resource reads cannot mutate exact:secrets (LLP 1172.009.000 D3);
@@ -423,7 +424,7 @@ export async function nativePasskeyBegin(mode: string, code: string, _nonce: num
       const reply = await postPublic(env, '/auth/app/login/begin', {})
       const pk = (reply.body as { publicKey?: Record<string, unknown> } | null)?.publicKey
       if (reply.status !== 200 || !pk || typeof pk !== 'object') {
-        return { ok: false, options: '', message: 'Could not prepare passkey sign-in.' }
+        return { ok: false, options: '', message: reply.status === 200 ? 'Could not prepare passkey sign-in.' : ceremonyMessage(refusal(reply), 'signin', false) }
       }
       const clean = { ...pk }
       delete clean.extensions
@@ -455,7 +456,7 @@ export async function nativePasskeyBegin(mode: string, code: string, _nonce: num
       if (kr.state !== 'present') {
         return { ok: false, options: '', message: 'Sign in again before deleting this account.' }
       }
-      const w = await fetchWhoami(kr.key)
+      const w = await fetchWhoami(accountHTTP, kr.key)
       if (w.state === 'signed' && w.reviewer) {
         return { ok: false, options: '', message: 'This review account cannot be deleted from the app.' }
       }
@@ -563,7 +564,7 @@ export async function nativePasskeyFinish(mode: string, credentialJson: string):
     cachedSession = undefined
     pendingAttempt = undefined
     pendingDeleteCancel = undefined
-    const resolved = await resolveSession(apiKey, true)
+    const resolved = await resolveSession(accountHTTP, apiKey, true)
     if (resolved.state === 'signed') return res('signed', 'Signed in to Choir', resolved.session.ownerId)
     return res('unavailable', 'Signed in, but could not reach Choir. Tap Check again.')
   } catch (e) {
@@ -590,7 +591,7 @@ export async function nativeReviewerLogin(username: string, password: string): P
     cachedSession = undefined
     pendingAttempt = undefined
     pendingDeleteCancel = undefined
-    const resolved = await resolveSession(apiKey, true)
+    const resolved = await resolveSession(accountHTTP, apiKey, true)
     if (resolved.state === 'signed') return res('signed', 'Signed in to Choir', resolved.session.ownerId)
     return res('unavailable', 'Signed in, but could not reach Choir. Tap Check again.')
   } catch {

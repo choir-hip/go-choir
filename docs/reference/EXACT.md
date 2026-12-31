@@ -1561,3 +1561,11 @@ a press. See the pin's docs/site/pages/typescript.md and modules/PACKAGES.md.
 Native page bounds already exclude the keyboard on this nonmodal screen.
 Run mobile/Autoradio3/check-account-http.sh to exercise the staged worker
 against fixture replies. This does not test the system sheet or a live account.
+
+The device mutation port takes only fixed Choir requests with JSON and plain
+headers. Exact controls redirect and timeout behavior. It can follow same-origin
+redirects, including 307/308 with the body, within the sole HTTPS grant. The
+account endpoints must serve their responses directly. Browser redirect, cache
+and deadline options do not configure this native transport. Resource callers
+retain their previous transport. Native workspace resource networking and
+multi-step registration state are separate gaps, outside the sign-in proof.

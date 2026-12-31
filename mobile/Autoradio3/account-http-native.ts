@@ -3,7 +3,7 @@
 import { fetch as request } from 'exact:http'
 
 export const accountHTTP = (async (url: string, init: RequestInit = {}) => {
-  if (!url.startsWith('https://choir.news/') || (init.body != null && typeof init.body !== 'string'))
+  if (typeof url !== "string" || !url.startsWith('https://choir.news/') || (init.body != null && typeof init.body !== 'string'))
     throw Error('Unsupported account request')
   const reply = request(url, {
     method: init.method ?? 'GET',
