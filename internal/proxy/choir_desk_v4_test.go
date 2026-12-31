@@ -587,7 +587,7 @@ func TestChoirDeskFrontEditions(t *testing.T) {
 					return
 				}
 				const front = "/internal/platform/publications/front?limit="
-				if r.Method != "GET" || (r.URL.RequestURI() != front+"30" && r.URL.RequestURI() != front+"1") {
+				if r.Method != "GET" || (r.URL.RequestURI() != front+"30" && r.URL.RequestURI() != front+"50") {
 					t.Errorf("unexpected probe %s %s", r.Method, r.URL)
 				}
 				w.WriteHeader(tc.status)
