@@ -61,7 +61,7 @@ import urllib.error
 import urllib.request
 
 NAME = "paper-liveness-probe"
-DEFAULT_FRONT_URL = "http://127.0.0.1:8082/api/platform/publications/front?limit=1"
+DEFAULT_FRONT_URL = "http://127.0.0.1:8082/api/platform/publications/front?limit=100"
 CONSOLE_ROTATIONS = 4
 # Host-written Firecracker boot banner. Guests boot with loglevel=4, so
 # "Linux version " does not appear in Node B console logs; Firecracker writes
@@ -281,15 +281,18 @@ def check_publish(vm, front_url, stale_minutes, timeout, now):
         stories = data.get("stories") if isinstance(data, dict) else None
         if not isinstance(stories, list) or not stories:
             detail = "empty"
-        elif not isinstance(stories[0], dict):
+        elif not any(isinstance(s, dict) for s in stories):
             detail = "invalid_story"
         else:
-            stamp = stories[0].get("updated_at") or stories[0].get("published_at")
-            epoch = parse_iso_epoch(stamp)
-            if epoch is None:
+            epochs = [
+                ep for s in stories if isinstance(s, dict)
+                for ep in (parse_iso_epoch(s.get("updated_at") or s.get("published_at")),)
+                if ep is not None
+            ]
+            if not epochs:
                 detail = "no_timestamp"
             else:
-                age_minutes = (now - epoch) / 60.0
+                age_minutes = (now - max(epochs)) / 60.0
                 if age_minutes > stale_minutes:
                     detail = f"age_min={int(age_minutes)}"
     if detail is not None:

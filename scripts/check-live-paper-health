@@ -612,17 +612,20 @@ def evaluate(facts):
         summary.append("front: unavailable")
     else:
         stories = fb.get("stories")
-        if not isinstance(stories, list) or not stories or not isinstance(stories[0], dict):
+        if not isinstance(stories, list) or not stories or not any(isinstance(s, dict) for s in stories):
             failures.append("front page has no stories")
             summary.append("front: no stories")
         else:
-            stamp = stories[0].get("updated_at") or stories[0].get("published_at")
-            ep = parse_iso_epoch(stamp)
-            if ep is None:
+            epochs = [
+                ep for s in stories if isinstance(s, dict)
+                for ep in (parse_iso_epoch(s.get("updated_at") or s.get("published_at")),)
+                if ep is not None
+            ]
+            if not epochs:
                 failures.append("front newest story has no parseable timestamp")
                 summary.append("front: newest story timestamp missing")
             else:
-                age_min = (now - ep) / 60.0
+                age_min = (now - max(epochs)) / 60.0
                 if age_min > STORY_MAX_AGE_MIN:
                     failures.append("newest story is %.1f min old (max %.0f)" % (age_min, STORY_MAX_AGE_MIN))
                 summary.append("front: newest story %.1f min old (max %.0f)" % (age_min, STORY_MAX_AGE_MIN))
@@ -714,7 +717,7 @@ def ssh_collect(host, vm_id, timeout):
 
 def collect_and_evaluate(args):
     staging_url = args.staging_url.rstrip("/")
-    front_url = args.front_url or (staging_url + "/api/platform/publications/front?limit=5")
+    front_url = args.front_url or (staging_url + "/api/platform/publications/front?limit=100")
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         f_staging = pool.submit(fetch_public, staging_url + "/health", args.timeout)
         f_front = pool.submit(fetch_public, front_url, args.timeout)
@@ -770,6 +773,13 @@ def selftest():
     r = evaluate(good)
     assert r["ok"], r
     assert "P0 BROKEN:" not in render(r)
+    ranked = json.loads(json.dumps(good))
+    ranked["front"]["body"]["stories"] = [
+        {"updated_at": "2026-12-22T00:00:00Z"},
+        {"updated_at": "2026-12-22T02:45:01Z"},
+    ]
+    r = evaluate(ranked)
+    assert r["ok"], r
     bad = json.loads(json.dumps(good))
     bad["paper_health"]["body"]["status"] = "store_stalled"
     bad["console"]["text"] = boot + "\nOut of memory: Killed process 1\n"

@@ -2221,7 +2221,7 @@ in
       PAPER_TIERS_FILE = "${../internal/computertiers/computer-tiers.json}";
       OWNERSHIPS_FILE = "${state.vmRecordsDir}/ownerships.json";
       VMCTL_RECORDS_DIR = "${state.vmRecordsDir}";
-      PAPER_FRONT_URL = "http://127.0.0.1:8082/api/platform/publications/front?limit=1";
+      PAPER_FRONT_URL = "http://127.0.0.1:8082/api/platform/publications/front?limit=100";
     };
     serviceConfig = commonServiceHardening // {
       Type = "oneshot";

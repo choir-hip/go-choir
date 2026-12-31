@@ -301,6 +301,17 @@ class PaperLivenessProbe(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn(f"<3>paper-liveness-probe: PAPER-HEALTH-ALERT kind=publish_stale vm={VM} detail=age_min=", out)
 
+    def test_publish_ranked_lead_older_than_backfilled_story_emits_ok(self):
+        base = self.start_server({"/front": (200, {"stories": [
+            {"updated_at": self.iso_ago(150)},
+            {"updated_at": self.iso_ago(120)},
+            {"updated_at": self.iso_ago(8)},
+        ]})})
+        rc, out = self.run_probe(PAPER_FRONT_URL=base + "/front")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"paper-liveness-probe: PAPER-HEALTH-OK kind=publish_stale vm={VM}", out)
+        self.assertNotIn("PAPER-HEALTH-ALERT kind=publish_stale", out)
+
     def test_publish_uses_published_at_fallback(self):
         base = self.start_server({"/front": (200, {"stories": [{"published_at": self.iso_ago(3)}]})})
         rc, out = self.run_probe(PAPER_FRONT_URL=base + "/front")
