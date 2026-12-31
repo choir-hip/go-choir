@@ -748,15 +748,16 @@ export async function followedEpisodes(following:{feed:string,title:string,autho
 }
 
 import {accountHTTP as requestHTTP} from './account-http.ts'
-export async function readDiagrams(key:string,schema:string,bare:string,permalink:string,revision:number,version:string,projection:string){
-  return {key,rows:await storyPanels(schema,bare,permalink,revision,version,projection)}
+import {savedRaw} from './edition-store.ts'
+export async function readDiagrams(key:string,schema:string,bare:string,permalink:string,revision:number,version:string,projection:string,offline=false){
+  return {key,rows:await storyPanels(schema,bare,permalink,revision,version,projection,offline)}
 }
 
 // Exact projects v1 paragraph fields only. Read the immutable public revision
 // for open-ended Texture nodes and reject any different projection.
-async function storyPanels(schema:string,bare:string,permalink:string,revision:number,version:string,projection:string):Promise<Panel[]>{
+async function storyPanels(schema:string,bare:string,permalink:string,revision:number,version:string,projection:string,offline:boolean):Promise<Panel[]>{
   if(!publicationRoute.test(bare)||!Number.isSafeInteger(revision)||revision<1||permalink!==bare+'/v'+revision||!version||!projection)throw Error('Invalid revision')
-  let view:any=getCachedStoryView(permalink,bare,version,revision,projection,schema)
+  let view:any=offline?await savedRaw(permalink):getCachedStoryView(permalink,bare,version,revision,projection,schema)
   if(!view){
     const origin=browserOrigin().replace(/\/+$/,'')
     const url=(origin?origin:'')+'/api/platform/publications/resolve?route='+encodeURIComponent(permalink)

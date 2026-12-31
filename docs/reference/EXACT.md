@@ -1580,3 +1580,34 @@ the route and revision checks in the shared Reader.
 Settings uses the same PaintedField as Paper on device. The web host paints
 its own button border images. Generate the preview resources at the root,
 since a conditional child cannot issue reads using row-local resize state.
+
+### Autoradio 3 platform audit, 2026-12-31
+
+Run `bash check-mobile.sh` under the build lock with the pin on PATH.
+It runs `node platform-audit.mjs DIR` on the three staged app roots.
+The latter prints the differing entry points and each conditional's source
+line. It refuses mobile TypeScript drift, differences beyond Android's
+bundled Noto Serif in the mobile contract, and differing Web contract
+generation beyond URL binding and reading classes. It cannot check what
+a platform guard does at runtime, the compiled Web CSS or device rendering.
+
+| Area | Shared code | Difference and disposition |
+| --- | --- | --- |
+| Pages and navigation | One App, route table, tabs, Paper and Reader actions, queue, selection and settings | Public site landing, desktop window mode and browser history are Web entry points. iPad uses the mobile layout. Keep device insets, keyboard metrics and fonts at the host boundary. |
+| Paint | Same palette, contrast calculation, seeded coats and proportions | Web paints many controls through the surface observer and CSS, while native needs Exact SVG. Settings now paints each preview against its own palette. Preserve system labels on Web and reading type on phones. Tray timing and reduced-detail selection still differ. |
+| Reading | Canonical route, revision, article blocks and validated document projections | Serving origin on Web, absolute URL on device. The browser has an in-memory response cache. Native uses Exact GET. The device edition uses the same story for reading and speech. Web uses typographic superscript positioning and mobile uses superscript characters. |
+| Audio | Playlist, titles, order, deck actions, paragraph extraction, version checks | Web has browser audio, Media Session and chunked speech. Native has the device deck, OS audio focus, lock screen, speech and a foreground service on Android. Voice lists and playback reports differ. These adapters belong at the boundary. |
+| Clips and shows | Show and episode models, clip matching and feed logic | Browser clip discovery retains a module-global generation that standalone calls cannot share. Move the result through declared data before claiming matching clip availability. The YouTube iframe and media presentation need a real surface on device. |
+| Account | Account UI, actions and passkey ceremony | Secure key storage and credential prompts are OS responsibilities. Native HTTP is available in sends. The native roster currently has only the verified account. Cross-call registration and cancellation need durable ceremony state. |
+| Workspace | Shared views and transforms | Browser-only fetch is still assumed by signed reads, video lists, Mail, Files and Ask. The mobile dock opens Radio instead of the web Ask editor. Native file selection, sandboxed previews, download and recording are missing. Do not expose an action by removing its guard before a working provider exists. |
+
+For saved editions, Exact's stock local/kv-storage module supplies private
+atomic files. Its installed sources are from modules/schema/src/local/install
+at the pin. Keep retention and routing in TypeScript. Small persisted settings
+cannot safely hold article payloads. An edition includes the current public
+front and the first page of every advertised section, each up to the same
+100 stories the app requests. Historical cursors, private data, images and
+remote episode audio are outside it. The Web bundle uses its existing live
+cache and does not start device downloads. The static web bundler refuses
+local package imports from bundled TypeScript. Use the Web storage port at
+that boundary. Network state selects saved text only on a disconnected path.

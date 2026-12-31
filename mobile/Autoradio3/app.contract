@@ -1,3 +1,4 @@
+use networkChanges, NetworkState from "@exact/device"
 use deckPlay, deckSyncQueue, deckAct, deckWipe, deckSample, deckStopSample, deckObserve, DeckItem, DeckSnapshot, DeckAck from "local/autoradio-deck"
 use get as passkeyGet, create as passkeyCreate, PasskeyResult from "@exact/passkeys"
 
@@ -1082,7 +1083,7 @@ component App:
       expandedAsk = false
   action pickSource:
     let contextWindow = exposed.filter(a => a != "Settings").at(-1) ?? ""
-    let article = contextWindow == "reader" && identityOk && !pending(resolved) && !failed(resolved) && revisionUrl != ""
+    let article = contextWindow == "reader" && identityOk && !resolvedPending && !resolvedFailed && revisionUrl != ""
     let programme = contextWindow == "home" && hasTrack && !isVideo
     sourceVisit = sourceVisit + 1
     sourceAddress = article ? revisionUrl : (programme ? current.route : "")
@@ -1171,7 +1172,7 @@ component App:
   action rememberPage:
     let address = `pub:${readerPage}`
     visitedPages = [LauncherPage(address=address, title=articleTitle)].concat(visitedPages.filter(p => p.address != address)).slice(0, 12)
-  task rememberArticle when readerOpen && identityOk && !pending(resolved) key=readerPage:
+  task rememberArticle when readerOpen && identityOk && !resolvedPending key=readerPage:
     after(1, rememberPage)
   derive extraTiles = visibleAddresses.filter(a => a != "home" && a != "paper" && a != "Textures")
   derive pinnedApps = ["shows", "Mail", "Files", "My notebook", "Imported documents", "Settings", "Choir Desk"].filter(name => extraTiles.indexOf(name) < 0)
@@ -1381,7 +1382,29 @@ component App:
   state clipsTick = 0
   resource page = exactPage() as shape PageInfo
   resource viewport = exactViewport() as shape Viewport
-  resource front = publicFront() when !policyOpen as shape FrontFeed else empty()
+  resource networkPath = networkChanges() when page.platform != "web" as shape NetworkState else empty()
+  derive offlineEdition = page.platform != "web" && current(networkPath) && networkPath.connection == "none"
+  state editionCursor = ""
+  state editionJob = ""
+  derive editionKey = page.platform != "web" && current(networkPath) && !offlineEdition && !policyOpen && !pending(frontLive) && !failed(frontLive) && frontLive.stories.length > 0 ? `${networkPath.revision}|${frontLive.edition_id ?? ""}|${frontLive.stories.map(story => story.route.permalink).join("|")}` : ""
+  mutation editionResult as shape string then savedStep
+  action savedStep:
+    if editionJob == editionKey && editionKey != "":
+      editionCursor = editionResult ?? ""
+  action fetchPage:
+    if editionJob != editionKey:
+      editionCursor = ""
+      editionJob = editionKey
+      send editionResult = savePage("")
+    elif editionCursor != "" && !pending(editionResult) && !failed(editionResult):
+      send editionResult = savePage(editionCursor)
+  task saveFront when editionKey != "" && !pending(editionResult) && (editionJob != editionKey || (editionCursor != "" && !failed(editionResult))) key=editionCursor:
+    after(1, fetchPage)
+  resource frontLive = publicFront() when !offlineEdition && (!policyOpen) as shape FrontFeed else empty()
+  resource frontSaved = savedPage("") when offlineEdition && (!policyOpen) as shape FrontFeed else empty()
+  derive front = offlineEdition ? frontSaved : frontLive
+  derive frontPending = offlineEdition ? pending(frontSaved) : pending(frontLive)
+  derive frontFailed = offlineEdition ? failed(frontSaved) : failed(frontLive)
   resource clips = loadPublicClips(clipsTick) when !policyOpen as shape ClipFeedSummary else empty()
   resource prepared = prepareQueue(front, (clips.ready ? clips.gen : 0)) when sourceReady as shape Track[] else empty()
 
@@ -1444,7 +1467,11 @@ component App:
   derive holdingFront = visitingPaper && retainedFront.length > 0
   derive displayedFront = match retainedFront.at(0) { case some(feed) => visitingPaper ? feed : front, case none => front }
   resource categories = paperSections(displayedFront) as shape PaperSection[] else empty()
-  resource category = sectionFeed(sectionId, paperCursor) when !firstFront as shape FrontFeed else empty()
+  resource categoryLive = sectionFeed(sectionId, paperCursor) when !offlineEdition && (!firstFront) as shape FrontFeed else empty()
+  resource categorySaved = savedPage(sectionId) when offlineEdition && (!firstFront) as shape FrontFeed else empty()
+  derive category = offlineEdition ? categorySaved : categoryLive
+  derive categoryPending = offlineEdition ? pending(categorySaved) : pending(categoryLive)
+  derive categoryFailed = offlineEdition ? failed(categorySaved) : failed(categoryLive)
   resource allStories = paperStories(firstFront ? displayedFront : category) as shape Track[] else empty()
   resource personal = personalFront(displayedFront, topics) when mineOpen && topicsBound && topics.length > 0 as shape Edition else empty()
   derive listings = mineOpen && topicsBound && topics.length > 0 && personal.state == "ready" ? personal.rows : allStories
@@ -1455,8 +1482,8 @@ component App:
   derive leadRoute = listings.filter(row => row.route == designatedLead).length > 0 ? designatedLead : (listings.at(0)?.route ?? "")
   resource choices = paperChoices(listings, tracks, index) when seeded && (paperOpen || readerPage != "") as shape PaperChoice[] else empty()
   derive nextPage = mineOpen ? "" : (firstFront ? displayedFront.next_cursor : category.next_cursor) ?? ""
-  derive listingBusy = pending(allStories) || pending(personal) || (firstFront ? (!holdingFront && pending(front)) : pending(category))
-  derive listingError = failed(allStories) || failed(personal) || (firstFront ? (!holdingFront && failed(front)) : failed(category))
+  derive listingBusy = pending(allStories) || pending(personal) || (firstFront ? (!holdingFront && frontPending) : categoryPending)
+  derive listingError = failed(allStories) || failed(personal) || (firstFront ? (!holdingFront && frontFailed) : categoryFailed)
   state frames: WindowRect[] = [] persist
   state drag = WindowRect(address="", x=0, y=0, w=0, h=0)
   action cancelDrag:
@@ -1993,7 +2020,7 @@ component App:
           returnToRadio()
 
   derive readerOpen = top(nav).name == "reader"
-  derive sourceReady = !pending(front) && !failed(front) && !pending(clips)
+  derive sourceReady = !frontPending && !frontFailed && !pending(clips)
   derive identityOk = readerPage != "" && (resolved.route.bare == readerPage || (resolved.route.bare != "" && readerPage == resolved.route.permalink && readerPage == `${resolved.route.bare}/v${resolved.version.revision}` && resolved.version.revision > 0))
   derive newerThanClip = readerClipVersion > 0 && resolved.version.revision > readerClipVersion
   derive wide = viewport.width >= 960 && (match frames.filter(f => f.address == frontWindow).at(0) { case some(f) => f.w >= 960, case none => false })
@@ -2298,17 +2325,21 @@ component App:
   derive upcoming = tracks.slice(index + 1)
   derive shownRows = radioAll ? upcoming : upcoming.slice(0, 7)
   derive hasTrack = current.id != ""
-  derive radioLoading = !seeded && !failed(front) && !failed(prepared) && (!sourceReady || pending(prepared) || prepared.length > 0)
+  derive radioLoading = !seeded && !frontFailed && !failed(prepared) && (!sourceReady || pending(prepared) || prepared.length > 0)
   state speechChunk = 0
   state pendingChunkSeek = 0
   derive audioKey = `${current.id}|${playSeq}`
   derive titleSpace = !trayOpen && !asking && (hasTrack || (visitingPaper && radioLoading))
   resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice, current.route, current.articleRevision, speechChunk, current.title, current.dek) when page.platform == "web" && hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive speechRoute = page.platform != "web" && hasTrack && current.record == "" && current.articleRevision > 0 && !isVideo ? `${current.route}/v${current.articleRevision}` : ""
-  resource speechView = resolveStory(speechRoute, 0) when speechRoute != "" as shape Resolved else empty()
-  resource spokenArticle = narrationTexts([current], [speechInput(speechView)]) when speechRoute != "" && !pending(speechView) && !failed(speechView) as shape string[] else empty()
-  derive spokenReady = speechRoute == "" || (!pending(speechView) && !pending(spokenArticle))
-  derive spokenText = speechRoute != "" && spokenReady && !failed(speechView) && !failed(spokenArticle) ? (spokenArticle.at(0) ?? "") : ""
+  resource speechViewLive = resolveStory(speechRoute, 0) when !offlineEdition && (speechRoute != "") as shape Resolved else empty()
+  resource speechViewSaved = savedStory(speechRoute) when offlineEdition && (speechRoute != "") as shape Resolved else empty()
+  derive speechView = offlineEdition ? speechViewSaved : speechViewLive
+  derive speechViewPending = offlineEdition ? pending(speechViewSaved) : pending(speechViewLive)
+  derive speechViewFailed = offlineEdition ? failed(speechViewSaved) : failed(speechViewLive)
+  resource spokenArticle = narrationTexts([current], [speechInput(speechView)]) when speechRoute != "" && !speechViewPending && !speechViewFailed as shape string[] else empty()
+  derive spokenReady = speechRoute == "" || (!speechViewPending && !pending(spokenArticle))
+  derive spokenText = speechRoute != "" && spokenReady && !speechViewFailed && !failed(spokenArticle) ? (spokenArticle.at(0) ?? "") : ""
   derive nativeDeckReady = page.platform != "web" && hasTrack && !isVideo && playSeq > 0 && status != "Failed" && status != "Finished"
   derive cutReady = page.platform == "web" ? (hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != "" && (current.record != "" || cut.chunkIndex == speechChunk)) : nativeDeckReady
   derive cutFailed = page.platform == "web" && hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
@@ -2323,7 +2354,9 @@ component App:
   state deckSyncedSig = ""
   derive nativeQueueRows = page.platform != "web" && playSeq > 0 ? upcoming.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8) : []
   derive nativePrefetchRoutes = nativeQueueRows.filter(t => t.record == "" && t.route != "" && t.articleRevision > 0).slice(0, 2).map(t => `${t.route}/v${t.articleRevision}`)
-  resource queueViews = resolveStory(route, 0) for route in nativePrefetchRoutes as shape Resolved
+  resource liveQueueViews = resolveStory(route, 0) for route in (offlineEdition ? [] : nativePrefetchRoutes) as shape Resolved
+  resource savedQueueViews = savedStory(route) for route in (offlineEdition ? nativePrefetchRoutes : []) as shape Resolved
+  derive queueViews = offlineEdition ? savedQueueViews : liveQueueViews
   resource queueSpokenTexts = narrationTexts(nativeQueueRows, queueViews.map(v => speechInput(v))) when nativeQueueRows.length > 0 as shape string[] else empty()
   derive queuePrefetchGen = queueSpokenTexts.map(t => t.length).join("|")
   derive safeQueueSpoken = !pending(queueSpokenTexts) && !failed(queueSpokenTexts) ? queueSpokenTexts : []
@@ -2334,23 +2367,27 @@ component App:
   derive playLabel = playing ? "Pause the radio" : "Play the radio"
   state readerReload = 0
   state readerReloadRoute = ""
-  resource resolved = resolveStory(readerPage, (readerPage == readerReloadRoute ? readerReload : 0)) when readerPage != "" as shape Resolved else empty()
-  resource illustration = readerArt(resolved.route.permalink, resolved.image_url, resolved.image_alt, resolved.image_provenance, resolved.media_candidates) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderArt else empty()
+  resource resolvedLive = resolveStory(readerPage, (readerPage == readerReloadRoute ? readerReload : 0)) when !offlineEdition && (readerPage != "") as shape Resolved else empty()
+  resource resolvedSaved = savedStory(readerPage) when offlineEdition && (readerPage != "") as shape Resolved else empty()
+  derive resolved = offlineEdition ? resolvedSaved : resolvedLive
+  derive resolvedPending = offlineEdition ? pending(resolvedSaved) : pending(resolvedLive)
+  derive resolvedFailed = offlineEdition ? failed(resolvedSaved) : failed(resolvedLive)
+  resource illustration = readerArt(resolved.route.permalink, resolved.image_url, resolved.image_alt, resolved.image_provenance, resolved.media_candidates) when identityOk && !resolvedPending && !resolvedFailed as shape ReaderArt else empty()
   derive artReady = !pending(illustration) && !failed(illustration) && illustration.revision == resolved.route.permalink
-  resource revisionUrl = revisionLink(resolved.route.bare, resolved.route.permalink, resolved.version.revision) when identityOk && !pending(resolved) && !failed(resolved) as shape string else empty()
-  resource sources = presentSources(resolved.references, resolved.route.bare) when identityOk && !pending(resolved) && !failed(resolved) as shape ReaderSource[] else empty()
-  resource readerNav = storyNavigation(readerPage, listings, tracks, displayedFront, category, (identityOk && !pending(resolved) && !failed(resolved) ? resolved.version.published_at : "")) when readerPage != "" as shape StoryNav else empty()
+  resource revisionUrl = revisionLink(resolved.route.bare, resolved.route.permalink, resolved.version.revision) when identityOk && !resolvedPending && !resolvedFailed as shape string else empty()
+  resource sources = presentSources(resolved.references, resolved.route.bare) when identityOk && !resolvedPending && !resolvedFailed as shape ReaderSource[] else empty()
+  resource readerNav = storyNavigation(readerPage, listings, tracks, displayedFront, category, (identityOk && !resolvedPending && !resolvedFailed ? resolved.version.published_at : "")) when readerPage != "" as shape StoryNav else empty()
   mutation adjacentPrefetch as shape number
   action runAdjacentPrefetch:
-    if identityOk && !pending(resolved) && !failed(resolved) && (readerNav.prevPage != "" || readerNav.nextPage != ""):
+    if identityOk && !resolvedPending && !resolvedFailed && (readerNav.prevPage != "" || readerNav.nextPage != ""):
       send adjacentPrefetch = prefetchAdjacentStories(readerNav.prevPage, readerNav.nextPage, resolved.route.permalink)
-  task prefetchAdjacent when identityOk && !pending(resolved) && !failed(resolved) && !pending(readerNav) && (readerNav.prevPage != "" || readerNav.nextPage != "") key=`${resolved.route.permalink}|${readerNav.prevPage}|${readerNav.nextPage}`:
+  task prefetchAdjacent when identityOk && !resolvedPending && !resolvedFailed && !pending(readerNav) && (readerNav.prevPage != "" || readerNav.nextPage != "") key=`${resolved.route.permalink}|${readerNav.prevPage}|${readerNav.nextPage}`:
     after(1, runAdjacentPrefetch)
-  resource related = relatedStories(resolved.route.bare, articleTitle, resolved.references, displayedFront, category, (clips.ready ? clips.gen : 0), 8) when identityOk && !pending(resolved) && !failed(resolved) as shape RelatedStory[] else empty()
+  resource related = relatedStories(resolved.route.bare, articleTitle, resolved.references, displayedFront, category, (clips.ready ? clips.gen : 0), 8) when identityOk && !resolvedPending && !resolvedFailed as shape RelatedStory[] else empty()
   derive safeSources = !pending(sources) && !failed(sources) ? sources : []
   derive safeRelated = !pending(related) && !failed(related) ? related : []
-  resource unifiedRefs = storyRefs(safeSources, safeRelated) when identityOk && !pending(resolved) && !failed(resolved) as shape UnifiedRef[] else empty()
-  resource hearClips = storyHearIt(resolved.route.bare, (clips.ready ? clips.gen : 0), 3) when identityOk && !pending(resolved) && !failed(resolved) && !pending(clips) && !failed(clips) as shape HearItClip[] else empty()
+  resource unifiedRefs = storyRefs(safeSources, safeRelated) when identityOk && !resolvedPending && !resolvedFailed as shape UnifiedRef[] else empty()
+  resource hearClips = storyHearIt(resolved.route.bare, (clips.ready ? clips.gen : 0), 3) when identityOk && !resolvedPending && !resolvedFailed && !pending(clips) && !failed(clips) as shape HearItClip[] else empty()
   state refsExpandedFor = ""
   derive refsExpanded = refsExpandedFor != "" && refsExpandedFor == resolved.route.permalink
   derive visibleRefs = refsExpanded ? unifiedRefs : unifiedRefs.slice(0, 6)
@@ -2379,15 +2416,19 @@ component App:
     sourceQuote = quote
     linked = citation == key ? "" : route
     citation = citation == key ? "" : key
-  resource included = resolveStory(linked, 0) when linked != "" && readerPage != "" && identityOk && citation.startsWith(resolved.route.permalink + "|") as shape Resolved else empty()
+  resource includedLive = resolveStory(linked, 0) when !offlineEdition && (linked != "" && readerPage != "" && identityOk && citation.startsWith(resolved.route.permalink + "|")) as shape Resolved else empty()
+  resource includedSaved = savedStory(linked) when offlineEdition && (linked != "" && readerPage != "" && identityOk && citation.startsWith(resolved.route.permalink + "|")) as shape Resolved else empty()
+  derive included = offlineEdition ? includedSaved : includedLive
+  derive includedPending = offlineEdition ? pending(includedSaved) : pending(includedLive)
+  derive includedFailed = offlineEdition ? failed(includedSaved) : failed(includedLive)
   derive typedStory = (resolved.artifact.body_doc?.schema ?? "") == "choir.texture_doc.v2" || (resolved.artifact.body_doc?.schema ?? "") == "choir.texture_doc.v4"
-  derive diagramKey = typedStory && identityOk && !pending(resolved) && !failed(resolved) ? resolved.route.permalink + "|" + resolved.version.projection_hash : ""
+  derive diagramKey = typedStory && identityOk && !resolvedPending && !resolvedFailed ? resolved.route.permalink + "|" + resolved.version.projection_hash : ""
   mutation diagramResult as shape DiagramReply
   state diagramTicket = ""
   action reloadDiagrams:
     if diagramKey != "" && !pending(diagramResult):
       diagramTicket = diagramKey
-      send diagramResult = readDiagrams(diagramKey, resolved.artifact.body_doc?.schema ?? "", resolved.route.bare, resolved.route.permalink, resolved.version.revision, resolved.version.id, resolved.version.projection_hash)
+      send diagramResult = readDiagrams(diagramKey, resolved.artifact.body_doc?.schema ?? "", resolved.route.bare, resolved.route.permalink, resolved.version.revision, resolved.version.id, resolved.version.projection_hash, offlineEdition)
   task readDocument when diagramKey != "" && diagramKey != diagramTicket && !pending(diagramResult) key=diagramKey:
     after(1, reloadDiagrams)
   derive diagrams = diagramKey != "" && (diagramResult?.key ?? "") == diagramKey && !failed(diagramResult) && !pending(diagramResult) ? (diagramResult?.rows ?? []) : []
@@ -2406,7 +2447,7 @@ component App:
   derive models = diagrams.filter(r => r.model != "").map(r => r.model)
   mutation scenarios as shape Projections
   derive projected = controlScope == resolved.route.permalink && !failed(scenarios) ? (scenarios?.rows ?? []) : []
-  resource blocks = presentBlocks(resolved.artifact.render_model, articleTitle, resolved.references, resolved.transclusions, resolved.route.bare, resolved.artifact.body_doc?.doc?.content ?? []) when !typedStory && identityOk && !pending(resolved) && !failed(resolved) as shape DisplayBlock[] else empty()
+  resource blocks = presentBlocks(resolved.artifact.render_model, articleTitle, resolved.references, resolved.transclusions, resolved.route.bare, resolved.artifact.body_doc?.doc?.content ?? []) when !typedStory && identityOk && !resolvedPending && !resolvedFailed as shape DisplayBlock[] else empty()
   derive matchingHeadline = match listings.concat(tracks).filter(row => (row.route == readerPage || (row.articleRevision > 0 && `${row.route}/v${row.articleRevision}` == readerPage)) && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
   derive articleTitle = resolved.publication.title.trim() != "" ? resolved.publication.title : matchingHeadline
 
@@ -2593,16 +2634,16 @@ component App:
     after(1, releaseFront)
 
   action retryRadio:
-    if failed(front):
+    if frontFailed:
       retrySources()
     elif failed(prepared):
       refresh prepared
 
   action retrySources:
     // Retain the visible edition while a playback transition refills Radio.
-    if visitingPaper && !holdingFront && !pending(front) && !failed(front):
+    if visitingPaper && !holdingFront && !frontPending && !frontFailed:
       retainedFront = [front]
-    refresh front
+    refresh frontLive
     clipsTick = clipsTick + 1
 
   action dismissNotice:
@@ -2753,7 +2794,7 @@ component App:
         if matchedPos >= 0:
           index = matchedPos
           duration = deck.duration > 0 ? deck.duration : 0
-          if tracks.length - matchedPos - 2 < 7 && !pending(front) && !pending(clips):
+          if tracks.length - matchedPos - 2 < 7 && !frontPending && !pending(clips):
             retrySources()
         elif deck.duration > 0:
           duration = deck.duration
@@ -2809,7 +2850,7 @@ component App:
     if index + 1 < tracks.length:
       if sounded:
         heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
-      if tracks.length - index - 2 < 7 && !pending(front) && !pending(clips):
+      if tracks.length - index - 2 < 7 && !frontPending && !pending(clips):
         retrySources()
       index = index + 1
       elapsed = 0
@@ -2825,7 +2866,7 @@ component App:
       if !autoplay && page.platform != "web" && deckPlayedSeq > 0:
         send deckCmd = deckAct(op="pause", value=0)
     elif tracks.length > 0:
-      if !pending(front) && !pending(clips):
+      if !frontPending && !pending(clips):
         retrySources()
       if sounded:
         heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
@@ -2920,7 +2961,7 @@ component App:
   action startAt(to: number, left: number, entering: string):
     let history = heard.filter(old => old.id != entering)
     heard = sounded ? [current].concat(history.filter(old => old.id != current.id)).slice(0, 8) : history
-    if left < 7 && !pending(front) && !pending(clips):
+    if left < 7 && !frontPending && !pending(clips):
       retrySources()
     retryTrack()
     index = to
@@ -3100,9 +3141,9 @@ component App:
     paperOrigin = ""
     if firstFront:
       retainedFront = []
-      refresh front
+      refresh frontLive
     else:
-      refresh category
+      refresh categoryLive
 
   action openPaper:
     paperLimit = 20
@@ -3155,7 +3196,7 @@ component App:
       else:
         returnToRadio()
 
-  derive shareReady = identityOk && !pending(resolved) && !failed(resolved) && !pending(revisionUrl) && !failed(revisionUrl) && revisionUrl != "" && revisionUrl == `https://choir.news${resolved.route.permalink}`
+  derive shareReady = identityOk && !resolvedPending && !resolvedFailed && !pending(revisionUrl) && !failed(revisionUrl) && revisionUrl != "" && revisionUrl == `https://choir.news${resolved.route.permalink}`
   resource versionSteps = publicationSteps(resolved.route.bare, resolved.route.permalink, resolved.version.revision, resolved.nav) when shareReady as shape VersionStep[] else empty()
   derive steps = pending(versionSteps) || failed(versionSteps) || !shareReady ? [] : versionSteps.filter(item => item.source == resolved.route.permalink)
   resource versionRows = storyVersions(resolved.version.revision, latestRevision, readerNav.publishedLabel, steps) when shareReady as shape StoryVersionRow[] else empty()
@@ -3515,7 +3556,7 @@ component App:
       scrollBy("reader-scroll", 0, readerRestoreTop)
     readerRestorePending = false
 
-  task restoreAnchor when readerOpen && readerPage != "" && !pending(resolved) && !failed(resolved) && readerRestorePending:
+  task restoreAnchor when readerOpen && readerPage != "" && !resolvedPending && !resolvedFailed && readerRestorePending:
     after(1, restoreReaderScroll)
 
   view:
@@ -3730,7 +3771,7 @@ component App:
                       column gap=8 width="100%":
                         column gap=8 width="100%":
                           text "AUTORADIO" class=theme.read font-size=34 font-weight=700 letter-spacing=-0.3 color=theme.fg testId="radio-title" role="heading" aria-level=1
-                          text status font-family="system-ui" font-size=14 color=(status == "Failed" ? theme.danger : theme.muted) testId="radio-status"
+                          text (offlineEdition ? status + " · Offline" : status) font-family="system-ui" font-size=14 color=(status == "Failed" ? theme.danger : theme.muted) testId="radio-status"
                         row justify-content="center" width="100%" aria-hidden=true pointer-events="none":
                           svg viewBox="0 0 96 16" width=96 height=16 fill="none" pointer-events="none":
                             // central four-petal Gzhel diamond rosette
@@ -3752,7 +3793,7 @@ component App:
                             circle cx=4 cy=8 r=1.2 fill=theme.accent2
                             circle cx=92 cy=8 r=1.2 fill=theme.accent2
 
-                      if hasTrack && (failed(front) || failed(prepared)):
+                      if hasTrack && (frontFailed || failed(prepared)):
                         column testId="radio-cannot" gap=8 padding=16 background-color=theme.paper2 border-radius=theme.radius:
                           text "The public paper could not be loaded." font-family="system-ui" font-size=18 color=theme.fg
                           button "Try again" appearance="none" press=retryRadio testId="radio-retry"
@@ -3847,7 +3888,7 @@ component App:
                                 button (current.dek == "" ? "Play headline" : "Play summary") appearance="none" press=readSummary testId="radio-read-summary"
                         else:
                           column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
-                            if failed(front) || failed(prepared):
+                            if frontFailed || failed(prepared):
                               text "Public listening is unavailable right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-empty"
                               button "Try again" appearance="none" press=retryRadio testId="radio-retry" color=theme.accent min-height=44
                             elif !radioLoading:
@@ -4139,7 +4180,7 @@ component App:
                         column width="100%" max-width=1140 gap=8 testId="paper-edition":
                           row testId="paper-mast" width="100%" align-items="center" justify-content="space-between":
                             if !desktop:
-                              text "AUTOPAPER" class=theme.read font-size=24 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
+                              text (offlineEdition ? "Saved paper" : "AUTOPAPER") class=theme.read font-size=24 font-weight=700 color=theme.fg testId="paper-title" role="heading" aria-level=1
                             button "Radio" id="paper-radio" press=paperRadio testId="paper-radio" min-height=44 color=theme.accent appearance="none" focus=claimWindowControl
                           scroll testId="paper-sections" width="100%" overflow-x="auto" overflow-y="hidden" scrollbar-width="none" flex-shrink=0:
                             row width="max-content" gap=18 align-items="center":
@@ -4214,7 +4255,7 @@ component App:
                       scroll navigationKey=`${e.id}` id="reader-scroll" inert=readerSheetOpen tabindex=-1 position="absolute" inset=0 width="100%" height="100%" overflow-x="hidden" scroll=readerScrolled testId="reader-page":
                         column width="100%" align-items="center" padding-top=(desktop ? "54px" : wide ? "calc(env(safe-area-inset-top) + 12px)" : "calc(env(safe-area-inset-top) + 4px)") padding-bottom=140 padding-left=(wide ? 24 : 12) padding-right=(wide ? 24 : 12) box-sizing="border-box":
                           column width="100%" max-width=(wide ? 700 : 680) min-height=(wide ? 750 : 0) background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : (wide ? 14 : 10)) box-shadow=(colorField ? "none" : theme.shadow) overflow="hidden" animation=(reduced ? "none" : "readerIn 220ms ease-out both") translate=`${readerAxisDx}px 0px` transition=(reduced || readerAxisLocked ? "none" : theme.wingReturn) overflow-wrap="anywhere" testId="reader-window":
-                            if !desktop && (readerPage == "" || failed(resolved) || pending(resolved) || !identityOk):
+                            if !desktop && (readerPage == "" || resolvedFailed || resolvedPending || !identityOk):
                               row width="100%" align-items="center" justify-content="flex-end" padding="4px 10px 0 20px" box-sizing="border-box":
                                 button focus=claimWindowControl press=closeReader testId="reader-close" id="reader-close" aria-label="Close reader" appearance="none" width=44 height=44:
                                   text "×" font-family="system-ui" font-size=24 color=theme.fg aria-hidden=true
@@ -4222,12 +4263,12 @@ component App:
                               column padding=28 gap=12:
                                 text "No story selected." font-family="system-ui" font-size=22 color=theme.fg testId="reader-empty"
                                 button "Back" appearance="none" press=closeReader testId="reader-empty-back"
-                            elif failed(resolved) || (!pending(resolved) && !identityOk):
+                            elif resolvedFailed || (!resolvedPending && !identityOk):
                               column padding=28 gap=12 testId="reader-failed":
                                 text "The story could not be loaded." font-family="system-ui" font-size=22 color=theme.fg
                                 text readerPage font-family="ui-monospace" font-size=12 color=theme.muted
                                 button "Try again" appearance="none" press=retryReader testId="reader-retry"
-                            elif pending(resolved):
+                            elif resolvedPending:
                               column padding=28 gap=10 testId="reader-loading":
                                 text "Loading the story…" font-family="system-ui" font-size=20 color=theme.muted
                             else:
@@ -4340,9 +4381,9 @@ component App:
                                           if run.excerpt != "":
                                             text run.excerpt class=theme.read font-size=17 line-height=1.48 text-align="justify" width="100%" color=theme.fg
                                           if run.route != "":
-                                            if pending(included):
+                                            if includedPending:
                                               text "Loading…" color=theme.muted
-                                            elif failed(included) || included.route.bare != run.route:
+                                            elif includedFailed || included.route.bare != run.route:
                                               text "Story unavailable." color=theme.muted
                                             else:
                                               for part in included.artifact.render_model.filter(p => p.kind != "heading").slice(0, 3) key=part.id:

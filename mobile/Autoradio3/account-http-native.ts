@@ -11,5 +11,5 @@ export const accountHTTP = (async (url: string, init: RequestInit = {}) => {
     body: init.body ?? undefined,
   })
   const text = new TextDecoder().decode(new Uint8Array(reply.body))
-  return { status: reply.status, text: async () => text, json: async () => JSON.parse(text) }
+  return { status: reply.status, headers: {get: (key:string) => key === 'cache-control' ? reply.headers['cache-control'] ?? null : null}, text: async () => text, json: async () => JSON.parse(text) }
 }) as typeof fetch

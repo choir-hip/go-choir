@@ -281,7 +281,7 @@ function normalizeSourceNodes(nodes: unknown, depth: number): unknown[] | null {
   });
 }
 
-function normalizeResolved(raw: Record<string, unknown>): ResolvedStoryData {
+export function normalizeResolved(raw: Record<string, unknown>): ResolvedStoryData {
   const route = (raw.route && typeof raw.route === 'object' ? raw.route : {}) as Record<string, unknown>;
   const pub = (raw.publication && typeof raw.publication === 'object' ? raw.publication : {}) as Record<string, unknown>;
   const ver = (raw.version && typeof raw.version === 'object' ? raw.version : {}) as Record<string, unknown>;
