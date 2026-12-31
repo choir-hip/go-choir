@@ -91,7 +91,7 @@ func TestFrontPinAndPublicEventStoriesAvoidEdgeSeqScanUnderProductionCollation(t
 	if err != nil {
 		t.Fatalf("ListFrontStories under non-C collation: %v", err)
 	}
-	if page.EditionID != a.EditionID || len(page.Stories) != len(a.Entries) {
+	if page.EditionID != a.EditionID || len(page.Stories) != 3 || page.Stories[0].Rank != 1 || page.Stories[1].Rank != 2 || page.Stories[2].Rank != 0 {
 		t.Fatalf("unexpected edition page under non-C collation: edition=%q stories=%d", page.EditionID, len(page.Stories))
 	}
 }

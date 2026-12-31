@@ -162,10 +162,19 @@ func decodeFrontCursor(s string) (*frontCursor, error) {
 		return nil, ErrInvalidFrontCursor
 	}
 	if wire.EditionID != "" {
-		if !types.ValidFrontEditionID(wire.EditionID) || wire.Offset <= 0 || wire.Offset >= types.MaxFrontEditionEntries || wire.CanonicalID != "" || wire.UpdatedAt != 0 || wire.Nanos != nil && *wire.Nanos != 0 {
+		if !types.ValidFrontEditionID(wire.EditionID) {
 			return nil, ErrInvalidFrontCursor
 		}
-		return &frontCursor{EditionID: wire.EditionID, Offset: wire.Offset}, nil
+		if wire.CanonicalID == "" {
+			if wire.Offset <= 0 || wire.Offset > types.MaxFrontEditionEntries || wire.UpdatedAt != 0 || wire.Nanos != nil && *wire.Nanos != 0 {
+				return nil, ErrInvalidFrontCursor
+			}
+			return &frontCursor{EditionID: wire.EditionID, Offset: wire.Offset}, nil
+		}
+		if wire.Offset != 0 || wire.UpdatedAt < 0 || wire.UpdatedAt > frontCursorMaxUnix || wire.Nanos == nil || *wire.Nanos < 0 || *wire.Nanos >= 1e9 {
+			return nil, ErrInvalidFrontCursor
+		}
+		return &frontCursor{EditionID: wire.EditionID, UpdatedAt: wire.UpdatedAt, Nanos: *wire.Nanos, CanonicalID: wire.CanonicalID}, nil
 	}
 	if wire.Offset != 0 || wire.CanonicalID == "" {
 		return nil, fmt.Errorf("invalid cursor")
@@ -320,7 +329,7 @@ func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, curs
 		if section == FrontSectionOpinion || !attachImportance {
 			return nil, ErrInvalidFrontCursor
 		}
-		return s.listFrontEdition(ctx, og, limit, section, after.EditionID, after.Offset)
+		return s.listFrontEdition(ctx, og, limit, section, after.EditionID, after)
 	}
 	if attachImportance && (section == "" || types.ValidFrontEditionSection(section)) {
 		id, err := readFrontHeadForSection(ctx, s.store.corpus(), section)
@@ -332,7 +341,7 @@ func (s *Service) listFrontStoriesInSection(ctx context.Context, limit int, curs
 			if after != nil {
 				return nil, ErrInvalidFrontCursor
 			}
-			return s.listFrontEdition(ctx, og, limit, section, id, 0)
+			return s.listFrontEdition(ctx, og, limit, section, id, nil)
 		}
 	}
 	if section == FrontSectionOpinion {
@@ -761,39 +770,214 @@ func (s *Service) frontVersionRow(ctx context.Context, pub frontPublicationRow, 
 	}
 }
 
-func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, limit int, section, id string, offset int) (*FrontPage, error) {
+func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, limit int, section, id string, after *frontCursor) (*FrontPage, error) {
 	e, owner, err := s.frontEditionByID(ctx, id)
-	if offset > 0 && errors.Is(err, objectgraph.ErrNotFound) {
+	if after != nil && errors.Is(err, objectgraph.ErrNotFound) {
 		return nil, ErrInvalidFrontCursor
 	}
 	if err != nil {
 		return nil, err
 	}
-	if e.Section != section || offset >= len(e.Entries) {
+	if e.Section != section {
 		return nil, ErrInvalidFrontCursor
 	}
+	excluded := make(map[string]bool, len(e.Entries)+len(e.Omissions))
+	for _, r := range e.Entries {
+		excluded[r.PublicationID] = true
+	}
+	for _, om := range e.Omissions {
+		excluded[om.PublicationID] = true
+	}
 	page := &FrontPage{EditionID: id, Stories: []FrontStory{}, Sections: s.frontSectionInfos()}
-	for offset < len(e.Entries) && len(page.Stories) < limit {
-		r := e.Entries[offset]
-		offset++
-		pin, err := s.frontPin(ctx, nil, owner, r)
-		if err != nil {
-			return nil, err
+	var tailAfter *frontCursor
+	if after != nil && after.CanonicalID != "" {
+		tailAfter = &frontCursor{UpdatedAt: after.UpdatedAt, Nanos: after.Nanos, CanonicalID: after.CanonicalID}
+	} else {
+		offset := 0
+		if after != nil {
+			offset = after.Offset
 		}
-		if pin == nil {
-			continue
+		if offset > len(e.Entries) {
+			return nil, ErrInvalidFrontCursor
 		}
-		row := s.frontVersionRow(ctx, pin.pub, pin.meta, pin.version, pin.vm, pin.manifest, pin.count, false)
-		row.Prominence = &r.Prominence
-		row.Rank, row.IsLead, row.FoldedUnder, row.BeatSlug = r.Rank, r.IsLead, r.FoldedUnder, r.BeatSlug
-		page.Stories = append(page.Stories, row)
+		for offset < len(e.Entries) && len(page.Stories) < limit {
+			r := e.Entries[offset]
+			offset++
+			pin, err := s.frontPin(ctx, nil, owner, r)
+			if err != nil {
+				return nil, err
+			}
+			if pin == nil {
+				continue
+			}
+			row := s.frontVersionRow(ctx, pin.pub, pin.meta, pin.version, pin.vm, pin.manifest, pin.count, false)
+			row.Prominence = &r.Prominence
+			row.Rank, row.IsLead, row.FoldedUnder, row.BeatSlug = r.Rank, r.IsLead, r.FoldedUnder, r.BeatSlug
+			page.Stories = append(page.Stories, row)
+		}
+		s.attachFrontEntities(ctx, og, page.Stories)
+		s.attachFrontScores(page.Stories, true)
+		if offset < len(e.Entries) {
+			page.NextCursor = encodeFrontCursor(frontCursor{EditionID: id, Offset: offset})
+			return s.addBeatSections(ctx, page)
+		}
+		if len(page.Stories) == limit {
+			more, moreCur, err := s.frontEditionTail(ctx, og, 1, nil, section, excluded)
+			if err != nil {
+				return nil, err
+			}
+			if len(more) > 0 || moreCur != nil {
+				page.NextCursor = encodeFrontCursor(frontCursor{EditionID: id, Offset: len(e.Entries)})
+			}
+			return s.addBeatSections(ctx, page)
+		}
 	}
-	if offset < len(e.Entries) {
-		page.NextCursor = encodeFrontCursor(frontCursor{EditionID: id, Offset: offset})
+	want := limit - len(page.Stories)
+	tail, nextTail, err := s.frontEditionTail(ctx, og, want, tailAfter, section, excluded)
+	if err != nil {
+		return nil, err
 	}
-	s.attachFrontEntities(ctx, og, page.Stories)
-	s.attachFrontScores(page.Stories, true)
+	if len(tail) > 0 {
+		sort.SliceStable(tail, func(i, j int) bool {
+			return tail[i].UpdatedAt.After(tail[j].UpdatedAt)
+		})
+		s.attachFrontEntities(ctx, og, tail)
+		s.attachFrontImportance(tail)
+		page.Stories = append(page.Stories, tail...)
+	}
+	if nextTail != nil {
+		nextTail.EditionID = id
+		nextTail.Offset = 0
+		page.NextCursor = encodeFrontCursor(*nextTail)
+	}
 	return s.addBeatSections(ctx, page)
+}
+
+// frontEditionTail fills remaining page slots below a committed Front or Beat
+// edition with recent public stories not already ranked, revoked, or omitted
+// by the edition. Rank and IsLead stay zero so callers distinguish ranked
+// edition entries from the chronological tail.
+func (s *Service) frontEditionTail(ctx context.Context, og *ObjectGraphStore, limit int, after *frontCursor, section string, excluded map[string]bool) ([]FrontStory, *frontCursor, error) {
+	if limit <= 0 {
+		return nil, nil, nil
+	}
+	var inSection func(string) bool
+	if section != "" {
+		scores := s.frontImportance.load(time.Now())
+		if len(scores) == 0 {
+			return nil, nil, nil
+		}
+		inSection = func(id string) bool {
+			for _, in := range scores[id].Sections {
+				if in == section {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	var stories []FrontStory
+	var lastIncluded *frontCursor
+	scanned := 0
+	hitScanCap := false
+	for len(stories) < limit {
+		var batchSize int
+		if section != "" {
+			if scanned >= frontSectionScanMax {
+				hitScanCap = true
+				break
+			}
+			batchSize = frontSectionBatchSize
+			if batchSize < 1 {
+				batchSize = 1
+			}
+			if left := frontSectionScanMax - scanned; batchSize > left {
+				batchSize = left
+			}
+		} else {
+			batchSize = max(limit-len(stories)+1, len(excluded)+2)
+		}
+		batch, err := s.frontPublicationBatch(ctx, after, batchSize)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, pub := range batch {
+			scanned++
+			cur := frontCursorAt(pub)
+			after = cur
+			var meta frontPublicationMeta
+			if err := json.Unmarshal(pub.Metadata, &meta); err == nil && meta.PublicationID != "" {
+				if excluded[meta.PublicationID] {
+					continue
+				}
+				if inSection != nil && !inSection(meta.PublicationID) {
+					continue
+				}
+			}
+			row, ok, err := s.frontRow(ctx, og, pub, false)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !ok || excluded[row.PublicationID] {
+				continue
+			}
+			if inSection != nil && !inSection(row.PublicationID) {
+				continue
+			}
+			stories = append(stories, row)
+			lastIncluded = cur
+			if len(stories) == limit {
+				break
+			}
+		}
+		if len(stories) == limit {
+			break
+		}
+		if len(batch) < batchSize {
+			break
+		}
+		if section != "" && scanned >= frontSectionScanMax {
+			hitScanCap = true
+			break
+		}
+	}
+	var nextCursor *frontCursor
+	if hitScanCap && after != nil {
+		rest, err := s.frontPublicationBatch(ctx, after, 1)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(rest) > 0 {
+			nextCursor = after
+		}
+	} else if len(stories) == limit && lastIncluded != nil {
+		probeSize := len(excluded) + 1
+		if section != "" {
+			probeSize = 1
+		}
+		rest, err := s.frontPublicationBatch(ctx, lastIncluded, probeSize)
+		if err != nil {
+			return nil, nil, err
+		}
+		if section != "" {
+			if len(rest) > 0 {
+				nextCursor = lastIncluded
+			}
+		} else {
+			for _, pub := range rest {
+				var meta frontPublicationMeta
+				if err := json.Unmarshal(pub.Metadata, &meta); err == nil && meta.PublicationID != "" && excluded[meta.PublicationID] {
+					continue
+				}
+				nextCursor = lastIncluded
+				break
+			}
+		}
+	}
+	return stories, nextCursor, nil
 }
 
 // opinionRespondsTo is the story an opinion piece answers. The verified link

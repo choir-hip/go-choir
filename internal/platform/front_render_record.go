@@ -178,8 +178,28 @@ func (s *Service) RecordFrontRender(ctx context.Context, limit int, cursor, sect
 	decider, rule := "frontrank", frontRenderRule
 	var scored []frontrank.Scored
 	if page.EditionID != "" {
-		decider, rule = "front_edition", "Committed order of edition "+page.EditionID
-		for _, row := range rows {
+		var rankedRows, tailRows []frontrank.Row
+		for _, st := range page.Stories {
+			if st.Kind == "opinion" {
+				continue
+			}
+			row := frontRowOf(st)
+			if st.Rank > 0 {
+				rankedRows = append(rankedRows, row)
+			} else {
+				tailRows = append(tailRows, row)
+			}
+		}
+		if len(rankedRows) > 0 && len(tailRows) > 0 {
+			decider = "front_edition_backfill"
+			rule = fmt.Sprintf("Committed order of edition %s (%d ranked) followed by chronological tail (%d unranked)", page.EditionID, len(rankedRows), len(tailRows))
+		} else {
+			decider, rule = "front_edition", "Committed order of edition "+page.EditionID
+		}
+		for _, row := range rankedRows {
+			scored = append(scored, frontrank.Scored{Row: row})
+		}
+		for _, row := range tailRows {
 			scored = append(scored, frontrank.Scored{Row: row})
 		}
 	} else {
@@ -202,7 +222,7 @@ func (s *Service) RecordFrontRender(ctx context.Context, limit int, cursor, sect
 	}
 	raw, _ := json.Marshal(shown)
 	if page.EditionID != "" {
-		raw = append([]byte(page.EditionID+"\x00"), raw...)
+		raw = append([]byte(decider+"\x00"+page.EditionID+"\x00"), raw...)
 	}
 	sum := sha256.Sum256(raw)
 	hash := hex.EncodeToString(sum[:16])
