@@ -188,4 +188,12 @@ jq -n --argjson artifacts "$artifacts_json" '{observed_artifacts: $artifacts}' |
 # internal/vmctl/deploy_refresh_test.go; the workflow reads it from vmctl.
 reject "select(.state == \"active\") | select((.kind == null)"
 
+# M3.5 root Exact 3 smoke test: when exact3-current declares base "/", the
+# public smoke check validates Exact 3 root JS assets and /exact3/ 308 while
+# keeping the legacy Svelte /assets/*.js check for rollback.
+require_in "$deploy_program" '/var/www/go-choir/exact3-current/shell.html'
+require_in "$deploy_program" '/var/www/go-choir/exact3-current/routes.json'
+require_in "$deploy_program" 'Served Exact 3 asset URL /$served_asset returned HTTP ${exact3_asset_code:-err} through Caddy, expected 200'
+require_in "$deploy_program" "expected '308|https://choir.news/' with root Exact 3 active"
+
 echo "deploy workflow contract tests passed"

@@ -1019,52 +1019,121 @@
   note_phase "health checks"
 
   echo "==> Smoke test: public frontend asset graph"
-  served_asset=$(curl -fsS --retry 5 --retry-delay 2 --retry-all-errors --resolve choir.news:443:147.135.70.196 https://choir.news/ |
-    sed -n "s/.*src=\"\\/assets\\/\\([^\"]*\\.js\\)\".*/\\1/p" |
-    head -n 1)
-  if [ -z "$served_asset" ]; then
-    echo "Could not find served frontend JS asset in public index" >&2
-    exit 1
+  exact3_root_active=false
+  if [ -f /var/www/go-choir/exact3-current/shell.html ] &&
+    [ -f /var/www/go-choir/exact3-current/routes.json ] &&
+    [ "$(jq -r '.base // empty' /var/www/go-choir/exact3-current/routes.json 2>/dev/null)" = "/" ]; then
+    exact3_root_active=true
   fi
-  served_asset_path=""
-  if [ -f "/var/www/go-choir/frontend-current/assets/$served_asset" ]; then
-    served_asset_path="/var/www/go-choir/frontend-current/assets/$served_asset"
-  elif [ -f "/var/www/go-choir/frontend-previous/assets/$served_asset" ]; then
-    served_asset_path="/var/www/go-choir/frontend-previous/assets/$served_asset"
-  else
-    echo "Served asset $served_asset is not in frontend-current or frontend-previous" >&2
-    exit 1
-  fi
-  if ! curl -fsSI --retry 5 --retry-delay 2 --retry-all-errors --resolve choir.news:443:147.135.70.196 "https://choir.news/assets/$served_asset" >/dev/null; then
-    echo "Served asset URL /assets/$served_asset did not resolve through Caddy" >&2
-    exit 1
-  fi
-  echo "    Public frontend asset /assets/$served_asset resolves through current/previous asset roots"
-  if [ "${DEPLOY_FRONTEND}" = "true" ]; then
-    # The build commit lives in build-info.js; Vite may split it into its own
-    # chunk when a second entry (read.html) shares it, so the commit is looked
-    # for in the entry and in the chunks the entry imports directly.
-    commit_asset=""
-    if grep -Fq "$DEPLOY_COMMIT" "$served_asset_path"; then
-      commit_asset="$served_asset"
-    else
-      served_asset_dir=$(dirname "$served_asset_path")
-      for dep in $(grep -oE '"\./[A-Za-z0-9_.-]+\.js"' "$served_asset_path" | tr -d '"' | sed 's#^\./##' | sort -u); do
-        if [ -f "$served_asset_dir/$dep" ] && grep -Fq "$DEPLOY_COMMIT" "$served_asset_dir/$dep"; then
-          commit_asset="$dep"
-          break
-        fi
-      done
-    fi
-    if [ -z "$commit_asset" ]; then
-      echo "Selected frontend asset ${served_asset_path} and the chunks it imports do not contain workflow commit ${DEPLOY_COMMIT}" >&2
+  if [ "$exact3_root_active" = "true" ]; then
+    served_asset=$(curl -fsS --retry 5 --retry-delay 2 --retry-all-errors --resolve choir.news:443:147.135.70.196 https://choir.news/ |
+      grep -oE 'src="/[^/"][^"]*\.(m?js)"' |
+      sed -n 's#^src="/\([^"]*\)"$#\1#p' |
+      head -n 1 || true)
+    if [ -z "$served_asset" ] ||
+      ! printf '%s' "$served_asset" | grep -qE '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' ||
+      printf '%s' "$served_asset" | grep -qE '(^|/)\.\.(/|$)'; then
+      echo "Could not find safe served Exact 3 JS asset in public index" >&2
       exit 1
     fi
-    echo "    Frontend commit ${DEPLOY_COMMIT} found in /assets/${commit_asset}"
-    receipt_artifacts=$(printf '%s' "$receipt_artifacts" |
-      jq --arg commit "$DEPLOY_COMMIT" --arg asset "$served_asset" \
-        '. + {frontend: {commit: $commit, status: "active", asset: $asset}}')
-    echo "    Activation receipt: service=frontend commit=${DEPLOY_COMMIT} asset=${served_asset}"
+    if [ -f "/var/www/go-choir/exact3-current/$served_asset" ]; then
+      :
+    elif [ -f "/var/www/go-choir/exact3-previous/$served_asset" ]; then
+      :
+    else
+      echo "Served Exact 3 asset $served_asset is not in exact3-current or exact3-previous" >&2
+      exit 1
+    fi
+    exact3_asset_code=$(curl -sS -I -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 2 --retry-all-errors --max-time 15 --resolve choir.news:443:147.135.70.196 "https://choir.news/$served_asset" || true)
+    if [ "$exact3_asset_code" != "200" ]; then
+      echo "Served Exact 3 asset URL /$served_asset returned HTTP ${exact3_asset_code:-err} through Caddy, expected 200" >&2
+      exit 1
+    fi
+    exact3_redir_meta=$(curl -sS -o /dev/null -w '%{http_code}|%{redirect_url}' --retry 5 --retry-delay 2 --retry-all-errors --max-time 15 --resolve choir.news:443:147.135.70.196 https://choir.news/exact3/ || true)
+    exact3_redir_code=${exact3_redir_meta%%|*}
+    exact3_redir_target=${exact3_redir_meta#*|}
+    if [ "$exact3_redir_code" != "308" ] || [ "$exact3_redir_target" != "https://choir.news/" ]; then
+      echo "Legacy /exact3/ returned '${exact3_redir_meta}', expected '308|https://choir.news/' with root Exact 3 active" >&2
+      exit 1
+    fi
+    echo "    Public Exact 3 root asset /$served_asset resolves HTTP 200 through current/previous exact3 roots (/exact3/ -> 308 -> https://choir.news/)"
+    if [ "${DEPLOY_FRONTEND}" = "true" ]; then
+      served_asset=$(sed -n 's/.*src="\/assets\/\([^"]*\.js\)".*/\1/p' /var/www/go-choir/frontend-current/index.html | head -n 1 || true)
+      served_asset_path="/var/www/go-choir/frontend-current/assets/$served_asset"
+      if [ -z "$served_asset" ] || [ ! -f "$served_asset_path" ]; then
+        echo "Could not find built Svelte asset in /var/www/go-choir/frontend-current/index.html" >&2
+        exit 1
+      fi
+      commit_asset=""
+      if grep -Fq "$DEPLOY_COMMIT" "$served_asset_path"; then
+        commit_asset="$served_asset"
+      else
+        served_asset_dir=$(dirname "$served_asset_path")
+        for dep in $(grep -oE '"\./[A-Za-z0-9_.-]+\.js"' "$served_asset_path" | tr -d '"' | sed 's#^\./##' | sort -u); do
+          if [ -f "$served_asset_dir/$dep" ] && grep -Fq "$DEPLOY_COMMIT" "$served_asset_dir/$dep"; then
+            commit_asset="$dep"
+            break
+          fi
+        done
+      fi
+      if [ -z "$commit_asset" ]; then
+        echo "Selected frontend asset ${served_asset_path} and the chunks it imports do not contain workflow commit ${DEPLOY_COMMIT}" >&2
+        exit 1
+      fi
+      echo "    Frontend commit ${DEPLOY_COMMIT} found in /assets/${commit_asset} (frontend-current)"
+      receipt_artifacts=$(printf '%s' "$receipt_artifacts" |
+        jq --arg commit "$DEPLOY_COMMIT" --arg asset "$served_asset" \
+          '. + {frontend: {commit: $commit, status: "active", asset: $asset}}')
+      echo "    Activation receipt: service=frontend commit=${DEPLOY_COMMIT} asset=${served_asset}"
+    fi
+  else
+    served_asset=$(curl -fsS --retry 5 --retry-delay 2 --retry-all-errors --resolve choir.news:443:147.135.70.196 https://choir.news/ |
+      sed -n "s/.*src=\"\\/assets\\/\\([^\"]*\\.js\\)\".*/\\1/p" |
+      head -n 1)
+    if [ -z "$served_asset" ]; then
+      echo "Could not find served frontend JS asset in public index" >&2
+      exit 1
+    fi
+    served_asset_path=""
+    if [ -f "/var/www/go-choir/frontend-current/assets/$served_asset" ]; then
+      served_asset_path="/var/www/go-choir/frontend-current/assets/$served_asset"
+    elif [ -f "/var/www/go-choir/frontend-previous/assets/$served_asset" ]; then
+      served_asset_path="/var/www/go-choir/frontend-previous/assets/$served_asset"
+    else
+      echo "Served asset $served_asset is not in frontend-current or frontend-previous" >&2
+      exit 1
+    fi
+    if ! curl -fsSI --retry 5 --retry-delay 2 --retry-all-errors --resolve choir.news:443:147.135.70.196 "https://choir.news/assets/$served_asset" >/dev/null; then
+      echo "Served asset URL /assets/$served_asset did not resolve through Caddy" >&2
+      exit 1
+    fi
+    echo "    Public frontend asset /assets/$served_asset resolves through current/previous asset roots"
+    if [ "${DEPLOY_FRONTEND}" = "true" ]; then
+      # The build commit lives in build-info.js; Vite may split it into its own
+      # chunk when a second entry (read.html) shares it, so the commit is looked
+      # for in the entry and in the chunks the entry imports directly.
+      commit_asset=""
+      if grep -Fq "$DEPLOY_COMMIT" "$served_asset_path"; then
+        commit_asset="$served_asset"
+      else
+        served_asset_dir=$(dirname "$served_asset_path")
+        for dep in $(grep -oE '"\./[A-Za-z0-9_.-]+\.js"' "$served_asset_path" | tr -d '"' | sed 's#^\./##' | sort -u); do
+          if [ -f "$served_asset_dir/$dep" ] && grep -Fq "$DEPLOY_COMMIT" "$served_asset_dir/$dep"; then
+            commit_asset="$dep"
+            break
+          fi
+        done
+      fi
+      if [ -z "$commit_asset" ]; then
+        echo "Selected frontend asset ${served_asset_path} and the chunks it imports do not contain workflow commit ${DEPLOY_COMMIT}" >&2
+        exit 1
+      fi
+      echo "    Frontend commit ${DEPLOY_COMMIT} found in /assets/${commit_asset}"
+      receipt_artifacts=$(printf '%s' "$receipt_artifacts" |
+        jq --arg commit "$DEPLOY_COMMIT" --arg asset "$served_asset" \
+          '. + {frontend: {commit: $commit, status: "active", asset: $asset}}')
+      echo "    Activation receipt: service=frontend commit=${DEPLOY_COMMIT} asset=${served_asset}"
+    fi
   fi
   note_phase "frontend asset graph"
 
