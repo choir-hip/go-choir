@@ -1,7 +1,7 @@
 ---
 definition_version: 7
 readiness: executable
-authority: Owner direction on 2026-12-27 and 2026-12-31 for persistent desk RLMs, editorial autonomy and three-cast continuity. Each protected change requires separate review.
+authority: Owner direction on 2026-12-27 and 2026-12-31 for persistent desk RLMs, editorial autonomy, programmable Exact Textures and three-cast continuity. Each protected change requires separate review.
 review: {reviewer: none, frozen_ref: none, verdict: none, evidence_ref: none}
 start:
   captured_at: 2026-12-27T15:19Z
@@ -18,8 +18,11 @@ start:
     - {path: all other worktrees including storage implementation, status: unknown, class: other_agent_wip, owner: other agents, touch: forbidden, recovery: leave in place}
 finish:
   deliver: Autopaper ranks consequential news first and sustains deeply sourced unfolding stories without increasing inference per useful outcome.
-  artifact: Deployed desk-owned REPL workspaces with versioned three-casts, accountable conversations, living editorial Textures, pinned editions and comparison and restore receipts.
+  artifact: Deployed desk-owned REPL workspaces with versioned three-casts, accountable conversations, living Exact Textures with executable ranking, live story references, historical comparisons and restore evidence.
   acceptance:
+    - action: Run the Exact Texture proof below for Front and each category with the editing RLM unavailable and then reawakened.
+      proves: One desk-owned program updates its transclusions on new public evidence and preserves explicit edits and historical replay.
+      evidence_class: Exact source revisions, input cutoffs, rendered orders, reader opens and recovery traces
     - action: Run the wake and recovery cases below on the real desk workers and verify a new public edition against the committed editor revision.
       proves: A desk continues its work, can revise its understanding independently of publication and retains unanswered commitments.
       evidence_class: linked activation records, workspace revisions, inbox rounds, public pins and isolated restart receipts
@@ -60,7 +63,7 @@ stations:
   - {id: S0, name: K23 storage contract, scope: Measure an isolated sealed copy and inventory desk readers and restore classes, class: yellow, review: none, depends_on: [], carrier: K23, status: working}
   - {id: N1, name: Persistent desk runtime, scope: Continue the same desk thread and REPL with its own Texture and three-cast across warm and cold wakes, class: red, review: two seats, depends_on: [], carrier: none, status: working}
   - {id: N1a, name: Accountable inbox rounds, scope: Preserve unanswered host and peer obligations independently of the read cursor, class: red, review: two seats, depends_on: [], carrier: none, status: pending}
-  - {id: N1b, name: Desk-authored editions, scope: Edit existing transclusions directly in subbeat and category and Front Textures and verify published pins, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
+  - {id: N1b, name: Programmable desk Textures, scope: Edit the Exact Texture and its ranking program in the continuing REPL and verify automatic and manual changes to its transclusions, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
   - {id: N2, name: Beat world models, scope: Maintain incidents and beliefs with uncertainty and contrary evidence, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
   - {id: N3, name: Predictive subscriptions, scope: Match forecasts to later evidence and explain wakes and deferrals, class: red, review: two seats, depends_on: [N2], carrier: none, status: pending}
   - {id: N4, name: Shared Research, scope: Coalesce equivalent inquiries and return attributed answers across beats, class: red, review: two seats, depends_on: [N1, N1a], carrier: none, status: pending}
@@ -74,6 +77,10 @@ stations:
 decisions_for_the_owner:
   - {id: D1, question: "May private world state change home?", why: Moving authority changes privacy and restore, options: [retain current authority, authorize a separate migration], default: Keep private state on its computer and expose only authorized derived views.}
 owner_rulings:
+  - on: 2026-12-31
+    decision: Front and each category are living Exact programs
+    said: "the current page shouldnt be a separate thing. it should be the exact texture, with its ranking algorithm as a program"
+    read_as: The desk edits one Exact Texture. Its program ranks transclusions on new content even when the editing RLM is unavailable.
   - on: 2026-12-31
     decision: Continue the desk in its REPL and usually revise its three-cast on wake
     said: "desks should also usually update their 3cast on a wake, not just the texture that is visible in the ui."
@@ -170,17 +177,120 @@ Only after investigation may it recommend opening or updating a story.
 Story owns its article. Subbeats, categories and Front edit their own
 ordered transclusions and commission gaps. The runtime validates rights,
 pins, provenance and predecessors. The platform serves the accepted editorial
-selection. Remove replacement briefs and legacy automatic filling as each
-desk takes over. No software ranking, forced carry-forward or page quota.
+selection by evaluating the desk's Exact Texture. Retire replacement briefs
+and legacy automatic filling as each desk takes over. The owner's later
+December 31 ruling supersedes the earlier prohibition on software ranking.
+
+### The page is the Exact Texture
+
+Front and each category have one continuing Texture identity. Its Exact
+source defines the layout, selection and ranking of transclusions. Moving
+a lead, retaining a particular story, excluding a story or changing the
+ranking algorithm edits that same source through the desk's REPL. A desk
+can revise the program frequently. A three-cast change alone need not
+change it. There is no second editable page, host ranking pass or separate
+outage algorithm.
+
+Front transcludes individual stories. Categories and subbeats use the same
+live reference for each story. A link identifies the publication and opens
+its latest public version. A placement can preserve rank through corrections
+without freezing the headline, excerpt or article. Category navigation is
+separate from Front's story transclusions. A category prediction can affect
+Front without placing the category document on the page.
+
+The same accepted program runs when eligible content changes, whether
+the RLM is awake or unavailable. A public story revision can change its
+category's output and that output can change Front without waiting for
+either editor. Each program must receive eligible public revisions even
+when nominations stop. A nomination supplies editorial judgment. Its
+absence cannot block a program-selected transclusion. Preserve the
+category attribution through to each opened story. Process corrections, withdrawals and access changes as well as new
+publications. Time-dependent rules consume an explicit clock. A reader
+refresh cannot change global editorial state.
+
+Keep explicit editorial choices in the program. Respect their scope and
+lifetime, revalidate public access and honor withdrawals before rendering.
+Remove missing, withdrawn or revoked stories. Never substitute another story.
+The program can promote a major event, keep a significant long-tail story
+visible or deliberately leave space. No minimum story count. The runtime
+checks inputs, authority and output references. It never supplies its own
+editorial preferences.
+
+Record the Exact source revision, dependency revisions, public input
+cutoff, evaluation clock and the revisions actually seen for an audit.
+Only historical replay uses those observed revisions as targets. Live
+caches and pagination must resolve current public stories even when the
+editor hasn't revised the page. A new evaluation does not pretend the desk made an
+edit or a forecast. A failed edit leaves the last accepted program running
+on new inputs. On the next wake the same desk can inspect the current
+result and changes since its last edit, then revise the program against
+its current source revision without overwriting newer evidence.
+
+**Proof.** In isolation, hold the editor offline. Add a consequential
+story, correct it, then withdraw it. Verify the same program revision
+updates the category and Front, respects a manual placement and exclusion,
+opens the corrected article by the same link and removes the withdrawal. Reawaken the
+editor, change a rule in the Texture, and replay the same inputs to show
+the order changes for the intended reason. Reject a competing stale edit
+and an invalid program. Verify old cursors, replay after restart and
+revocation. On staging observe ordinary arrivals, one real desk program
+edit and the resulting reader views across Front and all categories.
+Do not interrupt live desks to simulate failure.
+
+### Importance travels up and outcomes travel back
+
+Keep the same desk, four-stroke records and Exact program at each level.
+A desk predicts a consequence within its scope. Research asks what further
+reporting will establish before it opens or updates a story. The story
+predicts what will change. A subbeat judges effects across related stories,
+a category compares subbeats and Front compares consequences across
+categories. Each can disagree with a contributor. Cite the lower judgment
+instead of copying it as another independent prediction.
+
+The lower desk can propose a story by its stable publication identity
+and explain why it matters. Bind it to the original forecast reference,
+observed revision, scope, consequence, likelihood, horizon and evidence cutoff. Preserve the
+falsifier and settlement rule on the original record. A high probability
+of a small effect can still merit little space. A parent program decides
+how to use these signals alongside its placement rules. Missing predictions
+mean unknown. Keep eligible public candidates visible to the program even
+when a lower editor has made no recommendation. Private working casts
+stay with their author.
+
+A lower prediction revision is itself an input change. Reevaluate dependent
+Textures in order, even if the story text and the child's visible order did
+not change. Carry the contributing prediction references through each
+result. An offline category can pass through lower evidence without claiming
+a new category judgment. Bind the exact prediction revisions and layout to
+the render receipt. Replaying it reads the same inputs and sends no wakes.
+
+Settle each forecast against independent evidence at its own horizon.
+Promotion, clicks and a parent's approval cannot settle a consequence.
+Route the observation back along the cited records to each contributing
+desk through the four strokes. Each desk can update its three-cast, cite
+a lesson in its next decision or edit its ranking program. Keep unresolved
+claims distinct from misses. A correct local prediction can coexist with
+a wrong prediction of broader effects.
+
+**Acceptance case.** In isolation freeze two public stories, both program
+revisions and the clock. Keep the category and Front RLMs offline. Change
+only a subbeat forecast about a port closure from local delay to likely
+carrier diversions. Use desk rules that promote this change at both levels.
+Verify changed story order in both readers, the same layout, no invented
+parent forecast, identical replay and no RLM calls. Check that a manual
+exclusion still wins. Then settle actual diversions separately from the
+predicted rise in global prices. Trace each outcome to the relevant desks
+and show a subsequent decision using the lesson. On staging trace ordinary
+updates without disabling any desk.
 
 ### Proof on real paths
 
 - For a category and Front, start with an editor-authored edition of 20 pins.
   On a second, warm wake supply contrary evidence that changes the outlook
   alone. Verify a durable three-cast revision, unchanged public version and
-  identical ordered pins. On a third wake after eviction, verify the RLM can
-  read both heads and edit one pin. Check the other 19 and the exact revision
-  opened by the reader. Repeat with a competing edit and reject stale writes.
+  identical ordered story identities. On a third wake after eviction, verify the RLM can
+  read both heads and edit one selection. Check the other 19 and the latest
+  public revision opened by the reader. Repeat with a competing edit and reject stale writes.
   The count belongs to the fixture. Editors control the live page length.
 - On d@e repeat across planned refresh and crash. Recover committed state,
   preserve labels and recheck authority. Resume once only with a planned
@@ -303,8 +413,8 @@ Keep unresolved cases visible. Require a subsequent decision that cites the
 settlement and revised explanation. Never award four independent successes
 for one repeated forecast. Test ranking with layout held fixed before
 testing a layout change with order fixed. N8 publishes the approved public
-projection. Reuse the same contract for category Textures. General execution
-of new Exact source and live trust-based spending remain separate decisions.
+projection. Reuse the same contract for category Textures. Run the ranking program against authorized public inputs only. Arbitrary
+host effects and live trust-based spending remain separate decisions.
 
 ## Acceptance by station
 
