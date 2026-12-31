@@ -32,11 +32,7 @@ func (rt *Runtime) editorDocument(ctx context.Context, role string, e toolregist
 		return nil, errEditorScope
 	}
 	ctx = newsKernelReader(ctx)
-	at, err := rt.store.ReaderCursor(ctx, r.OwnerID, r.ComputerID, newsHost(desk), newsHost(desk))
-	if err != nil || at == 0 {
-		return nil, err
-	}
-	prior, err := rt.lastNewsDecision(ctx, r.OwnerID, r.ComputerID, desk, at, true)
+	prior, err := rt.appliedNewsHistory(ctx, r.OwnerID, r.ComputerID, desk, "", newsEditions)
 	if err != nil || prior == nil {
 		return nil, err
 	}
@@ -91,7 +87,7 @@ func (rt *Runtime) editorDocument(ctx context.Context, role string, e toolregist
 // Read only accepted history at the snapshot cutoff. Leave omitted
 // parameters absent in the original decision and its replay digest.
 func (rt *Runtime) frontProgramAt(ctx context.Context, o, c string, at int64) (*types.FrontProgram, error) {
-	rec, err := rt.lastMatchingNewsDecision(ctx, o, c, deskmanifest.FrontInbox, at, func(r *types.CommitmentReport) bool {
+	rec, err := rt.lastNewsHistory(ctx, o, c, deskmanifest.FrontInbox, at, newsDecisions, func(r *types.CommitmentReport) bool {
 		return r.FrontDecision.Program != nil
 	})
 	if err != nil {

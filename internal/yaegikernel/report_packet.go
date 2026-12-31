@@ -42,6 +42,8 @@ const (
 // DecisionPacketExample keeps the prompt and the refusal on the same wire contract.
 func DecisionPacketExample(key string) string {
 	switch key {
+	case "working_cast":
+		return packetStart + `"working_cast":{"schema_version":"choir.working_cast.v1","prior_belief_ref":"report-1",` + newsCast + `}}`
 	case "beat_decision":
 		return beatDecisionShape
 	case "front_decision":
@@ -55,7 +57,7 @@ func DecisionPacketExample(key string) string {
 func reportPacketHint(packetJSON string) string {
 	var fields map[string]json.RawMessage
 	err := json.Unmarshal([]byte(packetJSON), &fields)
-	for _, key := range []string{"beat_decision", "front_decision", "capture_learning_update", "recommendation"} {
+	for _, key := range []string{"working_cast", "beat_decision", "front_decision", "capture_learning_update", "recommendation"} {
 		if fields[key] != nil || err != nil && strings.Contains(packetJSON, `"`+key+`"`) {
 			if key == "recommendation" {
 				return reportPacketShape + "; " + subbeatRecommendationShape
@@ -112,7 +114,7 @@ func checkReportPacket(packetJSON string) (string, error) {
 	if d := packet.CaptureLearningUpdate; d != nil {
 		defaultDecisionSchemas(&d.SchemaVersion, types.CaptureLearningUpdateSchemaV1, &d.ThreeCast)
 	}
-	if err := coagentpacket.Validate(coagentpacket.Normalize(packet)); err != nil {
+	if err := coagentpacket.ValidateReportPacket(coagentpacket.Normalize(packet)); err != nil {
 		return "", fmt.Errorf("choir: ReportPacket: %v; %s", err, reportPacketHint(packetJSON))
 	}
 	raw, err := json.Marshal(packet)

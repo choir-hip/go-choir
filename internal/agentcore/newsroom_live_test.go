@@ -273,6 +273,30 @@ func TestLiveNewsroom(t *testing.T) {
 			}
 		}
 	}
+	// The replay server accepts only the original wire request.
+	pub = &newsroomPublisher{}
+	rt.SetStoryPublisher(pub)
+	checkWorkingHistory(t, rt, pub, o, c, "front:front", fid, tc, "front_decision", next)
+	checkWorkingHistory(t, rt, pub, o, c, "beat:technology", ref, tc, "beat_decision", beat)
+	if len(pub.editions) != 2 || pub.editions[0].Edition.PredecessorEditionID != "edition-1" || pub.editions[1].Edition.PredecessorEditionID != prior {
+		t.Fatal("lost predecessor")
+	}
+	for _, req := range pub.editions {
+		if got := req.Edition.Entries; len(got) != 2 || got[0].RevisionID != pin.RevisionID || got[1].RevisionID != secondPin.RevisionID {
+			t.Fatal("lost pins", got)
+		}
+	}
+	wd := types.BeatDecision{SchemaVersion: types.BeatDecisionSchemaV1, BeatSlug: "technology", Withdrawals: []string{pin.PublicationID}, ThreeCast: tc}
+	withdrawn := stageNewsRound(t, rt, o, c, "beat:technology", "withdraw", "beat_decision", wd)
+	if err := rt.HandleNewsroomHostInbox(ctx, o, c, "beat-host:technology"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := rt.previousBeatEdition(newsKernelReader(ctx), o, c, "beat:technology"); err != nil || got != pub.editions[1].Edition.EditionID {
+		t.Fatal("withdrawal lost edition", got, err)
+	}
+	if got, err := rt.appliedNews(newsKernelReader(ctx), o, c, "beat:technology", ""); err != nil || got == nil || got.RecordID != withdrawn {
+		t.Fatal("missing withdrawal", err)
+	}
 	deskTestWorkerBin(t)
 	for _, desk := range []string{"front:front", "beat:technology"} {
 		role, _, _ := strings.Cut(desk, ":")

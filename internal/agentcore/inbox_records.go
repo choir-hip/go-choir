@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/coagentpacket"
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/holdlock"
 	"github.com/yusefmosiah/go-choir/internal/store"
@@ -443,6 +444,21 @@ func buildInboxRecordForIntent(scope ReductionScope, in yaegikernel.StagedIntent
 		rec.Cast = cast
 	case yaegikernel.IntentReport:
 		report, final := reportBodyFromPacket(in.Packet, in.Claim)
+		if report.WorkingCast != nil {
+			role, _, _ := strings.Cut(rec.SenderInbox, ":")
+			if !deskmanifest.IsNewsroomInbox(rec.SenderInbox) || scope.FromRole != role || scope.FromAgentID != rec.SenderInbox || toInbox != newsHost(rec.SenderInbox) || !hasOpenRound {
+				return types.CommitmentRecord{}, fmt.Errorf("working_cast requires the editor's own open host round")
+			}
+			var packet types.SourcePacket
+			dec := json.NewDecoder(strings.NewReader(in.Packet))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&packet); err != nil {
+				return types.CommitmentRecord{}, err
+			}
+			if err := coagentpacket.ValidateReportPacket(coagentpacket.Normalize(packet)); err != nil {
+				return types.CommitmentRecord{}, err
+			}
+		}
 		if deskmanifest.IsAssignmentInbox(rec.SenderInbox) {
 			// Engineering's staged Reports are progress (C1e D3): only its
 			// Complete, or its cancellation, mints the final Report, in the
@@ -543,6 +559,7 @@ func reportBodyFromPacket(rawPacket, claim string) (*types.CommitmentReport, boo
 	for _, c := range packet.Claims {
 		report.Claims = append(report.Claims, types.ReportClaim{Text: c.Text, Sources: c.SourceIDs})
 	}
+	report.WorkingCast = packet.WorkingCast
 	report.CaptureLearningUpdate = packet.CaptureLearningUpdate
 	report.BeatDecision, report.FrontDecision = packet.BeatDecision, packet.FrontDecision
 	report.Summary = clipReportText(packet.Summary, reportSummaryRunes)

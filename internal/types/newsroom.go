@@ -13,6 +13,27 @@ const (
 	FrontDecisionSchemaV1       = "choir.front_decision.v1"
 )
 
+const WorkingCastSchemaV1 = "choir.working_cast.v1"
+
+// WorkingCast is a complete desk-local belief revision. Its predecessor is
+// a report record ID, never the edition ID or the Texture revision.
+type WorkingCast struct {
+	SchemaVersion  string    `json:"schema_version"`
+	PriorBeliefRef string    `json:"prior_belief_ref"`
+	ThreeCast      ThreeCast `json:"three_cast"`
+}
+
+func ValidateWorkingCast(w WorkingCast) error {
+	if w.SchemaVersion != WorkingCastSchemaV1 || w.PriorBeliefRef != strings.TrimSpace(w.PriorBeliefRef) {
+		return fmt.Errorf("invalid working_cast schema or prior_belief_ref")
+	}
+	c := w.ThreeCast
+	if c.DeskID != "" || c.Scale != "" || c.RevisionRef != "" || c.CutoffAt != "" {
+		return fmt.Errorf("working_cast attribution is supplied by the host")
+	}
+	return validateNewsCast(c)
+}
+
 // NewsroomEntry has no route. Only the publication acknowledgement supplies it.
 type NewsroomEntry struct {
 	PublicationID string  `json:"publication_id"`

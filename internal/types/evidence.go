@@ -79,6 +79,7 @@ type SourcePacket struct {
 	// subbeat Research reply (K27): new story, existing story or hold, matched
 	// to its exact host assignment.
 	CaptureLearningUpdate *CaptureLearningUpdate `json:"capture_learning_update,omitempty"`
+	WorkingCast           *WorkingCast           `json:"working_cast,omitempty"`
 	BeatDecision          *BeatDecision          `json:"beat_decision,omitempty"`
 	FrontDecision         *FrontDecision         `json:"front_decision,omitempty"`
 	SubbeatResearchReport `json:",omitempty"`

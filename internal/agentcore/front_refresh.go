@@ -37,7 +37,7 @@ func (rt *Runtime) refreshStaleFront(ctx context.Context, o, c string, now time.
 	if open, err := rt.store.OpenRoundBetween(ctx, o, c, host, desk); err != nil || open != nil {
 		return "open_round", err
 	}
-	prior, err := rt.lastNewsDecision(ctx, o, c, desk, at, false)
+	prior, err := rt.lastNewsHistory(ctx, o, c, desk, at, newsDecisions, nil)
 	if err != nil || prior == nil {
 		return "no_decision", err
 	}

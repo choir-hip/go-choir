@@ -86,13 +86,21 @@ func (rt *Runtime) readDeskCastEgress(ctx context.Context, deskRole string, cell
 		view, err = rt.captureCast(withKernelReader(ctx), ownerID, computerID, factor, revisionRef)
 	case deskmanifest.IsNewsroomInbox(targetDesk):
 		var rec *types.CommitmentRecord
-		rec, err = rt.appliedNews(withKernelReader(ctx), ownerID, computerID, targetDesk, revisionRef)
+		history := newsDecisions
+		targetRole, _, _ := strings.Cut(targetDesk, ":")
+		if cellExec.AgentID == targetDesk && role == targetRole {
+			history = newsSelfBeliefs
+		}
+		rec, err = rt.appliedNewsHistory(withKernelReader(ctx), ownerID, computerID, targetDesk, revisionRef, history)
 		if err == nil && rec == nil {
 			err = fmt.Errorf("no applied decision on %s", targetDesk)
 		}
 		if err == nil {
 			var tc types.ThreeCast
-			if targetDesk == deskmanifest.FrontInbox {
+			if w := rec.Report.WorkingCast; w != nil {
+				tc = w.ThreeCast
+				tc.Scale = types.ThreeCastScale(targetRole)
+			} else if targetDesk == deskmanifest.FrontInbox {
 				tc = rec.Report.FrontDecision.ThreeCast
 				tc.Scale = types.ThreeCastScaleFront
 			} else {

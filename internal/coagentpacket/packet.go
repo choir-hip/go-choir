@@ -121,6 +121,24 @@ func Normalize(packet types.SourcePacket) types.SourcePacket {
 }
 
 func Validate(packet types.SourcePacket) error {
+	if packet.WorkingCast != nil {
+		return fmt.Errorf("working_cast requires a newsroom host report")
+	}
+	return ValidateReportPacket(packet)
+}
+
+// ValidateReportPacket checks shape. The reducer binds the editor and host.
+func ValidateReportPacket(packet types.SourcePacket) error {
+	if w := packet.WorkingCast; w != nil {
+		if packet.Kind != "evidence_update" || packet.WorkDisposition != types.WorkItemCompleted ||
+			packet.BeatDecision != nil || packet.FrontDecision != nil || packet.CaptureLearningUpdate != nil || packet.Recommendation != nil ||
+			len(packet.AttributedClaims)+len(packet.ClaimSettlements)+len(packet.Actions) != 0 {
+			return fmt.Errorf("working_cast requires an exclusive completed evidence_update")
+		}
+		if err := types.ValidateWorkingCast(*w); err != nil {
+			return err
+		}
+	}
 	if packet.SchemaVersion != types.CoagentSourcePacketSchemaV1 {
 		return fmt.Errorf("update_coagent schema_version must be %q", types.CoagentSourcePacketSchemaV1)
 	}
@@ -342,7 +360,7 @@ func Empty(packet types.SourcePacket) bool {
 		len(packet.Actions) == 0 &&
 		len(packet.Questions) == 0 &&
 		len(packet.Notes) == 0 &&
-		packet.CaptureLearningUpdate == nil && packet.Recommendation == nil && packet.BeatDecision == nil && packet.FrontDecision == nil
+		packet.WorkingCast == nil && packet.CaptureLearningUpdate == nil && packet.Recommendation == nil && packet.BeatDecision == nil && packet.FrontDecision == nil
 }
 
 func trimNonEmpty(items []string) []string {
