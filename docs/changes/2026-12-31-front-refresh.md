@@ -42,3 +42,17 @@ TestFrontRefreshEmptySearch counts scans, changes each input and exercises
 the clock, a failed search and repeated positive searches. It passed under
 the race detector with TestFrontRefresh and TestFrontNominations. The live
 time saved has not been measured. Revert the cache to resume every scan.
+
+### Sweep diagnostics
+
+The five-minute pass now logs one fixed result per scope or no_scope when
+owner enumeration yields nothing. A failure names its branch and Go error
+type only. No owner, record, story or model output is logged. Only a successful result=cast line
+means the review request committed, including an idempotent replay. A failed at= line identifies the check attempted, never its outcome. A successful request
+does not establish that an editor answered or published. The unanswered
+result means the last accepted decision and latest nomination are from
+different rounds or conversations. It does not identify a crash.
+
+The prior silent returns hid which precondition was absent during the
+staging incident. Revert this diagnostic change to restore silent skips.
+No new read, deadline or retry is introduced. Staging evidence is pending.

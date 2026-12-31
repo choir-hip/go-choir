@@ -259,22 +259,34 @@ func checkFrontRefresh(t *testing.T, scenario string) {
 	}
 	boundary := rev.CreatedAt.Add(90 * time.Minute)
 	stale := boundary.Add(time.Nanosecond)
+	reason := func(now time.Time, want string) {
+		t.Helper()
+		got, err := rt.refreshStaleFront(ctx, o, c, now)
+		if err != nil || got != want {
+			t.Fatalf("refresh reason %q, want %q: %v", got, want, err)
+		}
+	}
+	reason(boundary, "fresh")
 	switch scenario {
 	case "expired":
 		sweep(stale.Add(time.Hour), 2)
+		reason(stale.Add(time.Hour), "no_evidence")
 		return
 	case "omitted":
 		sweep(stale, 2)
+		reason(stale, "no_evidence")
 		return
 	case "retired":
 		archiveSubbeatStoryForTest(t, rt, o, c, "world-0")
 		sweep(stale, 3)
+		reason(stale, "no_nomination_tail")
 		sweep(stale, 3)
 		return
 	case "crashed":
 		beat("science", 1)
 		rt.closeOpenRoundsAfterCrash(ctx)
 		apply()
+		reason(stale, "unanswered")
 		sweep(stale, 3)
 		if open, err := s.OpenRoundsAddressedTo(ctx, o, c, front); err != nil || len(open) != 0 {
 			t.Fatal(open, err)
@@ -326,6 +338,7 @@ fmt.Println(choir.Records()[0].Body,err,string(page))`, "timeout_ms": 15000}))
 	replyNext := wake()
 	f.PredecessorEditionID, f.EditionID = "reconsidered", "still-old"
 	reply(replyNext)
+	reason(stale, "pending_export")
 	sweep(stale, 4) // A newer decision is still awaiting export.
 	apply()
 	sweep(stale, 5)
