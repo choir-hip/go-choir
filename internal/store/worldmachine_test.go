@@ -291,3 +291,48 @@ func TestStoreWorldMachineSnapshotCacheResetsOnReopen(t *testing.T) {
 		t.Fatalf("stale snapshot cache survived Reopen: %+v", snap.Entities)
 	}
 }
+
+func TestWorldMachineSubbeatSharedAcrossHandlesAndProjection(t *testing.T) {
+	h := newTapeHarness(t)
+	ctx := t.Context()
+	owner, computer := "owner-routing", "computer-routing"
+	check := func(topic, want string) {
+		t.Helper()
+		got, err := h.store.WorldMachine(owner, computer).ResolveSubbeat(ctx, []string{topic})
+		if err != nil || got != want {
+			t.Fatalf("%s routed to %q, %v, want %q", topic, got, err, want)
+		}
+	}
+	desk := func(slug string) objectgraph.Object {
+		t.Helper()
+		id := worldmachine.NewsroomBeatEntityID(slug)
+		o := wmBatchObject(t, owner, computer, id, time.Now().UTC())
+		var err error
+		o.Body, err = json.Marshal(worldmachine.Entity{ID: id, Kind: worldmachine.EntityDesk, Label: slug, CreatedAt: o.CreatedAt, ParentEntityID: worldmachine.NewsroomFrontEntityID, Metadata: map[string]string{worldmachine.NewsroomTopicsKey: slug}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.Metadata, err = objectgraph.NormalizeMetadata(map[string]any{"wm_id": id, "entity_kind": "desk"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.ContentHash = objectgraph.ContentHash(o.ObjectKind, o.Body, o.Metadata)
+		return o
+	}
+	check("space", "")
+	// Bypass the observer once. A second handle that reloads would see this desk.
+	if err := objectgraph.NewSQLStore(h.store.db).PutObject(objectgraph.WithWriter(ctx, objectgraph.WriterKernel), desk("space")); err != nil {
+		t.Fatal(err)
+	}
+	check("space", "")
+	o := desk("science")
+	body, err := json.Marshal(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.AppendProjectionOps(ctx, []computerevent.ProjectionOp{{Kind: computerevent.ProjectionOpObject, CanonicalID: o.CanonicalID, Body: body}}); err != nil {
+		t.Fatal(err)
+	}
+	check("science", "science")
+	check("space", "space")
+}

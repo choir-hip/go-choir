@@ -2,8 +2,10 @@ package worldmachine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,10 +36,12 @@ const (
 // changes. AcquireShared holders count down when they call release; GetShared
 // holders cannot, so what they hold is held for good.
 type SnapshotCache struct {
-	mu      sync.Mutex
-	entries map[Scope]*snapshotCacheEntry
-	gens    map[Scope]uint64
-	writers map[Scope]*sync.Mutex
+	mu              sync.Mutex
+	entries         map[Scope]*snapshotCacheEntry
+	gens            map[Scope]uint64
+	writers         map[Scope]*sync.Mutex
+	beatRouting     map[Scope]*beatRoutingEntry
+	beatRoutingGens map[Scope]uint64
 }
 
 type snapshotCacheEntry struct {
@@ -82,6 +86,9 @@ func (c *SnapshotCache) Reset() {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for scope := range c.beatRouting {
+		c.invalidateBeatRoutingLocked(scope)
+	}
 	for scope, e := range c.entries {
 		c.gens[scope]++
 		e.reset = true
@@ -100,6 +107,7 @@ func (c *SnapshotCache) Invalidate(scope Scope) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.invalidateBeatRoutingLocked(scope)
 	c.invalidateLocked(scope)
 }
 
@@ -129,15 +137,20 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	}
 	c.mu.Lock()
 	_, cached := c.entries[scope]
+	routing := c.beatRouting[scope]
 	gen := c.gens[scope]
 	c.mu.Unlock()
 	// An entry created after this check loads after the commit, so it already
 	// holds these objects.
-	if !cached {
+	if !cached && routing == nil {
 		return
 	}
 	// Decode everything first: a snapshot is never left half applied.
-	ops := make([]snapshotOp, 0, len(objs))
+	var ops []snapshotOp
+	if cached {
+		ops = make([]snapshotOp, 0, len(objs))
+	}
+	var dropSnapshot, dropRouting bool
 	var touched snapshotMaps
 	var inv derivedInv
 	hasGroundTarget := false
@@ -145,10 +158,23 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		if obj.OwnerID != scope.OwnerID || obj.ComputerID != scope.ComputerID || !isSnapshotKind(obj.ObjectKind) {
 			continue
 		}
+		routingKind := obj.ObjectKind == KindEntity || obj.ObjectKind == KindEvent
+		if (!cached || dropSnapshot) && (routing == nil || dropRouting || !routingKind) {
+			continue
+		}
 		op, err := decodeSnapshotOp(obj)
 		if obj.Tombstone || err != nil {
-			c.Invalidate(scope)
-			return
+			// A bad backing drops only the full snapshot. Keep looking
+			// for routing writes later in this batch.
+			dropSnapshot = true
+			dropRouting = dropRouting || routingKind
+			continue
+		}
+		if routing != nil && !dropRouting && routingKind && op.affectsBeatRouting(obj.Metadata) {
+			dropRouting = true
+		}
+		if !cached || dropSnapshot {
+			continue
 		}
 		ops = append(ops, op)
 		touched |= op.maps
@@ -167,7 +193,7 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			hasGroundTarget = true
 		}
 	}
-	if len(ops) == 0 {
+	if len(ops) == 0 && !dropSnapshot && !dropRouting {
 		return
 	}
 	if touched&(mapSources|mapBackings) != 0 {
@@ -176,10 +202,21 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// The narrow index can be warm even when the full snapshot is cold.
+	if dropRouting && routing != nil && c.beatRouting[scope] == routing {
+		c.invalidateBeatRoutingLocked(scope)
+	}
+	if !cached {
+		return
+	}
 	// A Reset or invalidation while decoding means these objects may belong
 	// to a replaced database; any entry created since loads for itself.
 	e, ok := c.entries[scope]
 	if !ok || c.gens[scope] != gen {
+		return
+	}
+	if dropSnapshot {
+		c.invalidateLocked(scope)
 		return
 	}
 	select {
@@ -605,4 +642,125 @@ func copyMap[K comparable, V any](m map[K]V) map[K]V {
 		out[k] = v
 	}
 	return out
+}
+
+// SQLite can select the first occurrence of a key while encoding/json
+// keeps the last. Treat ambiguous routing fields as a reason to reload.
+type routingField struct {
+	value string
+	seen  bool
+}
+
+func (f *routingField) UnmarshalJSON(raw []byte) error {
+	if f.seen {
+		return errors.New("duplicate beat routing field")
+	}
+	f.seen = true
+	return json.Unmarshal(raw, &f.value)
+}
+
+// Called only for entities and events. A cold read filters headers with
+// objectgraph.beatRoutingSQL, so either the body or the header can evict.
+func (op snapshotOp) affectsBeatRouting(metadata json.RawMessage) bool {
+	if op.deskEntity {
+		return true
+	}
+	if op.newEvent != nil {
+		e := op.newEvent.Envelope
+		if isBeatRoutingEvent(e.Stroke, e.AuthorEntityID) {
+			return true
+		}
+	}
+	var m struct {
+		Entity routingField `json:"entity_kind"`
+		Stroke routingField `json:"stroke"`
+		Author routingField `json:"author_entity_id"`
+	}
+	if json.Unmarshal(metadata, &m) != nil {
+		return true // SQL includes missing and malformed headers.
+	}
+	if op.newEvent == nil {
+		return EntityKind(m.Entity.value) == EntityDesk
+	}
+	return isBeatRoutingEvent(Stroke(m.Stroke.value), m.Author.value)
+}
+
+func isBeatRoutingEvent(stroke Stroke, author string) bool {
+	return stroke == StrokeOutcome && author == NewsroomFrontEntityID ||
+		(stroke == StrokeOutcome || stroke == StrokeForecast) && strings.HasPrefix(author, NewsroomBeatPrefix)
+}
+
+type beatRoutingEntry struct {
+	gen    uint64
+	done   chan struct{}
+	cancel context.CancelFunc
+	reset  bool
+	idx    *newsroomIndex
+	err    error
+}
+
+func (c *SnapshotCache) invalidateBeatRoutingLocked(scope Scope) {
+	if e := c.beatRouting[scope]; e != nil {
+		c.beatRoutingGens[scope]++
+		e.reset = true
+		e.cancel()
+		delete(c.beatRouting, scope)
+	}
+}
+
+// getBeatRoutingIndex shares an immutable index independently of the full
+// snapshot. Each caller owns its wait, including the caller starting the scan.
+func (c *SnapshotCache) getBeatRoutingIndex(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*newsroomIndex, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if c.beatRouting == nil {
+			c.beatRouting = make(map[Scope]*beatRoutingEntry)
+			c.beatRoutingGens = make(map[Scope]uint64)
+		}
+		e := c.beatRouting[scope]
+		if e == nil {
+			loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotLoadTimeout)
+			e = &beatRoutingEntry{gen: c.beatRoutingGens[scope], done: make(chan struct{}), cancel: cancel}
+			c.beatRouting[scope] = e
+			go c.runBeatRoutingLoad(loadCtx, scope, e, load)
+		}
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-e.done:
+		}
+		c.mu.Lock()
+		reset := e.reset
+		c.mu.Unlock()
+		if !reset {
+			return e.idx, e.err
+		}
+	}
+}
+
+func (c *SnapshotCache) runBeatRoutingLoad(ctx context.Context, scope Scope, e *beatRoutingEntry, load func(context.Context) (*Snapshot, error)) {
+	defer func() {
+		if r := recover(); r != nil {
+			e.err = fmt.Errorf("%w: %v", errSnapshotLoadPanicked, r)
+		}
+		e.cancel()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.beatRouting[scope] != e || c.beatRoutingGens[scope] != e.gen {
+			e.reset = true
+		} else if e.err != nil {
+			delete(c.beatRouting, scope)
+		}
+		close(e.done)
+	}()
+	snap, err := load(ctx)
+	if err != nil {
+		e.err = err
+		return
+	}
+	e.idx = buildRoutingIndex(snap)
 }

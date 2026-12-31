@@ -1971,9 +1971,28 @@ func (s *Store) ResolveSubbeat(ctx context.Context, topics []string) (string, er
 	if err := s.checkReady(); err != nil {
 		return "", err
 	}
-	objects, err := s.backend.LoadBeatRouting(ctx, s.scope.OwnerID, s.scope.ComputerID)
+	if s.cache == nil {
+		snap, err := s.loadBeatRouting(ctx)
+		if err != nil {
+			return "", err
+		}
+		_, slug := ResolveBeatForSnapshot(snap, topics, nil)
+		return slug, nil
+	}
+	idx, err := s.cache.getBeatRoutingIndex(ctx, s.scope, s.loadBeatRouting)
 	if err != nil {
 		return "", err
+	}
+	// ResolveBeat only reads the precomputed subtree and lifecycle maps.
+	// Never use this shared index for lazy lesson or source lookups.
+	_, slug := ResolveBeat(idx, topics, nil)
+	return slug, nil
+}
+
+func (s *Store) loadBeatRouting(ctx context.Context) (*Snapshot, error) {
+	objects, err := s.backend.LoadBeatRouting(ctx, s.scope.OwnerID, s.scope.ComputerID)
+	if err != nil {
+		return nil, err
 	}
 	snap := &Snapshot{Entities: map[string]Entity{}, Events: map[string]Event{}}
 	for _, obj := range objects {
@@ -1982,10 +2001,9 @@ func (s *Store) ResolveSubbeat(ctx context.Context, topics []string) (string, er
 		}
 		apply, _, err := decodeSnapshotObject(obj)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		apply(snap)
 	}
-	_, slug := ResolveBeatForSnapshot(snap, topics, nil)
-	return slug, nil
+	return snap, nil
 }

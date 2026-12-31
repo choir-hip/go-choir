@@ -302,6 +302,7 @@ type snapshotOp struct {
 	newEvent       *Event
 	groundTargetID string
 	beatEntity     bool // a beat or story entity
+	deskEntity     bool // decoded entity body identifies a desk
 }
 
 // decodeSnapshotObject decodes one live world-machine object into the change
@@ -322,6 +323,7 @@ func decodeSnapshotOp(obj objectgraph.Object) (snapshotOp, error) {
 		return snapshotOp{
 			apply:      func(snap *Snapshot) { snap.Entities[e.ID] = e },
 			maps:       mapEntities,
+			deskEntity: e.Kind == EntityDesk,
 			beatEntity: IsNewsroomBeat(e.ID) || IsNewsroomStory(e.ID),
 		}, nil
 	case KindSource:
