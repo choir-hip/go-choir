@@ -165,7 +165,7 @@ test('the landing is the site root only: never a deep link, an app launch or ano
   assert.equal(isLandingAddress(''), true);
   assert.equal(isLandingAddress('/', '?utm_source=x'), true);
   assert.equal(isLandingAddress('/', '?app=email&draft=1'), false);
-  for (const path of ['/pub/texture/x', '/privacy', '/terms', '/support', '/auth/login', '/read/x', '/recover', '/device', '/signin/email', '/autopaper', '/account/delete']) {
+  for (const path of ['/pub/texture/x', '/privacy', '/terms', '/support', '/contact', '/auth/login', '/read/x', '/recover', '/device', '/signin/email', '/autopaper', '/account/delete']) {
     assert.equal(isLandingAddress(path), false, path);
   }
 });

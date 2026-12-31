@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { parseLegalMarkdown } from './legal-markdown.js';
 
-  export let kind: 'privacy' | 'terms' | 'support' = 'privacy';
+  export let kind: 'privacy' | 'terms' | 'support' | 'contact' = 'privacy';
 
   type LegalSegment =
     | { kind: 'text'; text: string }
@@ -21,6 +21,7 @@
     privacy: { title: 'Privacy Policy', path: '/legal/privacy-policy.md' },
     terms: { title: 'Terms of Service', path: '/legal/terms-of-service.md' },
     support: { title: 'Support', path: '/legal/support.md' },
+    contact: { title: 'Contact', path: '/legal/contact.md' },
   };
 
   $: documentTitle = documents[kind].title;
@@ -46,6 +47,7 @@
       <a href="/privacy" aria-current={kind === 'privacy' ? 'page' : undefined}>Privacy</a>
       <a href="/terms" aria-current={kind === 'terms' ? 'page' : undefined}>Terms</a>
       <a href="/support" aria-current={kind === 'support' ? 'page' : undefined}>Support</a>
+      <a href="/contact" aria-current={kind === 'contact' ? 'page' : undefined}>Contact</a>
     </nav>
   </header>
 
@@ -56,6 +58,8 @@
       <h1>{documentTitle}</h1>
       {#if kind === 'support'}
         <p data-legal-error>Could not load this page. Write to 000@choir.news.</p>
+      {:else if kind === 'contact'}
+        <p data-legal-error>Could not load this page. Write to 000@choir.news or call +1 617 710 3740.</p>
       {:else}
         <p data-legal-error>Could not load this document. Contact privacy@choir.news or legal@choir.news.</p>
       {/if}

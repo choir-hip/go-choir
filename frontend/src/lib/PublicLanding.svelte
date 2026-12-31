@@ -888,7 +888,7 @@
 
       <footer class="pl-footer" data-landing-footer>
         <p>
-          <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
+          <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a>
         </p>
         <p class="pl-footer-note">Stories are written by Autopaper's agent desks from cited sources. Choosing an edition asks the published stories; it costs no model call.</p>
       </footer>

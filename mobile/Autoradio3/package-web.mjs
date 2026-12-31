@@ -87,7 +87,7 @@ export function keyboardLayout(win) {
 // Read root and legacy bookmarks cleanly. Never reinterpret an account
 // fragment as a public navigation request.
 function previewAddress(location) {
-  const path=(location.pathname.replace(/^\/exact3(?=\/|$)/,'') || '/').replace(/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read|radio)[/]$/,'/$1')
+  const path=(location.pathname.replace(/^\/exact3(?=\/|$)/,'') || '/').replace(/^[/](privacy|terms|support|contact|recover|signin[/]email|paper|shows|read|radio)[/]$/,'/$1')
   if(path==='/radio'){
     const params=new URLSearchParams(location.search)
     params.set('app','1')
@@ -132,7 +132,7 @@ function previewAddress(location) {
         return '/read?page='+encodeURIComponent('/pub/texture/'+slug+(match[2]||''))
     } catch { /* An invalid escape cannot name a publication. */ }
   }
-  return root||/^[/](privacy|terms|support|recover|signin[/]email|paper|shows|read)$/.test(path)?path+location.search:'/'
+  return root||/^[/](privacy|terms|support|contact|recover|signin[/]email|paper|shows|read)$/.test(path)?path+location.search:'/'
 }
 
 function historyAddress(url, published, hash) {

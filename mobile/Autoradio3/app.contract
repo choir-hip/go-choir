@@ -410,6 +410,7 @@ routes nav:
     privacy "/privacy"
     terms "/terms"
     support "/support"
+    contact "/contact"
     reader "/read" ?page: string = ""
 
 fn clock(seconds: number) -> string:
@@ -869,7 +870,7 @@ component App:
   action checkBrowser:
     if (account?.state ?? "") != "deleting":
       accountRequest("check")
-  derive policyOpen = top(nav).name == "privacy" || top(nav).name == "terms" || top(nav).name == "support"
+  derive policyOpen = top(nav).name == "privacy" || top(nav).name == "terms" || top(nav).name == "support" || top(nav).name == "contact"
   resource policyLines = publicPolicy(top(nav).name) when policyOpen as shape PolicyLine[] else empty()
   state sawSignedIn = false
   state enteredApp = false
@@ -965,6 +966,8 @@ component App:
         nav = push(nav, path("terms"))
       elif name == "support":
         nav = push(nav, path("support"))
+      elif name == "contact":
+        nav = push(nav, path("contact"))
   task initialAccount when !policyOpen && page.visibilityState != "hidden":
     after(1, checkBrowser)
   action finishLinkRoute:
@@ -3518,8 +3521,8 @@ component App:
           column width="100%" max-width=720 margin="0px auto" padding="10px 20px 70px" gap=16 box-sizing="border-box":
             row width="100%" align-items="center" gap=14 flex-wrap="wrap":
               button "Choir" press=finishLinkRoute testId="policy-home" appearance="none" min-height=44 color=theme.accent font-weight=700
-              for keyName in ["privacy", "terms", "support"] key=keyName:
-                button (keyName == "privacy" ? "Privacy" : keyName == "terms" ? "Terms" : "Support") testId=`policy-${keyName}` press=readPolicy(keyName) min-height=44 appearance="none" color=(keyName == top(nav).name ? theme.accent : theme.fg) font-weight=(keyName == top(nav).name ? 700 : 400)
+              for keyName in ["privacy", "terms", "support", "contact"] key=keyName:
+                button (keyName == "privacy" ? "Privacy" : keyName == "terms" ? "Terms" : keyName == "support" ? "Support" : "Contact") testId=`policy-${keyName}` press=readPolicy(keyName) min-height=44 appearance="none" color=(keyName == top(nav).name ? theme.accent : theme.fg) font-weight=(keyName == top(nav).name ? 700 : 400)
             column width="100%" gap=14 testId="policy-body":
               for line, n in policyLines key=n:
                 if line.kind.startsWith("h"):
@@ -3666,6 +3669,8 @@ component App:
                   button "Privacy" press=readPolicy("privacy") testId="landing-privacy" appearance="none" min-height=40 color=theme.accent font-size=14
                   text "·" color=theme.muted font-size=14 aria-hidden=true
                   button "Terms" press=readPolicy("terms") testId="landing-terms" appearance="none" min-height=40 color=theme.accent font-size=14
+                  text "·" color=theme.muted font-size=14 aria-hidden=true
+                  button "Contact" press=readPolicy("contact") testId="landing-contact" appearance="none" min-height=40 color=theme.accent font-size=14
                 text "Stories are written by Autopaper's agent desks from cited sources. Choosing an edition asks the published stories; it costs no model call." font-size=13 color=theme.muted text-align="center" max-width=680 line-height=1.45
 
               column id="landing-desktop" testId="landing-desktop" width="100%" gap=12 padding="16px 0px 4px":

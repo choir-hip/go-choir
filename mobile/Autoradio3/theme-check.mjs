@@ -141,7 +141,7 @@ try {
      const sensitive=[]
      const watch=r=>{if(/^\/(auth|api\/compute)\//.test(new URL(r.url()).pathname))sensitive.push(new URL(r.url()).pathname)}
      page.on('request',watch)
-     for(const [route,file] of [['privacy','privacy-policy'],['terms','terms-of-service'],['support','support']]){
+     for(const [route,file] of [['privacy','privacy-policy'],['terms','terms-of-service'],['support','support'],['contact','contact']]){
        const blocks=parseLegalMarkdown(fs.readFileSync(new URL('../../frontend/public/legal/'+file+'.md',import.meta.url),'utf8'))
        for(const suffix of ['','/']){
          await page.goto(base+route+suffix)
@@ -157,7 +157,7 @@ try {
      await id('policy-privacy').click()
      await id('policy-body').getByRole('heading').first().filter({hasText:'Privacy Policy'}).waitFor()
      await page.goBack()
-     await id('policy-body').getByRole('heading').first().filter({hasText:'Support'}).waitFor()
+     await id('policy-body').getByRole('heading').first().filter({hasText:'Contact Choir'}).waitFor()
      await id('policy-home').click()
      await id('bar-now').waitFor()
      console.log('ok direct public documents match every published paragraph without an account')
