@@ -3,10 +3,12 @@ package objectgraph
 import (
 	"context"
 	"errors"
-	"github.com/yusefmosiah/go-choir/internal/dbx/dbxplan"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/dbx/dbxplan"
 )
 
 func TestStreamWorldMachine(t *testing.T) {
@@ -125,5 +127,66 @@ func TestStreamWorldMachineSnapshotAndPlan(t *testing.T) {
 	defer cancel()
 	if err := b.VisitScopeBodies(bounded, "o", "c", ks, func(Object) error { t.Fatal("slot bypassed"); return nil }); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
+	}
+}
+
+func TestGuardedStream(t *testing.T) {
+	w, r := openTestDBs(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := NewSQLStore(w).EnsureSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	k := ObjectKind("choir.wm_event")
+	writeObj(t, w, splitObj("a", k, "o", "before", "{}", time.Now()))
+	reader := NewSQLStore(r)
+	b := NewScopedBackend(reader)
+	var pressure atomic.Bool
+	reader.SetStreamGuard(func() func() error {
+		return func() error {
+			if pressure.Load() {
+				return ErrStreamWAL
+			}
+			return nil
+		}
+	})
+	reader.stream.poll = time.Millisecond
+	reader.stream.stall = 50 * time.Millisecond
+	run := func(c context.Context, v func(Object) error) error {
+		return b.VisitScopeBodies(c, "o", "c", []ObjectKind{k}, v)
+	}
+	for _, mode := range []string{"pressure", "stall", "timeout", "success"} {
+		t.Run(mode, func(t *testing.T) {
+			c := ctx
+			var want error
+			switch mode {
+			case "pressure":
+				want = ErrStreamWAL
+			case "stall":
+				want = ErrStreamStalled
+			case "timeout":
+				var stop context.CancelFunc
+				c, stop = context.WithTimeout(ctx, 20*time.Millisecond)
+				defer stop()
+				want = context.DeadlineExceeded
+			}
+			err := run(c, func(o Object) error {
+				if mode == "success" {
+					short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+					defer stop()
+					_, e := reader.ReadObjectSnapshotFiltered(short, "o", "c", []ObjectKind{k}, nil)
+					return e
+				}
+				if mode == "pressure" {
+					pressure.Store(true)
+				}
+				time.Sleep(90 * time.Millisecond)
+				return nil
+			})
+			pressure.Store(false)
+			if !errors.Is(err, want) {
+				t.Fatalf("got %v want %v", err, want)
+			}
+		})
 	}
 }

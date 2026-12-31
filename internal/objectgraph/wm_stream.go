@@ -3,10 +3,12 @@ package objectgraph
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -67,11 +69,24 @@ func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer st
 	defer func() {
 		outcome := "ok"
 		if result != nil {
-			outcome = classifySnapshotFailureErr(ctx, result)
+			switch {
+			case errors.Is(result, ErrStreamWAL):
+				outcome = "wal_pressure"
+			case errors.Is(result, ErrStreamStalled):
+				outcome = "stalled"
+			default:
+				outcome = classifySnapshotFailureErr(ctx, result)
+			}
 		}
-		log.Printf("objectgraph: scope body scan rows=%d elapsed=%s success=%t slot_wait=%s phase=%s outcome=%s", count, time.Since(start).Round(time.Millisecond), phase == "done", slotWait.Round(time.Millisecond), phase, outcome)
+		log.Printf("objectgraph: scope body scan rows=%d elapsed=%s success=%t slot_wait=%s phase=%s outcome=%s", count, time.Since(start).Round(time.Millisecond), phase == "done" && result == nil, slotWait.Round(time.Millisecond), phase, outcome)
 	}()
-	release, err := s.acquireSnapshotSlot(ctx)
+	var release func()
+	var err error
+	if s.stream != nil {
+		release, err = acquireReadSlot(ctx, s.stream.slot)
+	} else {
+		release, err = s.acquireSnapshotSlot(ctx)
+	}
 	slotWait = time.Since(start)
 	if err != nil {
 		return err
@@ -83,6 +98,24 @@ func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer st
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+	}
+	var progress atomic.Uint64
+	var check func() error
+	if s.stream != nil {
+		phase = "guard"
+		check = s.stream.newCheck()
+		if err := check(); err != nil {
+			return err
+		}
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		defer func() {
+			if cause := context.Cause(ctx); cause != nil {
+				result = cause
+			}
+		}()
+		defer s.stream.watch(ctx, cancel, &progress, check)()
 	}
 	phase = "begin"
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -107,6 +140,7 @@ func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer st
 				err = fmt.Errorf("%w: %s", ErrMissingBody, o.CanonicalID)
 				break
 			}
+			progress.Add(1)
 			if o.Tombstone {
 				continue
 			}
@@ -125,6 +159,13 @@ func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer st
 		}
 		if err != nil {
 			return fmt.Errorf("scope body scan after %d rows in %s: %w", count, time.Since(start).Round(time.Millisecond), err)
+		}
+	}
+	if check != nil {
+		phase = "guard"
+		// The final sample must not race a periodic check.
+		if err := check(); err != nil {
+			return err
 		}
 	}
 	phase = "commit"

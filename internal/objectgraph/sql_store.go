@@ -343,6 +343,7 @@ type SQLStore struct {
 	// One at a time still leaves the rest of the read pool for /health and
 	// point reads.
 	snapshotSem    chan struct{}
+	stream         *streamGuard
 	beforeSnapshot func(context.Context)
 	// snapshotFailureSink is a per-store test seam for capturing failure-only
 	// ReadObjectSnapshotFiltered aggregate timings without global hooks or
@@ -565,9 +566,13 @@ func (s *SQLStore) acquireSnapshotSlot(ctx context.Context) (func(), error) {
 	if s.snapshotSem == nil {
 		s.snapshotSem = make(chan struct{}, 1)
 	}
+	return acquireReadSlot(ctx, s.snapshotSem)
+}
+
+func acquireReadSlot(ctx context.Context, slot chan struct{}) (func(), error) {
 	select {
-	case s.snapshotSem <- struct{}{}:
-		return func() { <-s.snapshotSem }, nil
+	case slot <- struct{}{}:
+		return func() { <-slot }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

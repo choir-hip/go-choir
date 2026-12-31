@@ -274,6 +274,7 @@ func openStore(dbPath string) (*Store, error) {
 	if s.readDB != nil {
 		s.ogReadStore = objectgraph.NewSQLStore(s.readDB)
 		s.ogReadStore.SetBeforeSnapshot(s.offerSnapshotGap)
+		s.ogReadStore.SetStreamGuard(worldStreamGuard(s.statePath, worldStreamGrowth))
 		// Share the write store's validated derived-key families so the read
 		// pool uses the same index paths.
 		s.ogReadStore.ShareDerivedKeys(ogWriteStore)
@@ -471,6 +472,7 @@ func (s *Store) Reopen(path string) error {
 	s.ogReadStore = live.ogReadStore
 	if s.ogReadStore != nil {
 		s.ogReadStore.SetBeforeSnapshot(s.offerSnapshotGap)
+		s.ogReadStore.SetStreamGuard(worldStreamGuard(s.statePath, worldStreamGrowth))
 	}
 	s.storyIndexCache.reset()
 	s.resetWorldMachineSnapshotCache()

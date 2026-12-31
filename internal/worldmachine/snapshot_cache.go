@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +20,7 @@ const (
 	// 368,890 bodies had arrived at the old 90 s cutoff. Give the shared
 	// load time to warm the cache. Each waiter still owns its deadline.
 	snapshotLoadTimeout = 5 * time.Minute
-	// maxPendingWrites bounds the writes held for replay onto an in-flight
+	// maxPendingWrites bounds distinct destinations held for replay onto an in-flight
 	// load; past it the load is dropped from the cache.
 	maxPendingWrites = 4096
 )
@@ -51,7 +52,7 @@ type snapshotCacheEntry struct {
 	snap   *Snapshot
 	err    error
 	// pending holds writes committed while the load was in flight.
-	pending []func(*Snapshot)
+	pending *Snapshot
 	// structRef and mapRefs count the holders of snap and of each of its
 	// maps. A map carried over to a newer snapshot keeps its ref, so a
 	// release of an older version only ever lowers what that version held.
@@ -308,12 +309,19 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 		}
 		e.snap.derived = e.snap.derived.refreshForCollisions(e.snap, inv, addedCols, removedColIDs)
 	default:
-		if len(e.pending)+len(ops) > maxPendingWrites {
-			c.invalidateLocked(scope)
-			return
+		// Each op assigns one map key (including its paired backing hash).
+		// Apply in commit order to a private overlay so hot keys cost one
+		// entry even across a long cold scan.
+		if e.pending == nil {
+			e.pending = newWorldSnapshot()
 		}
+		p := e.pending
 		for _, op := range ops {
-			e.pending = append(e.pending, op.apply)
+			op.apply(p)
+			if len(p.Entities)+len(p.Sources)+len(p.Events)+len(p.Backings)+len(p.Citations)+len(p.Supersessions)+len(p.Settlements) > maxPendingWrites {
+				c.invalidateLocked(scope)
+				return
+			}
 		}
 	}
 }
@@ -432,7 +440,7 @@ func (c *SnapshotCache) view(scope Scope, fn func(*Snapshot)) bool {
 // cancellation; each caller, the first included, stops waiting when its own
 // ctx ends. The returned snapshot is a clone safe for the caller to mutate.
 func (c *SnapshotCache) GetOrLoad(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*Snapshot, error) {
-	snap, _, err := c.get(ctx, scope, load, getClone)
+	snap, _, err := c.get(ctx, scope, load, getClone, snapshotLoadTimeout)
 	return snap, err
 }
 
@@ -440,7 +448,7 @@ func (c *SnapshotCache) GetOrLoad(ctx context.Context, scope Scope, load func(co
 // gets the same snapshot, which it must not mutate. It is held for good, so
 // the next write copies the maps it touches; prefer AcquireShared.
 func (c *SnapshotCache) GetShared(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*Snapshot, error) {
-	snap, _, err := c.get(ctx, scope, load, getPinned)
+	snap, _, err := c.get(ctx, scope, load, getPinned, snapshotLoadTimeout)
 	return snap, err
 }
 
@@ -450,7 +458,7 @@ func (c *SnapshotCache) GetShared(ctx context.Context, scope Scope, load func(co
 // any of its maps, past release. release is never nil and only its first call
 // counts.
 func (c *SnapshotCache) AcquireShared(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*Snapshot, func(), error) {
-	return c.get(ctx, scope, load, getAcquire)
+	return c.get(ctx, scope, load, getAcquire, snapshotLoadTimeout)
 }
 
 type getMode int
@@ -463,7 +471,7 @@ const (
 
 func noRelease() {}
 
-func (c *SnapshotCache) get(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error), mode getMode) (*Snapshot, func(), error) {
+func (c *SnapshotCache) get(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error), mode getMode, budget time.Duration) (*Snapshot, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, noRelease, err
 	}
@@ -490,7 +498,7 @@ func (c *SnapshotCache) get(ctx context.Context, scope Scope, load func(context.
 		}
 		e, ok := c.entries[scope]
 		if !ok {
-			loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotLoadTimeout)
+			loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 			e = &snapshotCacheEntry{gen: c.gens[scope], done: make(chan struct{}), cancel: cancel}
 			c.entries[scope] = e
 			go c.runLoad(loadCtx, scope, e, load)
@@ -559,8 +567,15 @@ func (c *SnapshotCache) runLoad(ctx context.Context, scope Scope, e *snapshotCac
 		defer c.mu.Unlock()
 		current := c.entries[scope] == e && c.gens[scope] == e.gen
 		if err == nil && current && snap != nil {
-			for _, apply := range e.pending {
-				apply(snap)
+			if p := e.pending; p != nil {
+				maps.Copy(snap.Entities, p.Entities)
+				maps.Copy(snap.Sources, p.Sources)
+				maps.Copy(snap.Events, p.Events)
+				maps.Copy(snap.Backings, p.Backings)
+				maps.Copy(snap.backingHashes, p.backingHashes)
+				maps.Copy(snap.Citations, p.Citations)
+				maps.Copy(snap.Supersessions, p.Supersessions)
+				maps.Copy(snap.Settlements, p.Settlements)
 			}
 			snap.derived = newSnapshotDerived(snap)
 		}

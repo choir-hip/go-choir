@@ -79,3 +79,21 @@ streaming measurement. Record slot wait and failure phase separately.
 Additional cache failures to exclude. A valid tombstone must invalidate
 even when its body decodes. A read commit failure must discard pending
 operations and retry from the concurrent writer's durable state.
+
+### Dec 31 21:19 UTC — streaming still discards progress
+
+On 795b4e84496c the first stream reached 535,155 of 1,570,935 rows in
+300.002 s, zero slot wait, phase scan, deadline exceeded. The 18 s sample
+had 5.96 CPU seconds, 52.68% Syscall6, with LoadBeatRouting and
+persistBeatIndexV2 active. This does not isolate a CPU cause. Linear
+projection gives 881 s. The shared timer guarantees repeated cold starts
+at this pace. Extending it alone pins WAL and queues unrelated readers.
+Splitting the transaction loses cross-kind consistency. Repeated updates
+can also exhaust the pending log despite a small set of changed keys.
+
+Failure list before the fix. Exclude a growing or already excessive WAL,
+low disk, stalled SQL, lost cancellation, partial publication, a blocked
+filtered reader, an extended beat budget and reload after repeated writes
+to one key. Keep distinct writes bounded. Prove concurrent writer isolation
+and retry with separate SQLite pools. Live throughput, memory during overlap,
+write mix and WAL growth over a full pass remain unknown.

@@ -195,7 +195,8 @@ func (s *Store) Snapshot(ctx context.Context) (*Snapshot, error) {
 		return nil, err
 	}
 	if s.cache != nil {
-		return s.cache.GetOrLoad(ctx, s.scope, s.loadSnapshot)
+		snap, _, err := s.cache.get(ctx, s.scope, s.loadSnapshot, getClone, s.snapshotBudget())
+		return snap, err
 	}
 	return s.loadSnapshot(ctx)
 }
@@ -222,7 +223,7 @@ func (s *Store) AcquireSharedSnapshot(ctx context.Context) (*Snapshot, func(), e
 		return nil, noRelease, err
 	}
 	if s.cache != nil {
-		return s.cache.AcquireShared(ctx, s.scope, s.loadSnapshot)
+		return s.cache.get(ctx, s.scope, s.loadSnapshot, getAcquire, s.snapshotBudget())
 	}
 	snap, err := s.loadSnapshot(ctx)
 	return snap, noRelease, err
@@ -254,25 +255,26 @@ func (s *Store) SharedSnapshot(ctx context.Context) (*Snapshot, error) {
 		return nil, err
 	}
 	if s.cache != nil {
-		return s.cache.GetShared(ctx, s.scope, s.loadSnapshot)
+		snap, _, err := s.cache.get(ctx, s.scope, s.loadSnapshot, getPinned, s.snapshotBudget())
+		return snap, err
 	}
 	return s.loadSnapshot(ctx)
+}
+
+func (s *Store) snapshotBudget() time.Duration {
+	// 535,155 rows in 300 s on Paper implies 881 s for 1,570,935.
+	// Allow a slower tail and slot wait only on a monitored SQL reader.
+	if s.backend.GuardedStream() {
+		return 25 * time.Minute
+	}
+	return snapshotLoadTimeout
 }
 
 func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 	if err := s.checkReady(); err != nil {
 		return nil, err
 	}
-	snap := &Snapshot{
-		Entities:      make(map[string]Entity),
-		Sources:       make(map[string]Source),
-		Events:        make(map[string]Event),
-		Backings:      make(map[string]Backing),
-		Citations:     make(map[string]Citation),
-		Supersessions: make(map[string]string),
-		Settlements:   make(map[string]HorizonSettlement),
-		backingHashes: make(map[string]string),
-	}
+	snap := newWorldSnapshot()
 	// Each kind populates disjoint maps. Within a kind keep canonical
 	// order for duplicate citation keys. Publish only after the read commits.
 	err := s.backend.VisitScopeBodies(ctx, s.scope.OwnerID, s.scope.ComputerID, allWorldMachineKinds, func(obj objectgraph.Object) error {
@@ -1939,4 +1941,17 @@ func (s *Store) settleAtHorizonInternal(ctx context.Context, forecastEventID str
 		return settlement, witnessSummary, nil
 	}
 	return HorizonSettlement{}, prominenceWitnessSummary{}, fmt.Errorf("%w: settlement raced with concurrent supersession on %s", ErrConflict, forecastEventID)
+}
+
+func newWorldSnapshot() *Snapshot {
+	return &Snapshot{
+		Entities:      make(map[string]Entity),
+		Sources:       make(map[string]Source),
+		Events:        make(map[string]Event),
+		Backings:      make(map[string]Backing),
+		Citations:     make(map[string]Citation),
+		Supersessions: make(map[string]string),
+		Settlements:   make(map[string]HorizonSettlement),
+		backingHashes: make(map[string]string),
+	}
 }

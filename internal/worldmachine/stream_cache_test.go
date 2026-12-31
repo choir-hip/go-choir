@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,5 +139,70 @@ func TestStreamCache(t *testing.T) {
 				t.Fatalf("read commits=%d want %d", got, want)
 			}
 		})
+	}
+}
+
+func TestStreamCacheRepeatedWrites(t *testing.T) {
+	c := NewSnapshotCache()
+	scope := Scope{OwnerID: "o", ComputerID: "c"}
+	loads := 0
+	snap, err := c.GetShared(t.Context(), scope, func(ctx context.Context) (*Snapshot, error) {
+		loads++
+		if loads == 1 {
+			for i := 0; i <= maxPendingWrites; i++ {
+				body := []byte(`{"id":"a","label":"old"}`)
+				if i == maxPendingWrites {
+					body = []byte(`{"id":"a","label":"new"}`)
+				}
+				c.ApplyObjects(scope, []objectgraph.Object{{OwnerID: "o", ComputerID: "c", ObjectKind: KindEntity, Body: body}})
+			}
+		}
+		return &Snapshot{Entities: map[string]Entity{}}, nil
+	})
+	if err != nil || loads != 1 || snap.Entities["a"].Label != "new" {
+		t.Fatalf("loads=%d err=%v", loads, err)
+	}
+}
+
+func TestStreamCacheBudgets(t *testing.T) {
+	db := dbxtest.SQLite(t)
+	r, w := objectgraph.NewSQLStore(db.Read), objectgraph.NewSQLStore(db.Write)
+	cache := NewSnapshotCache()
+	scope := Scope{OwnerID: "owner", ComputerID: "computer"}
+	wm := NewStoreReadWrite(r, w, scope, cache)
+	if wm.snapshotBudget() != 5*time.Minute {
+		t.Fatal("extended unguarded reader")
+	}
+	r.SetStreamGuard(func() func() error { return func() error { return nil } })
+	if wm.snapshotBudget() != 25*time.Minute {
+		t.Fatal("missing cold budget")
+	}
+	var remaining time.Duration
+	stop := errors.New("observed routing budget")
+	_, err := cache.getBeatRoutingIndex(t.Context(), scope, func(ctx context.Context) (*Snapshot, error) {
+		d, _ := ctx.Deadline()
+		remaining = time.Until(d)
+		return nil, stop
+	})
+	if !errors.Is(err, stop) || remaining < 4*time.Minute || remaining > 5*time.Minute {
+		t.Fatal(err, remaining)
+	}
+}
+
+func TestStreamCacheDistinctWriteBound(t *testing.T) {
+	cache := NewSnapshotCache()
+	scope := Scope{OwnerID: "o", ComputerID: "c"}
+	loads := 0
+	snap, err := cache.GetShared(t.Context(), scope, func(ctx context.Context) (*Snapshot, error) {
+		loads++
+		if loads == 1 {
+			for i := 0; i <= maxPendingWrites; i++ {
+				cache.ApplyObjects(scope, []objectgraph.Object{{OwnerID: "o", ComputerID: "c", ObjectKind: KindEntity, Body: []byte(fmt.Sprintf(`{"id":"entity-%d"}`, i))}})
+			}
+		}
+		return newWorldSnapshot(), nil
+	})
+	if err != nil || loads != 2 || len(snap.Entities) != 0 {
+		t.Fatalf("loads=%d err=%v", loads, err)
 	}
 }
