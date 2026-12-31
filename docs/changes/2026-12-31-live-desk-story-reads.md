@@ -7,7 +7,14 @@ What: Bare desk routes, desk Textures and paginated desk lists resolve each sele
 
 Why: A correction should appear without another editorial pass. Cursors retain the edition and advance by original rank so a removal on a previous page cannot skip a surviving story.
 
-Proof: Nix platform fixtures cover a legacy Front with a child, updated stories, category and subbeat reads, immutable history, missing and mismatched versions, and archival between pages. Staging v7 is not proved.
+Proof: Nix platform fixtures cover a legacy Front with a child, updated stories, category and subbeat reads, immutable history, missing and mismatched versions, and archival between pages. On December 31 at 21:13 UTC staging and Paper ran 795b4e84496c.
+The existing Front v7 went from twelve versioned sources to three bare
+story sources and no child blocks on the live route. Explicit /v7 retained
+twelve versioned sources and one signature. Across Front and all ten
+sections from the public directory, 46 placements matched the bare route's
+current permalink. Desk entries, transclusion targets, list order and
+bundle references agreed. See claim 20261231T1932Z-live-front-read.
+This proves link resolution only. Front's newest story was 261 minutes old.
 
 Replaced: Replaying saved story pins and child desk blocks on bare Front reads. A blocked latest version removes its slot without fallback or refill.
 
