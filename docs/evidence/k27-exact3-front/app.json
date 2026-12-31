@@ -1,0 +1,5 @@
+{
+  "name": "Front",
+  "app": {"name": "Front", "id": "dev.choir.front"},
+  "event_streams": {"event": {"on_event": "receive"}}
+}

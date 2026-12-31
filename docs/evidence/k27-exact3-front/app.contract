@@ -1,0 +1,38 @@
+// A candidate carries the resolved public part and its provenance together.
+type Candidate = {
+  publication: string, revision: string, part: string,
+  beat: string, beatRevision: string, body: string,
+  impact: number, hour: number, allowed: bool,
+}
+type Snapshot = { cutoff: number, hour: number, rows: Candidate[] }
+
+source changes() -> Snapshot:
+  url "https://front.invalid/snapshots"
+
+fn score(item: Candidate, hour: number) -> number:
+  item.impact + (hour - item.hour < 3 ? 2 : 0)
+
+fn front(input: Snapshot) -> Candidate[]:
+  let eligible = input.rows.filter(r => r.allowed && r.hour <= input.hour && r.publication != "rumor")
+  let reserved = input.hour < 12
+  let lead = eligible.filter(r => reserved && r.publication == "river")
+  let rest = eligible.filter(r => !reserved || r.publication != "river")
+  let ties = sortBy(rest, r => r.publication)
+  lead.concat(sortBy(ties, r => score(r, input.hour), "desc"))
+
+component Front:
+  resource event = changes() as shape Snapshot
+  state snapshot = Snapshot(cutoff=0, hour=0, rows=[])
+  action receive:
+    snapshot = event
+  derive ordered = front(snapshot)
+  derive pins = ordered.map(r => `${r.publication}@${r.revision}`).join(" ")
+  view:
+    column:
+      text "Front"
+      text `Cutoff ${snapshot.cutoff} · Hour ${snapshot.hour}`
+      text pins testId="order"
+      for item, i in ordered key=item.publication:
+        column:
+          text `${item.beat}@${item.beatRevision} / ${item.publication}@${item.revision}#${item.part}` testId=`pin-${i}`
+          text item.body testId=`part-${i}` font-size=(i == 0 ? 24 : 16)

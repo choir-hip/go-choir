@@ -1,0 +1,50 @@
+test "Offline editor, arrival, correction and withdrawal":
+  answer events "event" with [at 0 {"cutoff":1,"hour":10,"rows":[{"publication":"rumor","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":99,"hour":10,"allowed":true,"body":"Excluded"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"},{"publication":"river","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":1,"hour":1,"allowed":true,"body":"River watch"}]}, at 10 {"cutoff":2,"hour":10,"rows":[{"publication":"rumor","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":99,"hour":10,"allowed":true,"body":"Excluded"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"},{"publication":"river","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":1,"hour":1,"allowed":true,"body":"River watch"},{"publication":"fire","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":10,"hour":10,"allowed":true,"body":"Evacuate"}]}, at 20 {"cutoff":3,"hour":11,"rows":[{"publication":"fire","revision":"r2","part":"dek","beat":"local","beatRevision":"b7","impact":2,"hour":11,"allowed":true,"body":"Correction"},{"publication":"river","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":1,"hour":1,"allowed":true,"body":"River watch"},{"publication":"rumor","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":99,"hour":10,"allowed":true,"body":"Excluded"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"}]}, at 30 {"cutoff":4,"hour":11,"rows":[{"publication":"fire","revision":"r2","part":"dek","beat":"local","beatRevision":"b7","impact":2,"hour":11,"allowed":false,"body":"Correction"},{"publication":"river","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":1,"hour":1,"allowed":true,"body":"River watch"},{"publication":"rumor","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":99,"hour":10,"allowed":true,"body":"Excluded"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"}]}]
+  expect text "order" == "river@r1 rail@r1"
+  expect text "part-0" == "River watch"
+  expect text "part-1" == "Rail reopens"
+  clock +10
+  expect text "order" == "river@r1 fire@r1 rail@r1"
+  expect text "part-0" == "River watch"
+  expect text "part-1" == "Evacuate"
+  expect text "part-2" == "Rail reopens"
+  clock +10
+  expect text "order" == "river@r1 rail@r1 fire@r2"
+  expect text "part-0" == "River watch"
+  expect text "part-1" == "Rail reopens"
+  expect text "part-2" == "Correction"
+  expect text "pin-2" == "local@b7 / fire@r2#dek"
+  clock +10
+  expect text "order" == "river@r1 rail@r1"
+  expect text "part-0" == "River watch"
+  expect text "part-1" == "Rail reopens"
+  expect no failures
+
+test "Manual placement follows the current story through corrections until expiry":
+  answer events "event" with [at 0 {"cutoff":1,"hour":11,"rows":[{"publication":"river","revision":"r2","part":"dek","beat":"local","beatRevision":"b7","impact":1,"hour":1,"allowed":true,"body":"New river report"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"}]}, at 10 {"cutoff":2,"hour":11,"rows":[{"publication":"river","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":1,"hour":1,"allowed":false,"body":"River watch"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"}]}, at 20 {"cutoff":3,"hour":12,"rows":[{"publication":"river","revision":"r2","part":"dek","beat":"local","beatRevision":"b7","impact":20,"hour":1,"allowed":true,"body":"New river report"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"}]}, at 30 {"cutoff":4,"hour":12,"rows":[{"publication":"river","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":1,"hour":1,"allowed":true,"body":"River watch"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"}]}]
+  expect text "order" == "river@r2 rail@r1"
+  expect text "part-0" == "New river report"
+  expect text "part-1" == "Rail reopens"
+  clock +10
+  expect text "order" == "rail@r1"
+  expect text "part-0" == "Rail reopens"
+  clock +10
+  expect text "order" == "river@r2 rail@r1"
+  expect text "part-0" == "New river report"
+  expect text "part-1" == "Rail reopens"
+  clock +10
+  expect text "order" == "rail@r1 river@r1"
+  expect text "part-0" == "Rail reopens"
+  expect text "part-1" == "River watch"
+  expect no failures
+
+test "Age bonus expires, ties and cutoff":
+  answer events "event" with [at 0 {"cutoff":1,"hour":10,"rows":[{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"},{"publication":"bus","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Bus"},{"publication":"air","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":6,"hour":1,"allowed":true,"body":"Air"},{"publication":"fire","revision":"r2","part":"dek","beat":"local","beatRevision":"b7","impact":2,"hour":11,"allowed":true,"body":"Correction"}]}, at 10 {"cutoff":2,"hour":10,"rows":[{"publication":"air","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":6,"hour":1,"allowed":true,"body":"Air"},{"publication":"bus","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Bus"},{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"}]}, at 20 {"cutoff":3,"hour":13,"rows":[{"publication":"rail","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Rail reopens"},{"publication":"bus","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":5,"hour":9,"allowed":true,"body":"Bus"},{"publication":"air","revision":"r1","part":"dek","beat":"local","beatRevision":"b7","impact":6,"hour":1,"allowed":true,"body":"Air"}]}, at 30 {"cutoff":4,"hour":13,"rows":[]}]
+  expect text "order" == "bus@r1 rail@r1 air@r1"
+  clock +10
+  expect text "order" == "bus@r1 rail@r1 air@r1"
+  clock +10
+  expect text "order" == "air@r1 bus@r1 rail@r1"
+  clock +10
+  expect text "order" == ""
+  expect no failures
