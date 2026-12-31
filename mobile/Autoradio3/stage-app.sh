@@ -102,7 +102,7 @@ stage_ts() {
   sed -E "s#(from ['\"])(\\.\\./AutoradioLab/|\\./)([a-z0-9-]+)\\.ts(['\"])#\\1./\\3\\4#g" \
     "$1" >"$stage/$2"
 }
-for source in "$here"/{app,desktop,video,launcher,document,library,package-change,listener,desk,computer,publication-route,playable-clip,reader-nav,shows,session,ask,workspace,write,upload,mail-write}.ts \
+for source in "$here"/{app,desktop,video,launcher,document,library,package-change,listener,desk,computer,publication-route,playable-clip,reader-nav,story-cache,shows,session,ask,workspace,write,upload,mail-write}.ts \
               "$here"/../AutoradioLab/{learning-model,skill-model,shows-youtube-model,archive-search,launcher-model,epub,takes-model,choir-desk-v4-model,telemetry-time,telemetry-model,texture-v2,texture-v4-state,texture-scenario,activity-model,paper-model,artwork,texture-body,reader-markdown,imported-model,files-model,mail-model,mail-sanitize,words,passkey-ceremony,xml,podcast-model,podcast-feed,rothko-field,rothko-brush,rothko-dab,theme-color,reader-source-text,clip-record,voice-catalog}.ts; do
   stage_ts "$source" "${source##*/}"
 done
@@ -128,7 +128,7 @@ else
   fi
   # The shared Exact 2 paint model imports this module by its original name.
   echo "export {isSlowHost,fieldTier} from './slow-host-host'" >"$stage/slow-host.ts"
-  # Standalone native apps have no serving origin; point the four public API sources at choir.news.
-  perl -0777 -i -pe 'my $c = s/[ \t]*origin serving\n([ \t]*)url "\//$1url "https:\/\/choir.news\//g; die "expected 4 origin serving rewrites, got $c\n" unless $c == 4' "$stage/app.contract"
+  # Standalone native apps have no serving origin; point the two remaining public API sources at choir.news.
+  perl -0777 -i -pe 'my $c = s/[ \t]*origin serving\n([ \t]*)url "\//$1url "https:\/\/choir.news\//g; die "expected 2 origin serving rewrites, got $c\n" unless $c == 2' "$stage/app.contract"
 fi
 bun "$here/policy-data.mjs" "$stage/app.ts"

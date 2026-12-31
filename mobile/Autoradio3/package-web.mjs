@@ -1,6 +1,7 @@
 import { fadeIn, fadeOut, riseIn, riseOut } from './tray-timing.mjs'
 // Static Exact emits root-relative URLs. Scope only generated asset addresses
 // and history I/O. API endpoints, external links and reader IDs stay intact.
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { slowHost } from '../../frontend/src/lib/slow-host.js'
 import path from 'node:path'
@@ -260,6 +261,83 @@ ${moving}[inert]{translate:${riseOut.offset};transition-duration:${riseOut.ms}ms
 </style>`)
   return verifyScope(html.replace(/'\/'\s*\+\s*(\$(?:media|image)Assets\[k\])/g,"'/exact3/'+$1"))
 }
+export function externalizeRuntimeScript(html, dir, files) {
+  const lower = html.toLowerCase()
+  const isTagBoundary = ch => ch === '>' || ch === '/' || ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n' || ch === '\f'
+  let out = ''
+  let pos = 0
+  while (pos < html.length) {
+    const start = lower.indexOf('<script', pos)
+    if (start < 0) {
+      out += html.slice(pos)
+      break
+    }
+    const tagNameEnd = start + 7
+    if (tagNameEnd >= html.length || !isTagBoundary(lower[tagNameEnd])) {
+      out += html.slice(pos, tagNameEnd)
+      pos = tagNameEnd
+      continue
+    }
+    // Scan the opening <script ...> tag while skipping quoted attribute values.
+    let i = tagNameEnd
+    let quote = ''
+    while (i < html.length) {
+      const ch = html[i]
+      if (quote) {
+        if (ch === quote) quote = ''
+      } else if (ch === '"' || ch === "'") {
+        quote = ch
+      } else if (ch === '>') {
+        break
+      }
+      i++
+    }
+    if (i >= html.length) {
+      out += html.slice(pos)
+      break
+    }
+    const openEnd = i + 1
+    const attrs = html.slice(tagNameEnd, i).trim()
+    // Jump directly to the matching closing </script...> tag (case-insensitive)
+    // so any literal "<script>" inside JS strings or comments is skipped safely.
+    let closeStart = -1
+    let closeEnd = -1
+    let search = openEnd
+    while (search < lower.length) {
+      const idx = lower.indexOf('</script', search)
+      if (idx < 0) break
+      const after = lower[idx + 8]
+      if (after === undefined || isTagBoundary(after)) {
+        const gt = lower.indexOf('>', idx + 8)
+        if (gt >= 0) {
+          closeStart = idx
+          closeEnd = gt + 1
+        }
+        break
+      }
+      search = idx + 8
+    }
+    if (closeStart < 0) {
+      out += html.slice(pos)
+      break
+    }
+    const body = html.slice(openEnd, closeStart)
+    if (attrs === '' && body.length > 100_000) {
+      const hash = crypto.createHash('sha256').update(body, 'utf8').digest('hex').slice(0, 12)
+      const asset = `exact-app.${hash}.js`
+      if (!files[asset]) {
+        fs.writeFileSync(path.join(dir, asset), body)
+        files[asset] = asset
+      }
+      out += html.slice(pos, start) + `<script src="/exact3/${asset}"></script>`
+    } else {
+      out += html.slice(pos, closeEnd)
+    }
+    pos = closeEnd
+  }
+  return out
+}
+
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [, ,dir,commit]=process.argv
   if(!/^[a-f0-9]{40}$/.test(commit)) throw Error('Missing build commit')
@@ -269,7 +347,7 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     if(f.endsWith('.html')) {
       const name=path.join(dir,f)
       if(f==='404.html'){fs.unlinkSync(name);continue}
-      fs.writeFileSync(name,scopedHTML(fs.readFileSync(name,'utf8')))
+      fs.writeFileSync(name,externalizeRuntimeScript(scopedHTML(fs.readFileSync(name,'utf8')),dir,files))
     } else if(f!=='routes.json') {
       if(/\.webmanifest$|(?:^|\/)manifest(?:\.[a-f0-9]+)?\.json$/i.test(f)) throw Error('Unsupported install manifest '+f)
       if(f.endsWith('.mjs')) verifyScope(fs.readFileSync(path.join(dir,f),'utf8'))

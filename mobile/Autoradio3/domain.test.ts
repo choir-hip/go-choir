@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { paperChoices, publicationSteps, revisionLink, prepareQueue, presentBlocks, presentSources, storyPanels } from './app.ts';
 import { previousRevision } from './publication-route.ts';
+import { resetStoryCacheForTest, setPublicClipsCache } from './story-cache.ts';
 
 const front = (revision: number, route: string, title = 'Front title') => ({
   stories: [{ title, dek: 'Front dek', latest_revision: revision, route: { bare: route, permalink: `${route}/v${revision}` } }],
@@ -9,8 +10,10 @@ const front = (revision: number, route: string, title = 'Front title') => ({
 const template = Buffer.from([1, 8, 0, 120, ...new Uint8Array(960)]).toString('base64');
 const fingerprint = {version:1, head:template, tail:template, head_at:10, tail_at:28,
   start:10, end:40, bitrate_kbps:128, seekable_by_bitrate:true};
-const matchedClips = (...args: Parameters<typeof prepareQueue>) =>
-  prepareQueue(...args).filter(track => track.record !== '');
+const queueWith = (frontFeed: Parameters<typeof prepareQueue>[0], clipFeed: Parameters<typeof setPublicClipsCache>[0]) =>
+  prepareQueue(frontFeed, setPublicClipsCache(clipFeed));
+const matchedClips = (frontFeed: Parameters<typeof prepareQueue>[0], clipFeed: Parameters<typeof setPublicClipsCache>[0]) =>
+  queueWith(frontFeed, clipFeed).filter(track => track.record !== '');
 const clips = (version: number, route: string, id = 'clip-1') => ({
   generated_at: '2026-12-27T20:09:00Z',
   clips: [{
@@ -36,7 +39,7 @@ test('clip source version stays separate from the front article revision', () =>
 
 test('empty front/clip overlap produces no invented excerpt', () => {
   const route = '/pub/texture/front-only';
-  const queue = prepareQueue(front(1, route), clips(1, '/pub/texture/clip-only'));
+  const queue = queueWith(front(1, route), clips(1, '/pub/texture/clip-only'));
   expect(queue).toEqual([expect.objectContaining({route, record:'', id:'summary:' + route})]);
 });
 
@@ -64,7 +67,7 @@ test('malformed cuts cannot take a route or fall through to full episodes', () =
   const good = clips(1, r, 'good').clips[0];
   const bad = [{start: -1}, {end: 10}, {end: NaN}, {start: Infinity}, {clip_id: ''}]
     .map(fields => ({...good, clip_id: 'bad', ...fields}));
-  expect(prepareQueue(front(2, r), {generated_at: '', clips: bad}))
+  expect(queueWith(front(2, r), {generated_at: '', clips: bad}))
     .toEqual([expect.objectContaining({route:r, record:'', id:'summary:' + r})]);
   expect(matchedClips(front(2, r), {generated_at: '', clips: [...bad, good]}).map(t => t.id)).toEqual(['good']);
 });
@@ -172,7 +175,7 @@ test('the Contract entry exposes only the full queue operation for matching', as
   const route = '/pub/texture/missing-template';
   const feed = clips(1, route);
   const row = {...feed.clips[0], fingerprint:undefined};
-  const queue = prepareQueue(front(2, route), {...feed, clips:[row]});
+  const queue = queueWith(front(2, route), {...feed, clips:[row]});
   expect(queue).toHaveLength(1);
   expect(queue[0]).toMatchObject({route, record:'', clipVersion:0});
 });
@@ -222,9 +225,13 @@ test('only Web stages browser audio while both stages validate clips', async () 
     }
     expect(staged.publicPolicy('home')).toEqual([])
     expect(staged.publicPolicy('constructor')).toEqual([])
+    const stagedCache = await import(join(root, 'story-cache.ts'));
     const route = '/pub/texture/staging';
-    expect(staged.prepareQueue(front(2, route), clips(1, route)))
-      .toEqual(prepareQueue(front(2, route), clips(1, route)));
+    const stagedGen = stagedCache.setPublicClipsCache(clips(1, route));
+    expect(staged.prepareQueue(front(2, route), stagedGen))
+      .toEqual(queueWith(front(2, route), clips(1, route)));
+    stagedCache.resetStoryCacheForTest();
+    resetStoryCacheForTest();
     expect(staged.narrators().length).toBeGreaterThan(1);
     expect(staged).not.toHaveProperty('prepareClips');
   } finally {
@@ -404,8 +411,8 @@ test('Paper keeps the first displayed row but cannot open a missing or inconsist
     {...good,latest_revision:1.5,route:{bare,permalink:bare+'/v1.5'}},
     ...['',bare+'/v1',bare+'/v02','/pub/texture/another/v2'].map(permalink=>({...good,route:{bare,permalink}}))
   ]){
-    expect(prepareQueue({stories:[row]},clips(1,bare))[0].articleRevision).toBe(0)
-    expect(prepareQueue({stories:[row]},clips(1,'/other'))[0].articleRevision).toBe(0)
+    expect(queueWith({stories:[row]},clips(1,bare))[0].articleRevision).toBe(0)
+    expect(queueWith({stories:[row]},clips(1,'/other'))[0].articleRevision).toBe(0)
     expect(paperStories({stories:[row,good]}).map(s=>[s.route,s.articleRevision])).toEqual([[bare,0]])
   }
   expect(paperStories({stories:[good]})[0]).toMatchObject({route:bare,articleRevision:2,clipVersion:0})

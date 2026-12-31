@@ -1,13 +1,14 @@
 import { test, expect } from 'bun:test';
 import { prepareQueue } from './app.ts';
 import { renderBriefing } from './briefing.ts';
+import { setPublicClipsCache } from './story-cache.ts';
 
 test('a clip-free front still has seven distinct stories after the first', () => {
   const stories = Array.from({length:8}, (_,i) => ({
     title:'Headline ' + i, dek:'Summary ' + i, latest_revision:1,
     route:{bare:'/pub/item-' + i, permalink:'/pub/item-' + i + '/v1'},
   }));
-  const rows = prepareQueue({stories:[...stories, stories[0]]}, {clips:[],generated_at:''});
+  const rows = prepareQueue({stories:[...stories, stories[0]]}, setPublicClipsCache({clips:[],generated_at:''}));
   expect(rows.map(r=>r.route)).toEqual(stories.map(s=>s.route.bare));
   expect(rows.every(r=>r.clipVersion === 0 && r.record === '')).toBeTrue();
 });
@@ -30,7 +31,7 @@ test('an unlocatable story still has a summary instead of an unusable Play contr
   const route = '/pub/sample';
   const row = {title:'Local update', dek:'The bridge reopened.', latest_revision:1, route:{bare:route,permalink:route+'/v1'}};
   const clip={clip_id:'bad',story:{route,version:1,title:row.title},show:'Program',episode_title:'Tuesday',audio_url:'https://media.example/audio.mp3',duration_seconds:120,start:10,end:40,quote:'A quote.'};
-  const [item]=prepareQueue({stories:[row]}, {generated_at:'',clips:[clip]});
+  const [item]=prepareQueue({stories:[row]}, setPublicClipsCache({generated_at:'',clips:[clip]}));
   expect(item.record).toBe('');
   expect(item.episodeTitle).toBe('Story summary');
 });

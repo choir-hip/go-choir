@@ -36,7 +36,7 @@ export function paperSections(feed: FrontFeed): PaperSection[] {
 }
 
 export function paperStories(feed: FrontFeed): Track[] {
-  return prepareQueue(feed, { generated_at: '', clips: [] });
+  return buildQueue(feed, { generated_at: '', clips: [] });
 }
 
 function picture(story: FrontStory) {
@@ -301,7 +301,7 @@ export async function verifiedCut(record: string, key: string, words: string, vo
   return readCut(record, key, words, voice);
 }
 
-export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
+function buildQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   const usable = clips.clips.filter(row => playableClip(JSON.stringify(row)) !== null);
   const matched = new Map(prepareClips(front, { ...clips, clips: usable }).map(t => [t.route, t]));
   const seen = new Set<string>();
@@ -323,12 +323,46 @@ export function prepareQueue(front: FrontFeed, clips: ClipFeed): Track[] {
   return rows;
 }
 
+export function prepareQueue(front: FrontFeed, clipsGen: number): Track[] {
+  return buildQueue(front, getPublicClipsFeed(clipsGen));
+}
+
 type ArticleReference = { id?: string|null; route?: string | null; excerpt?: string | null; citation_numbers?: number[] | null; kind?: string | null; target_kind?: string | null; url?: string | null; title?: string | null };
 type ReaderSource = { excerpt: string; numbers: string; url: string; host: string; title: string };
 
 import {publicationRoute,verifiedRevision,previousRevision,revisionLink} from './publication-route.ts'
 export {revisionLink} from './publication-route.ts'
-export {storyNavigation,relatedStories,storyHearIt,storyRefs,storyVersions} from './reader-nav.ts'
+import {relatedStories as pureRelatedStories,storyHearIt as pureStoryHearIt} from './reader-nav.ts'
+export {storyNavigation,storyRefs,storyVersions} from './reader-nav.ts'
+import {fetchPublicClips,getCachedStoryView,getPublicClipsFeed,getPublicClipsForRoute,prefetchAdjacent,resolveStoryCached,type ClipFeedSummary,type ResolvedStoryData} from './story-cache.ts'
+
+export async function loadPublicClips(tick: number): Promise<ClipFeedSummary> {
+  return fetchPublicClips(browserOrigin(), tick);
+}
+
+export async function resolveStory(route: string, reloadTick: number): Promise<ResolvedStoryData> {
+  return resolveStoryCached(browserOrigin(), route, reloadTick);
+}
+
+export async function prefetchAdjacentStories(prevPage: string, nextPage: string, currentPermalink: string): Promise<number> {
+  return prefetchAdjacent(browserOrigin(), prevPage, nextPage, currentPermalink);
+}
+
+export function relatedStories(
+  currentRoute: string,
+  currentTitle: string,
+  refs: ArticleReference[] | null,
+  front: FrontFeed | null,
+  category: FrontFeed | null,
+  clipsGen: number,
+  limit: number,
+) {
+  return pureRelatedStories(currentRoute, currentTitle, refs, front, category, getPublicClipsFeed(clipsGen), limit);
+}
+
+export function storyHearIt(bareRoute: string, clipsGen: number, limit: number) {
+  return pureStoryHearIt(bareRoute, getPublicClipsForRoute(bareRoute, clipsGen), limit);
+}
 
 export function presentSources(refs: ArticleReference[] | null, readerPage = ""): ReaderSource[] {
   const pages = new Map<string, { url: string; host: string; title: string; excerpt: string; marks: Set<number> }>();
@@ -686,9 +720,14 @@ export async function followedEpisodes(following:{feed:string,title:string,autho
 // for open-ended Texture nodes and reject any different projection.
 export async function storyPanels(schema:string,bare:string,permalink:string,revision:number,version:string,projection:string):Promise<Panel[]>{
   if(!publicationRoute.test(bare)||!Number.isSafeInteger(revision)||revision<1||permalink!==bare+'/v'+revision||!version||!projection)throw Error('Invalid revision')
-  const response=await fetch('/api/platform/publications/resolve?route='+encodeURIComponent(permalink),{credentials:'omit',redirect:'error',...withDeadline(15000)})
-  if(response.status!==200)throw Error('Unavailable revision')
-  const view=await response.json()
+  let view:any=getCachedStoryView(permalink,bare,version,revision,projection,schema)
+  if(!view){
+    const origin=browserOrigin().replace(/\/+$/,'')
+    const url=(origin?origin:'')+'/api/platform/publications/resolve?route='+encodeURIComponent(permalink)
+    const response=await fetch(url,{credentials:'omit',redirect:'error',...withDeadline(15000)})
+    if(response.status!==200)throw Error('Unavailable revision')
+    view=await response.json()
+  }
   if(view?.route?.bare!==bare||view.route.permalink!==permalink||view.version?.id!==version||view.version.revision!==revision||view.version.projection_hash!==projection||view.artifact?.body_doc?.schema!==schema)throw Error('Revision changed')
   const rows=documentPanels(schema,view.artifact.body_doc.doc?.content,true)
   const refs:ArticleReference[]=Array.isArray(view.references)?view.references:[]

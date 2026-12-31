@@ -1932,6 +1932,82 @@ try {
       'leaving expanded Paper to Radio and re-entering fresh Paper resets window to 20 stories');
     await context.close();
   }
+  // Story LRU cache, adjacent next-story prefetch, and explicit menu reload.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await fixturePage(context);
+    const cacheStories = [
+      { title: 'Cache story alpha', dek: 'First cached story', latest_revision: 1, route: { bare: '/pub/texture/cache-alpha', permalink: '/pub/texture/cache-alpha/v1' } },
+      { title: 'Cache story beta', dek: 'Second cached story', latest_revision: 1, route: { bare: '/pub/texture/cache-beta', permalink: '/pub/texture/cache-beta/v1' } },
+    ];
+    const resolveHits = [];
+    let alphaVersion = 0;
+    await page.route('**/api/platform/publications/front**', (r) =>
+      r.fulfill({ json: { stories: cacheStories } }),
+    );
+    await page.route('**/api/platform/podcast-clips**', (r) =>
+      r.fulfill({ json: { generated_at: '2026-12-30T00:00:00Z', clips: [] } }),
+    );
+    await page.route('**/api/platform/publications/resolve**', (r) => {
+      const reqRoute = new URL(r.request().url()).searchParams.get('route') || '';
+      resolveHits.push(reqRoute);
+      const s = cacheStories.find((x) => x.route.permalink === reqRoute || x.route.bare === reqRoute);
+      if (!s) return r.fulfill({ status: 404, json: {} });
+      const isAlpha = s === cacheStories[0];
+      const gen = isAlpha ? ++alphaVersion : 1;
+      const bodyText = isAlpha ? `Alpha body generation ${gen}.` : 'Beta prefetched body.';
+      return r.fulfill({
+        status: 200,
+        headers: { 'cache-control': 'public, max-age=60' },
+        json: {
+          route: { path: s.route.bare, state: 'active', bare: s.route.bare, permalink: s.route.permalink },
+          publication: { id: 'pub-' + s.route.bare, title: s.title, slug: s.route.bare.split('/').pop(), state: 'published', kind: 'story' },
+          version: { id: 'ver-1', revision: 1, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-30T10:00:00Z' },
+          artifact: {
+            manifest_id: 'm1', media_type: 'text/plain; charset=utf-8', content: bodyText,
+            body_doc: { schema: 'choir.texture_doc.v1' },
+            render_model: [{ id: 'p1', kind: 'paragraph', text: bodyText, start: 0, end: bodyText.length, span_id: 's1', text_hash: 'h1' }],
+          },
+          references: [], citations: [],
+        },
+      });
+    });
+    await page.goto(base + prefix + '/paper', { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('paper-read-1').waitFor({ timeout: 5000 });
+    const prefetchedBeta = page.waitForResponse(
+      (res) => res.url().includes('/api/platform/publications/resolve') && new URL(res.url()).searchParams.get('route') === cacheStories[1].route.permalink && res.status() === 200,
+      { timeout: 5000 },
+    );
+    await page.getByTestId('paper-read-0').click();
+    await page.getByTestId('reader-title').filter({ hasText: 'Cache story alpha' }).waitFor({ timeout: 5000 });
+    await page.getByTestId('reader-page').getByText('Alpha body generation 1.').waitFor({ timeout: 5000 });
+    await prefetchedBeta;
+    check(resolveHits.length === 2, `opening cacheable story prefetches adjacent next story (hits=${resolveHits.length})`);
+
+    // Clicking next opens prefetched beta with 0 additional network requests.
+    const hitsBeforeNext = resolveHits.length;
+    await page.getByTestId('reader-axis-next').click();
+    await page.getByTestId('reader-title').filter({ hasText: 'Cache story beta' }).waitFor({ timeout: 5000 });
+    await page.getByTestId('reader-page').getByText('Beta prefetched body.').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(150);
+    check(resolveHits.length === hitsBeforeNext, `reader-axis-next uses prefetched cache with 0 extra fetches (delta=${resolveHits.length - hitsBeforeNext})`);
+
+    // Reopening prev (alpha) uses LRU cache with 0 additional network requests.
+    const hitsBeforePrev = resolveHits.length;
+    await page.getByTestId('reader-axis-prev').click();
+    await page.getByTestId('reader-title').filter({ hasText: 'Cache story alpha' }).waitFor({ timeout: 5000 });
+    await page.getByTestId('reader-page').getByText('Alpha body generation 1.').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(150);
+    check(resolveHits.length === hitsBeforePrev, `reader-axis-prev uses LRU cache with 0 extra fetches (delta=${resolveHits.length - hitsBeforePrev})`);
+
+    // Clicking reader-menu-reload bypasses cache and fetches fresh content.
+    const hitsBeforeReload = resolveHits.length;
+    await page.getByTestId('reader-menu').click();
+    await page.getByTestId('reader-menu-reload').click();
+    await page.getByTestId('reader-page').getByText('Alpha body generation 2.').waitFor({ timeout: 5000 });
+    check(resolveHits.length === hitsBeforeReload + 1, `reader-menu-reload triggers 1 fresh network request (delta=${resolveHits.length - hitsBeforeReload})`);
+    await context.close();
+  }
 } finally {
   await browser.close();
 }
