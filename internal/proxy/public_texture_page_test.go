@@ -17,6 +17,10 @@ package proxy
 //  P8  other paths (/, /pub/texture/, deeper paths, other packages' /pub/) are unchanged.
 //  P9  with no desktop shell the answer is as before.
 //  P10 the real corpusd renderer's page is what is read (a change to its markup fails here).
+//  P11 when a root Exact 3 build (routes.json base="/") is installed, both signed-out and signed-in
+//      GET/HEAD /pub/texture/<slug>[/v<n>] serve Exact 3 shell.html + SSR head/noscript without dialing
+//      the guest VM; signed-out 404 stays 404, signed-in 404 (private doc) returns 200 shell_only, and
+//      a podcast-scoped API key still receives 403.
 
 import (
 	"context"
@@ -30,10 +34,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/auth"
 	"github.com/yusefmosiah/go-choir/internal/dbx"
 	"github.com/yusefmosiah/go-choir/internal/dbx/dbxtest"
 	"github.com/yusefmosiah/go-choir/internal/platform"
 	"github.com/yusefmosiah/go-choir/internal/server"
+	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
 const desktopShell = `<!DOCTYPE html>
@@ -421,5 +427,108 @@ func TestExact3PublicStory(t *testing.T) {
 	}
 	if len(routes()) != 5 {
 		t.Fatal(routes())
+	}
+}
+
+func TestRootExact3PublicTexturePageSignedOutSignedInAndScopedKey(t *testing.T) {
+	var guestHits atomic.Int32
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		guestHits.Add(1)
+		_, _ = w.Write([]byte("guest-surface"))
+	}))
+	defer guest.Close()
+	ownership := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"computer_id": "computer-a", "desktop_id": "primary", "user_id": "owner-a",
+			"state": "active", "computer_url": guest.URL,
+		})
+	}))
+	defer ownership.Close()
+
+	p, routes := newPublicPage(t)
+	handler, privateKey, _, authStore := testProxyEnvWithAuthStore(t)
+	if _, err := authStore.CreateUser("owner-a", "owner-a@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	handler.cfg.PlatformShellRoot = p.handler.cfg.PlatformShellRoot
+	handler.cfg.CorpusdURL = p.handler.cfg.CorpusdURL
+	handler.vmctlClient = vmctl.NewClient(ownership.URL)
+
+	exact3Dir := t.TempDir()
+	exact3Shell := `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><base href="/"><title>Choir Exact3</title><script src="/exact-app.aabbccddeeff.js"></script></head><body><div id="exact-root">exact3</div></body></html>`
+	writeFile(t, filepath.Join(exact3Dir, exactWebShell), exact3Shell)
+	writeFile(t, filepath.Join(exact3Dir, "index.html"), exact3Shell)
+	writeFile(t, filepath.Join(exact3Dir, "routes.json"), `{"base":"/","files":{"exact-app.aabbccddeeff.js":"exact-app.aabbccddeeff.js"}}`)
+	handler.cfg.Exact3WebRoot = exact3Dir
+
+	mux := server.NewServer("proxy-test", "0")
+	RegisterRoutes(mux, handler)
+
+	// Signed-out public story (bare + pinned version) gets 200 with Exact 3 shell + SSR head & noscript.
+	for _, tc := range []struct{ route, body string }{
+		{"/pub/texture/tide", "Second reading of the tide."},
+		{"/pub/texture/tide/v1", "First reading of the tide."},
+	} {
+		rec := serve(mux, http.MethodGet, tc.route)
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("signed-out %s: status=%d headers=%v", tc.route, rec.Code, rec.Header())
+		}
+		wantAll(t, rec.Body.String(), "<noscript><style>body>:not(noscript)", tc.body, "https://choir.news"+tc.route, "/exact-app.aabbccddeeff.js")
+		if strings.Contains(outsideNoscript(t, rec.Body.String()), tc.body) {
+			t.Fatalf("signed-out %s: duplicated article outside noscript", tc.route)
+		}
+		head := serve(mux, http.MethodHead, tc.route)
+		if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Length") != rec.Header().Get("Content-Length") {
+			t.Fatalf("signed-out HEAD %s: status=%d len=%q", tc.route, head.Code, head.Header().Get("Content-Length"))
+		}
+	}
+
+	// Signed-out unknown slug stays 404 with Exact 3 shell.
+	rec404 := serve(mux, http.MethodGet, "/pub/texture/private-or-missing")
+	if rec404.Code != http.StatusNotFound || rec404.Body.String() != exact3Shell {
+		t.Fatalf("signed-out 404: status=%d body=%q", rec404.Code, rec404.Body.String())
+	}
+
+	// Signed-in (JWT cookie) public story gets 200 with Exact 3 shell + SSR (never dials guest).
+	cookie := &http.Cookie{Name: "choir_access", Value: issueTestAccessJWT(privateKey, "owner-a")}
+	recInPub := serve(mux, http.MethodGet, "/pub/texture/tide", cookie)
+	if recInPub.Code != http.StatusOK || recInPub.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("signed-in public story: status=%d headers=%v", recInPub.Code, recInPub.Header())
+	}
+	wantAll(t, recInPub.Body.String(), "<noscript><style>body>:not(noscript)", "Second reading of the tide.", "/exact-app.aabbccddeeff.js")
+
+	// Signed-in private/unlisted story (public export returns 404) gets 200 with Exact 3 shell so the app resolves it via authenticated API.
+	recInPriv := serve(mux, http.MethodGet, "/pub/texture/owner-private-draft", cookie)
+	if recInPriv.Code != http.StatusOK || recInPriv.Body.String() != exact3Shell {
+		t.Fatalf("signed-in private story: status=%d body=%q", recInPriv.Code, recInPriv.Body.String())
+	}
+	if guestHits.Load() != 0 {
+		t.Fatalf("root Exact 3 /pub/texture/ dialed guest %d times", guestHits.Load())
+	}
+
+	// Podcast-scoped API key MUST still receive 403 and NOT fetch corpusd.
+	routesBefore := len(routes())
+	handler.SetAPIKeyValidator(scopedKeys{scopes: podcastOnly})
+	reqKey := httptest.NewRequest(http.MethodGet, "/pub/texture/tide", nil)
+	reqKey.Header.Set("Authorization", "Bearer "+auth.APIKeyPrefix+"test-secret")
+	recKey := httptest.NewRecorder()
+	mux.ServeHTTP(recKey, reqKey)
+	if recKey.Code != http.StatusForbidden {
+		t.Fatalf("podcast key /pub/texture/tide: status=%d body=%q want 403", recKey.Code, recKey.Body.String())
+	}
+	if len(routes()) != routesBefore {
+		t.Fatalf("podcast key fetched corpusd: %v", routes())
+	}
+
+	// POST still returns 405.
+	if rec := serve(mux, http.MethodPost, "/pub/texture/tide"); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /pub/texture/tide: status=%d", rec.Code)
+	}
+
+	// Legacy base="/exact3/" falls back to existing behavior (signed-in reaches guest).
+	writeFile(t, filepath.Join(exact3Dir, "routes.json"), `{"base":"/exact3/","files":{"exact-app.aabbccddeeff.js":"exact-app.aabbccddeeff.js"}}`)
+	recLegacyIn := serve(mux, http.MethodGet, "/pub/texture/tide", cookie)
+	if recLegacyIn.Code != http.StatusOK || recLegacyIn.Body.String() != "guest-surface" || guestHits.Load() != 1 {
+		t.Fatalf("legacy signed-in /pub/texture/tide: status=%d body=%q guestHits=%d", recLegacyIn.Code, recLegacyIn.Body.String(), guestHits.Load())
 	}
 }

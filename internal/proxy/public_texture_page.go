@@ -67,6 +67,25 @@ func (h *Handler) HandlePublicTexturePage(w http.ResponseWriter, r *http.Request
 		h.HandleComputerSurface(w, r)
 		return
 	}
+	var exact3Dir string
+	if h != nil && h.cfg != nil {
+		exact3Dir = h.cfg.Exact3WebRoot
+	}
+	if root, err := openExactRootWeb(exact3Dir); err == nil {
+		authResult, authErr := h.authenticate(r)
+		signedIn := authErr == nil
+		if signedIn && !h.authorizeAPIKeyScope(w, r, authResult) {
+			_ = root.Close()
+			return
+		}
+		shell, readErr := root.ReadFile(exactWebShell)
+		_ = root.Close()
+		if readErr == nil {
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			h.serveStoryShell(w, r, route, shell, true, signedIn)
+			return
+		}
+	}
 	if _, err := h.authenticate(r); err == nil {
 		h.HandleComputerSurface(w, r)
 		return
@@ -77,19 +96,23 @@ func (h *Handler) HandlePublicTexturePage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	h.serveStoryShell(w, r, route, shell, false)
+	h.serveStoryShell(w, r, route, shell, false, false)
 }
 
 // The only source for either shell is the public export. Its request is
 // constructed independently of the visitor's cookies and authorization.
-func (h *Handler) serveStoryShell(w http.ResponseWriter, r *http.Request, route string, shell []byte, staticApp bool) {
+func (h *Handler) serveStoryShell(w http.ResponseWriter, r *http.Request, route string, shell []byte, staticApp, signedIn bool) {
 	started := time.Now()
 	status, page, outcome := http.StatusOK, shell, "ok"
 	story, err := h.fetchPublicTexture(r, route)
 	var statusErr *platformStatusError
 	switch {
 	case errors.As(err, &statusErr) && statusErr.status == http.StatusNotFound:
-		status, outcome = http.StatusNotFound, "not_found"
+		if signedIn {
+			outcome = "shell_only"
+		} else {
+			status, outcome = http.StatusNotFound, "not_found"
+		}
 	case err != nil:
 		log.Printf("proxy: public texture page %q: %v", route, err)
 		outcome = "shell_only"

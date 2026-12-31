@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/auth"
 	"github.com/yusefmosiah/go-choir/internal/vmctl"
 )
 
@@ -151,5 +152,95 @@ func TestPlatformShellRefusesMissingHashedAssetWithoutHTMLFallback(t *testing.T)
 	}
 	if missingAsset.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("missing asset cache header = %q want no-store", missingAsset.Header().Get("Cache-Control"))
+	}
+}
+
+func TestComputerSurfaceServesRootExact3WithoutDialingGuestAndEnforcesAPIKeyScope(t *testing.T) {
+	var guestHits, vmctlHits atomic.Int32
+	guest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		guestHits.Add(1)
+		_, _ = w.Write([]byte("guest-svelte"))
+	}))
+	defer guest.Close()
+	ownership := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		vmctlHits.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"computer_id": "computer-a", "desktop_id": "primary", "user_id": "owner-a",
+			"state": "active", "computer_url": guest.URL,
+		})
+	}))
+	defer ownership.Close()
+
+	base := t.TempDir()
+	shellDir := filepath.Join(base, "frontend-current")
+	writeFile(t, filepath.Join(shellDir, "index.html"), "platform-shell")
+	exact3Dir := filepath.Join(base, "exact3-current")
+	writeFile(t, filepath.Join(exact3Dir, "index.html"), `<!doctype html><base href="/">exact3-root-index`)
+	writeFile(t, filepath.Join(exact3Dir, "shell.html"), `<!doctype html><base href="/">exact3-root-shell`)
+	writeFile(t, filepath.Join(exact3Dir, "routes.json"), `{"base":"/","files":{"assets/app.1234567890ab.js":"assets/app.1234567890ab.js"}}`)
+	writeFile(t, filepath.Join(exact3Dir, "assets", "app.1234567890ab.js"), "exact3-js")
+
+	handler, privateKey, _, authStore := testProxyEnvWithAuthStore(t)
+	if _, err := authStore.CreateUser("owner-a", "owner-a@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	handler.cfg.PlatformShellRoot = shellDir
+	handler.cfg.Exact3WebRoot = exact3Dir
+	handler.vmctlClient = vmctl.NewClient(ownership.URL)
+
+	// Signed-out GET / serves Exact 3 root index without dialing vmctl/guest.
+	recOut := httptest.NewRecorder()
+	handler.HandleComputerSurface(recOut, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recOut.Code != http.StatusOK || !strings.Contains(recOut.Body.String(), "exact3-root-index") {
+		t.Fatalf("signed-out /: status=%d body=%q", recOut.Code, recOut.Body.String())
+	}
+
+	// Signed-in (JWT cookie) GET /, /paper, and /assets/<hashed> serve Exact 3 root without dialing vmctl/guest.
+	cookie := &http.Cookie{Name: "choir_access", Value: issueTestAccessJWT(privateKey, "owner-a")}
+	for target, want := range map[string]string{
+		"/":                        "exact3-root-index",
+		"/paper":                   "exact3-root-shell",
+		"/assets/app.1234567890ab.js": "exact3-js",
+	} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		handler.HandleComputerSurface(rec, req)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("signed-in %s: status=%d body=%q", target, rec.Code, rec.Body.String())
+		}
+	}
+	if guestHits.Load() != 0 || vmctlHits.Load() != 0 {
+		t.Fatalf("root Exact 3 dialed guest=%d vmctl=%d, want 0", guestHits.Load(), vmctlHits.Load())
+	}
+
+	// Podcast-scoped API key MUST still receive 403 on / and /assets/* even when root Exact 3 is active.
+	handler.SetAPIKeyValidator(scopedKeys{scopes: podcastOnly})
+	for _, target := range []string{"/", "/paper", "/assets/app.1234567890ab.js"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer "+auth.APIKeyPrefix+"test-secret")
+		rec := httptest.NewRecorder()
+		handler.HandleComputerSurface(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("podcast key %s: status=%d body=%q want 403", target, rec.Code, rec.Body.String())
+		}
+	}
+	if guestHits.Load() != 0 || vmctlHits.Load() != 0 {
+		t.Fatalf("podcast key dialed guest=%d vmctl=%d, want 0", guestHits.Load(), vmctlHits.Load())
+	}
+
+	// Legacy /exact3/ build falls through cleanly to PlatformShellRoot (signed-out) and guest VM (signed-in).
+	writeFile(t, filepath.Join(exact3Dir, "routes.json"), `{"base":"/exact3/","files":{"assets/app.1234567890ab.js":"assets/app.1234567890ab.js"}}`)
+	recLegacyOut := httptest.NewRecorder()
+	handler.HandleComputerSurface(recLegacyOut, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recLegacyOut.Code != http.StatusOK || recLegacyOut.Body.String() != "platform-shell" {
+		t.Fatalf("legacy signed-out /: status=%d body=%q", recLegacyOut.Code, recLegacyOut.Body.String())
+	}
+	reqLegacyIn := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqLegacyIn.AddCookie(cookie)
+	recLegacyIn := httptest.NewRecorder()
+	handler.HandleComputerSurface(recLegacyIn, reqLegacyIn)
+	if recLegacyIn.Code != http.StatusOK || recLegacyIn.Body.String() != "guest-svelte" || guestHits.Load() != 1 {
+		t.Fatalf("legacy signed-in /: status=%d body=%q guestHits=%d", recLegacyIn.Code, recLegacyIn.Body.String(), guestHits.Load())
 	}
 }

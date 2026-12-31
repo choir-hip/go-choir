@@ -18,6 +18,14 @@ package proxy
 //  X12 /exact3/ serves its own installed build by the same rules (redirect, index, page shell, immutable
 //      names, manifest type); neither /exact/ nor /exact3/ ever answers with the other's files.
 //  X13 either build may be missing: its own path is 404 and the other one, and /, still answer.
+//  X14 a root Exact 3 build (routes.json base="/") serves /, SPA routes, p/*, pub/*, immutable assets,
+//      no-store HTML/app.version.json, 404 on missing extensioned files/dot-files/traversal/symlinks,
+//      and only GET/HEAD.
+//  X15 when a root Exact 3 build is active, /exact3 and /exact3/<rest> return 308 Permanent Redirect
+//      (no-store) to / and /<rest> preserving query, never open-redirecting off-origin; non-GET/HEAD is 405.
+//  X16 zero-downtime cutover and rollback: a legacy base="/exact3/" build leaves / on Svelte and serves
+//      /exact3/; swapping routes.json base to "/" cuts over atomically; swapping back rolls back;
+//      /exact/*, /api/*, /auth/*, /health, /provider/*, /internal/*, /mesm-tts/* are unaffected.
 
 import (
 	"net/http"
@@ -414,5 +422,218 @@ func TestExact3WebIsIndependentOfExactWeb(t *testing.T) {
 	}
 	if rec := s.get("/exact/"); rec.Code != http.StatusOK {
 		t.Fatalf("/exact/ without /exact3/: %d", rec.Code)
+	}
+}
+
+func newRootExact3Site(t *testing.T) (*exactSite, string) {
+	t.Helper()
+	s := newExactSite(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "exact3-current")
+	for name, body := range map[string]string{
+		"index.html":                              `<!doctype html><base href="/"><html>exact3-root-index</html>`,
+		"shell.html":                              `<!doctype html><base href="/"><html>exact3-root-shell</html>`,
+		"routes.json":                             `{"base":"/","routes":[],"files":{"exact-app.aabbccddeeff.js":"exact-app.aabbccddeeff.js","exact-modules.112233445566.js":"exact-modules.112233445566.js","exact-app-modules/abc/index.mjs":"exact-app-modules/abc/index.mjs","exact-pkg/runtime.js":"exact-pkg/runtime.js","assets/logo.998877665544.png":"assets/logo.998877665544.png"}}`,
+		"exact-app.aabbccddeeff.js":               "exact3-app-js",
+		"exact-modules.112233445566.js":           "exact3-modules-js",
+		"exact-app-modules/abc/index.mjs":         "exact3-app-mjs",
+		"exact-pkg/runtime.js":                    "exact3-pkg-js",
+		"exact-motion.0123456789ab.wasm":          "exact3-motion-wasm",
+		"assets/logo.998877665544.png":            "exact3-logo-png",
+		"app.version.json":                        `{"commit":"deadbeef","client":"Autoradio3"}`,
+		".exact-build.json":                       "private-exact3-record",
+		"assets/.hidden.png":                      "private-hidden-png",
+	} {
+		writeFile(t, filepath.Join(root, filepath.FromSlash(name)), body)
+	}
+	outside := filepath.Join(base, "outside")
+	writeFile(t, filepath.Join(outside, "secret.txt"), exactSecret)
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "leak.txt")); err != nil {
+		t.Fatal(err)
+	}
+	mesmDir := filepath.Join(base, "mesm-tts")
+	writeFile(t, filepath.Join(mesmDir, "model.bin"), "mesm-bytes")
+	s.handler.cfg.Exact3WebRoot = root
+	s.handler.cfg.MesmTTSRoot = mesmDir
+	return s, root
+}
+
+func TestExact3RootServesSiteAndRedirectsExact3Prefix(t *testing.T) {
+	s, root := newRootExact3Site(t)
+
+	// X14: root index, SPA routes, p/*, pub/*
+	rec := s.get("/")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "exact3-root-index") {
+		t.Fatalf("/: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("/: headers=%v", rec.Header())
+	}
+	for _, target := range []string{
+		"/radio", "/paper", "/shows", "/read", "/privacy", "/terms",
+		"/support", "/recover", "/signin/email", "/desktop",
+		"/p/choir-desk:root", "/p/file/docs/a.md", "/pub/other/item",
+	} {
+		rec := s.get(target)
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "exact3-root-shell") {
+			t.Fatalf("%s: status=%d body=%q", target, rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: headers=%v", target, rec.Header())
+		}
+	}
+
+	// X14: immutable assets, no-store app.version.json, ETag + no-cache for unhashed files
+	immutable := "public, max-age=31536000, immutable"
+	for target, wantCache := range map[string]string{
+		"/exact-app.aabbccddeeff.js":        immutable,
+		"/exact-modules.112233445566.js":    immutable,
+		"/exact-app-modules/abc/index.mjs":  immutable,
+		"/exact-pkg/runtime.js":             immutable,
+		"/assets/logo.998877665544.png":     immutable,
+		"/app.version.json":                 "no-store",
+		"/routes.json":                      "no-cache",
+		"/exact-motion.0123456789ab.wasm":   "no-cache",
+	} {
+		rec := s.get(target)
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != wantCache {
+			t.Fatalf("%s: status=%d cache=%q want=%q", target, rec.Code, rec.Header().Get("Cache-Control"), wantCache)
+		}
+		if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: missing nosniff", target)
+		}
+	}
+	if etag := s.get("/routes.json").Header().Get("ETag"); etag == "" {
+		t.Fatal("/routes.json missing ETag")
+	}
+
+	// X14: missing files with extensions, dot-files, traversal, and escaping symlinks are 404 (never shell)
+	for _, target := range []string{
+		"/assets/missing.js", "/foo.png", "/missing.wasm",
+		"/.exact-build.json", "/assets/.hidden.png", "/leak.txt",
+		"/%2e%2e/outside/secret.txt", "/assets%5c..%5coutside%5csecret.txt", "/foo%00.js",
+	} {
+		rec := s.get(target)
+		if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "exact3-root-shell") || strings.Contains(rec.Body.String(), exactSecret) || strings.Contains(rec.Body.String(), "private-") {
+			t.Fatalf("%s: status=%d body=%q", target, rec.Code, rec.Body.String())
+		}
+		if rec.Code == http.StatusNotFound && rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: 404 cache=%q", target, rec.Header().Get("Cache-Control"))
+		}
+	}
+
+	// X14: HEAD and non-GET/HEAD
+	if rec := s.do(http.MethodHead, "/"); rec.Code != http.StatusOK || rec.Body.Len() != 0 || rec.Header().Get("Content-Length") == "" {
+		t.Fatalf("HEAD /: status=%d body=%d headers=%v", rec.Code, rec.Body.Len(), rec.Header())
+	}
+	if rec := s.do(http.MethodPost, "/paper"); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /paper: status=%d", rec.Code)
+	}
+
+	// X14: without index.html, / falls back to shell.html
+	if err := os.Remove(filepath.Join(root, "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	if rec := s.get("/"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "exact3-root-shell") {
+		t.Fatalf("/ without index.html: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// X15: /exact3 and /exact3/<rest> return 308 Permanent Redirect preserving query
+	for target, wantLoc := range map[string]string{
+		"/exact3":                            "/",
+		"/exact3?page=paper":                 "/?page=paper",
+		"/exact3/":                           "/",
+		"/exact3/paper?section=world":        "/paper?section=world",
+		"/exact3/pub/texture/tide?v=1":       "/pub/texture/tide?v=1",
+		"/exact3/p/choir-desk:root":          "/p/choir-desk:root",
+	} {
+		rec := s.get(target)
+		if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != wantLoc {
+			t.Fatalf("%s: status=%d location=%q want=%q", target, rec.Code, rec.Header().Get("Location"), wantLoc)
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("%s: headers=%v", target, rec.Header())
+		}
+	}
+	if rec := s.do(http.MethodHead, "/exact3/paper?section=world"); rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != "/paper?section=world" || rec.Body.Len() != 0 {
+		t.Fatalf("HEAD /exact3/paper: status=%d loc=%q body=%d", rec.Code, rec.Header().Get("Location"), rec.Body.Len())
+	}
+	if rec := s.do(http.MethodPost, "/exact3/paper"); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /exact3/paper: status=%d", rec.Code)
+	}
+	// Open-redirect defense: percent-encoded or raw control characters and
+	// backslashes must be refused with 404 (never passed raw to http.Redirect).
+	for _, encoded := range []string{
+		"/exact3/%09/evil.com",
+		"/exact3/%09%2f%2fevil.com",
+		"/exact3/%0d/evil.com",
+		"/exact3/%0a/evil.com",
+		"/exact3/%00/evil.com",
+		"/exact3/%5cevil.com",
+	} {
+		rec := httptest.NewRecorder()
+		s.handler.HandleExact3Web(rec, httptest.NewRequest(http.MethodGet, encoded, nil))
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" {
+			t.Fatalf("encoded redirect attack %q: status=%d location=%q", encoded, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	for _, rawPath := range []string{
+		"/exact3/\t/evil.com",
+		"/exact3/\r/evil.com",
+		"/exact3/\n/evil.com",
+		"/exact3/\x00/evil.com",
+		`/exact3/\evil.com`,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/exact3/x", nil)
+		req.URL.Path, req.URL.RawPath = rawPath, ""
+		rec := httptest.NewRecorder()
+		s.handler.HandleExact3Web(rec, req)
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" {
+			t.Fatalf("raw redirect attack %q: status=%d location=%q", rawPath, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	// Extra leading slashes collapse to a single same-origin leading slash.
+	{
+		req := httptest.NewRequest(http.MethodGet, "/exact3/x", nil)
+		req.URL.Path, req.URL.RawPath = "/exact3//evil.com", "/exact3//evil.com"
+		rec := httptest.NewRecorder()
+		s.handler.HandleExact3Web(rec, req)
+		if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != "/evil.com" {
+			t.Fatalf("/exact3//evil.com: status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	// Percent-encoded delimiters (? and #) stay escaped in the redirect path.
+	for target, wantLoc := range map[string]string{
+		"/exact3/a%3Fb":     "/a%3Fb",
+		"/exact3/a%23b":     "/a%23b",
+		"/exact3/a%3Fb?k=v": "/a%3Fb?k=v",
+	} {
+		rec := httptest.NewRecorder()
+		s.handler.HandleExact3Web(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if rec.Code != http.StatusPermanentRedirect || rec.Header().Get("Location") != wantLoc {
+			t.Fatalf("%s: status=%d location=%q want=%q", target, rec.Code, rec.Header().Get("Location"), wantLoc)
+		}
+	}
+
+	// X16: /exact/*, /api/*, /auth/*, /health, /provider/*, /internal/* unaffected
+	if rec := s.get("/exact/"); rec.Code != http.StatusOK || rec.Body.String() != "<html>exact-index</html>" {
+		t.Fatalf("/exact/ affected: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if rec := s.get("/health"); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "exact3-root") {
+		t.Fatalf("/health affected: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	for _, controlPath := range []string{"/api/unknown", "/auth/unknown", "/provider/x", "/internal/x"} {
+		if rec := s.get(controlPath); strings.Contains(rec.Body.String(), "exact3-root") {
+			t.Fatalf("%s served exact3 root: %q", controlPath, rec.Body.String())
+		}
+	}
+
+	// X16: atomic rollback when routes.json base switches back to /exact3/
+	writeFile(t, filepath.Join(root, "routes.json"), `{"base":"/exact3/","files":{"exact-app.aabbccddeeff.js":"exact-app.aabbccddeeff.js"}}`)
+	if rec := s.get("/"); rec.Code != http.StatusOK || rec.Body.String() != "<html>svelte-shell</html>" {
+		t.Fatalf("/ after rollback to /exact3/: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if rec := s.get("/exact3/"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "exact3-root-shell") {
+		t.Fatalf("/exact3/ after rollback: status=%d body=%q", rec.Code, rec.Body.String())
 	}
 }

@@ -39,6 +39,29 @@ func (h *Handler) HandleComputerSurface(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	var exact3Dir string
+	if h != nil && h.cfg != nil {
+		exact3Dir = h.cfg.Exact3WebRoot
+	}
+	if root, err := openExactRootWeb(exact3Dir); err == nil {
+		defer func() { _ = root.Close() }()
+		authStarted := time.Now()
+		authResult, authErr := h.authenticate(r)
+		if authErr == nil {
+			h.lifecycle.record("surface.auth", "ok", time.Since(authStarted))
+			if !h.authorizeAPIKeyScope(w, r, authResult) {
+				h.lifecycle.record("surface.authz", "forbidden", time.Since(authStarted))
+				h.lifecycle.record("surface.total", "forbidden", time.Since(started))
+				return
+			}
+		} else {
+			h.lifecycle.record("surface.auth", "unauthorized", time.Since(authStarted))
+		}
+		serveExactRoot(w, r, root)
+		h.lifecycle.record("surface.total", "exact3_root", time.Since(started))
+		return
+	}
+
 	authStarted := time.Now()
 	r = markDocumentNavigation(r)
 	authResult, err := h.authenticate(r)

@@ -12,7 +12,8 @@ DIR is what `scripts/build-exact-web --out DIR` writes (not a --local build).
   --local-root DIR   operate on a local directory instead of over ssh (no check unless --verify-url)
 
 --site exact3 installs what `scripts/build-exact3-web --out DIR` writes: everything named "exact" below
-(directories, lock, /exact/) is then "exact3", and the build needs an app module where Exact 2 needs a plan.
+(directories, lock) is then "exact3", the build's routes.json base may be "/" (root cutover) or "/exact3/",
+and the build needs an app module where Exact 2 needs a plan.
 The two sites share no directory or lock, and a build for one is refused by the other.
 
 The proxy (internal/proxy/exact_web.go) opens its root on every request, so a swap takes
@@ -40,12 +41,14 @@ Failure list (--selftest):
   F18 the same swap works through ssh, with a root that needs quoting
   F19 --site exact3 installs, checks and rolls back exact3-current without touching exact-current
   F20 a build for one site is refused by the other
+  F21 --site exact3 supports root base="/" cutover, upgrade, rollback to "/" or "/exact3/", and /exact3/ 308 check
 """
 import argparse
 import hashlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -70,6 +73,10 @@ DEFAULT_URL = "https://choir.news"
 SITES = {
     "exact": (("wasm", "application/wasm"), ("plan", "application/vnd.exact.plan")),
     "exact3": (("mjs", "text/javascript"),),
+}
+ALLOWED_BASES = {
+    "exact": ("/exact/",),
+    "exact3": ("/", "/exact3/"),
 }
 TIMEOUT = 30
 
@@ -129,6 +136,11 @@ moved=""
 for f in index.html shell.html; do
   if regular "$current/$f"; then echo "sha $f $(sha "$current/$f")"; fi
 done
+if regular "$current/routes.json"; then
+  printf 'routes '
+  tr -d '\r\n' < "$current/routes.json"
+  printf '\n'
+fi
 for ext in wasm plan mjs; do
   f=$(cd "$current" && find . -type f -name "*.$ext" | LC_ALL=C sort | head -n 1)
   if [ -n "$f" ]; then echo "$ext ${f#./}"; fi
@@ -171,10 +183,8 @@ def preflight(dist, site="exact"):
         with open(os.path.join(dist, name), "rb") as f:
             return f.read()
 
-    prefix = "/%s/" % site
     for page in ("shell.html", "index.html"):
-        if b'<base href="%s">' % prefix.encode() not in read(page):
-            raise Refused("%s does not have the base %s (a --local build cannot be deployed)" % (page, prefix))
+        read(page)
     routes = read("routes.json")
     try:
         table = json.loads(routes)
@@ -182,8 +192,15 @@ def preflight(dist, site="exact"):
         named = list(named.values())
     except (ValueError, KeyError, TypeError, AttributeError):
         raise Refused("routes.json is not a JSON object with a base and a files map")
-    if base != prefix:
-        raise Refused("routes.json has base %r, not %s" % (base, prefix))
+    allowed = ALLOWED_BASES[site]
+    if base not in allowed:
+        raise Refused("routes.json has base %r, not %s" % (base, " or ".join(allowed)))
+    expected_base = b'<base href="%s">' % base.encode()
+    for page in ("shell.html", "index.html"):
+        uncommented = re.sub(rb"<!--.*?-->", b"", read(page), flags=re.S)
+        tags = re.findall(rb"<base\b[^>]*>", uncommented, re.I)
+        if not tags or any(tag != expected_base for tag in tags):
+            raise Refused("%s does not have the base %s (a --local build cannot be deployed)" % (page, base))
     if not named:
         raise Refused("routes.json names no content-named files")
     for name in named:
@@ -204,7 +221,7 @@ def preflight(dist, site="exact"):
         except (ValueError, AttributeError):
             pass
     return {
-        "dist": dist, "files": files, "commit": commit,
+        "dist": dist, "files": files, "commit": commit, "base": base,
         "bytes": sum(os.path.getsize(os.path.join(dist, n)) for n in files),
         "sha": {n: sha256(read(n)) for n in ("index.html", "shell.html", "routes.json")},
         **picked,
@@ -256,6 +273,13 @@ def run_remote(action, root, ssh, payload=b"", expect=(), site="exact"):
         if kind == "sha":
             name, _, value = rest.partition(" ")
             installed["sha"][name] = value
+        elif kind == "routes":
+            try:
+                base = json.loads(rest).get("base")
+                if isinstance(base, str):
+                    installed["base"] = base
+            except ValueError:
+                pass
         elif kind in ("wasm", "plan", "mjs"):
             installed[kind] = rest
     return installed
@@ -284,7 +308,7 @@ def verify(url, installed, site="exact"):
     """Read the site as a browser would; print each answer and return what was wrong."""
     url = url.rstrip("/")
     sha, problems = installed["sha"], []
-    prefix = "/%s/" % site
+    prefix = installed.get("base") or ("/%s/" % site)
     checks = [(prefix, "text/html", "index.html" if "index.html" in sha else "shell.html"),
               (prefix + "p/choir-desk:root", "text/html", "shell.html")]
     for kind, content_type in SITES[site]:
@@ -292,7 +316,8 @@ def verify(url, installed, site="exact"):
             checks.append((prefix + urllib.parse.quote(installed[kind]), content_type, None))
         else:
             problems.append("the installed build has no .%s file" % kind)
-    checks.append(("/", None, None))
+    if prefix != "/":
+        checks.append(("/", None, None))
 
     for path, content_type, page in checks:
         asset = content_type is not None and page is None
@@ -311,6 +336,18 @@ def verify(url, installed, site="exact"):
             problems.append("%s has Cache-Control %r, not no-store" % (path, headers.get("Cache-Control")))
         if page and sha256(body) != sha.get(page):
             problems.append("%s is not the installed %s" % (path, page))
+
+    if prefix == "/":
+        legacy = "/%s/" % site
+        status, headers, body = fetch(url + legacy, "identity")
+        loc = headers.get("Location") or ""
+        if status == 308:
+            print("  GET %s -> %s -> %s" % (legacy, status, loc))
+            if loc != "/":
+                problems.append("%s redirected to %r, not /" % (legacy, loc))
+        else:
+            print("  GET %s -> %s" % (legacy, status))
+            problems.append("%s answered %s, not 308" % (legacy, status if status else body.decode("utf-8", "replace")))
     return problems
 
 
@@ -382,7 +419,8 @@ def run(args):
         installed = run_remote("deploy", args.root, args.host,
                                pack(manifest["dist"], manifest["files"]), expected(manifest), args.site)
         # the check is held to the local build, not to what the host says it has
-        installed = {"sha": manifest["sha"], **{kind: manifest[kind] for kind, _ in SITES[args.site]}}
+        installed = {"sha": manifest["sha"], "base": manifest["base"],
+                     **{kind: manifest[kind] for kind, _ in SITES[args.site]}}
         print("installed %s-current; the build it replaced is %s-previous" % (args.site, args.site))
     else:
         installed = run_remote("rollback", args.root, args.host, site=args.site)
@@ -487,12 +525,31 @@ def selftest():
             path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
             Mock.seen.append(path)
             status, cache = 200, "no-store"
-            if path == "/":
+            extra_headers = {}
+            root_base = False
+            if Mock.prefix == "exact3":
+                try:
+                    with open(os.path.join(Mock.root, "exact3-current", "routes.json")) as f:
+                        root_base = json.load(f).get("base") == "/"
+                except (OSError, ValueError):
+                    root_base = False
+            if root_base and (path == "/exact3" or path.startswith("/exact3/")):
+                status, body, kind = 308, b"", "text/html; charset=utf-8"
+                rest = path[len("/exact3/"):] if path.startswith("/exact3/") else ""
+                extra_headers["Location"] = "/" + rest
+                if Mock.fault == "redirect-target":
+                    extra_headers["Location"] = "/wrong"
+                if Mock.fault == "redirect-status":
+                    status = 500
+                if Mock.fault == "redirect-200":
+                    status = 200
+                    extra_headers.pop("Location", None)
+            elif path == "/" and not root_base:
                 body, kind = b"<!doctype html>svelte", "text/html; charset=utf-8"
                 if Mock.fault == "desktop":
                     status = 502
             else:
-                name = path[len("/%s/" % Mock.prefix):]
+                name = path[1:] if root_base else path[len("/%s/" % Mock.prefix):]
                 if name == "":
                     name = "index.html"
                 elif name.startswith(("p/", "pub/")):
@@ -509,7 +566,7 @@ def selftest():
                     kind = "application/octet-stream"
                 if Mock.fault == "plan-status" and ext == ".plan":
                     status = 500
-                if Mock.fault == "cache" and path == "/exact/":
+                if Mock.fault == "cache" and path == ("/" if root_base else "/exact/"):
                     cache = "public, max-age=60"
                 if Mock.fault == "stale" and ext == ".html":
                     body += b"<!-- another build -->"
@@ -518,6 +575,8 @@ def selftest():
             self.send_response(status)
             self.send_header("Content-Type", kind)
             self.send_header("Cache-Control", cache)
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             if name_is_binary(path) and "zstd" in self.headers.get("Accept-Encoding", ""):
                 self.send_header("Content-Encoding", "zstd")
@@ -696,6 +755,67 @@ def selftest():
         code, out = deploy(three[0])
         check("F20 an exact3 build is refused by exact",
               code == 1 and "/exact/" in out and snapshot(root) == held, out)
+
+        # F21: root Exact 3 (base="/") cutover, upgrade, rollback to base="/", and rollback to base="/exact3/"
+        root_builds = [at("e3-root-1"), at("e3-root-2")]
+        for n, path in enumerate(root_builds, 1):
+            make_dist(path, "e3r%d" % n, base="/")
+            os.remove(os.path.join(path, "app.plan"))
+            os.remove(os.path.join(path, "motion-e3r%d.wasm" % n))
+            os.makedirs(os.path.join(path, "exact-app-modules", "root%d" % n))
+            edit(os.path.join(path, "exact-app-modules", "root%d" % n, "index.mjs"), "root mjs %d" % n)
+            edit(os.path.join(path, "routes.json"), json.dumps({"base": "/", "files": {"app": "exact-app-modules/root%d/index.mjs" % n}}))
+        # A base="/" build is still refused by --site exact
+        code, out = deploy(root_builds[0])
+        check("F21 root exact3 build is refused by exact",
+              code == 1 and "/exact/" in out and snapshot(root) == held, out)
+        # A base="/" build with mismatched <base href="/exact3/"> in HTML is refused by --site exact3
+        bad_root = at("e3-root-badbase")
+        make_dist(bad_root, "e3rb", base="/")
+        os.remove(os.path.join(bad_root, "app.plan"))
+        os.makedirs(os.path.join(bad_root, "exact-app-modules", "b"))
+        edit(os.path.join(bad_root, "exact-app-modules", "b", "index.mjs"), "bad")
+        edit(os.path.join(bad_root, "routes.json"), json.dumps({"base": "/", "files": {"app": "exact-app-modules/b/index.mjs"}}))
+        edit(os.path.join(bad_root, "index.html"), '<!doctype html><!--<base href="/">--><base href="/exact3/"><p>bad')
+        code, out = deploy(bad_root, *site)
+        check("F21 root exact3 build with wrong HTML base is refused",
+              code == 1 and "index.html" in out and snapshot(root) == held, out)
+
+        Mock.prefix = "exact3"
+        # Cutover: base="/exact3/" -> base="/"
+        Mock.seen = []
+        code, out = deploy(root_builds[0], *site, "--verify-url", url)
+        check("F21 cutover from /exact3/ to / verifies root probes and /exact3/ 308",
+              code == 0 and Mock.seen == ["/", "/p/choir-desk:root", "/exact-app-modules/root1/index.mjs", "/exact3/"]
+              and "GET /exact3/ -> 308 -> /" in out
+              and "e3r1" in read("root", "exact3-current", "shell.html"), out + str(Mock.seen))
+        # Rollback: base="/" -> base="/exact3/"
+        Mock.seen = []
+        code, out = rollback(*site, "--verify-url", url)
+        check("F21 rollback from / to /exact3/ restores legacy probes",
+              code == 0 and Mock.seen == ["/exact3/", "/exact3/p/choir-desk:root", "/exact3/exact-app-modules/abc/index.mjs", "/"]
+              and "e31" in read("root", "exact3-current", "shell.html"), out + str(Mock.seen))
+        # Root -> root upgrade and rollback between two base="/" builds
+        code1, out1 = deploy(root_builds[0], *site, "--verify-url", url)
+        Mock.seen = []
+        code2, out2 = deploy(root_builds[1], *site, "--verify-url", url)
+        seen_up = list(Mock.seen)
+        Mock.seen = []
+        code3, out3 = rollback(*site, "--verify-url", url)
+        check("F21 base=/ to base=/ upgrade and rollback pass live check",
+              (code1, code2, code3) == (0, 0, 0)
+              and seen_up == ["/", "/p/choir-desk:root", "/exact-app-modules/root2/index.mjs", "/exact3/"]
+              and Mock.seen == ["/", "/p/choir-desk:root", "/exact-app-modules/root1/index.mjs", "/exact3/"]
+              and "e3r1" in read("root", "exact3-current", "shell.html"),
+              out1 + out2 + out3 + str(seen_up) + str(Mock.seen))
+        # Fault checks on root Exact 3 verification
+        for fault in ("redirect-target", "redirect-status", "redirect-200", "cache"):
+            Mock.fault = fault
+            code, out = deploy(root_builds[1], *site, "--verify-url", url)
+            check("F21 root verify fails on fault %s" % fault,
+                  code == 1 and "--rollback" in out, out)
+        Mock.fault = None
+        Mock.prefix = "exact"
 
         check("F11 frontend-current is untouched",
               snapshot(os.path.join(root, "frontend-current")) == frontend)
