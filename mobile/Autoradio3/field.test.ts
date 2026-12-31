@@ -93,3 +93,25 @@ test('the deck reads the same public revision as the Reader, even without spans'
     expect(narrationTexts([track],[bad])).toEqual([''])
   }
 })
+
+test('generated Settings keeps Web labels and all hosts retain editorial deletion copy', async () => {
+  const fs = await import('node:fs')
+  const path = await import('node:path')
+  const os = await import('node:os')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-contract-'))
+  try {
+    for (const flags of [['--web'], [], ['--android-serif']]) {
+      const file = path.join(dir, 'app.contract')
+      fs.copyFileSync(import.meta.dir + '/app.contract', file)
+      const result = Bun.spawnSync(['bun', import.meta.dir + '/theme-data.mjs', file, ...flags])
+      expect(result.exitCode).toBe(0)
+      const ui = fs.readFileSync(file, 'utf8').split('\n')
+      for (const paragraph of ['You lose access', 'Published stories remain', 'Removal waits']) {
+        expect(ui.find(line => line.includes('text "' + paragraph))).toContain('class=')
+      }
+      expect(ui.find(line => line.includes('text (card == "rothko-daylight" ? "Rothko Daylight"'))?.includes('class=')).toBe(!flags.includes('--web'))
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

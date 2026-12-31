@@ -22,3 +22,7 @@ unrelated route, revision or withdrawn publication. Accept missing optional
 span metadata and legacy documents. Open-ended diagram projections use a
 ticketed send for the exact version and projection. Keep Web Settings type
 unchanged and size mobile paint with the controls. Full audio proof pending.
+
+The Web staging pass removed the existing reading class from three
+account deletion paragraphs. The original palette labels used system
+type. Check both cases against the generated Web and mobile contracts.

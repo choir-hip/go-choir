@@ -4666,9 +4666,9 @@ component App:
                                 if deletionOwner == currentOwner:
                                   column width="100%" gap=12:
                                     text ("Delete " + member.email + "?") font-weight=600 font-size=19 color=theme.fg overflow-wrap="anywhere" class=settingsRead
-                                    text "You lose access on every device immediately. Your account, passkeys, computer, history, files, documents, mail and published takes will be removed." class=settingsRead font-size=17 line-height=1.45 color=theme.fg
-                                    text "Published stories remain without your name. Other people keep their mail. A deletion receipt and limited server logs remain." class=settingsRead font-size=17 line-height=1.45 color=theme.fg
-                                    text "Removal waits at least 72 hours. Until it starts, sign in with your passkey and choose Cancel deletion. After removal starts, it cannot be undone." class=settingsRead font-size=17 line-height=1.45 color=theme.fg
+                                    text "You lose access on every device immediately. Your account, passkeys, computer, history, files, documents, mail and published takes will be removed." class=theme.read font-size=17 line-height=1.45 color=theme.fg
+                                    text "Published stories remain without your name. Other people keep their mail. A deletion receipt and limited server logs remain." class=theme.read font-size=17 line-height=1.45 color=theme.fg
+                                    text "Removal waits at least 72 hours. Until it starts, sign in with your passkey and choose Cancel deletion. After removal starts, it cannot be undone." class=theme.read font-size=17 line-height=1.45 color=theme.fg
                                     button "Keep account" press=cancelRemoval testId="keep-account" appearance="none" color=theme.accent min-height=44 class=settingsRead
                                     if page.platform == "web":
                                       button "Confirm deletion with passkey" disabled=accountBusy press=requestRemoval(member.email) testId="confirm-delete" appearance="none" color=theme.fg min-height=44 class=settingsRead
