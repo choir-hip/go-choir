@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
+	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
@@ -20,11 +22,10 @@ func TestFrontNominationsPrompt(t *testing.T) {
 	}
 }
 
-func TestFrontNominations(t *testing.T) {
+func frontFixture(t *testing.T) (*Runtime, *store.Store, string, string, *newsroomPublisher, types.ThreeCast, func(string, int, ...string)) {
 	ctx := t.Context()
 	rt, s := testRuntime(t)
 	o, c := "front-pages", rt.cfg.ComputerID
-	const front = "front:front"
 	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
 	pub := &newsroomPublisher{}
 	rt.SetStoryPublisher(pub)
@@ -66,6 +67,13 @@ func TestFrontNominations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return rt, s, o, c, pub, tc, beat
+}
+
+func TestFrontNominations(t *testing.T) {
+	ctx := t.Context()
+	const front = "front:front"
+	rt, s, o, c, _, tc, beat := frontFixture(t)
 	beat("world", 1)
 	advanceSubbeatCursor(t, rt, o, c, front, 0, 1, "prior-frame")
 	beat("technology", 6)
@@ -176,4 +184,169 @@ func TestFrontNominations(t *testing.T) {
 	if err := rt.validateNewsReply(ctx, o, c, front, r); err == nil {
 		t.Fatal("withdrawn pin accepted")
 	}
+}
+
+func TestFrontRefresh(t *testing.T) {
+	for _, scenario := range []string{"normal", "retired", "crashed", "expired", "omitted"} {
+		t.Run(scenario, func(t *testing.T) { checkFrontRefresh(t, scenario) })
+	}
+}
+
+func checkFrontRefresh(t *testing.T, scenario string) {
+	ctx := t.Context()
+	const front = "front:front"
+	rt, s, o, c, pub, tc, beat := frontFixture(t)
+	rt.selfdevRouteOwnerID = o
+	beat("world", 1)
+	beat("technology", 1)
+	rows, err := s.ListInboxRecords(ctx, o, c, front, 0, 2)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	pin := types.NewsroomEntry{PublicationID: types.StoryPublicationID(o, "world-0"), RevisionID: "rev-world-0", VersionNumber: 1, BeatSlug: "world", Rank: 1, Lead: true, Prominence: .8}
+	f := types.FrontDecision{SchemaVersion: types.FrontDecisionSchemaV1, EditionID: "old", Entries: []types.NewsroomEntry{pin}, NominationRefs: []string{rows[0].SubjectRefs["nomination_ref"]}, ThreeCast: tc, Forecasts: tc.Forecast}
+	reply := func(run *types.RunRecord) {
+		t.Helper()
+		page, err := rt.loadCellRecords(ctx, o, c, front, run.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		packet := mustCanonicalJSON(map[string]any{"kind": "evidence_update", "summary": "Port", "work_disposition": "completed", "front_decision": f})
+		r := rlmCallReduction{mb: rt, ledger: s, records: page, scope: ReductionScope{OwnerID: o, ComputerID: c, FromAgentID: front, DeskAgentID: front, FromRole: "front", RunID: run.RunID, CellID: "cell-" + run.RunID}, rec: run}
+		if err := r.commitTray(ctx, []yaegikernel.StagedIntent{{Kind: yaegikernel.IntentReport, LocalID: "r1", ToDesk: newsHost(front), Packet: string(packet)}}, 0); err != nil {
+			t.Fatal(err)
+		}
+		run.State = types.RunCompleted
+		if err := s.UpdateRun(ctx, *run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wake := func() *types.RunRecord {
+		t.Helper()
+		run, err := rt.WakeRecordsInbox(ctx, o, c, front)
+		if err != nil || run == nil || run.AgentID != front {
+			t.Fatal(run, err)
+		}
+		return run
+	}
+	apply := func() {
+		t.Helper()
+		if err := rt.HandleNewsroomHostInbox(ctx, o, c, newsHost(front)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep := func(now time.Time, want int64) {
+		t.Helper()
+		if _, err := rt.runWMHorizonSweepPass(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.InboxHead(ctx, o, c, front); err != nil || got != want {
+			t.Fatalf("Front head %d want %d: %v", got, want, err)
+		}
+	}
+	if scenario == "omitted" {
+		f.Omissions = []types.FrontEditionOmission{{PublicationID: types.StoryPublicationID(o, "technology-0"), Reason: "Already reviewed"}}
+		f.NominationRefs = append(f.NominationRefs, rows[1].SubjectRefs["nomination_ref"])
+	}
+	reply(wake())
+	apply()
+	if len(pub.editions) != 3 {
+		t.Fatal("initial Front edition was not accepted")
+	}
+	rev, err := s.GetLifecycleRevision(newsKernelReader(ctx), o, c, pin.RevisionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundary := rev.CreatedAt.Add(90 * time.Minute)
+	stale := boundary.Add(time.Nanosecond)
+	switch scenario {
+	case "expired":
+		sweep(stale.Add(time.Hour), 2)
+		return
+	case "omitted":
+		sweep(stale, 2)
+		return
+	case "retired":
+		archiveSubbeatStoryForTest(t, rt, o, c, "world-0")
+		sweep(stale, 3)
+		sweep(stale, 3)
+		return
+	case "crashed":
+		beat("science", 1)
+		rt.closeOpenRoundsAfterCrash(ctx)
+		apply()
+		sweep(stale, 3)
+		if open, err := s.OpenRoundsAddressedTo(ctx, o, c, front); err != nil || len(open) != 0 {
+			t.Fatal(open, err)
+		}
+		return
+	}
+	sweep(boundary, 2)
+	sweep(stale, 3)
+	sweep(stale.Add(time.Minute), 3)
+	if len(pub.editions) != 3 {
+		t.Fatal("sweep exported", pub.editions)
+	}
+	records, err := s.ListInboxRecords(ctx, o, c, front, 2, 3)
+	if err != nil || len(records) != 1 || !trustedNewsAssignment(records[0], front) || records[0].SubjectRefs["nomination_ref"] != "" || records[0].Round <= rows[1].Round {
+		t.Fatal(records, err)
+	}
+	wakes, err := s.ListUnprojectedActorWakes(newsKernelReader(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, w := range wakes {
+		if w.TargetAgentID == front && w.Kind == store.InboxRecordWakeKind && strings.Contains(w.Content, records[0].RecordID) {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("got %d durable wakes for the refresh, want one", count)
+	}
+	run := wake()
+	deskTestWorkerBin(t)
+	workers := newDeskSessionWorkers()
+	defer workers.closeAll()
+	tool := newDeskGoEvalTool(rt, workers, "front")
+	cell := toolregistry.WithExecutionContext(withDeskReader(ctx, "front"), toolExecutionContextForRun(run))
+	out, err := tool.Func(cell, mustCanonicalJSON(map[string]any{"source": `import "choir"
+page, err := choir.FrontNominations("")
+fmt.Println(choir.Records()[0].Body,err,string(page))`, "timeout_ms": 15000}))
+	if err != nil || !strings.Contains(out, "review_stale_edition") || !strings.Contains(out, "previous_edition") || !strings.Contains(out, rows[1].SubjectRefs["nomination_ref"]) || strings.Count(out, "nomination_ref\\\"") != 2 {
+		t.Fatal(out, err)
+	}
+	f.PredecessorEditionID, f.EditionID = "old", "reconsidered"
+	reply(run)
+	sweep(stale, 3)
+	apply()
+	sweep(stale, 3)
+	// A different real nomination permits one new review, even after a crash.
+	beat("politics", 1)
+	replyNext := wake()
+	f.PredecessorEditionID, f.EditionID = "reconsidered", "still-old"
+	reply(replyNext)
+	sweep(stale, 4) // A newer decision is still awaiting export.
+	apply()
+	sweep(stale, 5)
+	rt.closeOpenRoundsAfterCrash(ctx)
+	apply()
+	sweep(stale, 5)
+	open, err := s.OpenRoundsAddressedTo(ctx, o, c, front)
+	if err != nil || len(open) != 0 {
+		t.Fatal(open, err)
+	}
+	beat("science", 1)
+	latest, err := s.ListInboxRecords(ctx, o, c, front, 5, 6)
+	if err != nil || len(latest) != 1 || latest[0].Round <= records[0].Round {
+		t.Fatal(latest, err)
+	}
+	f.PredecessorEditionID, f.EditionID = "still-old", "newest"
+	f.Entries[0].BeatSlug = "science"
+	f.Entries[0].PublicationID = types.StoryPublicationID(o, "science-0")
+	f.Entries[0].RevisionID = "rev-science-0"
+	f.NominationRefs = []string{latest[0].SubjectRefs["nomination_ref"]}
+	reply(wake())
+	apply()
+	sweep(stale.Add(time.Hour), 6) // No newer active pin, even when the whole edition ages out.
 }

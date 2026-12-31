@@ -545,6 +545,13 @@ func (rt *Runtime) runWMHorizonSweepPass(ctx context.Context, now time.Time) (in
 	// emergent beats were promoted: expired priors come back with the stored
 	// beats' real topical entity:* IDs; active ones append nothing.
 	rt.sweepAllNewsroomGroundForecasts(ctx, now)
+	// A new editorial question on stored evidence, never a boot resumer.
+	for _, owner := range rt.knownWorldMachineOwners(ctx) {
+		if ferr := rt.refreshStaleFront(ctx, owner, rt.TextureComputerID(), now); ferr != nil {
+			// Retrying the next pass must not slow settlement or other desks.
+			log.Printf("worldmachine: Front refresh failed (%T)", ferr)
+		}
+	}
 	return settled, err
 }
 

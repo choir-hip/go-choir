@@ -103,6 +103,7 @@ func (rt *Runtime) ensureNewsDesk(ctx context.Context, o, c, desk string) (types
 
 // This projection deliberately excludes run memory, private metadata and reader signals.
 type newsStory struct {
+	revisedAt       time.Time
 	DocID           string                         `json:"doc_id"`
 	PublicationID   string                         `json:"publication_id"`
 	VersionNumber   int                            `json:"version_number"`
@@ -115,6 +116,7 @@ type newsStory struct {
 }
 
 type newsBrief struct {
+	Refresh       bool                   `json:"review_stale_edition,omitempty"`
 	BeatSlug      string                 `json:"beat_slug"`
 	Stories       []newsStory            `json:"stories"`
 	PriorBeat     *types.BeatDecision    `json:"prior_beat,omitempty"`
@@ -274,6 +276,7 @@ func (rt *Runtime) liveStoryRevision(ctx context.Context, o, c, doc, rev string,
 
 func storyProjectionFromRevision(docID, pub, revID, route string, version int, rev types.Revision, includeEditorialMeta bool) (newsStory, error) {
 	story := newsStory{
+		revisedAt:     rev.CreatedAt,
 		DocID:         docID,
 		PublicationID: pub,
 		VersionNumber: version,
@@ -462,6 +465,7 @@ func (rt *Runtime) newsAssignmentView(ctx context.Context, o, c, desk string, re
 			}
 		}
 	} else {
+		brief.Refresh = rec.SubjectRefs["refresh_evidence_ref"] != ""
 		nomRef := strings.TrimSpace(rec.SubjectRefs["nomination_ref"])
 		if nomRef != "" && frontNominatingBeat(slug) {
 			brief.NominationRef = nomRef

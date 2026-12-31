@@ -27,3 +27,32 @@ At 17:52 its local TestFrontNominations run returned six Technology pins
 and one World pin, accepted both references and returned six pins after
 withdrawal. This prediction was never on main before the test ran. Keep
 the result here as local evidence, outside the calibration score.
+
+### Stale edition with a quiet Front inbox
+
+At 18:22 UTC version 7's newest story was 90.1 minutes old despite a
+World section pin from 18:08. The public observations recorded in
+k27-editor-workspace-2026-12-31.md cannot establish nomination eligibility.
+On a509758a01 the only normal Front assignment comes from Beat forwarding.
+An editor who already consumed that assignment may have newer, eligible
+evidence and no wake. A new story without an active nomination is outside
+this repair.
+
+Failure list before implementation
+
+- The timer mistakes a recent decision for fresh pins, follows an older
+  edition past a pending export, or fires at exactly 90 minutes.
+- The refresh invents a nomination, loses the predecessor, or cannot read
+  and validate real active nominations through the delivered worker frame.
+- A withdrawal, unchanged evidence, duplicate pass or crash closure wakes
+  a second run. Another real nomination fails to open a new round.
+- A refresh edits or exports a page without a Front report.
+
+## Refresh failure list after review
+
+- One retired pin must not prevent a review when the remaining pins are
+  stale or all have retired. Retain the accepted predecessor.
+- A system closure after a crash must never count as the editor answering
+  a Beat nomination. A refresh cannot reopen that work.
+- A refresh fault must not back off forecast settlement or the other desks.
+- A genuinely transient pin failure cannot authorize a review.
