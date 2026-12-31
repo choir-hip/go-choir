@@ -11,7 +11,9 @@ never reclaims measurements solely because they were read. A turn that commits a
 wake remaining work once. A subbeat turn ending without an answer sends
 each eligible caster a final system Report carrying the run state. A host
 waiting on its own peer request or a late peer answer keeps its round.
-A planned restart park does not settle work. Crash enumeration and system
+A replay restores the answer only for the run whose final matches the
+committed receipt. A restart park neither settles nor redispatches that
+answer. Unanswered subbeat turns notify stranded legacy casters once. Crash enumeration and system
 closure use the stored heads even when a legacy Cast cannot be recovered.
 
 Why: [Three local reproductions](../problems/newsroom-inbox-accountability-2026-12-31.md)
@@ -22,8 +24,12 @@ Proof: Local TestAccountableInbox and TestAccountableInboxClosure exercise
 both Research reply orders, two Capture measurements, duplicate refusal,
 record-fold agreement and interrupted work. TestAccountableInboxNonreply,
 TestAccountableInboxPeerWait and TestInboxLegacyCrashMixedHeads cover
-turn dispositions, peer waits and mixed legacy crash closure. Staging delivery and restart
-are not proved.
+turn dispositions, peer waits and mixed legacy crash closure.
+TestAccountableInbox also repeats the same cell after clearing answer
+state and rejects reuse by another run. TestAccountableInboxRestart
+exercises crash boot and marker-based passivation and reactivation.
+TestAccountableInboxLegacyClosedCast checks one caster notification.
+Staging delivery and restart are not proved.
 
 Replaced: Blanket subbeat turn-end closure, idle read-based reclamation for
 these desks, and first-final-wins settlement of grouped Capture assignments.
@@ -37,6 +43,14 @@ finish the group, then quiesce writers. Run this read-only check on each
 affected guest's consistent SQLite copy. Require only zeroes and one row
 per expected Capture conversation. Missing rows, unreadable bodies and
 query errors do not establish safety. Keep writes stopped until rollback.
+
+Conversation heads of 512 bytes or more may be zstd-compressed in
+`og_bodies.body` (magic `X'28B52FFD'`) when compression saves space.
+The SQL below fails closed on these frames. `json_valid` cannot read them,
+so `blocks_rollback = 1` even for a drained group. Decode the body on a
+copy with `objectgraph.DecodeBody` and repeat the same checks on the JSON,
+or drain with the current binary and verify a fresh copy. Never treat a
+compressed row as proof of closure.
 
 ```sql
 SELECT CASE WHEN json_valid(CAST(b.body AS TEXT)) THEN

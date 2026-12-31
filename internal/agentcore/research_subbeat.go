@@ -837,7 +837,7 @@ func (r *rlmCallReduction) validatePeerSubbeatCast(ctx context.Context, rec *typ
 // before it commits. A reply to its own host inbox must carry a sourced final
 // recommendation matched to the open host assignment. A reply to a peer
 // subbeat desk must be a sourced ReportPacket closing an open peer Cast round.
-func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *types.CommitmentRecord, toInbox string, in yaegikernel.StagedIntent) error {
+func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *types.CommitmentRecord, toInbox string, in yaegikernel.StagedIntent, head types.ConversationHead) error {
 	rt := r.rt()
 	if rt == nil || rt.store == nil {
 		return fmt.Errorf("subbeat research reply: runtime store unavailable")
@@ -871,10 +871,6 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 			return fmt.Errorf("peer subbeat research reply: %w", err)
 		}
 		conversation := types.InboxConversationID(deskID, toInbox)
-		head, err := rt.store.ConversationState(ctx, strings.TrimSpace(r.scope.OwnerID), strings.TrimSpace(r.scope.ComputerID), conversation)
-		if err != nil {
-			return fmt.Errorf("peer subbeat research reply: load conversation %s: %w", conversation, err)
-		}
 		if !head.Open || head.RecipientInbox != deskID || head.CasterInbox != toInbox {
 			return fmt.Errorf("peer subbeat research reply has no open peer round in %s", conversation)
 		}
@@ -937,10 +933,6 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 		return fmt.Errorf("final subbeat research reply recommendation does not match assignment %q", recommendation.AssignmentID)
 	}
 	conversation := types.InboxConversationID(deskID, hostInbox)
-	head, err := rt.store.ConversationState(ctx, strings.TrimSpace(r.scope.OwnerID), strings.TrimSpace(r.scope.ComputerID), conversation)
-	if err != nil {
-		return fmt.Errorf("final subbeat research reply: load conversation %s: %w", conversation, err)
-	}
 	if !head.Open || head.RecipientInbox != deskID || head.CasterInbox != hostInbox {
 		return fmt.Errorf("final subbeat research reply has no open subbeat assignment round in %s", conversation)
 	}

@@ -68,6 +68,9 @@ func TestAccountableInbox(t *testing.T) {
 					packet = string(mustCanonicalJSON(map[string]any{"kind": "evidence_update", "summary": "aggregate", "work_disposition": "completed", "capture_learning_update": u}))
 				}
 				scope := ReductionScope{OwnerID: o, ComputerID: c, FromAgentID: desk, DeskAgentID: desk, FromRole: profile, RunID: run, CellID: "cell-" + run}
+				if run == "unrelated" {
+					scope.CellID = "cell-first"
+				}
 				red := rlmCallReduction{mb: rt, ledger: rt.store, scope: scope, records: page, rec: &types.RunRecord{RunID: run, OwnerID: o, ComputerID: c, AgentID: desk, AgentProfile: profile}}
 				_, err := red.commitRecordsRoute(ctx, []yaegikernel.StagedIntent{{LocalID: "r", Kind: yaegikernel.IntentReport, ToDesk: to, Packet: packet}}, &ReductionReceipt{})
 				return err
@@ -87,11 +90,39 @@ func TestAccountableInbox(t *testing.T) {
 			if err := submit("first", i, page); err != nil {
 				t.Fatal(err)
 			}
+			if _, ok := rt.recordsRunAnswered.Load("first"); !ok {
+				t.Fatal("initial commit lost the answer")
+			}
 			same, err := rt.loadCellRecords(ctx, o, c, desk, "first")
 			if err != nil || len(same.view) != 1 || same.view[0].RecordID != inputs[1-i].RecordID {
 				t.Fatal("same-turn duplicate", same.view, err)
 			}
 			end := types.RunRecord{RunID: "first", OwnerID: o, ComputerID: c, AgentID: desk, AgentProfile: profile, State: types.RunCompleted, CreatedAt: time.Now().UTC()}
+			// Park after the durable answer, before the turn completes.
+			parked := end
+			parked.State = types.RunPassivated
+			parked.Metadata = map[string]any{"passivated_reason": "runtime_restarted"}
+			rt.recheckRecordsInbox(ctx, &parked)
+			if wakes != 0 {
+				t.Errorf("restart dispatched %d premature wakes", wakes)
+			}
+			rt.recordsRunAnswered.Clear()
+			if err := submit("unrelated", i, page); err == nil {
+				t.Fatal("another run reused the original cell")
+			}
+			if _, ok := rt.recordsRunAnswered.Load("unrelated"); ok {
+				t.Fatal("another run inherited the answer")
+			}
+			// Same command and original page, with no volatile answer state.
+			if err := submit("first", i, page); err != nil {
+				t.Fatal("replaying committed answer", err)
+			}
+			if _, ok := rt.recordsRunAnswered.Load("first"); !ok {
+				t.Fatal("replay lost the answer")
+			}
+			if rows, err := rt.store.ListInboxRecords(ctx, o, c, inputs[i].From, 0, 0); err != nil || len(rows) != 1 || rows[0].Provenance.RunID != "first" || !rows[0].Final {
+				t.Fatal("expected only the original final after replay", rows, err)
+			}
 			rt.recheckRecordsInbox(ctx, &end)
 			next, err := rt.loadCellRecords(ctx, o, c, desk, "second")
 			if err != nil || len(next.view) != 1 || next.view[0].RecordID != inputs[1-i].RecordID || len(next.labels) != 1 {
@@ -259,4 +290,139 @@ func TestAccountableInboxPeerWait(t *testing.T) {
 	run.RunID = "after-peer"
 	rt.recheckRecordsInbox(ctx, &run)
 	check(0)
+}
+
+func TestAccountableInboxLegacyClosedCast(t *testing.T) {
+	rt, o, c := eventRuntime(t, nil)
+	desk, peer := deskmanifest.ResearchSubbeatInbox("sports"), deskmanifest.ResearchSubbeatInbox("health")
+	at := time.Now().Add(-time.Minute)
+	if _, err := commitUnreadCast(t, rt.store, o, c, "legacy", nil,
+		unreadCastRecord("stranded", peer, desk, at), finalReportRecord("closed", desk, peer, at.Add(time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	var wakes []string
+	rt.SetDispatchActor(func(_ context.Context, _, _, to, kind, _, _, _ string) error {
+		if kind == "inbox_record" {
+			wakes = append(wakes, to)
+		}
+		return nil
+	})
+	for _, id := range []string{"answered", "unanswered", "again"} {
+		rt.recordsRunStart.Store(id, int64(0))
+		if id == "answered" {
+			rt.recordsRunAnswered.Store(id, true)
+		}
+		rt.closeRoundsOfEndedRun(t.Context(), &types.RunRecord{RunID: id, OwnerID: o, ComputerID: c, AgentID: desk,
+			AgentProfile: deskmanifest.ResearcherName(), State: types.RunCompleted, CreatedAt: time.Now()})
+		if id == "answered" && len(wakes) != 0 {
+			t.Fatal("answered run sent legacy notice")
+		}
+	}
+	rows, err := rt.store.ListInboxRecords(t.Context(), o, c, peer, 0, 0)
+	if err != nil || !slices.Equal(wakes, []string{peer}) || len(rows) != 2 || rows[1].Report == nil || rows[1].Report.StopReason != types.ClosureReasonCastAfterRoundClosed {
+		t.Fatalf("legacy notices %v wakes %v err %v", rows, wakes, err)
+	}
+}
+
+func TestAccountableInboxRestart(t *testing.T) {
+	for _, planned := range []bool{false, true} {
+		name := "crash"
+		if planned {
+			name = "planned"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			rt, o, c := eventRuntime(t, nil)
+			t.Setenv("CHOIR_OWNER_ID", o)
+			r, err := rt.AssignSubbeatResearch(ctx, o, c, subbeatAssignmentForTest())
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC()
+			for i := range 2 {
+				if err := rt.AssignCaptureLearning(ctx, o, c, types.CaptureOutcomeMetrics{Samples: 10 + i}, now.Add(time.Duration(i)*time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !planned {
+				// Remove the index from one real head to model a pre-N1a guest.
+				res, err := rt.store.DB().ExecContext(ctx, `UPDATE og_bodies SET body=CAST(json_remove(CAST(body AS TEXT),'$.pending_casts') AS BLOB)
+					WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE object_kind='choir.conversation_head'
+					AND json_extract(metadata,'$.conversation_id')=?)`, types.InboxConversationID(r.HostInbox, r.Inbox))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := res.RowsAffected(); err != nil || n != 1 {
+					t.Fatal(n, err)
+				}
+				heads, err := rt.store.OpenConversationHeads(ctx, o, c)
+				if err != nil || len(heads) != 2 {
+					t.Fatal(heads, err)
+				}
+				for _, h := range heads {
+					if (h.RecipientInbox == r.Inbox) != (h.PendingCasts == nil) {
+						t.Fatal("expected mixed heads", heads)
+					}
+				}
+				rt.closeOpenObligationsAtBoot(ctx)
+				if heads, err := rt.store.OpenConversationHeads(ctx, o, c); err != nil || len(heads) != 0 {
+					t.Fatal(heads, err)
+				}
+				for _, host := range []string{r.HostInbox, deskmanifest.CaptureHostInbox} {
+					rows, err := rt.store.ListInboxRecords(ctx, o, c, host, 0, 0)
+					if err != nil || len(rows) != 1 || !rows[0].Final || rows[0].Report == nil || rows[0].Report.StopReason != types.ClosureReasonInterruptedByRestart {
+						t.Fatal(rows, err)
+					}
+				}
+				return
+			}
+			desks := map[string]string{r.Inbox: deskmanifest.ResearcherName(), deskmanifest.CaptureInbox: deskmanifest.Capture}
+			for desk, profile := range desks {
+				run := types.RunRecord{RunID: "resume-" + desk, OwnerID: o, ComputerID: c, AgentID: desk, AgentProfile: profile, AgentRole: profile, State: types.RunRunning, CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Hour), Prompt: "resume"}
+				if err := rt.store.CreateRun(ctx, run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := WritePlannedRestartMarker(rt.cfg.StorePath, PlannedRestart{Reason: "platform_update", Target: "test", RequestedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			marker, ok := ConsumePlannedRestartMarker(rt.cfg.StorePath, time.Now())
+			if !ok {
+				t.Fatal("missing marker")
+			}
+			WithBootRestart(marker, ok)(rt)
+			rt.passivateInterruptedActivations(ctx)
+			if _, ok := ConsumePlannedRestartMarker(rt.cfg.StorePath, time.Now()); ok {
+				t.Fatal("marker consumed twice")
+			}
+			for desk := range desks {
+				run, err := rt.store.GetRun(ctx, "resume-"+desk)
+				if err != nil || run.State != types.RunPassivated || metadataStringValue(run.Metadata, "passivated_reason") != "runtime_restarted" {
+					t.Fatal(run, err)
+				}
+				run.State = types.RunRunning
+				run.UpdatedAt = time.Now().UTC()
+				run.Metadata["actor_reactivated_from_passivated"] = true
+				if err := rt.ReactivateRunCanonical(ctx, &run, types.RunRunning, map[string]any{"actor_reactivated_from_passivated": true}); err != nil {
+					t.Fatal(err)
+				}
+				got, err := rt.store.GetRun(ctx, run.RunID)
+				if err != nil || got.State != types.RunRunning {
+					t.Fatal(got, err)
+				}
+				want := 1
+				if desk == deskmanifest.CaptureInbox {
+					want = 2
+				}
+				heads, err := rt.store.OpenRoundsAddressedTo(ctx, o, c, desk)
+				if err != nil || len(heads) != 1 || len(heads[0].PendingCasts) != want {
+					t.Fatal(heads, err)
+				}
+				page, err := rt.loadCellRecords(ctx, o, c, desk, run.RunID)
+				if err != nil || len(page.view) != want {
+					t.Fatal(page.view, err)
+				}
+			}
+		})
+	}
 }

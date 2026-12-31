@@ -733,7 +733,7 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 	var tasks []types.ManagementTask
 	var ensurePeerSubbeatDesks []string
 	peerSubbeatCastsStaged := 0
-	openRound := map[string]bool{}
+	heads := map[string]types.ConversationHead{}
 	sender := outwardSender(r.scope)
 	opensStory := false
 	for _, in := range intents {
@@ -830,14 +830,30 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			continue
 		}
 		conversation := types.InboxConversationID(sender, toInbox)
-		open, seen := openRound[conversation]
+		head, seen := heads[conversation]
 		if !seen {
 			state, err := r.ledger.ConversationState(ctx, r.scope.OwnerID, r.scope.ComputerID, conversation)
 			if err != nil {
 				return nil, fmt.Errorf("reduce: conversation %s: %w", conversation, err)
 			}
-			open = state.Open && state.RecipientInbox == sender
-			openRound[conversation] = open
+			head = state
+			heads[conversation] = head
+		}
+		open := head.Open && head.RecipientInbox == sender
+		if !open && accountableInbox(sender) && in.Kind == yaegikernel.IntentReport {
+			// A replay sees the head *after* its own final. Recover only
+			// this run's original binding. The command digest still has
+			// to match the complete re-derived request at commit.
+			id := commitmentRecordForIntent(r.scope, in).RecordID
+			prior, err := r.ledger.GetCommitmentRecord(ctx, r.scope.OwnerID, r.scope.ComputerID, id)
+			if err != nil {
+				return nil, err
+			}
+			if prior != nil && prior.Final && prior.Provenance.RunID == r.scope.RunID && r.scope.RunID != "" &&
+				prior.SenderInbox == sender && prior.Inbox == toInbox {
+				head = types.ConversationHead{ConversationID: conversation, Open: true, Round: prior.Round, RecipientInbox: sender, CasterInbox: toInbox}
+				open = true
+			}
 		}
 		rec, err := inboxRecordForIntent(r.scope, in, toInbox, open)
 		if err != nil {
@@ -870,7 +886,7 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			if !open {
 				return nil, fmt.Errorf("reduce: no open subbeat round for %s", toInbox)
 			}
-			if err := r.bindResearchSubbeatReply(ctx, &rec, toInbox, in); err != nil {
+			if err := r.bindResearchSubbeatReply(ctx, &rec, toInbox, in, head); err != nil {
 				return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
 			}
 		}
@@ -895,7 +911,8 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			}
 		}
 		if rec.Final && !deskmanifest.IsCaptureInbox(sender) {
-			openRound[conversation] = false
+			head.Open = false
+			heads[conversation] = head
 		}
 		records = append(records, rec)
 		localIDs = append(localIDs, in)
@@ -1007,9 +1024,12 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			return nil, fmt.Errorf("reduce: commit records: %w", err)
 		}
 	}
-	if accountableInbox(sender) && !committed.Replay {
-		for _, record := range records {
-			if record.Final {
+	// Receipts carry IDs, not Final or RunID. The command digest binds
+	// both fields on the submitted records, including on store replay.
+	if accountableInbox(sender) && r.scope.RunID != "" {
+		for i, record := range records {
+			if record.Final && record.Provenance.RunID == r.scope.RunID &&
+				i < len(committed.Records) && committed.Records[i].RecordID == record.RecordID {
 				rt.recordsRunAnswered.Store(r.scope.RunID, true)
 				break
 			}
@@ -1561,6 +1581,9 @@ func (rt *Runtime) recheckRecordsInbox(ctx context.Context, rec *types.RunRecord
 	// Only progress can re-arm old work. Coalesce a late arrival and
 	// an unanswered sibling into the same post-turn wake.
 	if answered {
+		if restartParked(rec) {
+			return
+		}
 		pending, err := rt.inboxUnread(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID)
 		if err != nil {
 			log.Printf("runtime: pending records after %s: %v", rec.RunID, err)
@@ -1769,6 +1792,10 @@ func (rt *Runtime) subbeatWaitingForPeer(ctx context.Context, rec *types.RunReco
 	return false, nil
 }
 
+func restartParked(rec *types.RunRecord) bool {
+	return rec.State == types.RunPassivated && metadataStringValue(rec.Metadata, "passivated_reason") == "runtime_restarted"
+}
+
 // closeRoundsOfEndedRun closes the rounds a research or management run
 // leaves open when its turn ends without a final Report (B6). Only the
 // recipient's final Report or a system closure closes a round, and nothing
@@ -1786,8 +1813,7 @@ func (rt *Runtime) closeRoundsOfEndedRun(ctx context.Context, rec *types.RunReco
 	if subbeat {
 		// A committed answer earns the sibling its follow-up turn. A
 		// restart park is a continuation, not an unsuccessful turn.
-		if _, answered := rt.recordsRunAnswered.Load(rec.RunID); answered ||
-			(rec.State == types.RunPassivated && metadataStringValue(rec.Metadata, "passivated_reason") == "runtime_restarted") {
+		if _, answered := rt.recordsRunAnswered.Load(rec.RunID); answered || restartParked(rec) {
 			return
 		}
 	}
@@ -1823,7 +1849,7 @@ func (rt *Runtime) closeRoundsOfEndedRun(ctx context.Context, rec *types.RunReco
 	}
 	inbox := strings.TrimSpace(rec.AgentID)
 	deskReadsItsInbox := !deskmanifest.IsAssignmentPerformer(profile)
-	if deskReadsItsInbox && !subbeat {
+	if deskReadsItsInbox {
 		// A Cast this run was started by or could read, whose round a final
 		// Report had already closed, can no longer be answered.
 		rt.wakeCastersOfCastsAfterClose(ctx, rec)

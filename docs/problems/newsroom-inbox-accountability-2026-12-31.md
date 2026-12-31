@@ -83,3 +83,14 @@ Both source revisions bypassed preparation entirely for Capture. Keep the
 unread nudge, skip only orphan reclamation, and require all five distinct
 measurements to remain pending across cursor movement and replay. Local
 dispatch observations cannot prove deployed delivery.
+
+## N1a review failure list
+
+The reducer skips replay receipts and checks the live round before replay.
+After a lost acknowledgement, an empty answer map can therefore turn an
+answer into a run closure or lose the sibling wake. A different run must
+never inherit that answer. A restart park with a recorded answer can
+dispatch early. Skipping the closed-round scan for subbeats also strands
+legacy unread Casts. Test each case and check mixed heads through crash
+boot and both accountable desks through marker consumption, park and resume.
+These local checks cannot establish deployed delivery.
