@@ -41,13 +41,8 @@ type publicationProposalClientResponse struct {
 }
 
 const (
-	// publicResolveCacheControl lets browsers and mobile HTTP caches serve
-	// article reopens and back-navigation immediately while bounding staleness
-	// on revisions or retractions. view=nav polls bypass this with no-store.
+	// Only explicitly versioned publications can tolerate a cached response.
 	publicResolveCacheControl = "public, max-age=60, stale-while-revalidate=300"
-	// publicFrontCacheControl caches the public Store B front list briefly for
-	// fast reloads and tab switches.
-	publicFrontCacheControl = "public, max-age=30, stale-while-revalidate=120"
 )
 
 func (h *Handler) HandlePlatformPublicationResolve(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +69,10 @@ func (h *Handler) HandlePlatformPublicationResolve(w http.ResponseWriter, r *htt
 	}
 	q := u.Query()
 	q.Set("route", routePath)
-	cacheControl := publicResolveCacheControl
+	cacheControl := "no-store"
+	if platform.IsVersionedPublicationRoute(routePath) {
+		cacheControl = publicResolveCacheControl
+	}
 	if r.URL.Query().Get("view") == "nav" {
 		// The reader's poll for a newer version: nav alone, never cached.
 		q.Set("view", "nav")
@@ -197,9 +195,7 @@ func (h *Handler) HandlePlatformFrontStories(w http.ResponseWriter, r *http.Requ
 		h.lifecycle.record("platform_front.list", "platform_error", time.Since(started))
 		return
 	}
-	if status == http.StatusOK {
-		w.Header().Set("Cache-Control", publicFrontCacheControl)
-	}
+
 	writeJSON(w, status, out)
 	h.lifecycle.record("platform_front.list", lifecycleHTTPStatus(status), time.Since(started))
 }

@@ -14,6 +14,13 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
+type deskReadMode int
+
+const (
+	pinnedDesk deskReadMode = iota
+	liveDesk
+)
+
 const deskDocPrefix = "newsroom-desk:"
 
 type DeskLink struct {
@@ -98,7 +105,7 @@ func deskSlug(section string) string {
 
 func (s *Service) deskPin(ctx context.Context, tx *sql.Tx, owner string, link DeskLink) (*pinnedFrontStory, error) {
 	r := types.FrontEditionEntry{PublicationID: link.PublicationID, RoutePath: link.RoutePath, RevisionID: link.RevisionID, VersionNumber: link.Version}
-	pin, err := s.publicPin(ctx, tx, owner, r, link.DeskSlug)
+	pin, err := s.publicPin(ctx, tx, owner, r, link.DeskSlug, pinnedDesk)
 	if err == nil && (pin == nil || pin.vm.RoutePath != link.RoutePath || pin.vm.PublicationVersionID != publicationVersionID(link.PublicationID, link.Version)) {
 		return nil, errInvalidFrontEdition
 	}
@@ -141,7 +148,7 @@ func (s *Service) deskPins(ctx context.Context, tx *sql.Tx, owner string, d *Des
 // corruption and store errors still fail closed, while individual stories or
 // child desks that were later merged, withdrawn, or policy-revoked are skipped
 // so one revoked pin never takes down the public Front or section with a 500.
-func (s *Service) readDeskPins(ctx context.Context, owner string, d *DeskMetadata) ([]texturedoc.DeskPin, []*pinnedFrontStory, *DeskMetadata, bool, error) {
+func (s *Service) readDeskPins(ctx context.Context, owner string, d *DeskMetadata, mode deskReadMode) ([]texturedoc.DeskPin, []*pinnedFrontStory, *DeskMetadata, bool, error) {
 	var pins []texturedoc.DeskPin
 	var stories []*pinnedFrontStory
 	filtered := *d
@@ -156,9 +163,12 @@ func (s *Service) readDeskPins(ctx context.Context, owner string, d *DeskMetadat
 		if r.Rank != i+1 {
 			return nil, nil, nil, false, errInvalidFrontEdition
 		}
-		p, err := s.frontPin(ctx, nil, owner, r)
+		p, err := s.publicPin(ctx, nil, owner, r, "", mode)
 		if err != nil {
 			return nil, nil, nil, false, err
+		}
+		if mode == liveDesk && p != nil {
+			r.VersionNumber, r.RevisionID = p.version.Revision, p.vm.SourceRevisionID
 		}
 		if p == nil || p.vm.RoutePath != r.RoutePath || p.vm.PublicationVersionID != publicationVersionID(r.PublicationID, r.VersionNumber) {
 			dropped = true
@@ -168,11 +178,19 @@ func (s *Service) readDeskPins(ctx context.Context, owner string, d *DeskMetadat
 		stories = append(stories, p)
 		filtered.Entries = append(filtered.Entries, r)
 	}
+	if mode == liveDesk && d.DeskSlug == "front" {
+		// Old Fronts embedded desks. Navigation comes separately from deskHeads.
+		return pins, stories, &filtered, dropped, nil
+	}
 	for _, child := range d.Children {
 		if types.ParentDesk(child.DeskSlug) != d.DeskSlug || types.CanonicalBeat(child.DeskSlug) == "" {
 			return nil, nil, nil, false, errInvalidFrontEdition
 		}
-		p, err := s.deskPin(ctx, nil, owner, child)
+		r := types.FrontEditionEntry{PublicationID: child.PublicationID, RoutePath: child.RoutePath, RevisionID: child.RevisionID, VersionNumber: child.Version}
+		p, err := s.publicPin(ctx, nil, owner, r, child.DeskSlug, mode)
+		if err == nil && (p == nil || p.vm.RoutePath != child.RoutePath || p.vm.PublicationVersionID != publicationVersionID(child.PublicationID, p.version.Revision)) {
+			err = errInvalidFrontEdition
+		}
 		if err != nil {
 			if errors.Is(err, errInvalidFrontEdition) {
 				dropped = true
@@ -181,6 +199,7 @@ func (s *Service) readDeskPins(ctx context.Context, owner string, d *DeskMetadat
 			return nil, nil, nil, false, err
 		}
 		add(p)
+		child.Version, child.RevisionID = p.version.Revision, p.vm.SourceRevisionID
 		filtered.Children = append(filtered.Children, child)
 		filtered.ChildDeskSlugs = append(filtered.ChildDeskSlugs, child.DeskSlug)
 	}
@@ -245,7 +264,7 @@ func (s *Service) publishDesk(ctx context.Context, owner, computer string, e typ
 		}
 		// Stories take priority. The v4.1 vocabulary has 36 slots. Select
 		// direct children in stable slug order and list every desk in Sections.
-		if h.Owner == owner && types.ParentDesk(h.DeskSlug) == slug && len(d.Entries)+len(d.Children) < texturedoc.MaxTransclusions {
+		if slug != "front" && h.Owner == owner && types.ParentDesk(h.DeskSlug) == slug && len(d.Entries)+len(d.Children) < texturedoc.MaxTransclusions {
 			d.Children = append(d.Children, h.DeskLink)
 			d.ChildDeskSlugs = append(d.ChildDeskSlugs, h.DeskSlug)
 		}
@@ -284,9 +303,12 @@ func deskLabel(slug string) string {
 	return strings.Join(words, " ")
 }
 
-// A cursor stays on the immutable version that issued it. Only a missing
-// publication permits fallback to legacy editions.
+// A cursor freezes selection and order. Story versions remain live.
 func (s *Service) readDesk(ctx context.Context, slug string, after *frontCursor) (*DeskTexture, []*pinnedFrontStory, []deskHead, error) {
+	return s.readDeskVersion(ctx, slug, after, liveDesk)
+}
+
+func (s *Service) readDeskVersion(ctx context.Context, slug string, after *frontCursor, mode deskReadMode) (*DeskTexture, []*pinnedFrontStory, []deskHead, error) {
 	heads, err := s.deskHeads(ctx)
 	if err != nil {
 		return nil, nil, nil, err
@@ -322,7 +344,11 @@ func (s *Service) readDesk(ctx context.Context, slug string, after *frontCursor)
 		if d == nil {
 			return nil, nil, nil, errInvalidFrontEdition
 		}
-		pins, stories, filtered, dropped, err := s.readDeskPins(ctx, h.Owner, d)
+		// Validate against the original edition, before revocations shrink it.
+		if after != nil && after.Offset >= len(d.Entries) && after.Offset > 0 {
+			return nil, nil, nil, ErrInvalidFrontCursor
+		}
+		pins, stories, filtered, dropped, err := s.readDeskPins(ctx, h.Owner, d, mode)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -331,12 +357,16 @@ func (s *Service) readDesk(ctx context.Context, slug string, after *frontCursor)
 		if len(pins) == 0 {
 			bodyDoc, sourceEntities = nil, nil
 		} else {
-			doc, entities, err := texturedoc.DeskDocument(deskDocPrefix+slug, pins)
+			build := texturedoc.DeskDocument
+			if mode == liveDesk {
+				build = texturedoc.LiveStoryDocument
+			}
+			doc, entities, err := build(deskDocPrefix+slug, pins)
 			if err != nil {
 				return nil, nil, nil, errInvalidFrontEdition
 			}
 			rebuiltDoc, rebuiltEntities := mustJSONRaw(doc), mustJSONRaw(entities)
-			if !dropped {
+			if mode == pinnedDesk && !dropped {
 				if string(rebuiltDoc) != string(pin.manifest.BodyDoc) || string(rebuiltEntities) != string(pin.manifest.StructuredSourceEntities) {
 					return nil, nil, nil, errInvalidFrontEdition
 				}
@@ -365,9 +395,9 @@ func (s *Service) deskPage(ctx context.Context, section string, limit int, after
 	}
 	start := 0
 	if after != nil {
-		start = after.Offset
-		if start >= len(stories) {
-			return nil, ErrInvalidFrontCursor
+		// Offset counts editorial slots, including any since revoked.
+		for start < len(stories) && d.Entries[start].Rank <= after.Offset {
+			start++
 		}
 	}
 	if len(stories) == 0 {
@@ -383,7 +413,7 @@ func (s *Service) deskPage(ctx context.Context, section string, limit int, after
 	s.attachFrontEntities(ctx, s.ogStore(), page.Stories)
 	s.attachFrontScores(page.Stories, true)
 	if end < len(stories) {
-		page.NextCursor = encodeFrontCursor(frontCursor{EditionID: d.VersionID, Offset: end})
+		page.NextCursor = encodeFrontCursor(frontCursor{EditionID: d.VersionID, Offset: d.Entries[end-1].Rank})
 	}
 	return page, nil
 }

@@ -219,3 +219,18 @@ describe('U7 pictures', () => {
     expect(mergeRelated([], unsafe).map(pic)).toEqual([['', '', ''], ['', '', ''], ['', '', '']]);
   });
 });
+
+test('desk citations and cards agree for live and filtered historical bundles', () => {
+  for (const route of ['/pub/texture/harbor', '/pub/texture/harbor/v3']) {
+    const ref = { source_entity_id: 'src_1' };
+    const entity = { ...ref, target: { kind: 'web_url', uri: 'https://choir.news' + route }, display: { title: 'Harbor' } };
+    const d = parseBundle({ publication: { kind: 'desk' }, payload: { manifest: null }, checks: {},
+      artifact: { source_entities: [entity], body_doc: { schema: 'choir.texture_doc.v2', doc: { type: 'doc', content: [
+        { type: 'transclusion', id: 'story1', ref, quote: 'Harbor', derived_from: [ref] },
+      ] } } },
+      source_entities: [{ ...ref, entity, target_route: route }], transclusions: [ref],
+      references: [{ id: 'src_1', kind: 'cited', target_kind: 'story', route, title: 'Harbor', citation_numbers: [1] }] }, 'pub:pub/texture/desk-front');
+    expect(d.refs[0].address).toBe('pub:' + route.slice(1));
+    expect(d.cites[0].target).toBe('pub:' + route);
+  }
+});

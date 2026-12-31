@@ -1123,12 +1123,12 @@ func (rt *Runtime) recordNewsClaims(ctx context.Context, o, c, desk, id string, 
 	return nil
 }
 
-func buildNewsIndex(docID string, stories []newsStory, children ...texturedoc.DeskPin) (texturedoc.DocV2, []texturedoc.SourceEntity, texturedoc.Projection, string, error) {
+func buildNewsIndex(docID string, stories []newsStory) (texturedoc.DocV2, []texturedoc.SourceEntity, texturedoc.Projection, string, error) {
 	var pins []texturedoc.DeskPin
 	for _, s := range stories {
 		pins = append(pins, texturedoc.DeskPin{PublicationID: s.PublicationID, RevisionID: s.RevisionID, Route: s.Route, Version: s.VersionNumber, Quote: beatPlain(s.Text, 36, texturedoc.MaxTransclusionRunes)})
 	}
-	doc, entities, err := texturedoc.DeskDocument(docID, append(pins, children...))
+	doc, entities, err := texturedoc.LiveStoryDocument(docID, pins)
 	if err != nil {
 		return doc, nil, texturedoc.Projection{}, "", err
 	}

@@ -79,3 +79,23 @@ Failure list for this red change
 - An unread round is lost, a replay closes later work, or a completed
   orphan is never reclaimed.
 - The known pair still depends on enumerating other conversation heads.
+
+## Story identity in a continuing desk Texture
+
+At 19:29 UTC the three Front v7 stories and all nine category lists agreed
+with the public rows. The Front body also held nine versioned child desks,
+four behind their current editions. Both guest and platform use DeskDocument
+to turn the revision considered at decision time into a permanent /vN link.
+Freshness, lost handoffs and historical child links share one architectural
+mistake. A published decision has been doing the job of a live reference.
+Keep the evidence the editor used immutable and give live transclusions
+the stable publication as their target. A snapshot of an editor's previous
+reasoning cannot establish the current public contents of a story.
+
+Failure list for the guest writer
+
+- Front, a category or a nested beat encodes a revision in its story
+  target or changes the target on a correction.
+- The index loses editorial order or writes a child desk as a story.
+- Removing a link pin lets invalid evidence pass the existing write checks
+  or changes the immutable historical document builder.

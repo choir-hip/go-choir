@@ -187,3 +187,15 @@ test.describe('story pictures', () => {
     expect(app).toMatch(/\.rendered-doc :global\(h1\) \{\s+position: relative;\s+z-index: 2;/);
   });
 });
+
+test('desk references keep explicit history and leave live stories bare', () => {
+  for (const route of ['/pub/texture/harbor', '/pub/texture/harbor/v3']) {
+    const bundle = { publication: { kind: 'desk' }, payload: { manifest: null }, checks: {},
+      source_entities: [{ source_entity_id: 'src_1', target_route: route }],
+      transclusions: [{ source_entity_id: 'src_1' }],
+      references: [{ id: 'src_1', kind: 'cited', target_kind: 'story', title: 'Harbor', route, url: 'https://choir.news' + route, citation_numbers: [1] }] };
+    const refs = M.unifyReferences(bundle, null, null);
+    expect(refs[0].route).toBe(route);
+    expect(M.renderReferencesHTML(refs, true)).toContain('href="' + route + '"');
+  }
+});

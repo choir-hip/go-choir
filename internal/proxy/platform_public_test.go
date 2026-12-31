@@ -355,14 +355,13 @@ func TestPublicEventsReadOnly(t *testing.T) {
 
 // Failure list for public resolve & front Cache-Control headers:
 //
-//	CC1. Normal 200 /api/platform/publications/resolve omits
+//	CC1. Explicit historical /api/platform/publications/resolve omits
 //	     "public, max-age=60, stale-while-revalidate=300".
 //	CC2. /api/platform/publications/resolve?view=nav caches publicly instead of
 //	     sending "no-store".
 //	CC3. Error responses (404, 502, 400, 405) from resolve or front leak public
 //	     max-age headers.
-//	CC4. Normal 200 /api/platform/publications/front omits
-//	     "public, max-age=30, stale-while-revalidate=120".
+//	CC4. Live Front, section or bare Texture permits stale reuse.
 //	CC5. Visitor Authorization or Cookie headers leak to corpusd on resolve or
 //	     front requests.
 func TestPlatformPublicResolveAndFrontCacheControlAndNoCredentialLeak(t *testing.T) {
@@ -430,8 +429,8 @@ func TestPlatformPublicResolveAndFrontCacheControlAndNoCredentialLeak(t *testing
 		return w
 	}
 
-	// CC1: normal 200 resolve gets public max-age=60, stale-while-revalidate=300.
-	w := call(http.MethodGet, "/api/platform/publications/resolve?route=/pub/texture/story")
+	// CC1: explicit version gets public max-age=60, stale-while-revalidate=300.
+	w := call(http.MethodGet, "/api/platform/publications/resolve?route=/pub/texture/story/v2")
 	if w.Code != http.StatusOK {
 		t.Fatalf("resolve status = %d", w.Code)
 	}
@@ -469,13 +468,12 @@ func TestPlatformPublicResolveAndFrontCacheControlAndNoCredentialLeak(t *testing
 		}
 	}
 
-	// CC4: normal 200 front gets public max-age=30, stale-while-revalidate=120.
-	w = call(http.MethodGet, "/api/platform/publications/front?limit=20")
-	if w.Code != http.StatusOK {
-		t.Fatalf("front status = %d", w.Code)
-	}
-	if cc := w.Header().Get("Cache-Control"); cc != "public, max-age=30, stale-while-revalidate=120" {
-		t.Fatalf("CC4 front Cache-Control = %q, want %q", cc, "public, max-age=30, stale-while-revalidate=120")
+	// CC4: each fresh request must reach the live publication resolver.
+	for _, path := range []string{"publications/front?limit=20", "publications/front?section=world", "publications/resolve?route=/pub/texture/story", "publications/resolve?route=/pub/texture/desk-front"} {
+		w = call(http.MethodGet, "/api/platform/"+path)
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("CC4 %s status %d Cache-Control = %q", path, w.Code, w.Header().Get("Cache-Control"))
+		}
 	}
 
 	// CC3 for front: 400, 502, 405 must explicitly send no-store.

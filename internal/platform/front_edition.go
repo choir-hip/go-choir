@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -123,16 +124,31 @@ func frontPinSQL(lock bool, pubID, versionID, routeID, routePath string, version
 // frontPin reads the publication and both live edges at one snapshot. On
 // admission, hold shared locks through the head commit against revocations.
 func (s *Service) frontPin(ctx context.Context, tx *sql.Tx, owner string, r types.FrontEditionEntry) (*pinnedFrontStory, error) {
-	return s.publicPin(ctx, tx, owner, r, "")
+	return s.publicPin(ctx, tx, owner, r, "", pinnedDesk)
 }
-func (s *Service) publicPin(ctx context.Context, tx *sql.Tx, owner string, r types.FrontEditionEntry, deskSlug string) (*pinnedFrontStory, error) {
+func (s *Service) publicPin(ctx context.Context, tx *sql.Tx, owner string, r types.FrontEditionEntry, deskSlug string, mode deskReadMode) (*pinnedFrontStory, error) {
 	pubID, err := publicationCanonicalFor(owner, r.PublicationID)
 	if err != nil {
 		return nil, nil
 	}
+	// Use the same highest live has_version edge as the bare route. A
+	// restricted or broken head suppresses this slot, never an older fallback.
+	var headID string
+	if mode == liveDesk {
+		versions, err := publishedVersions(ctx, s.ogStore(), pubID)
+		if err != nil || len(versions) == 0 {
+			return nil, err
+		}
+		head := versions[len(versions)-1]
+		r.VersionNumber = head.Revision
+		headID = head.CanonicalID
+	}
 	versionID, err := publicationVersionCanonicalID(owner, publicationVersionID(r.PublicationID, r.VersionNumber))
 	if err != nil {
 		return nil, err
+	}
+	if mode == liveDesk && headID != versionID {
+		return nil, nil
 	}
 	routeID, err := objectgraph.BuildCanonicalID("choir.public_route", owner, objectgraph.StableSuffixFromKey(r.RoutePath))
 	if err != nil {
@@ -166,12 +182,30 @@ func (s *Service) publicPin(ctx context.Context, tx *sql.Tx, owner string, r typ
 		valid = p.meta.PublishMode == PublishModeDesk && p.meta.DeskSlug == deskSlug && p.vm.DeskMetadata != nil && p.vm.DeskSlug == deskSlug && r.PublicationID == types.StoryPublicationID(owner, deskDocPrefix+deskSlug)
 	}
 	if p.meta.OwnerID != owner || p.meta.PublicationID != r.PublicationID || p.meta.State != "published" || !valid ||
-		p.vm.PublicationID != r.PublicationID || p.vm.Revision != r.VersionNumber || p.vm.SourceRevisionID != r.RevisionID ||
+		p.vm.PublicationID != r.PublicationID || p.vm.Revision != r.VersionNumber || (mode == pinnedDesk && p.vm.SourceRevisionID != r.RevisionID) ||
 		normalizePublicationRoutePath(p.meta.RoutePath) != r.RoutePath {
 		return nil, nil
 	}
 	if err = s.ogStore().hydrateBody(&manifest, ref); err != nil {
 		return nil, err
+	}
+	if mode == liveDesk || deskSlug != "" {
+		// Live rendering cannot byte-compare the projected document with its
+		// historical original. Bind the selection and story to the stored manifest.
+		var m struct {
+			*DeskMetadata
+			PublicationID string `json:"publication_id"`
+			VersionID     string `json:"publication_version_id"`
+			Revision      int    `json:"revision"`
+			Route         string `json:"route_path"`
+		}
+		if sha256Hex(manifest.Body) != p.vm.ManifestHash || json.Unmarshal(manifest.Body, &m) != nil ||
+			m.PublicationID != r.PublicationID || m.VersionID != publicationVersionID(r.PublicationID, r.VersionNumber) ||
+			m.Revision != r.VersionNumber || m.Route != r.RoutePath || p.vm.SourceRevisionID == "" ||
+			types.StoryPublicationID(owner, p.vm.SourceDocID) != r.PublicationID ||
+			!reflect.DeepEqual(m.DeskMetadata, p.vm.DeskMetadata) {
+			return nil, nil
+		}
 	}
 	if err = json.Unmarshal(manifest.Body, &p.manifest); err != nil {
 		return nil, err

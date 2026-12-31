@@ -127,7 +127,11 @@ func (s *Service) resolvePublicationHead(ctx context.Context, routePath string, 
 		// as the desk API, including for a historical permalink, without
 		// letting a single revoked/merged pin 500 the whole desk route.
 		id := publicationVersionID(h.pubMeta.PublicationID, h.revision)
-		d, _, _, err := s.readDesk(ctx, h.pubMeta.DeskSlug, &frontCursor{EditionID: id})
+		mode := pinnedDesk
+		if revision == 0 {
+			mode = liveDesk
+		}
+		d, _, _, err := s.readDeskVersion(ctx, h.pubMeta.DeskSlug, &frontCursor{EditionID: id}, mode)
 		if err != nil || d == nil || d.RoutePath != bare || len(d.BodyDoc) == 0 {
 			return nil, sql.ErrNoRows
 		}
@@ -267,52 +271,73 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 	steps.mark("transclusions")
 	provenance := s.graphProvenanceSummary(ctx, og, versionObj.CanonicalID)
 	steps.mark("provenance")
+	var references []PublicationReference
 	manifestRaw := manifestObj.Body
 	bodyDoc, structuredSourceEntities := structuredArtifactFieldsFromManifest(string(manifestObj.Body))
-	if h.desk != nil && (string(h.desk.BodyDoc) != string(bodyDoc) || string(h.desk.SourceEntities) != string(structuredSourceEntities)) {
-		// One or more pinned entries were later revoked or merged: serve the
-		// live-filtered desk Texture and drop the unfiltered manifest/anchors
-		// so no revoked title/quote/ref leaks in any field of the bundle.
-		manifestRaw = nil
-		bodyDoc = h.desk.BodyDoc
-		structuredSourceEntities = h.desk.SourceEntities
-		if parsed, parseErr := texturedoc.ParseV2(bodyDoc); parseErr == nil {
-			var ents []texturedoc.SourceEntity
-			_ = json.Unmarshal(structuredSourceEntities, &ents)
-			if proj, projErr := texturedoc.ProjectV2(parsed, ents, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic}); projErr == nil {
-				content = []byte(proj.Text)
-			} else {
-				content = nil
-			}
-		} else {
-			content = nil
+	if h.desk != nil {
+		projected := string(h.desk.BodyDoc) != string(bodyDoc) || string(h.desk.SourceEntities) != string(structuredSourceEntities)
+		bodyDoc, structuredSourceEntities = h.desk.BodyDoc, h.desk.SourceEntities
+		parsed, err := texturedoc.ParseV2(bodyDoc)
+		var ents []texturedoc.SourceEntity
+		if err != nil || json.Unmarshal(structuredSourceEntities, &ents) != nil || len(ents) != len(parsed.Doc.Content) {
+			return nil, errInvalidFrontEdition
 		}
-		resolvedBlocks = nil
-		spans = nil
-		citations = nil
+		if projected {
+			// Never attach a stored attestation or anchors to replacement text.
+			proj, err := texturedoc.ProjectV2(parsed, ents, texturedoc.ProjectOptions{Audience: texturedoc.AudiencePublic})
+			if err != nil {
+				return nil, err
+			}
+			content = []byte(proj.Text)
+			signatures = nil
+			manifestRaw = nil
+			resolvedBlocks = nil
+			spans = nil
+			citations = nil
+			sourceID = ""
+		}
 		sourceEntities = nil
 		transclusions = nil
+		// The verified desk document supplies links even for intact history.
+		// Generic enrichment strips historical versions. Reusing graph rows
+		// by ordinal could associate a removed source with its successor.
+		for i, ent := range ents {
+			block := parsed.Doc.Content[i].Transclusion
+			if block == nil || block.Ref.SourceEntityID != ent.SourceEntityID {
+				return nil, errInvalidFrontEdition
+			}
+			se, tr, ok, err := normalizePublicationSourceEntity(ent)
+			if !ok || err != nil {
+				return nil, errInvalidFrontEdition
+			}
+			pubID, _ := ent.Target.Metadata["publication_id"].(string)
+			if pubID == "" {
+				return nil, errInvalidFrontEdition
+			}
+			route := strings.TrimPrefix(ent.Target.URI, "https://choir.news")
+			if i < len(h.desk.Entries) {
+				references = append(references, PublicationReference{ID: se.SourceEntityID, Kind: "cited", TargetKind: "story", Title: block.Quote, Route: route, URL: ent.Target.URI, PublicationID: pubID, CitationNumbers: []int{i + 1}})
+			}
+			sourceEntities = append(sourceEntities, PublicationSourceEntity{ID: se.SourceEntityID, SourceEntityID: se.SourceEntityID, Kind: se.Kind, TargetKind: se.TargetKind, TargetID: se.TargetID, DisplayPolicy: se.DisplayPolicy, OpenSurface: se.OpenSurface, Entity: se.EntityJSON, TargetRoute: route})
+			transclusions = append(transclusions, PublicationTransclusion{ID: block.ID, SourceEntityID: tr.SourceEntityID, HostSelector: tr.HostSelector, SourceSelector: tr.SourceSelector, RelationType: tr.RelationType, DefaultDisplayMode: tr.DefaultDisplayMode, SnapshotText: block.Quote})
+		}
 	}
-
 	if !publicationAccessPolicyAllowsPublicRoute(policy.Access) {
 		return nil, sql.ErrNoRows
 	}
-	references, sourceEntities := s.enrichPublicationCitations(ctx, og, versionObj.OwnerID, bodyDoc, resolvedBlocks, sourceEntities, transclusions)
-	steps.mark("references")
-
-	// 5. The live fields: nav among the published versions, and the check
-	// overlay keyed by this version and its citations.
-	anchors := manifestAnchors(nil)
-	if len(manifestRaw) > 0 {
-		anchors = manifestAnchors(manifestRaw)
+	var overlay PublicationCheckOverlay
+	contentHash := versionObj.ContentHash
+	if manifestRaw == nil {
+		// Retain edition identity for navigation, never its attestation.
+		contentHash = ""
+		versionMeta.ManifestHash, versionMeta.ProjectionHash, versionMeta.SourceRevisionHash, versionMeta.ArtifactManifestID = "", "", "", ""
+	} else {
+		if h.desk == nil {
+			references, sourceEntities = s.enrichPublicationCitations(ctx, og, versionObj.OwnerID, bodyDoc, resolvedBlocks, sourceEntities, transclusions)
+		}
+		steps.mark("references")
+		overlay = s.checkOverlay(ctx, CheckOverlayVersion{OwnerID: versionObj.OwnerID, PublicationID: versionMeta.PublicationID, PublicationVersionID: versionMeta.PublicationVersionID, Revision: revision, ManifestHash: versionMeta.ManifestHash}, manifestAnchors(manifestRaw))
 	}
-	overlay := s.checkOverlay(ctx, CheckOverlayVersion{
-		OwnerID:              versionObj.OwnerID,
-		PublicationID:        versionMeta.PublicationID,
-		PublicationVersionID: versionMeta.PublicationVersionID,
-		Revision:             revision,
-		ManifestHash:         versionMeta.ManifestHash,
-	}, anchors)
 	steps.mark("overlay")
 
 	mergedInto, mergedIntoRoute := h.mergedFields()
@@ -327,7 +352,7 @@ func (s *Service) GetPublicationBundleByRoute(ctx context.Context, routePath str
 		Version: PublicationVersionSummary{
 			ID:                   versionMeta.PublicationVersionID,
 			Revision:             revision,
-			ContentHash:          versionObj.ContentHash,
+			ContentHash:          contentHash,
 			SourceRevisionHash:   versionMeta.SourceRevisionHash,
 			ProjectionHash:       versionMeta.ProjectionHash,
 			ManifestHash:         versionMeta.ManifestHash,

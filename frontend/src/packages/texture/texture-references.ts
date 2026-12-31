@@ -23,7 +23,7 @@ export type Reference = {
   excerpt: string;
   url: string;
   host: string;
-  /** The story's bare route (`/pub/texture/<slug>`) when targetKind is story. */
+  /** Story route, including /vN for historical desk references. */
   route: string;
   publicationId: string;
   numbers: number[];
@@ -186,7 +186,10 @@ export function unifyReferences(bundle: any, published: { sources?: PublishedSou
       // Slice A's `kind` is "cited" | "related" ("citation" is read as the same); a missing or unknown kind follows the citation numbers
       const kind: Reference['kind'] = raw.kind === 'related' ? 'related' : (raw.kind === 'cited' || raw.kind === 'citation') ? 'citation' : numbers.length ? 'citation' : 'related';
       const url = safeUrl(raw.url);
-      const route = raw.target_kind === 'story' ? bareStoryRoute(raw.route) || routeOfChoirUrl(url) : '';
+      const bare = raw.target_kind === 'story' ? bareStoryRoute(raw.route) || routeOfChoirUrl(url) : '';
+      // Only explicit historical desk links carry a revision. Keep it on both click paths.
+      const revision = bundle?.publication?.kind === 'desk' ? parsePublicationRoute(raw.route).revision : 0;
+      const route = bare && revision > 0 ? `${bare}/v${revision}` : bare;
       const host = hostKey(clean(raw.host)) || hostOfUrl(url);
       const src = sources.find((s) => numbers.includes(s.number));
       const hl = headlineAndExcerpt(clean(raw.title) || src?.title, host, raw.excerpt, src?.quotes || [], url);
@@ -288,8 +291,8 @@ export function renderReferencesHTML(refs: Reference[], expanded: boolean, media
     const cls = r.imageUrl ? 'reference-link reference-link--with-thumb' : 'reference-link';
     let inner: string;
     if (r.route) {
-      const slug = parsePublicationRoute(r.route).slug;
-      inner = `<a class="${cls}" href="${escapeHTML(storyPath(slug))}" data-related-link data-related-route="${escapeHTML(r.route)}" data-related-title="${escapeHTML(r.title)}" data-related-publication-id="${escapeHTML(r.publicationId)}" data-related-reason="${escapeHTML(r.reason)}">${body}</a>`;
+      const { slug, revision } = parsePublicationRoute(r.route);
+      inner = `<a class="${cls}" href="${escapeHTML(storyPath(slug, revision))}" data-related-link data-related-route="${escapeHTML(r.route)}" data-related-title="${escapeHTML(r.title)}" data-related-publication-id="${escapeHTML(r.publicationId)}" data-related-reason="${escapeHTML(r.reason)}">${body}</a>`;
     } else if (r.url) {
       inner = `<a class="${cls}" href="${escapeHTML(r.url)}" rel="noopener noreferrer" target="_blank">${body}</a>`;
     } else {
