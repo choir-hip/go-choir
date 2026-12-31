@@ -25,8 +25,10 @@ import (
 )
 
 const (
-	frontDefaultLimit = 20
-	frontMaxLimit     = 100
+	frontDefaultLimit        = 20
+	frontMaxLimit            = 100
+	frontTailCandidateWindow = 80
+	frontTailScanMax         = 160
 	// frontDekRunes bounds a row's dek: the story's first paragraph, cut at
 	// a word.
 	frontDekRunes = 240
@@ -113,14 +115,22 @@ type FrontPage struct {
 // times. Every caller builds it with frontCursorAt. It is opaque outside this
 // package: a client hands back the string it was given.
 type frontCursor struct {
-	EditionID   string `json:"edition_id,omitempty"`
-	Offset      int    `json:"offset,omitempty"`
-	UpdatedAt   int64  `json:"u"`
-	CanonicalID string `json:"id"`
+	Resume      *frontTailResume `json:"resume,omitempty"`
+	EditionID   string           `json:"edition_id,omitempty"`
+	Offset      int              `json:"offset,omitempty"`
+	UpdatedAt   int64            `json:"u"`
+	CanonicalID string           `json:"id"`
 	// Nanos is the sub-second part of UpdatedAt. It is always written; a
 	// cursor without it was minted before 2026-11-19 (whole seconds only)
 	// and decodeFrontCursor widens it.
 	Nanos int32 `json:"n"`
+}
+
+// A reordered first tail page resumes at the first displaced row. Only
+// the IDs already shown beyond that point need to travel with the cursor.
+type frontTailResume struct {
+	Promoted  []string `json:"promoted"`
+	Inclusive bool     `json:"inclusive,omitempty"`
 }
 
 // frontCursorAt is the cursor after a publication row at full precision.
@@ -152,13 +162,17 @@ func decodeFrontCursor(s string) (*frontCursor, error) {
 		return nil, fmt.Errorf("invalid cursor")
 	}
 	var wire struct {
-		EditionID   string `json:"edition_id,omitempty"`
-		Offset      int    `json:"offset,omitempty"`
-		UpdatedAt   int64  `json:"u"`
-		CanonicalID string `json:"id"`
-		Nanos       *int32 `json:"n"`
+		Resume      *frontTailResume `json:"resume,omitempty"`
+		EditionID   string           `json:"edition_id,omitempty"`
+		Offset      int              `json:"offset,omitempty"`
+		UpdatedAt   int64            `json:"u"`
+		CanonicalID string           `json:"id"`
+		Nanos       *int32           `json:"n"`
 	}
 	if err := json.Unmarshal(raw, &wire); err != nil {
+		return nil, ErrInvalidFrontCursor
+	}
+	if r := wire.Resume; r != nil && (len(r.Promoted) == 0 || len(r.Promoted) > frontTailCandidateWindow || wire.EditionID == "" || wire.CanonicalID == "") {
 		return nil, ErrInvalidFrontCursor
 	}
 	if wire.EditionID != "" {
@@ -174,7 +188,7 @@ func decodeFrontCursor(s string) (*frontCursor, error) {
 		if wire.Offset != 0 || wire.UpdatedAt < 0 || wire.UpdatedAt > frontCursorMaxUnix || wire.Nanos == nil || *wire.Nanos < 0 || *wire.Nanos >= 1e9 {
 			return nil, ErrInvalidFrontCursor
 		}
-		return &frontCursor{EditionID: wire.EditionID, UpdatedAt: wire.UpdatedAt, Nanos: *wire.Nanos, CanonicalID: wire.CanonicalID}, nil
+		return &frontCursor{Resume: wire.Resume, EditionID: wire.EditionID, UpdatedAt: wire.UpdatedAt, Nanos: *wire.Nanos, CanonicalID: wire.CanonicalID}, nil
 	}
 	if wire.Offset != 0 || wire.CanonicalID == "" {
 		return nil, fmt.Errorf("invalid cursor")
@@ -588,7 +602,11 @@ func frontPublicationWindowSQL(after *frontCursor, w newestWindow, want int) (st
 	var args []any
 	if after != nil {
 		at := time.Unix(after.UpdatedAt, int64(after.Nanos)).UTC()
-		query += ` AND (updated_at < ? OR (updated_at = ? AND canonical_id < ?))`
+		if after.Resume != nil && after.Resume.Inclusive {
+			query += ` AND (updated_at < ? OR (updated_at = ? AND canonical_id <= ?))`
+		} else {
+			query += ` AND (updated_at < ? OR (updated_at = ? AND canonical_id < ?))`
+		}
 		args = append(args, at, at, after.CanonicalID)
 	}
 	cond, condArgs := w.windowSQL("updated_at")
@@ -819,7 +837,15 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 	page := &FrontPage{EditionID: id, Stories: []FrontStory{}, Sections: s.frontSectionInfos()}
 	var tailAfter *frontCursor
 	if after != nil && after.CanonicalID != "" {
-		tailAfter = &frontCursor{UpdatedAt: after.UpdatedAt, Nanos: after.Nanos, CanonicalID: after.CanonicalID}
+		tailAfter = after
+		if after.Resume != nil {
+			if section != "" {
+				return nil, ErrInvalidFrontCursor
+			}
+			for _, pub := range after.Resume.Promoted {
+				excluded[pub] = true
+			}
+		}
 	} else {
 		offset := 0
 		if after != nil {
@@ -850,7 +876,7 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 			return s.addBeatSections(ctx, page)
 		}
 		if len(page.Stories) == limit {
-			more, moreCur, err := s.frontEditionTail(ctx, og, 1, nil, section, excluded)
+			more, moreCur, err := s.scanEditionTail(ctx, og, 1, nil, section, excluded, false)
 			if err != nil {
 				return nil, err
 			}
@@ -866,14 +892,19 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 		return nil, err
 	}
 	if len(tail) > 0 {
-		sort.SliceStable(tail, func(i, j int) bool {
-			return tail[i].UpdatedAt.After(tail[j].UpdatedAt)
-		})
+		if section != "" || tailAfter != nil {
+			sort.SliceStable(tail, func(i, j int) bool {
+				return tail[i].UpdatedAt.After(tail[j].UpdatedAt)
+			})
+			s.attachFrontImportance(tail)
+		}
 		s.attachFrontEntities(ctx, og, tail)
-		s.attachFrontImportance(tail)
 		page.Stories = append(page.Stories, tail...)
 	}
 	if nextTail != nil {
+		if tailAfter != nil && tailAfter.Resume != nil {
+			nextTail.Resume = &frontTailResume{Promoted: tailAfter.Resume.Promoted}
+		}
 		nextTail.EditionID = id
 		nextTail.Offset = 0
 		page.NextCursor = encodeFrontCursor(*nextTail)
@@ -884,10 +915,19 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 // frontEditionTail fills remaining page slots below a committed Front or Beat
 // edition with recent public stories not already ranked, revoked, or omitted
 // by the edition. Rank and IsLead stay zero so callers distinguish ranked
-// edition entries from the chronological tail.
+// edition entries from the unranked tail.
 func (s *Service) frontEditionTail(ctx context.Context, og *ObjectGraphStore, limit int, after *frontCursor, section string, excluded map[string]bool) ([]FrontStory, *frontCursor, error) {
+	return s.scanEditionTail(ctx, og, limit, after, section, excluded, section == "" && after == nil)
+}
+
+func (s *Service) scanEditionTail(ctx context.Context, og *ObjectGraphStore, limit int, after *frontCursor, section string, excluded map[string]bool, rank bool) ([]FrontStory, *frontCursor, error) {
 	if limit <= 0 {
 		return nil, nil, nil
+	}
+	pageSize := limit
+	var positions []*frontCursor
+	if rank {
+		limit = max(limit, frontTailCandidateWindow)
 	}
 	var inSection func(string) bool
 	if section != "" {
@@ -925,6 +965,13 @@ func (s *Service) frontEditionTail(ctx context.Context, og *ObjectGraphStore, li
 		} else {
 			batchSize = max(limit-len(stories)+1, len(excluded)+2)
 		}
+		if rank {
+			batchSize = min(batchSize, frontTailScanMax-scanned)
+			if batchSize == 0 {
+				hitScanCap = true
+				break
+			}
+		}
 		batch, err := s.frontPublicationBatch(ctx, after, batchSize)
 		if err != nil {
 			return nil, nil, err
@@ -956,6 +1003,9 @@ func (s *Service) frontEditionTail(ctx context.Context, og *ObjectGraphStore, li
 				continue
 			}
 			stories = append(stories, row)
+			if rank {
+				positions = append(positions, cur)
+			}
 			lastIncluded = cur
 			if len(stories) == limit {
 				break
@@ -970,6 +1020,24 @@ func (s *Service) frontEditionTail(ctx context.Context, og *ObjectGraphStore, li
 		if section != "" && scanned >= frontSectionScanMax {
 			hitScanCap = true
 			break
+		}
+	}
+	if rank {
+		// Keep manifest prominence when present. A stable sort preserves the
+		// publication keyset order for ties, including unscored stories.
+		scores := s.frontImportance.load(time.Now())
+		for i := range stories {
+			r := &stories[i]
+			score := scores[r.PublicationID]
+			if r.Prominence == nil {
+				r.Prominence = score.Prominence
+			}
+			r.Promo, r.Section, r.Sections, r.SectionFallback = score.Promo, score.Section, score.Sections, score.SectionFallback
+		}
+		var cursor *frontCursor
+		stories, cursor = rankFrontTail(stories, positions, pageSize)
+		if cursor != nil {
+			return stories, cursor, nil
 		}
 	}
 	var nextCursor *frontCursor
@@ -1006,6 +1074,52 @@ func (s *Service) frontEditionTail(ctx context.Context, og *ObjectGraphStore, li
 		}
 	}
 	return stories, nextCursor, nil
+}
+
+// rankFrontTail keeps SQL positions separate from display timestamps. A
+// score refresh between requests cannot change which rows have been shown.
+func rankFrontTail(rows []FrontStory, positions []*frontCursor, limit int) ([]FrontStory, *frontCursor) {
+	order := make([]int, len(rows))
+	for i := range order {
+		order[i] = i
+	}
+	prominence := func(r FrontStory) float64 {
+		if r.Prominence != nil {
+			return *r.Prominence
+		}
+		return 0
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := rows[order[i]], rows[order[j]]
+		if a.Promo != b.Promo {
+			return !a.Promo
+		}
+		return prominence(a) > prominence(b)
+	})
+	page := make([]FrontStory, min(limit, len(rows)))
+	shown := make([]bool, len(rows))
+	for j, i := range order[:len(page)] {
+		page[j] = rows[i]
+		shown[i] = true
+	}
+	if len(rows) <= limit {
+		return page, nil
+	}
+	first := 0
+	for shown[first] {
+		first++
+	}
+	if first == limit {
+		return page, positions[first-1]
+	}
+	next := positions[first]
+	next.Resume = &frontTailResume{Inclusive: true}
+	for i := first + 1; i < len(rows); i++ {
+		if shown[i] {
+			next.Resume.Promoted = append(next.Resume.Promoted, rows[i].PublicationID)
+		}
+	}
+	return page, next
 }
 
 // opinionRespondsTo is the story an opinion piece answers. The verified link

@@ -694,3 +694,50 @@ func TestNewsroomNestedNomination(t *testing.T) {
 		t.Fatal(p.editions)
 	}
 }
+
+// Failure list: Beat promotes routine releases by default, Front pads its
+// lineup, or retired pins survive cutover while the predecessor ID is lost.
+func TestNewsroomFrontSelectivity(t *testing.T) {
+	for role, phrases := range map[string][]string{
+		"beat":  {"rank all eligible stories", "front-page-worthy", "nominations may be empty", "niche"},
+		"front": {"broad audience", "omissions", "niche", "retired"},
+	} {
+		for _, phrase := range phrases {
+			if !strings.Contains(newsroomPrompt(role), phrase) {
+				t.Errorf("%s prompt lacks %q", role, phrase)
+			}
+		}
+	}
+}
+
+func TestNewsroomFrontCutover(t *testing.T) {
+	rt, s := testRuntime(t)
+	ctx := objectgraph.WithWriter(t.Context(), objectgraph.WriterKernel)
+	o, c := "cutover", rt.cfg.ComputerID
+	// Historical reports at the initial reader cursor simulate pre-cutover data.
+	for desk, report := range map[string]*types.CommitmentReport{
+		"beat:delfi":  {BeatDecision: &types.BeatDecision{BeatSlug: "delfi", Nominations: []types.BeatNomination{{PublicationID: "old"}}, Withdrawals: []string{"older"}}},
+		"front:front": {FrontDecision: &types.FrontDecision{EditionID: "prior", Entries: []types.NewsroomEntry{{BeatSlug: "delfi"}, {BeatSlug: "world"}, {BeatSlug: "technology/ai"}, {BeatSlug: "offbeats"}}}},
+	} {
+		rec := types.CommitmentRecord{RecordID: desk, SchemaID: types.CommitmentRecordSchemaV1, Inbox: newsHost(desk), SenderInbox: desk, Final: true, Report: report,
+			Provenance: types.CommitmentProvenance{Origin: types.OriginDeskRun, Desk: desk, AgentID: desk}}
+		if _, err := s.AppendCommitmentRecord(ctx, o, c, rec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rt.appliedNews(ctx, o, c, desk, desk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := newsAssignment(c, "front:front", "cutover", map[string]string{"beat_slug": "delfi", "nomination_ref": "beat:delfi", "previous_front_ref": "front:front"}, nil)
+	var v yaegikernel.InboxRecord
+	if err := rt.newsAssignmentView(ctx, o, c, "front:front", rec, &v); err != nil {
+		t.Fatal(err)
+	}
+	var b newsBrief
+	if err := json.Unmarshal([]byte(v.Body), &b); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Nominations)+len(b.Stories)+len(b.Withdrawals) != 0 || b.NominationRef != "" || b.Previous == nil || b.Previous.EditionID != "prior" || len(b.Previous.Entries) != 2 || b.Previous.Entries[0].BeatSlug != "world" || b.Previous.Entries[1].BeatSlug != "offbeats" {
+		t.Fatal(v.Body)
+	}
+}

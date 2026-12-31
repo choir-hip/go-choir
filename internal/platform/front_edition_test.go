@@ -809,3 +809,54 @@ func (o *ObjectGraphStore) insertFrontObject(ctx context.Context, tx *sql.Tx, ow
 	_, err := tx.ExecContext(ctx, query, obj.CanonicalID, string(obj.ObjectKind), owner, objectgraph.ContentHash(obj.ObjectKind, body, obj.Metadata), body, len(body))
 	return err
 }
+
+// Failure list: fresh niche updates bury major stories, promos lead, or
+// promoting an older row skips newer stories or repeats it on the next page.
+func TestFrontEditionProminenceTail(t *testing.T) {
+	f, e := editionFixture(t)
+	e.Entries = e.Entries[:1]
+	now := time.Now().UTC()
+	publishStoryRevision(t, f.svc, "promo", 1, "Promo", "Offer.", nil)
+	publishStoryRevision(t, f.svc, "unscored", 1, "Unscored", "Update.", nil)
+	for doc, age := range map[string]time.Duration{"promo": time.Second, "unscored": 30 * time.Second, "doc-harbor": time.Minute, "doc-canal": 2 * time.Hour} {
+		setPublicationUpdatedAt(t, f.store, "paper-owner", doc, now.Add(-age))
+	}
+	if _, err := f.svc.PutFrontEdition(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "scores.json")
+	f.svc.SetFrontImportancePath(path)
+	id := func(doc string) string { return types.StoryPublicationID("paper-owner", doc) }
+	writeScores(t, path, fmt.Sprintf(`{"version":1,"scores":{%q:{"revision":1,"prominence":0.75},%q:{"revision":3,"prominence":0.15},%q:{"revision":1,"prominence":1,"promo":true}}}`, id("doc-canal"), id("doc-harbor"), id("promo")))
+	full, err := f.svc.ListFrontStories(t.Context(), 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(storyIDs(full)); got != "[Bridge closes Canal dredged Harbor reopens Unscored Promo]" || full.NextCursor != "" {
+		t.Errorf("full page %s cursor %q", got, full.NextCursor)
+	}
+	first, err := f.svc.ListFrontStories(t.Context(), 2, "")
+	if err != nil || len(first.Stories) != 2 || first.Stories[0].Rank != 1 || first.Stories[1].PublicationID != id("doc-canal") || first.NextCursor == "" {
+		t.Fatal(first, err)
+	}
+	f.svc.SetFrontImportancePath("")
+	seen := map[string]bool{}
+	for page := first; ; {
+		for _, row := range page.Stories {
+			if seen[row.PublicationID] {
+				t.Fatal("repeated", row.Title)
+			}
+			seen[row.PublicationID] = true
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		page, err = f.svc.ListFrontStories(t.Context(), 2, page.NextCursor)
+		if err != nil || len(page.Stories) == 0 {
+			t.Fatal(page, err)
+		}
+	}
+	if len(seen) != 5 {
+		t.Fatal(seen)
+	}
+}
