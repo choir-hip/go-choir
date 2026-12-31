@@ -1229,6 +1229,10 @@ component App:
     searchH = height
   resource searchLayers = fieldLayers("launcher-search", searchW, searchH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper, "") when (colorField) && searchW > 0 && searchH > 0 as shape FieldLayer[] else empty()
   derive colorField = theme.paper != ""
+  derive settingsWidth = max(1, min(680, appW) - 48)
+  resource settingsLayers = fieldLayers("settings", settingsWidth, 50, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper, "") when page.platform != "web" && settingsOpen && !appearanceOpen && !accountOpen as shape FieldLayer[] else empty()
+  resource modeLayers = fieldLayers("settings-mode", settingsWidth / 3, 44, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper, "") when page.platform != "web" && settingsOpen && appearanceOpen as shape FieldLayer[] else empty()
+  // PREVIEW_FIELDS
   state loginWidth = 0
   action loginSize(width: number, height: number):
     loginWidth = width
@@ -4596,156 +4600,171 @@ component App:
                     if !desktop:
                       row width="100%" align-items="center" gap=12 padding="0 12px" box-sizing="border-box":
                         if appearanceOpen || accountOpen || voicesOpen:
-                          button "‹ Settings" testId="settings-back" press=settingsHome color=theme.accent appearance="none" min-height=44
+                          button "‹ Settings" testId="settings-back" press=settingsHome color=theme.accent appearance="none" min-height=44 class=theme.read
                         else:
-                          button "‹ Apps" testId="launcher-back" press=showLauncher color=theme.accent appearance="none" min-height=44
-                        text settingsPane role="heading" aria-level=1 font-size=19 font-weight=600 flex=1 text-align="center" color=theme.fg
-                        button "Done" aria-keyshortcuts="Escape" font-weight=600 press=dismissWindow("Settings") testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none"
+                          button "‹ Apps" testId="launcher-back" press=showLauncher color=theme.accent appearance="none" min-height=44 class=theme.read
+                        text settingsPane role="heading" aria-level=1 font-size=19 font-weight=600 flex=1 text-align="center" color=theme.fg class=theme.read
+                        button "Done" aria-keyshortcuts="Escape" font-weight=600 press=dismissWindow("Settings") testId="menu-close" id="menu-done" min-height=44 color=theme.accent appearance="none" class=theme.read
                     if accountOpen:
                       column width="100%" flex-shrink=0:
                         column testId="account-field" width="100%" gap=0 padding=16 box-sizing="border-box":
                           if pending(account):
-                            text "Checking with Choir…" role="status" color=theme.fg
+                            text "Checking with Choir…" role="status" color=theme.fg class=theme.read
                           elif failed(account) || (account?.state ?? "") == "unavailable" || (account?.state ?? "") == "changed":
-                            text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg
-                            button "Check again" appearance="none" press=accountRequest("check") min-height=44 color=theme.accent
+                            text (failed(account) ? "Could not reach Choir." : (account?.message ?? "")) role="status" color=theme.fg class=theme.read
+                            button "Check again" appearance="none" press=accountRequest("check") min-height=44 color=theme.accent class=theme.read
                           elif (account?.state ?? "") == "email-link":
-                            text (account?.message ?? "") color=theme.fg
-                            button "Sign in" testId="email-link" appearance="none" press=accountRequest("email-link") color=theme.accent min-height=44
-                            button "Cancel" testId="cancel-link" appearance="none" press=accountRequest("cancel-code") color=theme.fg min-height=44
+                            text (account?.message ?? "") color=theme.fg class=theme.read
+                            button "Sign in" testId="email-link" appearance="none" press=accountRequest("email-link") color=theme.accent min-height=44 class=theme.read
+                            button "Cancel" testId="cancel-link" appearance="none" press=accountRequest("cancel-code") color=theme.fg min-height=44 class=theme.read
                           elif (account?.state ?? "") == "recovery" || (account?.state ?? "") == "replace-key":
-                            text (account?.message ?? "") color=theme.fg
+                            text (account?.message ?? "") color=theme.fg class=theme.read
                             if (account?.state ?? "") == "recovery":
-                              button "Verify link" testId="verify-recovery" appearance="none" press=accountRequest("verify-recovery") color=theme.accent min-height=44
+                              button "Verify link" testId="verify-recovery" appearance="none" press=accountRequest("verify-recovery") color=theme.accent min-height=44 class=theme.read
                             else:
-                              button "Create recovery passkey" testId="replace-key" appearance="none" press=accountRequest("replace-key") color=theme.accent min-height=44
-                            button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
+                              button "Create recovery passkey" testId="replace-key" appearance="none" press=accountRequest("replace-key") color=theme.accent min-height=44 class=theme.read
+                            button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg class=theme.read
                           elif (account?.state ?? "") == "code":
-                            text (account?.message ?? "") role="status" color=theme.fg
-                            input type="text" value=addressInput input=editAddress aria-label="Email code" testId="registration-code" placeholder="Eight-digit code" min-height=44 width="100%" color=theme.fg background-color=theme.paper2
-                            text "By creating an account you confirm you are 16 or older and agree to the Privacy Policy and Terms. What you ask the radio is sent to outside AI companies, which during the beta may use it to train their models." testId="signup-consent" font-size=15 line-height=1.4 color=theme.fg
+                            text (account?.message ?? "") role="status" color=theme.fg class=theme.read
+                            input type="text" value=addressInput input=editAddress aria-label="Email code" testId="registration-code" placeholder="Eight-digit code" min-height=44 width="100%" color=theme.fg background-color=theme.paper2 class=theme.read
+                            text "By creating an account you confirm you are 16 or older and agree to the Privacy Policy and Terms. What you ask the radio is sent to outside AI companies, which during the beta may use it to train their models." testId="signup-consent" font-size=15 line-height=1.4 color=theme.fg class=theme.read
                             row gap=24:
                               link "Privacy Policy" href="https://choir.news/privacy" target="_blank" rel="noopener noreferrer" testId="signup-privacy" color=theme.accent
                               link "Terms" href="https://choir.news/terms" target="_blank" rel="noopener noreferrer" testId="signup-terms" color=theme.accent
                             if page.platform == "web":
-                              button "Create account with passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) appearance="none" press=accountRequest("register") min-height=44 color=theme.accent
+                              button "Create account with passkey" testId="register-passkey" disabled=(addressInput.trim().length != 8) appearance="none" press=accountRequest("register") min-height=44 color=theme.accent class=theme.read
                             else:
                               if nativeAuthNote != "":
-                                text nativeAuthNote role="status" color=theme.muted
+                                text nativeAuthNote role="status" color=theme.muted class=theme.read
                               if nativeRegReady != "":
-                                button "Create account with passkey" testId="register-passkey" disabled=(pending(nativePasskey) || pending(account)) appearance="none" press=startNativeRegister min-height=44 color=theme.accent
+                                button "Create account with passkey" testId="register-passkey" disabled=(pending(nativePasskey) || pending(account)) appearance="none" press=startNativeRegister min-height=44 color=theme.accent class=theme.read
                               else:
-                                button "Verify code" testId="verify-code" disabled=(addressInput.trim().length != 8 || pending(nativeRegPrep) || pending(account)) appearance="none" press=verifyNativeCode min-height=44 color=theme.accent
-                            button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg
+                                button "Verify code" testId="verify-code" disabled=(addressInput.trim().length != 8 || pending(nativeRegPrep) || pending(account)) appearance="none" press=verifyNativeCode min-height=44 color=theme.accent class=theme.read
+                            button "Cancel" appearance="none" press=accountRequest("cancel-code") min-height=44 color=theme.fg class=theme.read
                           elif (account?.state ?? "") == "deleting":
-                            text (account?.message ?? "") color=theme.fg role="status"
-                            button "Cancel deletion and sign in" appearance="none" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent
-                            button "Leave deletion scheduled" appearance="none" press=accountRequest("check") min-height=44 color=theme.fg
+                            text (account?.message ?? "") color=theme.fg role="status" class=theme.read
+                            button "Cancel deletion and sign in" appearance="none" press=accountRequest("cancel") testId="account-cancel-deletion" min-height=44 color=theme.accent class=theme.read
+                            button "Leave deletion scheduled" appearance="none" press=accountRequest("check") min-height=44 color=theme.fg class=theme.read
                           elif (account?.state ?? "") == "signed":
-                            text (account?.message ?? "") role="status" color=theme.fg
+                            text (account?.message ?? "") role="status" color=theme.fg class=theme.read
                             if accountBusy:
-                              text "Finish your current draft or request before changing accounts." color=theme.muted
+                              text "Finish your current draft or request before changing accounts." color=theme.muted class=theme.read
                             if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
                               column width="100%" gap=0:
                                 for member, n in roster.rows key=member.id:
                                   if member.active:
-                                    text member.email testId="current-member" color=theme.fg padding="12px 0" overflow-wrap="anywhere"
+                                    text member.email testId="current-member" color=theme.fg padding="12px 0" overflow-wrap="anywhere" class=theme.read
                                   else:
-                                    button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent
-                            button "Sign out" disabled=accountBusy testId="account-logout" appearance="none" press=accountRequest("logout") min-height=44 color=theme.accent
+                                    button ("Switch to " + member.email) press=switchMember(member.id) disabled=accountBusy testId=`switch-member-${n}` min-height=44 appearance="none" color=theme.accent class=theme.read
+                            button "Sign out" disabled=accountBusy testId="account-logout" appearance="none" press=accountRequest("logout") min-height=44 color=theme.accent class=theme.read
                             if !pending(roster) && !failed(roster) && roster.owner == currentOwner && roster.tick == scopeGeneration:
                               for member in roster.rows.filter(m => m.active && m.id == currentOwner) key=member.id:
                                 if deletionOwner == currentOwner:
                                   column width="100%" gap=12:
-                                    text ("Delete " + member.email + "?") font-weight=600 font-size=19 color=theme.fg overflow-wrap="anywhere"
+                                    text ("Delete " + member.email + "?") font-weight=600 font-size=19 color=theme.fg overflow-wrap="anywhere" class=theme.read
                                     text "You lose access on every device immediately. Your account, passkeys, computer, history, files, documents, mail and published takes will be removed." class=theme.read font-size=17 line-height=1.45 color=theme.fg
                                     text "Published stories remain without your name. Other people keep their mail. A deletion receipt and limited server logs remain." class=theme.read font-size=17 line-height=1.45 color=theme.fg
                                     text "Removal waits at least 72 hours. Until it starts, sign in with your passkey and choose Cancel deletion. After removal starts, it cannot be undone." class=theme.read font-size=17 line-height=1.45 color=theme.fg
-                                    button "Keep account" press=cancelRemoval testId="keep-account" appearance="none" color=theme.accent min-height=44
+                                    button "Keep account" press=cancelRemoval testId="keep-account" appearance="none" color=theme.accent min-height=44 class=theme.read
                                     if page.platform == "web":
-                                      button "Confirm deletion with passkey" disabled=accountBusy press=requestRemoval(member.email) testId="confirm-delete" appearance="none" color=theme.fg min-height=44
+                                      button "Confirm deletion with passkey" disabled=accountBusy press=requestRemoval(member.email) testId="confirm-delete" appearance="none" color=theme.fg min-height=44 class=theme.read
                                     else:
                                       if nativeAuthNote != "":
-                                        text nativeAuthNote role="status" color=theme.muted
+                                        text nativeAuthNote role="status" color=theme.muted class=theme.read
                                       if nativeDeleteReady != "":
-                                        button "Confirm deletion with passkey" disabled=(accountBusy || pending(nativePasskey) || pending(account)) press=confirmNativeDelete testId="confirm-delete" appearance="none" color=theme.fg min-height=44
+                                        button "Confirm deletion with passkey" disabled=(accountBusy || pending(nativePasskey) || pending(account)) press=confirmNativeDelete testId="confirm-delete" appearance="none" color=theme.fg min-height=44 class=theme.read
                                       elif pending(nativeDeletePrep):
-                                        text "Preparing passkey confirmation…" role="status" color=theme.muted
+                                        text "Preparing passkey confirmation…" role="status" color=theme.muted class=theme.read
                                 else:
-                                  button "Delete account" disabled=accountBusy press=explainRemoval testId="account-delete" appearance="none" color=theme.muted min-height=44
+                                  button "Delete account" disabled=accountBusy press=explainRemoval testId="account-delete" appearance="none" color=theme.muted min-height=44 class=theme.read
                           else:
-                            text (nativeAuthNote != "" ? nativeAuthNote : (account?.message ?? "")) role="status" color=theme.fg
+                            text (nativeAuthNote != "" ? nativeAuthNote : (account?.message ?? "")) role="status" color=theme.fg class=theme.read
                             box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                               if page.platform != "web":
                                 PaintedField(tag="account-address-field", layers=loginLayers, measure=loginSize, body="transparent")
-                              input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=(page.platform == "web" ? 44 : 48) width="100%" font-size=17 color=theme.fg background-color=(page.platform == "web" ? theme.paper2 : "transparent") padding=(page.platform == "web" ? 0 : "0 14px") box-sizing="border-box"
+                              input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=(page.platform == "web" ? 44 : 48) width="100%" font-size=17 color=theme.fg background-color=(page.platform == "web" ? theme.paper2 : "transparent") padding=(page.platform == "web" ? 0 : "0 14px") box-sizing="border-box" class=theme.read
                             if nameLogin:
                               box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                 if page.platform != "web":
                                   PaintedField(tag="reviewer-password-field", layers=loginLayers, measure=loginSize, body="transparent")
-                                input type="password" value=reviewerPass input=editReviewerPass submit=submitReviewer aria-label="Password" testId="reviewer-password" placeholder="Password" min-height=(page.platform == "web" ? 44 : 48) width="100%" font-size=17 color=theme.fg background-color=(page.platform == "web" ? theme.paper2 : "transparent") padding=(page.platform == "web" ? 0 : "0 14px") box-sizing="border-box"
+                                input type="password" value=reviewerPass input=editReviewerPass submit=submitReviewer aria-label="Password" testId="reviewer-password" placeholder="Password" min-height=(page.platform == "web" ? 44 : 48) width="100%" font-size=17 color=theme.fg background-color=(page.platform == "web" ? theme.paper2 : "transparent") padding=(page.platform == "web" ? 0 : "0 14px") box-sizing="border-box" class=theme.read
                               box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                 if page.platform != "web":
                                   PaintedField(tag="reviewer-login-field", layers=loginLayers, measure=loginSize, body="transparent")
-                                button "Sign in" testId="reviewer-login" disabled=(reviewerPass == "" || pending(account)) appearance="none" press=submitReviewer min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
+                                button "Sign in" testId="reviewer-login" disabled=(reviewerPass == "" || pending(account)) appearance="none" press=submitReviewer min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%" class=theme.read
                             else:
                               if page.platform == "web":
-                                button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent
+                                button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent class=theme.read
                               else:
                                 box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                   if page.platform != "web":
                                     PaintedField(tag="account-login-field", layers=loginLayers, measure=loginSize, body="transparent")
-                                  button "Sign in with a passkey" testId="account-login" disabled=(pending(nativeLoginOpts) || pending(nativePasskey) || pending(account)) appearance="none" press=startNativeLogin min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
+                                  button "Sign in with a passkey" testId="account-login" disabled=(pending(nativeLoginOpts) || pending(nativePasskey) || pending(account)) appearance="none" press=startNativeLogin min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%" class=theme.read
                               box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                 if page.platform != "web":
                                   PaintedField(tag="registration-mail-field", layers=loginLayers, measure=loginSize, body="transparent")
-                                button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
+                                button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%" class=theme.read
                               box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                 if page.platform != "web":
                                   PaintedField(tag="recover-mail-field", layers=loginLayers, measure=loginSize, body="transparent")
-                                button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
+                                button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%" class=theme.read
                     elif voicesOpen:
                       column width="100%" flex-shrink=0:
                         column testId="voices-field" gap=0 width="100%" padding=16 box-sizing="border-box":
                           if page.platform == "web" && sampleKey != "" && pending(sample):
-                            text "Preparing sample…" role="status" color=theme.muted margin-bottom=12
+                            text "Preparing sample…" role="status" color=theme.muted margin-bottom=12 class=theme.read
                           elif page.platform == "web" && (sampleError || (sampleKey != "" && (failed(sample) || (sample.key == sampleKey && sample.url == "")))):
-                            text "Could not play the sample. Choose a voice to try again." role="status" color=theme.muted margin-bottom=12
-                          text "Choose a voice to hear a sample. This pauses playback." color=theme.muted margin-bottom=12
+                            text "Could not play the sample. Choose a voice to try again." role="status" color=theme.muted margin-bottom=12 class=theme.read
+                          text "Choose a voice to hear a sample. This pauses playback." color=theme.muted margin-bottom=12 class=theme.read
                           for voice in voices key=voice.id:
-                            button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none":
-                              text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg)
+                            button press=chooseVoice(voice.id) testId=`voice-${voice.id}` aria-pressed=(voice.id == narratorId) min-height=44 width="100%" appearance="none" class=theme.read position="relative" z-index=0 padding=(page.platform == "web" ? "0px" : "0px 10px") box-sizing="border-box":
+                              if page.platform != "web":
+                                PaintedField(tag="settings-voice-field", layers=settingsLayers, measure=loginSize, body=theme.paper2)
+                              text (voice.id == narratorId ? "✓ " + voice.label : voice.label) font-size=16 color=(voice.id == narratorId ? theme.accent : theme.fg) class=theme.read
                     elif appearanceOpen:
-                      text (theme.fixed ? theme.name + " stays " + theme.scheme + ". Mode applies to adaptive themes." : theme.name) color=theme.muted testId="theme-name" padding="6px 16px 12px"
+                      text (theme.fixed ? theme.name + " stays " + theme.scheme + ". Mode applies to adaptive themes." : theme.name) color=theme.muted testId="theme-name" padding="6px 16px 12px" class=theme.read
                       row width="100%" gap=0 padding="0 16px" box-sizing="border-box":
                         for mode in ["system", "light", "dark"] key=mode:
-                          button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none":
-                            text ((appearanceMode == mode ? "✓ " : "") + (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark")) font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg)
+                          button press=chooseMode(mode) testId=`mode-${mode}` aria-pressed=(appearanceMode == mode) min-height=44 flex=1 appearance="none" class=theme.read position="relative" z-index=0 padding=(page.platform == "web" ? "0px" : "0px 10px") box-sizing="border-box":
+                            if page.platform != "web":
+                              PaintedField(tag="settings-mode-field", layers=modeLayers, measure=loginSize, body=theme.paper2)
+                            text ((appearanceMode == mode ? "✓ " : "") + (mode == "system" ? "System" : mode == "light" ? "Light" : "Dark")) font-size=15 font-weight=(appearanceMode == mode ? 700 : 400) color=(appearanceMode == mode ? theme.accent : theme.fg) class=theme.read
                       column width="100%" flex-shrink=0:
                         column width="100%" gap=0 padding="0 16px 28px" box-sizing="border-box":
 
-                          button press=chooseTheme("default") testId="theme-default" --sample-paper=default_paper --sample-paper2=default_paper2 --sample-inks=default_previewInks aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%":
-                            text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=default_fg
+                          button press=chooseTheme("default") testId="theme-default" --sample-paper=default_paper --sample-paper2=default_paper2 --sample-inks=default_previewInks aria-pressed=(chosenPalette == "default") min-height=48 appearance="none" width="100%" class=theme.read position="relative" z-index=0 padding=(page.platform == "web" ? "0px" : "0px 10px") box-sizing="border-box":
+                            if page.platform != "web":
+                              PaintedField(tag="settings-default-field", layers=preview0, measure=loginSize, body=default_paper2)
+                            text (chosenPalette == "default" ? "✓ Default · Rothko Triad · dark" : "Default · Rothko Triad · dark") font-size=15 color=default_fg class=theme.read
                           for card in palettes key=card.id:
-                            button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none" --sample-inks=card.previewInks --sample-paper=card.paper --sample-paper2=card.paper2:
+                            button press=chooseTheme(card.id) testId=`theme-${card.id}` aria-pressed=(chosenPalette == card.id) width="100%" appearance="none" --sample-inks=card.previewInks --sample-paper=card.paper --sample-paper2=card.paper2 class=theme.read position="relative" z-index=0 padding=(page.platform == "web" ? "0px" : "0px 10px") box-sizing="border-box" min-height=60:
+                              if page.platform != "web":
+                                PaintedField(tag="settings-preview-field", layers=card.layers, measure=loginSize, body="transparent")
                               row width="100%" min-height=48 align-items="center" gap=8 box-sizing="border-box":
                                 column flex=1 min-width=0 gap=4 align-items="flex-start":
-                                  text card.name color=card.fg font-size=17 font-weight=600
-                                  text (card.fixed ? `Always ${card.scheme}` : card.scheme) font-size=12 color=card.muted
+                                  text card.name class=theme.read color=card.fg font-size=17 font-weight=600
+                                  text (card.fixed ? `Always ${card.scheme}` : card.scheme) font-size=12 color=card.muted class=theme.read
                                 box width=14 height=14 background-color=card.accent border-radius=7
                                 box width=14 height=14 background-color=card.accent2 border-radius=7
-                                text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg
+                                text (chosenPalette == card.id ? "✓" : "") width=22 font-size=18 color=card.fg class=theme.read
                     else:
                       column width="100%" gap=0 padding="14px 16px" box-sizing="border-box":
-                        button "Account" press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%"
-                        button press=showAppearance testId="settings-appearance" appearance="none" min-height=50 width="100%":
+                        button press=toggleAccount testId="account-open" appearance="none" min-height=50 color=theme.fg text-align="left" width="100%" position="relative" z-index=0 padding=(page.platform == "web" ? "0px" : "0px 10px") box-sizing="border-box":
+                          if page.platform != "web":
+                            PaintedField(tag="settings-account-field", layers=settingsLayers, measure=loginSize, body=theme.paper2)
+                          text "Account" class=theme.read color=theme.fg
+                        button press=showAppearance testId="settings-appearance" appearance="none" min-height=50 width="100%" class=theme.read position="relative" z-index=0 padding=(page.platform == "web" ? "0px" : "0px 10px") box-sizing="border-box":
+                          if page.platform != "web":
+                            PaintedField(tag="settings-appearance-field", layers=settingsLayers, measure=loginSize, body=theme.paper2)
                           row width="100%" align-items="center":
-                            text "Appearance" flex=1 text-align="left" color=theme.fg
-                            text theme.name color=theme.muted font-size=14
-                        button press=toggleVoices testId="voice-menu" id="voice-menu" appearance="none" min-height=50 width="100%":
+                            text "Appearance" flex=1 text-align="left" color=theme.fg class=theme.read
+                            text theme.name color=theme.muted font-size=14 class=theme.read
+                        button press=toggleVoices testId="voice-menu" id="voice-menu" appearance="none" min-height=50 width="100%" class=theme.read position="relative" z-index=0 padding=(page.platform == "web" ? "0px" : "0px 10px") box-sizing="border-box":
+                          if page.platform != "web":
+                            PaintedField(tag="settings-voices-field", layers=settingsLayers, measure=loginSize, body=theme.paper2)
                           row width="100%" align-items="center":
-                            text "Voice" flex=1 text-align="left" color=theme.fg
-                            text voiceLabel color=theme.muted font-size=14
+                            text "Voice" flex=1 text-align="left" color=theme.fg class=theme.read
+                            text voiceLabel color=theme.muted font-size=14 class=theme.read
           if trayOpen:
             button press=closeMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Dismiss menu" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=1
           column testId="bottom-overlay" aria-hidden=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) opacity=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0) ? 0 : 1) inert=(policyOpen || typingMail || (frontWindow == "Settings" && viewport.keyboardHeight > 0)) position="absolute" left=0 right=0 bottom=viewport.keyboardHeight max-height=(max(0, appH - viewport.keyboardHeight)) padding="0px 10px" padding-bottom=(page.platform == "android" ? "calc(env(safe-area-inset-bottom) + 10px)" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") box-sizing="border-box" gap=(asking ? 0 : 12) z-index=2 pointer-events="none" align-items="center":

@@ -128,6 +128,16 @@ const frames=['tRiseIn','tRiseOut','tFadeIn','tFadeOut'].map(name=>{
  if(!lines || !/^  (from|to) opacity=0( translate="[^"]+")?$/.test(lines[0]) || lines[1]?.startsWith(' ')) throw Error('Check tray frame '+name)
  return 'keyframes '+name+':\n'+lines[0]
 }).join('\n\n')
+// Emit one root resource per palette. Exact child reads cannot depend on
+// row-local measurements. The default preview shares the first palette.
+const previews=ids.map((id,i)=>{
+ const value=key=>{
+   const [a,b=a]=cards[i]
+   return a[key]===b[key]?literal(a[key]):'(darkMode ? '+literal(b[key])+' : '+literal(a[key])+')'
+ }
+ return `resource preview${i} = fieldLayers("preview-${id}", settingsWidth, 60, ${value('paper2')}, ${value('inks')}, viewport.prefersReducedTransparency, ${value('paper')}, "") when page.platform != "web" && settingsOpen && appearanceOpen as shape FieldLayer[] else empty()`
+})
+const previewChoice=ids.slice(1).reduceRight((rest,id,i)=>'(card == '+literal(id)+' ? preview'+(i+1)+' : '+rest+')','preview0')
 const output=source.replace('// READING_STYLES',styles)
  .replace('// TRAY_KEYFRAMES',frames)
  .replace('animation=trayMotion','animation=(trayFading ? '+trayTiming('Out')+' : '+trayTiming('In')+')')
@@ -139,6 +149,8 @@ const output=source.replace('// READING_STYLES',styles)
  .replace('fill=coat.bloomFill','fill='+finite('coat.bloomFill',bloomFills,'"transparent"'))
  .replaceAll('class=theme.read','class='+reading('palette_read'))
  .replaceAll('class=readClass','class='+reading('readClass'))
+ .replace('// PREVIEW_FIELDS',previews.join('\n  '))
+ .replaceAll('card.layers',previewChoice)
  .replace('// THEME_DATA',bindings.join('\n  '))
  .replaceAll('for card in palettes key=card.id:', 'for card in '+literal(ids)+' key=card:')
  .replace(/theme\.(\w+)/g,(_,k)=>'palette_'+k)

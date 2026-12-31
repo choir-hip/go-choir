@@ -73,3 +73,10 @@ test('Paper scrolls vertically while its sections keep their horizontal viewport
   expect(ui).toMatch(/scroll .*testId="paper-page" overflow-x="hidden" overflow-y="auto"/)
   expect(ui).toMatch(/scroll testId="paper-sections".*overflow-x="auto" overflow-y="hidden"/)
 })
+
+test('Settings previews paint the sample palette and use editorial type', async () => {
+  const ui = await Bun.file(import.meta.dir + '/app.contract').text()
+  expect(ui).toContain('layers=card.layers')
+  expect(ui).toContain('text card.name class=theme.read')
+  expect(ui).toContain('tag="settings-voice-field"')
+})

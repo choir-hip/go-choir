@@ -1569,3 +1569,14 @@ account endpoints must serve their responses directly. Browser redirect, cache
 and deadline options do not configure this native transport. Resource callers
 retain their previous transport. Native workspace resource networking and
 multi-step registration state are separate gaps, outside the sign-in proof.
+
+### Standalone Reader and Appearance
+
+The native public Reader binds both resolveStory reads to a Contract GET source.
+The browser keeps its cached TypeScript resolver. A resource cannot use the
+mutation-only HTTP port. Keep the displayed permalink in the request and
+the route and revision checks in the shared Reader.
+
+Settings uses the same PaintedField as Paper on device. The web host paints
+its own button border images. Generate the preview resources at the root,
+since a conditional child cannot issue reads using row-local resize state.

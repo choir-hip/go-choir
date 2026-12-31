@@ -130,6 +130,10 @@ else
   fi
   # The shared Exact 2 paint model imports this module by its original name.
   echo "export {isSlowHost,fieldTier} from './slow-host-host'" >"$stage/slow-host.ts"
+  # Standalone resources have no browser fetch. Bind the same Reader calls
+  # to Exact's public GET carrier, including the retry generation.
+  perl -0777 -i -pe 's/export async function resolveStory\(/async function resolveStory(/ or die "missing browser resolver"' "$stage/app.ts"
+  perl -0777 -i -pe 's@source publicFront@source resolveStory(route: string, tick: number) -> Resolved:\n  url "https://choir.news/api/platform/publications/resolve?route={route}&retry={tick}"\n  timeout 15000\n\nsource publicFront@ or die "missing front source"' "$stage/app.contract"
   # Standalone native apps have no serving origin; point the two remaining public API sources at choir.news.
   perl -0777 -i -pe 'my $c = s/[ \t]*origin serving\n([ \t]*)url "\//$1url "https:\/\/choir.news\//g; die "expected 2 origin serving rewrites, got $c\n" unless $c == 2' "$stage/app.contract"
 fi

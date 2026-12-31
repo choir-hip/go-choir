@@ -53,3 +53,8 @@ if grep -q 'Noto Serif' "$work/web/app.contract"; then
   exit 1
 fi
 EXACT3_BIN="$EXACT3_BIN" bash "$here/check-account-http.sh"
+for host in ios android; do
+  grep -Fq 'source resolveStory(' "$work/$host/app.contract"
+  grep -Fq 'https://choir.news/api/platform/publications/resolve?route={route}' "$work/$host/app.contract"
+done
+grep -Fq 'export async function resolveStory(' "$work/web/app.ts"
