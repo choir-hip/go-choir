@@ -1,8 +1,16 @@
 // A native HTML input cannot hold a Contract child. Use the same ground
 // geometry and brush tiles as PaintedField for its background and those of
 // dynamically mounted controls. Never insert children into an Exact node.
-import {fieldBrush,groundPaint,groundTones} from '../AutoradioLab/rothko-field.ts'
+import {fieldBrush,groundPaint,groundTones,rgb01ToHex} from '../AutoradioLab/rothko-field.ts'
 import {brushPaint} from '../AutoradioLab/rothko-brush.ts'
+import {rgb} from '../AutoradioLab/theme-color.ts'
+
+function mixHex(a:string,b:string,weightA:number):string{
+  const ca=rgb(a),cb=rgb(b)
+  if(!ca||!cb)return a
+  const w=Math.max(0,Math.min(1,weightA)),v=1-w
+  return rgb01ToHex({r:(ca[0]*w+cb[0]*v)/255,g:(ca[1]*w+cb[1]*v)/255,b:(ca[2]*w+cb[2]*v)/255})
+}
 
 // Exact keeps audible programmes running in hidden pages and supplies
 // metadata. WebKit's audio category and system transport are separate.
@@ -92,7 +100,8 @@ const lists=['item-','latest-episode-','show-','subscription-','followed-','tran
 const settingsRow='[data-testid="settings-page"] button:is([data-testid="account-open"],[data-testid="settings-appearance"],[data-testid^="voice-"],[data-testid^="theme-"],[data-testid^="mode-"],[data-testid^="switch-member-"],[data-testid="account-login"],[data-testid="registration-mail"],[data-testid="recover-mail"],[data-testid="account-logout"],[data-testid="account-delete"])'
 const rowSelector=settingsRow+','+lists.map(name=>'button[data-testid^="'+name+'"]:not([aria-label="Previous revision"]):not([data-testid="computer-refresh"])').join(',')+',button[data-testid^="package-"]:not([data-testid="package-confirm"])'
 const queueSelector='[data-testid^="radio-next-"]:has(>button[data-testid^="radio-next-play-"]),[data-testid^="radio-heard-"]:has(>button)'
-const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+'[data-testid="file-actions"],[data-testid="mail-fields"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]):not([data-testid="landing-prompt"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
+const landingControlSelector='button[data-testid="landing-autoradio-play"],button[data-testid="landing-open-autoradio"],button[data-testid="landing-submit"],button[data-testid^="landing-chip-"],button[data-testid="landing-back"],button[data-testid="landing-open-desktop"],button[data-testid="landing-signin-desktop"],[data-testid="landing-embedded-app"],[data-testid="app-viewport"]'
+const selector='[data-testid^="shelf-entry-"],'+queueSelector+','+rowSelector+','+landingControlSelector+','+'[data-testid="file-actions"],[data-testid="mail-fields"],input:not([data-testid="mail-to"]):not([data-testid="mail-subject"]):not([data-testid="ask-draft"]):not([data-testid="launcher-search"]):not([data-testid="landing-prompt"]),textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid^="frame-"],[data-testid="ask-panel"],[data-testid="radio-cannot"]'
 // Keep the whole projection inside the column. Only paint extends past
 // the row vertically. Veil contours carry the same ink from edge to core.
 function listField(seed:string,w:number,h:number,gap:number){
@@ -175,6 +184,24 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     ${settingsRow}[data-testid^="mode-"]{padding-inline:3px!important}
     ${settingsRow}{padding-block:8px!important}
     [data-testid="account-field"]>:not(button,input){margin-block:6px}
+    [data-testid="landing-embedded-app"]>[data-testid="app-main"]{
+      -webkit-mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent),linear-gradient(to bottom,transparent,#000 14px,#000 calc(100% - 14px),transparent);
+      -webkit-mask-composite:source-in;
+      mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent),linear-gradient(to bottom,transparent,#000 14px,#000 calc(100% - 14px),transparent);
+      mask-composite:intersect;
+    }
+    [data-testid="landing-embedded-app"]>[data-testid="bottom-overlay"]{
+      -webkit-mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent),linear-gradient(to bottom,#000 calc(100% - 10px),transparent);
+      -webkit-mask-composite:source-in;
+      mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent),linear-gradient(to bottom,#000 calc(100% - 10px),transparent);
+      mask-composite:intersect;
+    }
+    [data-testid="landing-edition"] img{
+      -webkit-mask-image:linear-gradient(to right,transparent,#000 10px,#000 calc(100% - 10px),transparent),linear-gradient(to bottom,transparent,#000 10px,#000 calc(100% - 10px),transparent);
+      -webkit-mask-composite:source-in;
+      mask-image:linear-gradient(to right,transparent,#000 10px,#000 calc(100% - 10px),transparent),linear-gradient(to bottom,transparent,#000 10px,#000 calc(100% - 10px),transparent);
+      mask-composite:intersect;
+    }
   `
   document.head.append(stylesheet)
   type RuleEntry={id:number,rule:CSSStyleRule,refs:number}
@@ -209,7 +236,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const tag=el.dataset.testid||el.tagName
     const frame=tag.startsWith('frame-')
     const prevKey=known.get(el)||''
-    if(width<2||height<2||frame&&!el.querySelector('[data-testid^="move-"]')){
+    if(width<2||height<2||tag==='app-viewport'||(frame&&!el.querySelector('[data-testid^="move-"]'))){
       el.removeAttribute('data-rothko')
       known.set(el,'')
       releaseKey(prevKey)
@@ -228,8 +255,13 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     const [face,quiet,primary,secondary,onPrimary,positive,negative]=sampleInks.split(';')
     const palette=sample?{...theme,id:tag.slice(6),paper:swatch('paper',paper),paper2:swatch('paper2',paper2),fg:face,muted:quiet,accent:primary,accent2:secondary,onAccent:onPrimary,success:positive,danger:negative}:theme
     const gap=list&&el.parentElement?parseFloat(getComputedStyle(el.parentElement).rowGap)||0:0
-    const card=row||tag.startsWith('shelf-entry-')||queue||el.matches('[data-testid=mail-fields],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
-    const key=(list?'1':'0')+'|'+(card?'1':'0')+'|'+(isSample?'1':'0')+'|'+gap+'|'+seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
+    const landingAccent=tag==='landing-submit'||tag==='landing-signin-desktop'||(tag==='landing-autoradio-play'&&el.getAttribute('aria-pressed')!=='true')||(tag.startsWith('landing-chip-')&&el.getAttribute('aria-pressed')==='true')
+    const landingSubtle=tag==='landing-open-autoradio'
+    const landingMat=tag==='landing-embedded-app'
+    const landingBtn=landingAccent||landingSubtle||tag==='landing-autoradio-play'||tag.startsWith('landing-chip-')||tag==='landing-back'||tag==='landing-open-desktop'
+    const card=row||tag.startsWith('shelf-entry-')||queue||landingBtn||landingMat||el.matches('[data-testid=mail-fields],input,textarea:not([data-testid="texture-source"]):not([data-testid="ask-draft"]),[data-testid=radio-cannot]')
+    const tone=landingAccent?'accent':landingSubtle?'subtle':landingMat?'mat':landingBtn?'lfield':(card?'card':'frame')
+    const key=(list?'1':'0')+'|'+tone+'|'+(isSample?'1':'0')+'|'+gap+'|'+seed+'|'+w+'x'+h+'|'+palette.paper+'|'+palette.paper2+'|'+sampleInks
     const existing=cache.get(key)
     if(prevKey===key&&existing){
       if(el.getAttribute('data-rothko')!==String(existing.id))el.setAttribute('data-rothko',String(existing.id))
@@ -240,15 +272,21 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
       const tint=sample?groundTones(palette):tones
       const field=list?listField(seed,w,h,gap):null
       const g=field?.ground??groundPaint(seed+'|'+w+'x'+h)
-      const body=card?palette.paper2:paper
-      const under=(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
-      const halo=(tint.halo||body)
-      let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+g.fullWidth+' '+g.fullHeight+'" preserveAspectRatio="none">'
+      const body=landingAccent?palette.accent:landingSubtle?mixHex(palette.paper,palette.paper2,0.55):card?palette.paper2:paper
+      const under=landingAccent?mixHex(palette.accent,palette.paper,0.6):(card?(g.warm?tint.glowWarm:tint.glow):(g.warm?tones.deepWarm:tones.deep))
+      const halo=landingAccent?palette.accent:(tint.halo||body)
+      const softBlur=landingBtn?1.35:landingMat?2.2:0
+      const pad=softBlur?Math.ceil(softBlur*3):0
+      const vb=pad?(-pad)+' '+(-pad)+' '+(g.fullWidth+2*pad)+' '+(g.fullHeight+2*pad):'0 0 '+g.fullWidth+' '+g.fullHeight
+      let svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+vb+'" preserveAspectRatio="none">'
       // Tint the entire stack once. A darker undercoat on just the outer
       // paths would draw a rim on top of the adjoining field.
       if(field){
         svg+='<filter id="feather"><feGaussianBlur stdDeviation="'+field.feather+'"/></filter>'
         svg+='<g filter="url(#feather)" opacity="'+(sample?1:0.84)+'">'
+      }else if(softBlur){
+        svg+='<defs><filter id="soft" x="-25%" y="-25%" width="150%" height="150%"><feGaussianBlur stdDeviation="'+softBlur+'"/></filter></defs>'
+        svg+='<g filter="url(#soft)">'
       }
       for(const c of g.coats){
         const color=list?body:c.role==='body'?body:c.role==='halo'?halo:under
@@ -259,21 +297,23 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
         svg+='<path fill="'+under+'" opacity="0.32" d="'+face.d+'"/>'
       }
       if(masks&&!reduced&&g.hasTiles&&tint.brushed){
-        const colors=brushPaint(body+'|'+under+'|',palette).coats
-        const solid=g.coats.filter(c=>c.opacity===1).at(-1)!
-        svg+='<clipPath id="edge"><path d="'+solid.d+'"/></clipPath><g clip-path="url(#edge)">'
-        for(const t of g.tiles){
-          const bounds='x="'+(t.x+g.bleed)+'" y="'+(t.y+g.bleed)+'" width="'+t.w+'" height="'+t.h+'"'
-          svg+='<mask id="m'+t.id+'" mask-type="alpha"><image '+bounds+' preserveAspectRatio="none" href="data:image/png;base64,'+masks[t.id]+'"/></mask><rect '+bounds+' fill="'+colors[t.id].tint+'" mask="url(#m'+t.id+')"/>'
+        const colors=brushPaint(body+'|'+under+'|'+(landingAccent?palette.onAccent:''),palette).coats
+        if(colors.length>=3){
+          const solid=g.coats.filter(c=>c.opacity===1).at(-1)!
+          svg+='<clipPath id="edge"><path d="'+solid.d+'"/></clipPath><g clip-path="url(#edge)">'
+          for(const t of g.tiles){
+            const bounds='x="'+(t.x+g.bleed)+'" y="'+(t.y+g.bleed)+'" width="'+t.w+'" height="'+t.h+'"'
+            svg+='<mask id="m'+t.id+'" mask-type="alpha"><image '+bounds+' preserveAspectRatio="none" href="data:image/png;base64,'+masks[t.id]+'"/></mask><rect '+bounds+' fill="'+colors[t.id].tint+'" mask="url(#m'+t.id+')"/>'
+          }
+          svg+='</g>'
         }
-        svg+='</g>'
       }
-      if(list)svg+='</g>'
+      if(list||softBlur)svg+='</g>'
       const sheet=stylesheet.sheet!
       const ruleId=++serial
       const slot=sheet.insertRule('[data-rothko="'+ruleId+'"]{}',sheet.cssRules.length)
       const rule=sheet.cssRules[slot] as CSSStyleRule
-      rule.style.setProperty('--control-outset',field?.outset??g.bleed+'px')
+      rule.style.setProperty('--control-outset',field?.outset??(g.bleed+pad)+'px')
       rule.style.setProperty('--control-image','url("data:image/svg+xml,'+encodeURIComponent(svg+'</svg>')+'")')
       entry={id:ruleId,rule,refs:0}
       cache.set(key,entry)
@@ -300,7 +340,9 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     if(el.dataset.testid==='page-field'||el.parentElement?.dataset.testid==='theme-root')return
     if(!known.has(el)){
       known.set(el,'')
-      if(el.dataset.testid?.startsWith('theme-'))paletteChanges.observe(el,{attributes:true,attributeFilter:['style']})
+      const tid=el.dataset.testid||''
+      if(tid.startsWith('theme-'))paletteChanges.observe(el,{attributes:true,attributeFilter:['style']})
+      else if(tid==='app-viewport'||tid==='landing-embedded-app'||tid==='landing-autoradio-play'||tid.startsWith('landing-chip-'))paletteChanges.observe(el,{attributes:true,attributeFilter:['aria-pressed','data-testid']})
       sizes.observe(el,{box:'border-box'})
     }
   }

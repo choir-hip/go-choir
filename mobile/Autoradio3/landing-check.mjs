@@ -215,7 +215,36 @@ try {
     await id('landing-embedded-app').getByTestId('app-main').waitFor();
     await id('landing-embedded-app').getByTestId('bottom-overlay').waitFor();
     await id('landing-story-0').filter({ hasText: frontStories[0].title }).waitFor();
-    check(true, '1. Signed-out GET / renders public-landing with Tetramark, Autoradio card, 6 chips, broadsheet, and embedded Exact 3 desktop');
+
+    // 1a. Every front-page button, chip, and embedded desktop mat is a soft Rothko field with zero sharp borders
+    const rothkoTargets = [
+      'landing-autoradio-play',
+      'landing-open-autoradio',
+      'landing-submit',
+      'landing-chip-front',
+      'landing-chip-ai',
+      'landing-chip-chips-energy',
+      'landing-chip-diplomacy',
+      'landing-chip-markets',
+      'landing-chip-science',
+      'landing-back',
+      'landing-open-desktop',
+      'landing-signin-desktop',
+      'landing-embedded-app',
+    ];
+    await page.waitForFunction(
+      (targets) =>
+        targets.every((t) => {
+          const el = document.querySelector(`[data-testid="${t}"]`);
+          if (!el || !el.hasAttribute('data-rothko')) return false;
+          const s = getComputedStyle(el);
+          return s.borderImageSource !== 'none' && s.borderTopWidth === '0px' && s.boxShadow === 'none';
+        }),
+      rothkoTargets,
+    );
+    const frontChipRuleBefore = await id('landing-chip-front').getAttribute('data-rothko');
+    const aiChipRuleBefore = await id('landing-chip-ai').getAttribute('data-rothko');
+    check(true, '1. Signed-out GET / renders public-landing with Tetramark, Rothko-painted controls/chips/mat, and embedded Exact 3 desktop');
 
     // 1b. Explore Desktop ↓ and Back to front page ↑ actually scroll #landing-scroll
     assert.equal(await page.evaluate(() => document.getElementById('landing-scroll')?.scrollTop ?? -1), 0);
@@ -231,6 +260,12 @@ try {
     assert.equal(askQueries.length, 1);
     assert.ok(askQueries[0].toLowerCase().includes('ai and agents'));
     assert.equal(await id('landing-chip-ai').getAttribute('aria-pressed'), 'true');
+    await page.waitForFunction(
+      ([prevFront, prevAi]) =>
+        document.querySelector('[data-testid="landing-chip-front"]')?.getAttribute('data-rothko') !== prevFront &&
+        document.querySelector('[data-testid="landing-chip-ai"]')?.getAttribute('data-rothko') !== prevAi,
+      [frontChipRuleBefore, aiChipRuleBefore],
+    );
     await id('landing-reset').click();
     await id('landing-story-0').filter({ hasText: frontStories[0].title }).waitFor();
     assert.equal(await id('landing-chip-front').getAttribute('aria-pressed'), 'true');
@@ -243,9 +278,17 @@ try {
     assert.equal(askQueries[1], 'Autonomous agent desks');
     check(true, '2. Example chip and custom Compose prompt query /api/platform/publications/ask and Reset restores front page');
 
-    // 5a. Clicking Play on landing Autoradio card plays real audio directly on landing page
+    // 5a. Clicking Play on landing Autoradio card plays real audio directly on landing page and repaints Play -> Pause Rothko tone
+    const playRuleBefore = await id('landing-autoradio-play').getAttribute('data-rothko');
     await id('landing-autoradio-play').click();
     await id('landing-autoradio-play').filter({ hasText: 'Pause' }).waitFor();
+    await page.waitForFunction(
+      (prev) => {
+        const el = document.querySelector('[data-testid="landing-autoradio-play"]');
+        return el?.getAttribute('aria-pressed') === 'true' && el.getAttribute('data-rothko') !== prev;
+      },
+      playRuleBefore,
+    );
     await id('landing-autoradio-status').filter({ hasText: 'Playing' }).waitFor();
     await page.waitForFunction(() => {
       const a = document.getElementById('radio-audio');
@@ -259,6 +302,10 @@ try {
     await id('landing-story-link-0').click();
     await id('reader-title').filter({ hasText: aiStories[0].title }).waitFor();
     await id('public-landing').waitFor({ state: 'detached' });
+    await page.waitForFunction(() => {
+      const vp = document.querySelector('[data-testid="app-viewport"]');
+      return Boolean(vp) && !vp.hasAttribute('data-rothko');
+    });
     const storyUrl = new URL(page.url());
     assert.equal(storyUrl.pathname, aiStories[0].route.permalink);
     assert.equal(storyUrl.search, '');
