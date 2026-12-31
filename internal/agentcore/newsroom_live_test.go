@@ -472,6 +472,27 @@ func TestNewsroomHostHardeningRegressions(t *testing.T) {
 	}
 }
 
+func TestNewsroomStoryLinks(t *testing.T) {
+	for _, slug := range []string{"front", "technology", "technology/ai"} {
+		story := newsStory{PublicationID: "pub-a", RevisionID: "rev-a", VersionNumber: 1, Route: "/pub/texture/example", Text: "First headline"}
+		for i := 1; i <= 2; i++ {
+			_, sources, _, _, err := buildNewsIndex(BeatIndexDocPrefix+slug, []newsStory{story})
+			if err != nil || len(sources) != 1 {
+				t.Fatal(slug, err)
+			}
+			target := sources[0].Target
+			if target.URI != "https://choir.news"+story.Route || target.ID != story.PublicationID || len(target.Metadata) != 1 || target.Metadata["publication_id"] != story.PublicationID {
+				t.Fatalf("%s version %d target %#v", slug, i, target)
+			}
+			story.RevisionID, story.VersionNumber, story.Text = "rev-b", 2, "Corrected headline"
+		}
+		story.RevisionID = ""
+		if _, _, _, _, err := buildNewsIndex(BeatIndexDocPrefix+slug, []newsStory{story}); err == nil {
+			t.Fatal("missing decision revision accepted")
+		}
+	}
+}
+
 func TestNewsroomBroadsheet(t *testing.T) {
 	var stories []newsStory
 	for i := 1; i <= 30; i++ {
@@ -481,7 +502,7 @@ func TestNewsroomBroadsheet(t *testing.T) {
 			continue
 		}
 		_, sources, _, raw, err := buildNewsIndex(BeatIndexDocPrefix+"world", stories)
-		if err != nil || len(sources) != i || strings.Count(raw, `"type":"transclusion"`) != i || !strings.HasSuffix(sources[i-1].Target.URI, fmt.Sprintf("/%s/v%d", id, i)) {
+		if err != nil || len(sources) != i || strings.Count(raw, `"type":"transclusion"`) != i || sources[i-1].Target.URI != "https://choir.news/pub/texture/"+id {
 			t.Fatal(i, err)
 		}
 	}

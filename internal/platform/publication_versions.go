@@ -707,3 +707,9 @@ func manifestAnchors(manifest []byte) []PublicationAnchor {
 	}
 	return envelope.Anchors
 }
+
+// IsVersionedPublicationRoute distinguishes explicit historical links from live reads.
+func IsVersionedPublicationRoute(route string) bool {
+	_, version, ok := parsePublicationRoute(route)
+	return ok && version > 0
+}

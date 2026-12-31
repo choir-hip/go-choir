@@ -678,11 +678,13 @@ function* parseBundleSteps(o: Obj, address: string): Generator<string, ReaderDoc
   const pub = obj(o.publication) ? o.publication : {}, artifact = obj(o.artifact) ? o.artifact : {}, payload = obj(o.payload) ? o.payload : {};
   const nav = obj(o.nav) ? o.nav : {}, route = obj(o.route) ? o.route : {};
   const title = trim(str(pub.title)), kindRaw = str(pub.kind);
+  // A filtered historical desk still names exact versions of surviving stories.
+  const citationRoute = kindRaw === 'desk' ? validStoryRoute : bareStoryRoute;
   const ctx = newCtx();
   for (const e of arr(o.source_entities)) {
     if (typeof e.source_entity_id !== 'string') continue;
     if (obj(e.entity)) ctx.entities.set(e.source_entity_id, e.entity);
-    const validated = bareStoryRoute(str(e.target_route));
+    const validated = citationRoute(str(e.target_route));
     if (validated !== '') ctx.storyRoutes.set(e.source_entity_id, validated);
     else ctx.storyRoutes.delete(e.source_entity_id);
   }
@@ -691,7 +693,7 @@ function* parseBundleSteps(o: Obj, address: string): Generator<string, ReaderDoc
     const tk = str(r.target_kind);
     if (tk !== 'story') { ctx.externalIds.add(id); ctx.storyRoutes.delete(id); }
     else {
-      const validated = bareStoryRoute(str(r.route)) || bareStoryRoute(str(r.target_route));
+      const validated = citationRoute(str(r.route)) || citationRoute(str(r.target_route));
       if (validated !== '') ctx.storyRoutes.set(id, validated);
     }
     if (tk === 'podcast_clip' || tk === 'podcast_transcript') {
