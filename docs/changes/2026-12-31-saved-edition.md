@@ -45,3 +45,12 @@ still require verification on the combined build.
 A second disconnected Moto launch showed 0:26 elapsed with 0:57 remaining
 on the same story. Reader showed the article paragraphs. Saved paper showed
 a different second story on World from the front. Wi-Fi was restored.
+
+Review found that interruption after one rejected response could leave a
+broken reference in the old index. Keep article bodies in the same alternate
+slot as section pages. Retire the old slot only after publishing the new
+index. An interrupted save therefore leaves the previous offline snapshot,
+including any since-withdrawn version, until a complete refresh. Treat 408
+and 425 as temporary. Preserve advertised labels and encode nested section
+keys. Skip live clip discovery offline. Failed saves can be retried from
+Radio or by refreshing Paper. Ten cache tests pass.

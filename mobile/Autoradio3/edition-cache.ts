@@ -14,16 +14,18 @@ type Feed={edition_id:Optional<string>,next_cursor:Optional<string>,sections:Opt
 })[]}
 type Article={publication:{title:string,id:string,state:string},route:{bare:string,permalink:string,state:string},version:{revision:number,id:string},artifact:{content:string}}
 type Index={slot:number,routes:Pin[],pages:string[]}
-type Plan=Index & {sections:string[],chunks:number,lists:{section:string,links:string[]}[]}
+type Plan=Index & {sections:string[],labels:{id:string,label:string}[],chunks:number,lists:{section:string,links:string[]}[]}
 type Saved={pin:Pin,title:string,dek:string}
-type Work={pins:Pin[],saved:Saved[]}
+type Work={slot:number,pins:Pin[],saved:Saved[]}
 const root='/api/platform/publications/'
-const pageKey=(slot:number,section:string)=>prefix+'page.'+slot+'.'+section
+const sectionID=(s:string)=>typeof s==='string' && s.length<=100 && s.split('/').every(part=>/^[a-zA-Z0-9_-]+$/.test(part))
+const pageKey=(slot:number,section:string)=>prefix+'page.'+slot+'.'+section.replaceAll('/',':')
+const temporary=(status:number)=>status>=500 || [408,425,429].includes(status)
 export const workPrefix='pendingEdition.'
 const pendingKey=workPrefix+'pending'
 const chunkKey=(n:number)=>workPrefix+'queue.'+n
 const indexKey=prefix+'index'
-const articleKey=(pin:Pin)=>prefix+'article.'+pin.publication_id+'-v'+pin.latest_revision
+const articleKey=(slot:number,pin:Pin)=>prefix+'article.'+slot+'.'+pin.publication_id+'-v'+pin.latest_revision
 function valid(pin:Pin){
   return !!pin?.route && /^[a-zA-Z0-9_-]{1,120}$/.test(pin.publication_id||'') &&
     (!pin.revision_id || pin.revision_id===pin.publication_id+'-v'+pin.latest_revision) &&
@@ -47,15 +49,16 @@ async function load(store:Store,key:string){
   return JSON.parse(json)
 }
 export async function readEdition(store:Store,section:string):Promise<Feed>{
-  if(!/^[a-zA-Z0-9_-]{0,100}$/.test(section)) throw Error('Invalid section')
+  if(section && !sectionID(section)) throw Error('Invalid section')
   const index:Index=await load(store,indexKey)
   if(!index.pages.includes(section)) throw Error('Section not saved')
   return load(store,pageKey(index.slot,section))
 }
 export async function readArticle(store:Store,route:string):Promise<Article>{
-  const pin=(await load(store,indexKey) as Index).routes.find(p=>p.route.permalink===route||p.route.bare===route)
+  const index:Index=await load(store,indexKey)
+  const pin=index.routes.find(p=>p.route.permalink===route||p.route.bare===route)
   if(!pin||!valid(pin)) throw Error('Version not saved')
-  const view=await load(store,articleKey(pin))
+  const view=await load(store,articleKey(index.slot,pin))
   if(!matches(view,pin)) throw Error('Invalid saved version')
   return view
 }
@@ -64,13 +67,13 @@ export async function readArticle(store:Store,route:string):Promise<Article>{
 export async function editionStep(store:Store,get:Get,cursor:string):Promise<string>{
   if(!cursor||cursor.startsWith('page.')){
     const plan:Plan=cursor?await load(store,pendingKey):{
-      sections:[''],routes:[],pages:[],chunks:0,lists:[],
+      sections:[''],labels:[],routes:[],pages:[],chunks:0,lists:[],
       slot:JSON.parse(await store.get(indexKey)??'null')?.slot===1?0:1,
     }
     const id=plan.sections.shift()!
     const reply=await get(root+'front?limit=100'+(id?'&section='+encodeURIComponent(id)+'&cursor=':''))
     const page=reply.value as Feed
-    if(reply.status>=500 || reply.status===429) throw Error('Temporary edition failure')
+    if(temporary(reply.status)) throw Error('Temporary edition failure')
     // A live list is navigation only. Never persist its response, title,
     // summary or images. Session work holds the requested revision links.
     if(reply.status!==200||!Array.isArray(page?.stories)||/\bprivate\b/i.test(reply.control)){
@@ -79,7 +82,13 @@ export async function editionStep(store:Store,get:Get,cursor:string):Promise<str
         return ''
       }
     }else{
-      if(!id) plan.sections=Array.from(new Set((page.sections??[]).map(s=>s.id).filter(s=>/^[a-zA-Z0-9_-]{1,100}$/.test(s))))
+      if(!id){
+        for(const section of page.sections??[]){
+          if(!sectionID(section.id)||plan.sections.includes(section.id))continue
+          plan.sections.push(section.id)
+          plan.labels.push({id:section.id,label:section.label||section.id})
+        }
+      }
       const seen=new Set(plan.routes.map(p=>p.route.permalink))
       const chunk:Pin[]=[]
       for(const pin of page.stories){
@@ -89,7 +98,7 @@ export async function editionStep(store:Store,get:Get,cursor:string):Promise<str
         seen.add(route.permalink)
       }
       if(chunk.length){
-        await store.set(chunkKey(plan.chunks),JSON.stringify({pins:chunk,saved:[]}))
+        await store.set(chunkKey(plan.chunks),JSON.stringify({slot:plan.slot,pins:chunk,saved:[]}))
         plan.chunks++
         plan.routes=plan.routes.concat(chunk)
       }
@@ -101,24 +110,24 @@ export async function editionStep(store:Store,get:Get,cursor:string):Promise<str
     if(plan.chunks) return '0:0:'+plan.chunks
   }else{
     const [chunk,position,total]=cursor.split(':').map(Number)
-    const {pins,saved}:Work=await load(store,chunkKey(chunk))
+    const {slot,pins,saved}:Work=await load(store,chunkKey(chunk))
     const pin=pins.at(position)!
-    const key=articleKey(pin)
+    const key=articleKey(slot,pin)
     const reply=await get(root+'resolve?route='+encodeURIComponent(pin.route.permalink))
-    if(reply.status>=500||reply.status===429) throw Error('Temporary article failure')
+    if(temporary(reply.status)) throw Error('Temporary article failure')
     if(allowed(reply)&&matches(reply.value as Article,pin)){
       const view=normalizeResolved(reply.value as Article)
       const title=view.publication.title
       const dek=view.artifact.render_model.find(b=>b.text&&!b.text.startsWith('#'))?.text??view.artifact.content
       saved.push({pin,title,dek:dek.slice(0,400)})
       await store.set(key,JSON.stringify(reply.value))
-      await store.set(chunkKey(chunk),JSON.stringify({pins,saved}))
-    }else await store.remove(key)
+      await store.set(chunkKey(chunk),JSON.stringify({slot,pins,saved}))
+    }
     if(position+1<pins.length) return [chunk,position+1,total].join(':')
     if(chunk+1<total) return [chunk+1,0,total].join(':')
   }
   // Commit page visibility and the matching revision index in one atomic write.
-  const {slot,pages,lists,chunks}:Plan=await load(store,pendingKey)
+  const {slot,pages,lists,chunks,labels}:Plan=await load(store,pendingKey)
   const copies=new Map<string,Saved>()
   for(let i=0;i<chunks;i++){
     const work:Work=await load(store,chunkKey(i))
@@ -126,7 +135,7 @@ export async function editionStep(store:Store,get:Get,cursor:string):Promise<str
     await store.remove(chunkKey(i))
   }
   const routes=Array.from(copies.values()).map(s=>s.pin)
-  const sections=pages.filter(id=>!!id).map(id=>({id,label:id==='us'?'US':id.charAt(0).toUpperCase()+id.slice(1)}))
+  const sections=labels.filter(section=>pages.includes(section.id))
   for(const list of lists){
     const stories=[]
     for(const link of list.links){
@@ -137,7 +146,7 @@ export async function editionStep(store:Store,get:Get,cursor:string):Promise<str
   }
   await store.remove(pendingKey)
   await store.set(indexKey,JSON.stringify({slot,routes,pages}))
-  const keep=new Set([indexKey,...pages.map(id=>pageKey(slot,id)),...routes.map(articleKey)])
+  const keep=new Set([indexKey,...pages.map(id=>pageKey(slot,id)),...routes.map(pin=>articleKey(slot,pin))])
   for(const key of await store.keys()) if(key.startsWith(prefix)&&!keep.has(key)) await store.remove(key)
   return ''
 }

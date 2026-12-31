@@ -1423,6 +1423,11 @@ component App:
       send editionResult = savePage("")
     elif editionCursor != "" && !pending(editionResult) && !failed(editionResult):
       send editionResult = savePage(editionCursor)
+  action retryEdition:
+    if editionKey != "" && failed(editionResult) && !pending(editionResult):
+      editionJob = editionKey
+      editionCursor = ""
+      send editionResult = savePage("")
   task saveFront when editionKey != "" && !pending(editionResult) && (editionJob != editionKey || (editionCursor != "" && !failed(editionResult))) key=editionCursor:
     after(1, fetchPage)
   resource frontLive = publicFront() when !offlineEdition && (!policyOpen) as shape FrontFeed else empty()
@@ -1430,7 +1435,7 @@ component App:
   derive front = offlineEdition ? frontSaved : frontLive
   derive frontPending = offlineEdition ? pending(frontSaved) : pending(frontLive)
   derive frontFailed = offlineEdition ? failed(frontSaved) : failed(frontLive)
-  resource clips = loadPublicClips(clipsTick) when !policyOpen as shape ClipFeedSummary else empty()
+  resource clips = loadPublicClips(clipsTick) when !policyOpen && !offlineEdition as shape ClipFeedSummary else empty()
   resource prepared = prepareQueue(front, (clips.ready ? clips.gen : 0)) when sourceReady as shape Track[] else empty()
 
   state closedReaders: number[] = []
@@ -2079,7 +2084,7 @@ component App:
           returnToRadio()
 
   derive readerOpen = top(nav).name == "reader"
-  derive sourceReady = !frontPending && !frontFailed && !pending(clips)
+  derive sourceReady = !frontPending && !frontFailed && (offlineEdition || !pending(clips))
   derive identityOk = readerPage != "" && (resolved.route.bare == readerPage || (resolved.route.bare != "" && readerPage == resolved.route.permalink && readerPage == `${resolved.route.bare}/v${resolved.version.revision}` && resolved.version.revision > 0))
   derive newerThanClip = readerClipVersion > 0 && resolved.version.revision > readerClipVersion
   derive wide = viewport.width >= 960 && (match frames.filter(f => f.address == frontWindow).at(0) { case some(f) => f.w >= 960, case none => false })
@@ -3246,6 +3251,7 @@ component App:
     nav = replace(nav, path("paper") + "?section=" + encodeURIComponent(sectionId) + "&cursor=" + encodeURIComponent(nextPage))
 
   action reloadListings:
+    retryEdition()
     paperLimit = 20
     paperOrigin = ""
     if firstFront:
@@ -3885,6 +3891,8 @@ component App:
                         column gap=8 width="100%":
                           text "AUTORADIO" class=theme.read font-size=34 font-weight=700 letter-spacing=-0.3 color=theme.fg testId="radio-title" role="heading" aria-level=1
                           text (offlineEdition ? status + " · Offline" : status) font-family="system-ui" font-size=14 color=(status == "Failed" ? theme.danger : theme.muted) testId="radio-status"
+                          if editionKey != "" && failed(editionResult) && !pending(editionResult):
+                            button "Retry saving for offline use" testId="retry-edition" press=retryEdition appearance="none" color=theme.accent min-height=44
                         row justify-content="center" width="100%" aria-hidden=true pointer-events="none":
                           svg viewBox="0 0 96 16" width=96 height=16 fill="none" pointer-events="none":
                             // central four-petal Gzhel diamond rosette

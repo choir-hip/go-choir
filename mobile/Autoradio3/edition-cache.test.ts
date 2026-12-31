@@ -85,3 +85,25 @@ test('do not save private variants or immediately stale article responses',async
     expect((await readEdition(store,'')).stories).toHaveLength(0)
   }
 })
+test('a rejected article followed by a temporary failure leaves the prior issue intact',async()=>{
+  for(const status of [408,425,429,503]){
+    const {store,get,pages}=setup()
+    await syncEdition(store,get)
+    pages.lead.publication.state='withdrawn'
+    pages.two.artifact.content='Uncommitted change'
+    await expect(syncEdition(store,async path=>path.includes('three')?{status,value:null,control:''}:get(path))).rejects.toThrow()
+    expect((await readArticle(store,row('lead').route.permalink)).publication.state).toBe('published')
+    expect((await readArticle(store,row('two').route.permalink)).artifact.content).toBe('All the paragraphs.')
+  }
+})
+test('advertised sections retain labels and nested names never enter storage paths',async()=>{
+  const {store,get,pages,data}=setup()
+  pages.front.sections=[{id:'world/europe',label:'Europe'},{id:'tech_ai',label:'Technology'}]
+  pages['world/europe']=pages.world
+  pages.tech_ai=pages.science
+  await syncEdition(store,get)
+  expect((await readEdition(store,'')).sections).toEqual(pages.front.sections)
+  expect((await readEdition(store,'world/europe')).stories.length).toBe(2)
+  expect(Array.from(data.keys()).some(k=>k.includes('/'))).toBe(false)
+  await expect(readEdition(store,'../world')).rejects.toThrow()
+})
