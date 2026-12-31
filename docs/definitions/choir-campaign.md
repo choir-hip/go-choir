@@ -440,7 +440,9 @@ quality and total inference on the same arrivals. Couple K9 research with
 [K23 storage](choir-delivery-and-paper-substrate-2026-12-22.md) through
 one reader inventory, replay proof and recovery boundary. K27 owns editorial
 outcomes. K23 owns physical storage changes. Start with persistent desk workspaces
-and accountable inbox rounds. Editors own the ordered transclusions.
+and accountable inbox rounds. Front and category desks edit one Exact Texture each. Its ranking program
+updates transclusions as content changes even while its desk RLM is offline.
+The rendered page is the result of that Texture. See the [program contract](choir-persistent-newsroom-2026-12-27.md#the-page-is-the-exact-texture).
 Run baseline and storage work alongside repairs. No seven-day wait gates
 delivery. K26 owns clients and releases. K23 recovery and the independent
 editorial comparison remain required for final K27 acceptance.
@@ -450,8 +452,8 @@ developments the best placement and sustain a deeply sourced account as
 each major story unfolds. Judge the [story and edition together](choir-persistent-newsroom-2026-12-27.md#editorial-depth-and-order).
 Raw articles are input to editorial desks. Editors covering a beat, the global
 front, a reader's edition and Autoradio write their own accounts and
-select what they transclude. Only that editorial act places material
-before readers or listeners. Preserve the underlying articles. Measure
+select what they transclude. The editor can encode that judgment in the Texture program so new material
+can reach readers between wakes. Preserve the underlying articles. Measure
 the understanding conveyed and the attention consumed.
 
 Seed research topics from the Paper categories. Learn sub-beats from
