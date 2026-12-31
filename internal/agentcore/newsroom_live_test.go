@@ -741,3 +741,96 @@ func TestNewsroomFrontCutover(t *testing.T) {
 		t.Fatal(v.Body)
 	}
 }
+
+// Failure list: Science erases World, an older wake sees a future decision,
+// validation rejects both refs, or fitting the frame destroys a public pin.
+func TestNewsroomFrontActiveBeats(t *testing.T) {
+	ctx := newsKernelReader(t.Context())
+	rt, s := testRuntime(t)
+	o, c := "slate-test", rt.cfg.ComputerID
+	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	p := &newsroomPublisher{}
+	rt.SetStoryPublisher(p)
+	claim := types.ThreeCastForecastClaim{Claim: "Ships return", HorizonHours: 24, Probability: .7, Falsifier: "None", SettlementRule: "Count"}
+	tc := types.ThreeCast{SchemaVersion: types.ThreeCastSchemaV1, Pastcast: &types.CastFactor{Summary: "Past"}, Nowcast: &types.CastFactor{Summary: "Now"}, Forecast: []types.ThreeCastForecastClaim{claim}}
+	report := func(desk, key string, decision any) string {
+		t.Helper()
+		run, err := rt.WakeRecordsInbox(ctx, o, c, desk)
+		if err != nil || run == nil {
+			t.Fatal(desk, err)
+		}
+		page, err := rt.loadCellRecords(ctx, o, c, desk, run.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		packet := mustCanonicalJSON(map[string]any{"kind": "evidence_update", "summary": "Update", "work_disposition": "completed", key: decision})
+		reduction := rlmCallReduction{mb: rt, ledger: s, records: page, scope: ReductionScope{OwnerID: o, ComputerID: c, FromAgentID: desk, DeskAgentID: desk, FromRole: run.AgentProfile, RunID: run.RunID, CellID: "cell-" + desk}, rec: run}
+		host := newsHost(desk)
+		if err := reduction.commitTray(ctx, []yaegikernel.StagedIntent{{Kind: yaegikernel.IntentReport, LocalID: "r1", ToDesk: host, Packet: string(packet)}}, 0); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.ListInboxRecords(ctx, o, c, host, 0, 1)
+		if err != nil || len(rows) != 1 {
+			t.Fatal(rows, err)
+		}
+		if err := rt.validateNewsReply(ctx, o, c, desk, rows[0]); err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.HandleNewsroomHostInbox(ctx, o, c, host); err != nil {
+			t.Fatal(err)
+		}
+		return rows[0].RecordID
+	}
+	front := types.FrontDecision{SchemaVersion: types.FrontDecisionSchemaV1, EditionID: "multi", ThreeCast: tc, Forecasts: tc.Forecast}
+	for i, slug := range []string{"world", "science"} {
+		doc := seedStory(t, s, o, c, slug, slug, "Story "+slug, mustCanonicalJSON(map[string]any{"section": slug}))
+		rt.publishStoryVersion(ctx, p, StoryVersion{o, c, doc, "rev-" + doc, 1})
+		pin := types.NewsroomEntry{PublicationID: types.StoryPublicationID(o, doc), RevisionID: "rev-" + doc, VersionNumber: 1, Rank: 1, Prominence: .8}
+		b := types.BeatDecision{SchemaVersion: types.BeatDecisionSchemaV1, BeatSlug: slug, OrderedEntries: []types.NewsroomEntry{pin}, ThreeCast: tc, Nominations: []types.BeatNomination{{PublicationID: pin.PublicationID, Significance: "Trade", Uncertainty: "Time", Falsifier: "None", Predictions: tc.Forecast}}}
+		front.NominationRefs = append(front.NominationRefs, report("beat:"+slug, "beat_decision", b))
+		pin.BeatSlug, pin.Rank, pin.Lead = slug, i+1, i == 0
+		front.Entries = append(front.Entries, pin)
+	}
+	rows, err := s.ListInboxRecords(ctx, o, c, "front:front", 0, 2)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	for i, row := range rows {
+		var v yaegikernel.InboxRecord
+		if err := rt.newsAssignmentView(ctx, o, c, "front:front", row, &v); err != nil {
+			t.Fatal(err)
+		}
+		var b newsBrief
+		if err := json.Unmarshal([]byte(v.Body), &b); err != nil || len(b.ActiveBeats) != i+1 || b.NominationRef != front.NominationRefs[i] || len(b.Stories) != 1 {
+			t.Fatal(v.Body, err)
+		}
+		for j, slate := range b.ActiveBeats {
+			pin := front.Entries[i-j]
+			if slate.BeatSlug != pin.BeatSlug || slate.NominationRef != front.NominationRefs[i-j] || len(slate.Stories) != 1 || slate.Stories[0].PublicationID != pin.PublicationID || len(slate.Nominations) != 1 {
+				t.Fatal(slate)
+			}
+		}
+	}
+	report("front:front", "front_decision", front)
+	if len(p.editions) != 3 {
+		t.Fatal(p.editions)
+	}
+	e := p.editions[2].Edition
+	if e.Section != "" || len(e.Entries) != 2 || e.Entries[0].BeatSlug != "world" || e.Entries[1].BeatSlug != "science" || len(e.NominationRefs) != 2 {
+		t.Fatal(e)
+	}
+}
+
+func TestNewsroomFitActiveBeats(t *testing.T) {
+	var v yaegikernel.InboxRecord
+	pin := newsStory{PublicationID: "pub", RevisionID: "rev", VersionNumber: 3, Text: strings.Repeat("界", yaegikernel.FrameItemBudget)}
+	fitNewsBrief(&v, newsBrief{ActiveBeats: []newsBeatSlate{{BeatSlug: "world", NominationRef: "ref", Stories: []newsStory{pin}}}})
+	var b newsBrief
+	if err := json.Unmarshal([]byte(v.Body), &b); err != nil || yaegikernel.RecordSize(v) > yaegikernel.FrameItemBudget || len(b.ActiveBeats) != 1 || b.ActiveBeats[0].NominationRef != "ref" || len(b.ActiveBeats[0].Stories) != 1 {
+		t.Fatal(err, yaegikernel.RecordSize(v))
+	}
+	got := b.ActiveBeats[0].Stories[0]
+	if got.PublicationID != "pub" || got.RevisionID != "rev" || got.VersionNumber != 3 || !strings.HasPrefix(pin.Text, got.Text) {
+		t.Fatal("damaged pin")
+	}
+}

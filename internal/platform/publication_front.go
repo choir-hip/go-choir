@@ -838,14 +838,6 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 	var tailAfter *frontCursor
 	if after != nil && after.CanonicalID != "" {
 		tailAfter = after
-		if after.Resume != nil {
-			if section != "" {
-				return nil, ErrInvalidFrontCursor
-			}
-			for _, pub := range after.Resume.Promoted {
-				excluded[pub] = true
-			}
-		}
 	} else {
 		offset := 0
 		if after != nil {
@@ -875,16 +867,35 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 			page.NextCursor = encodeFrontCursor(frontCursor{EditionID: id, Offset: offset})
 			return s.addBeatSections(ctx, page)
 		}
-		if len(page.Stories) == limit {
-			more, moreCur, err := s.scanEditionTail(ctx, og, 1, nil, section, excluded, false)
-			if err != nil {
-				return nil, err
+	}
+	if _, err := s.fillEditionTail(ctx, og, page, limit, len(e.Entries), tailAfter, section, excluded); err != nil {
+		return nil, err
+	}
+	return s.addBeatSections(ctx, page)
+}
+
+// Both legacy editions and desk versions keep the same promoted-story
+// exclusions across every chronological continuation.
+func (s *Service) fillEditionTail(ctx context.Context, og *ObjectGraphStore, page *FrontPage, limit, ranked int, tailAfter *frontCursor, section string, excluded map[string]bool) (*FrontPage, error) {
+	if tailAfter != nil {
+		if tailAfter.Resume != nil {
+			if section != "" {
+				return nil, ErrInvalidFrontCursor
 			}
-			if len(more) > 0 || moreCur != nil {
-				page.NextCursor = encodeFrontCursor(frontCursor{EditionID: id, Offset: len(e.Entries)})
+			for _, pub := range tailAfter.Resume.Promoted {
+				excluded[pub] = true
 			}
-			return s.addBeatSections(ctx, page)
 		}
+	}
+	if len(page.Stories) == limit {
+		more, moreCur, err := s.scanEditionTail(ctx, og, 1, nil, section, excluded, false)
+		if err != nil {
+			return nil, err
+		}
+		if len(more) > 0 || moreCur != nil {
+			page.NextCursor = encodeFrontCursor(frontCursor{EditionID: page.EditionID, Offset: ranked})
+		}
+		return page, nil
 	}
 	want := limit - len(page.Stories)
 	tail, nextTail, err := s.frontEditionTail(ctx, og, want, tailAfter, section, excluded)
@@ -905,11 +916,11 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 		if tailAfter != nil && tailAfter.Resume != nil {
 			nextTail.Resume = &frontTailResume{Promoted: tailAfter.Resume.Promoted}
 		}
-		nextTail.EditionID = id
+		nextTail.EditionID = page.EditionID
 		nextTail.Offset = 0
 		page.NextCursor = encodeFrontCursor(*nextTail)
 	}
-	return s.addBeatSections(ctx, page)
+	return page, nil
 }
 
 // frontEditionTail fills remaining page slots below a committed Front or Beat

@@ -5,7 +5,9 @@ package platform
 // a cursor switches versions, or guest prose enters the public document.
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,8 +101,12 @@ func TestLivingDeskTexture(t *testing.T) {
 		}
 		for _, section := range []string{e.Section, strings.Replace(e.Section, "technology", "tech_ai", 1)} {
 			var page FrontPage
+			want := 2
+			if section == "" {
+				want = 3
+			}
 			raw = query("publications/front?section=" + section)
-			if err := json.Unmarshal([]byte(raw), &page); err != nil || page.EditionID != d.VersionID || len(page.Stories) != 2 || page.Stories[0].PublicationID != e.Entries[0].PublicationID || len(page.Sections) < 10 {
+			if err := json.Unmarshal([]byte(raw), &page); err != nil || page.EditionID != d.VersionID || len(page.Stories) != want || page.Stories[0].PublicationID != e.Entries[0].PublicationID || len(page.Sections) < 10 {
 				t.Fatal(err, raw)
 			}
 			for _, sec := range page.Sections {
@@ -113,5 +119,100 @@ func TestLivingDeskTexture(t *testing.T) {
 	raw, err := s.listFrontStoriesInSection(ctx, 100, "", "", false)
 	if err != nil || len(raw.Stories) != 3 {
 		t.Fatal("desk leaked into raw feed", raw, err)
+	}
+}
+
+// Failure list: the tail repeats pins, restores omissions, follows a new
+// version, loses promoted stories, or spills into a nested desk.
+func TestDeskBackfill(t *testing.T) {
+	f, e := editionFixture(t)
+	s, ctx := f.svc, t.Context()
+	scores := map[string]any{}
+	for i, doc := range []string{"high", "low", "omit", "other"} {
+		publishStoryRevision(t, s, doc, 1, doc, doc+" happened.", nil)
+		id := types.StoryPublicationID("paper-owner", doc)
+		section := "world"
+		if doc == "high" {
+			section = "tech_ai"
+		}
+		scores[id] = map[string]any{"revision": 1, "section": section, "prominence": []float64{.95, .2, 1, .4}[i]}
+	}
+	raw, _ := json.Marshal(map[string]any{"version": 1, "scores": scores})
+	path := filepath.Join(t.TempDir(), "scores.json")
+	writeScores(t, path, string(raw))
+	s.SetFrontImportancePath(path)
+	for _, section := range []string{"technology/ai", "technology", ""} {
+		e.Section = section
+		if section == "" {
+			e.Omissions = []types.FrontEditionOmission{{PublicationID: types.StoryPublicationID("paper-owner", "omit"), Reason: "Routine"}}
+		}
+		if err := s.publishDesk(ctx, "paper-owner", "paper", e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, section := range []string{"technology", "tech_ai", ""} {
+		page := sectionPage(t, s, 3, "", section)
+		if len(page.Stories) != 3 || page.Stories[0].Rank != 1 || !page.Stories[0].IsLead || page.Stories[1].Rank != 2 || page.Stories[2].Rank != 0 || page.Stories[2].Title != "high" {
+			t.Fatal(section, storyIDs(page))
+		}
+	}
+	if page := sectionPage(t, s, 10, "", "technology/ai"); len(page.Stories) != 2 || page.NextCursor != "" {
+		t.Fatal(page)
+	}
+	page := sectionPage(t, s, 2, "", "")
+	if page.NextCursor == "" {
+		t.Fatal("missing tail boundary")
+	}
+	id := page.EditionID
+	e.PredecessorEditionID, e.EditionID, e.FrontRevisionID, e.Omissions = "a", "b", "rev2", nil
+	if err := s.publishDesk(ctx, "paper-owner", "paper", e); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for {
+		if page.EditionID != id {
+			t.Fatal("version changed")
+		}
+		for _, r := range page.Stories {
+			if seen[r.PublicationID] || r.Title == "omit" {
+				t.Fatal(r.Title)
+			}
+			seen[r.PublicationID] = true
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cur, err := decodeFrontCursor(page.NextCursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur.EditionID = "wrong-v1"
+		if _, err := s.ListFrontStories(ctx, 1, encodeFrontCursor(*cur)); !errors.Is(err, ErrInvalidFrontCursor) {
+			t.Fatal(err)
+		}
+		page = sectionPage(t, s, 1, page.NextCursor, "")
+	}
+	if len(seen) != 6 {
+		t.Fatal(seen)
+	}
+}
+
+// Revoking Harbor v1 must not let the unranked tail substitute its live v3.
+func TestDeskDroppedPinExcludedFromTail(t *testing.T) {
+	f, e := editionFixture(t)
+	if err := f.svc.publishDesk(t.Context(), "paper-owner", "paper", e); err != nil {
+		t.Fatal(err)
+	}
+	pub := e.Entries[1].PublicationID
+	id, err := publicationVersionCanonicalID("paper-owner", publicationVersionID(pub, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.corpus().Exec("UPDATE og_objects SET tombstone=TRUE WHERE canonical_id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	page := sectionPage(t, f.svc, 20, "", "")
+	if len(page.Stories) != 2 || page.Stories[0].Rank != 1 || page.Stories[1].Title != "Canal dredged" {
+		t.Fatal(storyIDs(page))
 	}
 }

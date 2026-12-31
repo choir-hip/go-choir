@@ -25,17 +25,19 @@ type DeskLink struct {
 }
 
 type DeskMetadata struct {
-	DeskSlug       string                    `json:"desk_slug"`
-	ParentDeskSlug string                    `json:"parent_desk_slug"`
-	ChildDeskSlugs []string                  `json:"child_desk_slugs"`
-	Children       []DeskLink                `json:"children"`
-	Entries        []types.FrontEditionEntry `json:"entries"`
-	ThreeCast      *types.DeskCastSummary    `json:"three_cast"`
-	DecisionID     string                    `json:"decision_id"`
-	DecisionHash   string                    `json:"decision_hash"`
+	DeskSlug       string                       `json:"desk_slug"`
+	ParentDeskSlug string                       `json:"parent_desk_slug"`
+	ChildDeskSlugs []string                     `json:"child_desk_slugs"`
+	Children       []DeskLink                   `json:"children"`
+	Entries        []types.FrontEditionEntry    `json:"entries"`
+	Omissions      []types.FrontEditionOmission `json:"omissions,omitempty"`
+	ThreeCast      *types.DeskCastSummary       `json:"three_cast"`
+	DecisionID     string                       `json:"decision_id"`
+	DecisionHash   string                       `json:"decision_hash"`
 }
 
 type DeskTexture struct {
+	raw *DeskMetadata // original ranks and exclusions, including revoked pins
 	*DeskMetadata
 	Version        int             `json:"version"`
 	VersionID      string          `json:"publication_version_id"`
@@ -221,7 +223,7 @@ func (s *Service) publishDesk(ctx context.Context, owner, computer string, e typ
 	if err != nil {
 		return err
 	}
-	d := &DeskMetadata{DeskSlug: slug, ParentDeskSlug: types.ParentDesk(slug), Entries: e.Entries, DecisionID: e.EditionID, DecisionHash: sha256Hex(mustJSONRaw(e)), ThreeCast: e.ThreeCast}
+	d := &DeskMetadata{DeskSlug: slug, ParentDeskSlug: types.ParentDesk(slug), Entries: e.Entries, Omissions: e.Omissions, DecisionID: e.EditionID, DecisionHash: sha256Hex(mustJSONRaw(e)), ThreeCast: e.ThreeCast}
 	revision := 1
 	for _, h := range heads {
 		if h.DeskSlug == slug {
@@ -297,7 +299,7 @@ func (s *Service) readDesk(ctx context.Context, slug string, after *frontCursor)
 		}
 		if after != nil {
 			v, err := strconv.Atoi(strings.TrimPrefix(after.EditionID, h.PublicationID+"-v"))
-			if err != nil || v < 1 || v > h.Version || after.EditionID != publicationVersionID(h.PublicationID, v) || after.CanonicalID != "" {
+			if err != nil || v < 1 || v > h.Version || after.EditionID != publicationVersionID(h.PublicationID, v) {
 				return nil, nil, nil, ErrInvalidFrontCursor
 			}
 			id, err := publicationVersionCanonicalID(h.Owner, after.EditionID)
@@ -344,7 +346,8 @@ func (s *Service) readDesk(ctx context.Context, slug string, after *frontCursor)
 				bodyDoc, sourceEntities = rebuiltDoc, rebuiltEntities
 			}
 		}
-		return &DeskTexture{DeskMetadata: filtered, Version: h.Version, VersionID: pin.vm.PublicationVersionID, RoutePath: h.RoutePath, BodyDoc: bodyDoc, SourceEntities: sourceEntities}, stories, heads, nil
+		filtered.Omissions = nil // Omission reasons are not part of the public Texture.
+		return &DeskTexture{raw: d, DeskMetadata: filtered, Version: h.Version, VersionID: pin.vm.PublicationVersionID, RoutePath: h.RoutePath, BodyDoc: bodyDoc, SourceEntities: sourceEntities}, stories, heads, nil
 	}
 	return nil, nil, heads, nil
 }
@@ -363,29 +366,56 @@ func (s *Service) deskPage(ctx context.Context, section string, limit int, after
 			page.Sections = append(page.Sections, FrontSectionInfo{ID: h.DeskSlug, Label: deskLabel(h.DeskSlug)})
 		}
 	}
-	start := 0
-	if after != nil {
-		start = after.Offset
-		if start >= len(stories) {
+	og := s.ogStore()
+	nested := strings.Contains(d.DeskSlug, "/")
+	var tailAfter *frontCursor
+	if after != nil && after.CanonicalID != "" {
+		if nested {
 			return nil, ErrInvalidFrontCursor
 		}
+		tailAfter = after
+	} else {
+		offset := 0
+		if after != nil {
+			offset = after.Offset
+			if offset > len(d.raw.Entries) || nested && offset == len(d.raw.Entries) {
+				return nil, ErrInvalidFrontCursor
+			}
+		}
+		for i, p := range stories {
+			r := d.Entries[i]
+			if r.Rank <= offset {
+				continue
+			}
+			if len(page.Stories) == limit {
+				page.NextCursor = encodeFrontCursor(frontCursor{EditionID: d.VersionID, Offset: r.Rank - 1})
+				break
+			}
+			row := s.frontVersionRow(ctx, p.pub, p.meta, p.version, p.vm, p.manifest, p.count, false)
+			row.Prominence, row.Rank, row.IsLead, row.FoldedUnder, row.BeatSlug = &r.Prominence, r.Rank, r.IsLead, r.FoldedUnder, r.BeatSlug
+			page.Stories = append(page.Stories, row)
+		}
+		s.attachFrontEntities(ctx, og, page.Stories)
+		s.attachFrontScores(page.Stories, true)
+		if nested || page.NextCursor != "" {
+			return page, nil
+		}
 	}
-	if len(stories) == 0 {
-		return page, nil
+	excluded := make(map[string]bool, len(d.raw.Entries)+len(d.raw.Omissions))
+	for _, r := range d.raw.Entries {
+		excluded[r.PublicationID] = true
 	}
-	end := min(start+limit, len(stories))
-	for i := start; i < end; i++ {
-		p, r := stories[i], d.Entries[i]
-		row := s.frontVersionRow(ctx, p.pub, p.meta, p.version, p.vm, p.manifest, p.count, false)
-		row.Prominence, row.Rank, row.IsLead, row.FoldedUnder, row.BeatSlug = &r.Prominence, r.Rank, r.IsLead, r.FoldedUnder, r.BeatSlug
-		page.Stories = append(page.Stories, row)
+	for _, om := range d.raw.Omissions {
+		excluded[om.PublicationID] = true
 	}
-	s.attachFrontEntities(ctx, s.ogStore(), page.Stories)
-	s.attachFrontScores(page.Stories, true)
-	if end < len(stories) {
-		page.NextCursor = encodeFrontCursor(frontCursor{EditionID: d.VersionID, Offset: end})
+	tailSection := d.DeskSlug
+	switch tailSection {
+	case "front":
+		tailSection = ""
+	case "technology":
+		tailSection = "tech_ai"
 	}
-	return page, nil
+	return s.fillEditionTail(ctx, og, page, limit, len(d.raw.Entries), tailAfter, tailSection, excluded)
 }
 
 func (h *Handler) HandleDeskTexture(w http.ResponseWriter, r *http.Request) {
