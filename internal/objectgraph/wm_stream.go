@@ -1,0 +1,115 @@
+package objectgraph
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+)
+
+// A missing body must remain visible as corruption. The scope index yields
+// canonical order within each kind without sorting the joined bodies.
+const scopeBodiesSQL = `SELECT h.canonical_id,h.content_hash,b.obj_id,b.body
+ FROM og_objects h INDEXED BY idx_og_objects_owner_computer_kind
+ LEFT JOIN og_bodies b ON b.obj_id=h.obj_id
+ WHERE h.owner_id=? AND h.computer_id=? AND h.object_kind=? AND h.tombstone=0
+ ORDER BY h.canonical_id`
+
+// VisitScopeBodies feeds a private snapshot builder. Only kind, canonical ID,
+// content hash and decoded body are supplied. Ordering between kinds is
+// unspecified. The visitor must not reenter the store and must discard all
+// results on any error, including one returned by the final read commit.
+func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer string, kinds []ObjectKind, visit func(Object) error) error {
+	owner, computer = strings.TrimSpace(owner), strings.TrimSpace(computer)
+	if b == nil || b.readStore == nil || owner == "" || computer == "" || len(kinds) == 0 || visit == nil {
+		return fmt.Errorf("objectgraph: invalid body scan")
+	}
+	ctx = ensureReader(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkReadKinds(ctx, kinds); err != nil {
+		return err
+	}
+	s, ok := b.readStore.(*SQLStore)
+	if !ok {
+		objs, err := b.LoadScope(ctx, owner, computer, kinds)
+		if err != nil {
+			return err
+		}
+		for _, obj := range objs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if obj.Tombstone {
+				continue
+			}
+			if err := visit(obj); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if s == nil || s.db == nil {
+		return fmt.Errorf("objectgraph: nil scope reader")
+	}
+
+	start := time.Now()
+	count := 0
+	committed := false
+	defer func() {
+		log.Printf("objectgraph: scope body scan rows=%d elapsed=%s success=%t", count, time.Since(start).Round(time.Millisecond), committed)
+	}()
+	release, err := s.acquireSnapshotSlot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if s.beforeSnapshot != nil {
+		s.beforeSnapshot(ctx)
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	unique := slices.Clone(kinds)
+	slices.Sort(unique)
+	for _, k := range slices.Compact(unique) {
+		rows, err := tx.QueryContext(ctx, scopeBodiesSQL, owner, computer, string(k))
+		if err != nil {
+			return fmt.Errorf("scope body query: %w", err)
+		}
+		for rows.Next() {
+			o := Object{ObjectKind: k}
+			var id sql.NullInt64
+			if err = rows.Scan(&o.CanonicalID, &o.ContentHash, &id, ScanBody(&o.Body)); err != nil {
+				break
+			}
+			if !id.Valid {
+				err = fmt.Errorf("%w: %s", ErrMissingBody, o.CanonicalID)
+				break
+			}
+			if err = visit(o); err != nil {
+				break
+			}
+			count++
+		}
+		closeErr := rows.Close()
+		if err == nil {
+			err = rows.Err()
+		}
+		if err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return fmt.Errorf("scope body scan after %d rows in %s: %w", count, time.Since(start).Round(time.Millisecond), err)
+		}
+	}
+	err = tx.Commit()
+	committed = err == nil
+	return err
+}

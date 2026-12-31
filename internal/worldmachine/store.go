@@ -263,10 +263,6 @@ func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 	if err := s.checkReady(); err != nil {
 		return nil, err
 	}
-	objs, err := s.backend.LoadScope(ctx, s.scope.OwnerID, s.scope.ComputerID, allWorldMachineKinds)
-	if err != nil {
-		return nil, fmt.Errorf("load worldmachine scope: %w", err)
-	}
 	snap := &Snapshot{
 		Entities:      make(map[string]Entity),
 		Sources:       make(map[string]Source),
@@ -277,15 +273,18 @@ func (s *Store) loadSnapshot(ctx context.Context) (*Snapshot, error) {
 		Settlements:   make(map[string]HorizonSettlement),
 		backingHashes: make(map[string]string),
 	}
-	for _, obj := range objs {
-		if obj.Tombstone {
-			continue
-		}
+	// Each kind populates disjoint maps. Within a kind keep canonical
+	// order for duplicate citation keys. Publish only after the read commits.
+	err := s.backend.VisitScopeBodies(ctx, s.scope.OwnerID, s.scope.ComputerID, allWorldMachineKinds, func(obj objectgraph.Object) error {
 		apply, _, err := decodeSnapshotObject(obj)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		apply(snap)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load worldmachine scope: %w", err)
 	}
 	return snap, nil
 }

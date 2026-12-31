@@ -35,3 +35,34 @@ short of CPU, and ran out of time the same way.
 The share of reloads caused by this path is inferred from the log lines and the
 code; no line names the reason for a reload. A conflict or an append with an
 unknown outcome still drops the snapshot, on purpose.
+
+## 2026-12-31 P0 recurrence on af0efed05465
+
+Clustering assessment. Slow capture ingestion, blocked Texture revisions
+and the silent Front review share a cold world-model read. The previous
+invalidation fix cannot help a read that never finishes. At 20:03, 20:08
+and 20:13 UTC ReadObjectSnapshotFiltered logged deadline_exceeded at 300 s.
+All 1,570,891 to 1,570,930 scanned headers survived. Iteration alone took
+221 to 246 s. The last attempt fetched 752,596 bodies in 53.869 s before
+discarding progress. An 18 s CPU profile at 20:15 attributed 38% of samples
+to loading the scope. Guest stack samples at 20:16 and 20:17 placed
+ensureNewsroomGroundForecasts in the horizon pass before refreshStaleFront,
+citation emission, trust, prominence and ingest in the same cache wait.
+
+The fastest measured body rate still implies 109 s for all rows on top of
+the header pass. One alternative is a longer shared deadline alone. This
+retains two copies of the object list and an unproductive header filter.
+Instead stream the required body, kind, identifier and hash directly into
+the private snapshot under a single SQLite read transaction. A slower
+historical header scan reached 900,023 in five minutes. At that rate
+the current scope needs 524 s before bodies. Allow the shared full load
+15 minutes for that scan plus body reads and decoding. Preserve each
+waiter's existing deadline and the separate routing cache deadline.
+
+Failure list before implementation. Reject an empty scope or kind list,
+wrong reader, cross-computer or owner data, duplicate visits and tombstones.
+Preserve canonical order within a kind, compressed bodies, backing hashes,
+read-slot and transaction consistency. Fail a missing body, cancellation
+or a decoder error without exposing a partial snapshot. Preserve non-SQL
+backends. Check for an indexed seek without sorting a joined body. Neither
+the speedup nor the subsequent editorial response is yet proved live.
