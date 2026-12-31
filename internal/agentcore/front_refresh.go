@@ -70,14 +70,25 @@ func (rt *Runtime) refreshStaleFront(ctx context.Context, o, c string, now time.
 	}
 	// Stop on the first witness. Do not order the candidates or put any
 	// candidate in the brief. The desk reads the same fold through its frame.
-	var evidence string
-	err = rt.walkActiveNominations(ctx, o, c, desk, head, 0, nil, func(n liveNomination, _ types.BeatNomination, _ types.LabelSet) bool {
-		if omitted[n.story.PublicationID] || !n.story.revisedAt.After(newest) ||
-			n.story.revisedAt.After(now) || now.Sub(n.story.revisedAt) > frontStoryAge {
-			return true
-		}
-		evidence = n.ref
-		return false
+	key := frontSearchKey{head: head, cursor: at, tail: tail[0].RecordID, prior: prior.RecordID, newest: newest}
+	evidence, err := rt.searchFront([2]string{o, c}, key, now, func() (string, time.Time, error) {
+		var evidence string
+		var due time.Time
+		err := rt.walkActiveNominations(ctx, o, c, desk, head, 0, nil, func(n liveNomination, _ types.BeatNomination, _ types.LabelSet) bool {
+			revised := n.story.revisedAt
+			if omitted[n.story.PublicationID] || !revised.After(newest) || now.Sub(revised) > frontStoryAge {
+				return true
+			}
+			if revised.After(now) {
+				if due.IsZero() || revised.Before(due) {
+					due = revised
+				}
+				return true
+			}
+			evidence = n.ref
+			return false
+		})
+		return evidence, due, err
 	})
 	if err != nil || evidence == "" {
 		return err
@@ -100,4 +111,31 @@ func (rt *Runtime) refreshStaleFront(ctx context.Context, o, c string, now time.
 		Records: []types.CommitmentRecord{cast},
 		Cursor:  &types.InboxCursorAdvance{ReaderAgentID: host, Inbox: host, ExpectedSeq: at, Seq: at},
 	})
+}
+
+type frontSearchKey struct {
+	head, cursor int64
+	tail, prior  string
+	newest       time.Time
+}
+type emptyFrontSearch struct {
+	key          frontSearchKey
+	checked, due time.Time
+}
+
+// A completed negative search exhausts this answered round. A new
+// nomination or decision changes the key. An old revision only ages out,
+// but a future timestamp can become eligible without another assignment.
+func (rt *Runtime) searchFront(scope [2]string, key frontSearchKey, now time.Time, scan func() (string, time.Time, error)) (string, error) {
+	if v, ok := rt.frontEmptySearches.Load(scope); ok {
+		miss := v.(emptyFrontSearch)
+		if miss.key == key && !now.Before(miss.checked) && (miss.due.IsZero() || now.Before(miss.due)) {
+			return "", nil
+		}
+	}
+	ref, due, err := scan()
+	if err == nil && ref == "" {
+		rt.frontEmptySearches.Store(scope, emptyFrontSearch{key, now, due})
+	}
+	return ref, err
 }

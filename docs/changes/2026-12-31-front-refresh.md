@@ -27,3 +27,18 @@ Replaced: Waiting exclusively for a Beat to send another nomination or
 withdrawal. A review itself never adds evidence or schedules another review.
 Undo: Revert this change. Existing review Casts are ordinary host records
 with a previous edition reference and no nomination.
+
+### Empty searches
+
+Remember one empty search per owner and computer in the running process.
+A change in assignment, answer, cursor, newest surviving timestamp or a
+backward clock invalidates it. Retry at the first future candidate time.
+A missing candidate stays out until another assignment or one of these
+changes, including when an archived candidate alone becomes available
+again without a new nomination. Recheck positive evidence and retry errors.
+No cache entry authorizes a Cast. Restart discards all entries.
+
+TestFrontRefreshEmptySearch counts scans, changes each input and exercises
+the clock, a failed search and repeated positive searches. It passed under
+the race detector with TestFrontRefresh and TestFrontNominations. The live
+time saved has not been measured. Revert the cache to resume every scan.

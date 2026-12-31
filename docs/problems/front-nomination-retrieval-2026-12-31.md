@@ -56,3 +56,18 @@ Failure list before implementation
   a Beat nomination. A refresh cannot reopen that work.
 - A refresh fault must not back off forecast settlement or the other desks.
 - A genuinely transient pin failure cannot authorize a review.
+
+## Repeated empty review scans
+
+A stale Front with an answered nomination and no newer, eligible evidence
+walks the whole inbox on every five-minute pass. This follows directly from
+refreshStaleFront returning before it writes a Cast. Live cost is unknown.
+No evidence ties this particular scan to an earlier production timeout.
+
+Failure list before the red scheduling change
+
+- The same successful empty search runs twice for an unchanged round.
+- A failed search suppresses the retry, or a positive result gets reused.
+- A different scope, new nomination, new answer, changed surviving pin age,
+  clock reversal or newly due future revision inherits an old miss.
+- A cached result creates work or survives a process restart.

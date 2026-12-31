@@ -116,6 +116,9 @@ type Runtime struct {
 	// cell (run id -> int64): choir.Records() shows the run every record
 	// past it (B13).
 	recordsRunStart sync.Map
+	// One completed, empty Front search per owner and computer. Never
+	// stores a nomination, publication or authorization result.
+	frontEmptySearches sync.Map
 	// recordsRunShown holds the highest record seq a choir.Records() call
 	// in each running desk run returned (run id -> int64): a cell's commit
 	// marks read only through it.
