@@ -4,7 +4,7 @@
 
 - A new urgent report cannot move up without an editor, or a correction leaves the old part on screen.
 - A withdrawal survives, or the highest scoring excluded publication leaks through.
-- A replacement revision takes the reserved lead while the exact target is missing or revoked.
+- A corrected story loses its manual placement or a withdrawn story keeps it.
 - A placement persists past its deadline, or age never changes the order.
 - Equal scores depend on delivery order, a future row appears early, or empty input invents a story.
 
