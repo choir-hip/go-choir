@@ -351,7 +351,7 @@ test('stage-app.sh stages exact:secrets and passkeys grants for ios/android whil
   try {
     for (const plat of ['ios', 'android'] as const) {
       const dir = join(temp, plat)
-      execFileSync('bash', [join(import.meta.dir, 'stage-app.sh'), dir, plat], { env })
+      execFileSync('bash', [join(import.meta.dir, 'stage-app.sh'), dir, plat, '--sources-only'], { env })
       expect(readFileSync(join(dir, 'secrets-host.ts'), 'utf8')).toContain("from 'exact:secrets'")
       const appTs = readFileSync(join(dir, 'app.ts'), 'utf8')
       expect(appTs).toContain('secret.keep choir.key')

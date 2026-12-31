@@ -1,5 +1,5 @@
 // Exact's native worker accepts HTTP only from a sent mutation. The account
-// client sends JSON with plain header records and reads only status/text/json.
+// client sends plain headers. Shared readers consume a buffered response.
 import { fetch as request } from 'exact:http'
 
 export const accountHTTP = (async (url: string, init: RequestInit = {}) => {
@@ -13,6 +13,9 @@ export const accountHTTP = (async (url: string, init: RequestInit = {}) => {
   const bytes = new Uint8Array(reply.body)
   const text = new TextDecoder().decode(bytes)
   const headers = { get: (name: string) => name.toLowerCase() === 'date' ? reply.headers.date ?? null :
+    name === 'cache-control' ? reply.headers['cache-control'] ?? null :
+    name === 'vary' ? reply.headers.vary ?? null :
+    name === 'set-cookie' ? reply.headers['set-cookie'] ?? null :
     name === 'content-length' ? String(bytes.length) : name === 'content-type' ? reply.headers['content-type'] ?? null : null }
   // Exact already buffered the reply. Expose one chunk to shared readers.
   let done = false

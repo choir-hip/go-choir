@@ -25,6 +25,8 @@ for target in web ios android; do
   (cd "$work/$target" && "$EXACT3_BIN" check "$target")
 done
 
+node "$here/platform-audit.mjs" "$work" >"$work/platform-audit"
+head -1 "$work/platform-audit"
 bun -e '
   const m = require(process.argv[1]);
   for (const d of ["ipad", "iphone"]) {

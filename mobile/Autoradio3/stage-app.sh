@@ -8,6 +8,21 @@ mkdir "$stage"
 cp -R "$here"/{app.json,app.contract,themes} "$stage/"
 mkdir -p "$stage/modules"
 cp -R "$here/deck" "$stage/modules/autoradio-deck"
+if [[ ${2:-host} == ios || ${2:-host} == android ]]; then
+  # Only source-inspection tests run without a pinned toolchain.
+  if [[ ${3:-} != --sources-only ]]; then
+    root=${EXACT3:-${EXACT_TOOLCHAIN_ROOT:-}}
+    if [[ -z $root ]]; then root=$(cd "$(dirname "$(command -v exact)")/../.." && pwd); fi
+    test "$(git -C "$root" rev-parse HEAD)" = "$(cat "$here/../exact3-web.pin")"
+    src="$root/modules/schema/src/local/install/kv-storage"
+    dest="$stage/modules/kv-storage"
+    mkdir -p "$dest"/{apple,android,web}
+    cp "$src/module.contract" "$dest/"
+    cp "$src/"{Store,Provider}.swift "$dest/apple/"
+    cp "$src/KvStorage.kt" "$dest/android/"
+    cp "$src/index.mjs" "$dest/web/"
+  fi
+fi
 mkdir "$stage/assets"
 cp -R "$here/../AutoradioLab/assets/brush" "$stage/assets/"
 platform=${2:-host}
@@ -62,6 +77,10 @@ if [[ $platform != web ]]; then
     const plat = process.argv[2];
     const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
     delete cfg.audio_session;
+    if (plat === "ios" || plat === "android") {
+      cfg.packages.push("local/kv-storage")
+      cfg.grants.push("storage.files")
+    }
     const appId = process.env.AUTORADIO_APP_ID || (process.env.AUTORADIO_RELEASE === "1" ? "news.choir.autoradio" : cfg.id);
     const appVersion = process.env.AUTORADIO_VERSION || (process.env.AUTORADIO_RELEASE === "1" ? "1.3.0" : cfg.app.version);
     const buildNum = Number(process.env.AUTORADIO_BUILD_NUMBER || (process.env.AUTORADIO_RELEASE === "1" ? "1" : "1"));
@@ -104,10 +123,16 @@ stage_ts() {
   sed -E "s#(from ['\"])(\\.\\./AutoradioLab/|\\./)([a-z0-9-]+)\\.ts(['\"])#\\1./\\3\\4#g" \
     "$1" >"$stage/$2"
 }
-for source in "$here"/{app,desktop,landing,video,launcher,document,library,package-change,listener,desk,computer,publication-route,playable-clip,reader-nav,story-cache,story-speech,shows,session,ask,workspace,write,upload,mail-write}.ts \
+for source in "$here"/{app,edition-cache,edition-store,desktop,landing,video,launcher,document,library,package-change,listener,desk,computer,publication-route,playable-clip,reader-nav,story-cache,story-speech,shows,session,ask,workspace,write,upload,mail-write}.ts \
               "$here"/../AutoradioLab/{learning-model,skill-model,shows-youtube-model,archive-search,launcher-model,epub,takes-model,choir-desk-v4-model,telemetry-time,telemetry-model,texture-v2,texture-v4-state,texture-scenario,activity-model,paper-model,artwork,citation-text,story-text,texture-body,reader-markdown,imported-model,files-model,mail-model,mail-sanitize,words,passkey-ceremony,xml,podcast-model,podcast-feed,rothko-field,rothko-brush,rothko-dab,theme-color,reader-source-text,clip-record,voice-catalog}.ts; do
   stage_ts "$source" "${source##*/}"
 done
+if [[ $platform != ios && $platform != android ]]; then
+  stage_ts "$here/edition-kv.ts" "edition-kv.ts"
+else
+  perl -i -pe 's@\./edition-kv@local/kv-storage@' "$stage/edition-store.ts"
+fi
+echo "export {savePage,savedPage,savedStory} from './edition-store'" >>"$stage/app.ts"
 for port in surface tray account upload record cut slow-host timeout; do
   stage_ts "$here/$port-$port_platform.ts" "$port-host.ts"
 done
