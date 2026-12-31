@@ -79,12 +79,36 @@ private enum MesmDeckText {
     return nil
   }
 
-  static func splitSentences(_ text: String) -> [String] {
-    let normalized = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+  private static let terminalPunct: Set<Character> = [".", "!", "?", "…"]
+  private static let closingChars: Set<Character> = ["\"", "”", "’", "'", ")", "]"]
+
+  private static func splitParagraphs(_ text: String) -> [String] {
+    let normalized = text
+      .replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+    var paras: [String] = []
+    var current: [String] = []
+    for line in normalized.components(separatedBy: "\n") {
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      if trimmed.isEmpty {
+        if !current.isEmpty {
+          paras.append(current.joined(separator: " "))
+          current.removeAll()
+        }
+      } else {
+        current.append(trimmed)
+      }
+    }
+    if !current.isEmpty {
+      paras.append(current.joined(separator: " "))
+    }
+    return paras
+  }
+
+  private static func splitParagraphSentences(_ paragraph: String) -> [String] {
+    let normalized = paragraph.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     guard !normalized.isEmpty else { return [] }
     let chars = Array(normalized)
-    let punct: Set<Character> = [".", "!", "?", "…"]
-    let closers: Set<Character> = ["\"", "”", "’", "'", ")", "]"]
     func starter(_ c: Character) -> Bool {
       if c == "\"" || c == "“" || c == "(" { return true }
       guard c.unicodeScalars.count == 1 else { return false }
@@ -95,9 +119,9 @@ private enum MesmDeckText {
     var start = 0
     var i = 0
     while i < chars.count {
-      if punct.contains(chars[i]) {
+      if terminalPunct.contains(chars[i]) {
         var j = i + 1
-        while j < chars.count && closers.contains(chars[j]) { j += 1 }
+        while j < chars.count && closingChars.contains(chars[j]) { j += 1 }
         var k = j
         while k < chars.count && chars[k].isWhitespace { k += 1 }
         if k > j && k < chars.count && starter(chars[k]) {
@@ -124,6 +148,64 @@ private enum MesmDeckText {
       }
     }
     return out
+  }
+
+  static func splitSentences(_ text: String) -> [String] {
+    var out: [String] = []
+    for para in splitParagraphs(text) {
+      out.append(contentsOf: splitParagraphSentences(para))
+    }
+    return out
+  }
+
+  private static func hasTerminalPunct(_ s: String) -> Bool {
+    var idx = s.endIndex
+    while idx > s.startIndex {
+      idx = s.index(before: idx)
+      let c = s[idx]
+      if closingChars.contains(c) { continue }
+      return terminalPunct.contains(c)
+    }
+    return false
+  }
+
+  private static func joinChunk(_ acc: String, _ next: String) -> String {
+    if acc.isEmpty { return next }
+    return hasTerminalPunct(acc) ? "\(acc) \(next)" : "\(acc). \(next)"
+  }
+
+  static func chunkSentences(_ text: String) -> [String] {
+    let sentences = splitSentences(text)
+    if sentences.count <= 1 { return sentences }
+    var chunks: [String] = []
+    var current = ""
+    var count = 0
+    for sentence in sentences {
+      let isFirst = chunks.isEmpty
+      let maxSentences = isFirst ? 2 : 3
+      let maxChars = isFirst ? 180 : 320
+      if count == 0 {
+        current = sentence
+        count = 1
+        continue
+      }
+      let candidate = joinChunk(current, sentence)
+      if count < maxSentences && candidate.count <= maxChars {
+        current = candidate
+        count += 1
+      } else {
+        chunks.append(current)
+        current = sentence
+        count = 1
+      }
+    }
+    if !current.isEmpty { chunks.append(current) }
+    return chunks
+  }
+
+  static func estimateSpeechSeconds(_ text: String) -> Double {
+    let words = text.split(whereSeparator: { $0.isWhitespace }).count
+    return words > 0 ? max(1.0, Double(words) / 2.5) : 0.0
   }
 
   private static func edges(_ y: [Float]) -> (Int, Int)? {
@@ -214,7 +296,8 @@ final class MesmDeckSynthesizer: @unchecked Sendable {
 
   private let lock = NSLock()
   private let cond = NSCondition()
-  private var pending: [() -> Void] = []
+  private var highPriorityPending: [@Sendable () -> Void] = []
+  private var pending: [@Sendable () -> Void] = []
   private var threadStarted = false
   private var ctx: JSContext?
   private var lastError = ""
@@ -294,8 +377,10 @@ final class MesmDeckSynthesizer: @unchecked Sendable {
       guard let self else { return }
       while true {
         self.cond.lock()
-        while self.pending.isEmpty { self.cond.wait() }
-        let job = self.pending.removeFirst()
+        while self.highPriorityPending.isEmpty && self.pending.isEmpty { self.cond.wait() }
+        let job = !self.highPriorityPending.isEmpty
+          ? self.highPriorityPending.removeFirst()
+          : self.pending.removeFirst()
         self.cond.unlock()
         job()
       }
@@ -305,8 +390,46 @@ final class MesmDeckSynthesizer: @unchecked Sendable {
     t.start()
   }
 
-  private func enqueue(_ task: @escaping () -> Void) {
-    cond.lock(); pending.append(task); cond.signal(); cond.unlock()
+  private func enqueue(highPriority: Bool = false, _ task: @escaping @Sendable () -> Void) {
+    cond.lock()
+    if highPriority {
+      highPriorityPending.append(task)
+    } else {
+      pending.append(task)
+    }
+    cond.signal()
+    cond.unlock()
+  }
+
+  private func synthSentenceAsync(
+    _ sentence: String,
+    voice: String,
+    rate: Double,
+    assets: URL,
+    glue: URL,
+    highPriority: Bool,
+    flag: MesmCancelFlag
+  ) async throws -> [Float] {
+    if flag.isCancelled || Task.isCancelled { throw CancellationError() }
+    return try await withCheckedThrowingContinuation { cont in
+      enqueue(highPriority: highPriority) { [self] in
+        if flag.isCancelled { cont.resume(throwing: CancellationError()); return }
+        do {
+          let raw = try synthSentenceOnThread(
+            sentence,
+            voice: voice,
+            rate: rate,
+            assets: assets,
+            glue: glue,
+            cancelled: { flag.isCancelled }
+          )
+          if flag.isCancelled { cont.resume(throwing: CancellationError()); return }
+          cont.resume(returning: raw)
+        } catch {
+          cont.resume(throwing: error)
+        }
+      }
+    }
   }
 
   private func scriptString(_ text: String) -> String {
@@ -403,7 +526,97 @@ final class MesmDeckSynthesizer: @unchecked Sendable {
     }
   }
 
-  func synthesizeToWav(itemId: String, text: String, voice: String, rate: Double = 1.0) async throws -> URL {
+  static func chunkSentences(_ text: String) -> [String] {
+    MesmDeckText.chunkSentences(text)
+  }
+
+  static func estimateSpeechSeconds(_ text: String) -> Double {
+    MesmDeckText.estimateSpeechSeconds(text)
+  }
+
+  func synthesizeStreaming(
+    itemId: String,
+    text: String,
+    voice: String,
+    rate: Double = 1.0,
+    startChunk: Int = 0,
+    onChunk: @escaping @Sendable (Int, Int, URL, Double) -> Void
+  ) async throws {
+    guard let located = locateBundle() else {
+      throw MesmDeckError.resourcesMissing("assets/mesm or assets/mesm-glue/mesm.bundle.js")
+    }
+    let voiceID = resolveVoice(itemId: itemId, requested: voice)
+    let profile = MesmDeckProfile.forVoice(voiceID)
+    let chunks = MesmDeckText.chunkSentences(text)
+    guard !chunks.isEmpty else { throw MesmDeckError.noAudio("empty text") }
+    guard startChunk < chunks.count else { return }
+    let hasWords = chunks.contains { MesmDeckText.hasWords($0) }
+    ensureThread()
+    let flag = MesmCancelFlag()
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("autoradio-deck", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+    // Dispatch one sentence at a time so high-priority voice previews can preempt
+    // immediately after the current sentence (~300ms) instead of waiting for the full article.
+    try await withTaskCancellationHandler(operation: {
+      if Task.isCancelled || flag.isCancelled { throw CancellationError() }
+      var anySounded = startChunk > 0
+      var silentRun = 0
+      for chunkIdx in startChunk..<chunks.count {
+        if Task.isCancelled || flag.isCancelled { throw CancellationError() }
+        let sentences = MesmDeckText.splitSentences(chunks[chunkIdx])
+        var chunkPcm: [Float] = []
+        for (sIdx, sentence) in sentences.enumerated() {
+          if Task.isCancelled || flag.isCancelled { throw CancellationError() }
+          if !MesmDeckText.hasWords(sentence) { continue }
+          let raw = try await synthSentenceAsync(
+            sentence,
+            voice: voiceID,
+            rate: rate,
+            assets: located.assets,
+            glue: located.glue,
+            highPriority: false,
+            flag: flag
+          )
+          if Task.isCancelled || flag.isCancelled { throw CancellationError() }
+          if MesmDeckText.firstLoud(raw) == nil {
+            silentRun += 1
+            if silentRun >= 3 { throw MesmDeckError.noAudio("three silent sentences") }
+            continue
+          }
+          silentRun = 0
+          anySounded = true
+          let shaped = MesmDeckText.joinSentence(
+            raw,
+            index: sIdx,
+            last: sIdx == sentences.count - 1,
+            profile: profile
+          )
+          chunkPcm.append(contentsOf: shaped)
+        }
+        if Task.isCancelled || flag.isCancelled { throw CancellationError() }
+        if !chunkPcm.isEmpty {
+          let file = dir.appendingPathComponent("mesm-chunk-\(UUID().uuidString).wav")
+          try MesmDeckText.encodeWav16(chunkPcm).write(to: file, options: .atomic)
+          if Task.isCancelled || flag.isCancelled {
+            try? FileManager.default.removeItem(at: file)
+            throw CancellationError()
+          }
+          let seconds = Double(chunkPcm.count) / Double(MesmDeckText.sampleRate)
+          onChunk(chunkIdx, chunks.count, file, seconds)
+        }
+      }
+      if hasWords && !anySounded { throw MesmDeckError.noAudio("silent output") }
+    }, onCancel: { flag.cancel() })
+  }
+
+  func synthesizeToWav(
+    itemId: String,
+    text: String,
+    voice: String,
+    rate: Double = 1.0,
+    highPriority: Bool = false
+  ) async throws -> URL {
     guard let located = locateBundle() else {
       throw MesmDeckError.resourcesMissing("assets/mesm or assets/mesm-glue/mesm.bundle.js")
     }
@@ -416,43 +629,35 @@ final class MesmDeckSynthesizer: @unchecked Sendable {
     let flag = MesmCancelFlag()
 
     let pcm: [Float] = try await withTaskCancellationHandler(operation: {
-      if Task.isCancelled { throw CancellationError() }
-      return try await withCheckedThrowingContinuation { cont in
-        enqueue { [self] in
-          if flag.isCancelled { cont.resume(throwing: CancellationError()); return }
-          do {
-            var joined: [Float] = []
-            var sounded = false
-            var silentRun = 0
-            for (index, sentence) in sentences.enumerated() {
-              if flag.isCancelled { throw CancellationError() }
-              if !MesmDeckText.hasWords(sentence) { continue }
-              let raw = try synthSentenceOnThread(
-                sentence,
-                voice: voiceID,
-                rate: rate,
-                assets: located.assets,
-                glue: located.glue,
-                cancelled: { flag.isCancelled }
-              )
-              if flag.isCancelled { throw CancellationError() }
-              if MesmDeckText.firstLoud(raw) == nil {
-                silentRun += 1
-                if silentRun >= 3 { throw MesmDeckError.noAudio("three silent sentences") }
-                continue
-              }
-              silentRun = 0
-              sounded = true
-              let shaped = MesmDeckText.joinSentence(raw, index: index, last: index == sentences.count - 1, profile: profile)
-              joined.append(contentsOf: shaped)
-            }
-            if hasWords && !sounded { throw MesmDeckError.noAudio("silent output") }
-            cont.resume(returning: joined)
-          } catch {
-            cont.resume(throwing: error)
-          }
+      if Task.isCancelled || flag.isCancelled { throw CancellationError() }
+      var joined: [Float] = []
+      var sounded = false
+      var silentRun = 0
+      for (index, sentence) in sentences.enumerated() {
+        if Task.isCancelled || flag.isCancelled { throw CancellationError() }
+        if !MesmDeckText.hasWords(sentence) { continue }
+        let raw = try await synthSentenceAsync(
+          sentence,
+          voice: voiceID,
+          rate: rate,
+          assets: located.assets,
+          glue: located.glue,
+          highPriority: highPriority,
+          flag: flag
+        )
+        if Task.isCancelled || flag.isCancelled { throw CancellationError() }
+        if MesmDeckText.firstLoud(raw) == nil {
+          silentRun += 1
+          if silentRun >= 3 { throw MesmDeckError.noAudio("three silent sentences") }
+          continue
         }
+        silentRun = 0
+        sounded = true
+        let shaped = MesmDeckText.joinSentence(raw, index: index, last: index == sentences.count - 1, profile: profile)
+        joined.append(contentsOf: shaped)
       }
+      if hasWords && !sounded { throw MesmDeckError.noAudio("silent output") }
+      return joined
     }, onCancel: { flag.cancel() })
 
     guard !pcm.isEmpty else { throw MesmDeckError.noAudio("empty pcm") }

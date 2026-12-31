@@ -84,19 +84,39 @@ private object MesmText {
         return null
     }
 
-    fun splitSentences(text: String): List<String> {
-        val normalized = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+    private val PUNCT = setOf('.', '!', '?', '…')
+    private val CLOSERS = setOf('"', '”', '’', '\'', ')', ']')
+
+    private fun splitParagraphs(text: String): List<String> {
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+        val paras = ArrayList<String>()
+        val current = ArrayList<String>()
+        for (line in normalized.split('\n')) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) {
+                if (current.isNotEmpty()) {
+                    paras.add(current.joinToString(" "))
+                    current.clear()
+                }
+            } else {
+                current.add(trimmed)
+            }
+        }
+        if (current.isNotEmpty()) paras.add(current.joinToString(" "))
+        return paras
+    }
+
+    private fun splitParagraphSentences(paragraph: String): List<String> {
+        val normalized = paragraph.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
         if (normalized.isEmpty()) return emptyList()
-        val punct = setOf('.', '!', '?', '…')
-        val closers = setOf('"', '”', '’', '\'', ')', ']')
         fun starter(c: Char): Boolean = c == '"' || c == '“' || c == '(' || c in 'A'..'Z' || c in '0'..'9'
         val pieces = ArrayList<String>()
         var start = 0
         var i = 0
         while (i < normalized.length) {
-            if (normalized[i] in punct) {
+            if (normalized[i] in PUNCT) {
                 var j = i + 1
-                while (j < normalized.length && normalized[j] in closers) j++
+                while (j < normalized.length && normalized[j] in CLOSERS) j++
                 var k = j
                 while (k < normalized.length && normalized[k].isWhitespace()) k++
                 if (k > j && k < normalized.length && starter(normalized[k])) {
@@ -122,6 +142,62 @@ private object MesmText {
             }
         }
         return out
+    }
+
+    fun splitSentences(text: String): List<String> {
+        val out = ArrayList<String>()
+        for (para in splitParagraphs(text)) {
+            out.addAll(splitParagraphSentences(para))
+        }
+        return out
+    }
+
+    private fun hasTerminalPunct(s: String): Boolean {
+        for (i in s.lastIndex downTo 0) {
+            val c = s[i]
+            if (c in CLOSERS) continue
+            return c in PUNCT
+        }
+        return false
+    }
+
+    private fun joinChunk(acc: String, next: String): String {
+        if (acc.isEmpty()) return next
+        return if (hasTerminalPunct(acc)) "$acc $next" else "$acc. $next"
+    }
+
+    fun chunkSentences(text: String): List<String> {
+        val sentences = splitSentences(text)
+        if (sentences.size <= 1) return sentences
+        val chunks = ArrayList<String>()
+        var current = ""
+        var count = 0
+        for (sentence in sentences) {
+            val isFirst = chunks.isEmpty()
+            val maxSentences = if (isFirst) 2 else 3
+            val maxChars = if (isFirst) 180 else 320
+            if (count == 0) {
+                current = sentence
+                count = 1
+                continue
+            }
+            val candidate = joinChunk(current, sentence)
+            if (count < maxSentences && candidate.length <= maxChars) {
+                current = candidate
+                count += 1
+            } else {
+                chunks.add(current)
+                current = sentence
+                count = 1
+            }
+        }
+        if (current.isNotEmpty()) chunks.add(current)
+        return chunks
+    }
+
+    fun estimateSpeechSeconds(text: String): Double {
+        val words = text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+        return if (words > 0) max(1.0, words.toDouble() / 2.5) else 0.0
     }
 
     private fun edges(y: FloatArray): Pair<Int, Int>? {
@@ -215,7 +291,8 @@ private object MesmText {
 
 class MesmDeckSynthesizer(private val app: Context) {
     private val main = Handler(Looper.getMainLooper())
-    private val synthLock = ReentrantLock()
+    private val synthLock = ReentrantLock(true)
+    private val samplePending = AtomicInteger(0)
     private val nextReqId = AtomicInteger(1)
     private val inflight = ConcurrentHashMap<Int, CompletableFuture<FloatArray>>()
     private val synthBuffers = ConcurrentHashMap<Int, StringBuilder>()
@@ -546,7 +623,108 @@ class MesmDeckSynthesizer(private val app: Context) {
         }
     }
 
-    fun synthesizeToWav(itemId: String, text: String, voice: String, rate: Double = 1.0): File {
+    companion object {
+        fun chunkSentences(text: String): List<String> = MesmText.chunkSentences(text)
+        fun estimateSpeechSeconds(text: String): Double = MesmText.estimateSpeechSeconds(text)
+    }
+
+    private fun synthSentenceWithPriority(
+        sentence: String,
+        voiceId: String,
+        rate: Double,
+        isCancelled: () -> Boolean,
+        highPriority: Boolean,
+    ): FloatArray {
+        if (!highPriority) {
+            while (samplePending.get() > 0) {
+                if (isCancelled() || Thread.currentThread().isInterrupted) {
+                    throw InterruptedException("cancelled")
+                }
+                Thread.sleep(15L)
+            }
+        }
+        return synthLock.withLock {
+            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                throw InterruptedException("cancelled")
+            }
+            val wv = ensureEngine()
+            synthSentence(wv, sentence, voiceId, rate)
+        }
+    }
+
+    fun synthesizeStreaming(
+        itemId: String,
+        text: String,
+        voice: String,
+        rate: Double = 1.0,
+        startChunk: Int = 0,
+        isCancelled: () -> Boolean,
+        onChunk: (Int, Int, File, Double) -> Unit,
+    ) {
+        if (!isAvailable()) throw IllegalStateException("Mesm assets missing")
+        val voiceId = resolveVoice(itemId, voice)
+        val profile = MesmProfiles.of(voiceId)
+        val chunks = MesmText.chunkSentences(text)
+        if (chunks.isEmpty()) throw IllegalStateException("Empty text")
+        if (startChunk >= chunks.size) return
+        val hasWords = chunks.any { MesmText.hasWords(it) }
+        val dir = File(app.cacheDir, "autoradio-deck").apply { mkdirs() }
+
+        // Acquire synthLock per sentence (never across the whole article) so high-priority
+        // voice previews preempt immediately after the current sentence (~300ms).
+        var anySounded = startChunk > 0
+        var silentRun = 0
+        for (chunkIdx in startChunk until chunks.size) {
+            if (isCancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
+            val sentences = MesmText.splitSentences(chunks[chunkIdx])
+            val parts = ArrayList<FloatArray>(sentences.size)
+            var totalSamples = 0
+            for ((sIdx, sentence) in sentences.withIndex()) {
+                if (isCancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
+                if (!MesmText.hasWords(sentence)) continue
+                val raw = synthSentenceWithPriority(sentence, voiceId, rate, isCancelled, highPriority = false)
+                if (isCancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
+                if (MesmText.firstLoud(raw) == null) {
+                    silentRun += 1
+                    if (silentRun >= 3) throw IllegalStateException("Three silent Mesm sentences")
+                    continue
+                }
+                silentRun = 0
+                anySounded = true
+                val shaped = MesmText.joinSentence(raw, sIdx, sIdx == sentences.lastIndex, profile)
+                if (shaped.isNotEmpty()) {
+                    parts.add(shaped)
+                    totalSamples += shaped.size
+                }
+            }
+            if (isCancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
+            if (totalSamples > 0) {
+                val joined = FloatArray(totalSamples)
+                var offset = 0
+                for (p in parts) {
+                    p.copyInto(joined, offset)
+                    offset += p.size
+                }
+                val file = File(dir, "mesm-chunk-${UUID.randomUUID()}.wav")
+                MesmText.writeWav16(joined, file)
+                if (isCancelled() || Thread.currentThread().isInterrupted) {
+                    file.delete()
+                    throw InterruptedException("cancelled")
+                }
+                val seconds = totalSamples.toDouble() / MesmText.SAMPLE_RATE.toDouble()
+                onChunk(chunkIdx, chunks.size, file, seconds)
+            }
+        }
+        if (hasWords && !anySounded) throw IllegalStateException("Mesm made no sound")
+    }
+
+    fun synthesizeToWav(
+        itemId: String,
+        text: String,
+        voice: String,
+        rate: Double = 1.0,
+        highPriority: Boolean = false,
+    ): File {
         if (!isAvailable()) throw IllegalStateException("Mesm assets missing")
         val voiceId = resolveVoice(itemId, voice)
         val profile = MesmProfiles.of(voiceId)
@@ -554,9 +732,8 @@ class MesmDeckSynthesizer(private val app: Context) {
         if (sentences.isEmpty()) throw IllegalStateException("Empty text")
         val hasWords = sentences.any { MesmText.hasWords(it) }
 
-        val pcm = synthLock.withLock {
-            if (Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
-            val wv = ensureEngine()
+        if (highPriority) samplePending.incrementAndGet()
+        val pcm = try {
             val chunks = ArrayList<FloatArray>(sentences.size)
             var total = 0
             var sounded = false
@@ -564,7 +741,13 @@ class MesmDeckSynthesizer(private val app: Context) {
             for ((index, sentence) in sentences.withIndex()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
                 if (!MesmText.hasWords(sentence)) continue
-                val raw = synthSentence(wv, sentence, voiceId, rate)
+                val raw = synthSentenceWithPriority(
+                    sentence = sentence,
+                    voiceId = voiceId,
+                    rate = rate,
+                    isCancelled = { Thread.currentThread().isInterrupted },
+                    highPriority = highPriority,
+                )
                 if (MesmText.firstLoud(raw) == null) {
                     silentRun += 1
                     if (silentRun >= 3) throw IllegalStateException("Three silent Mesm sentences")
@@ -586,6 +769,8 @@ class MesmDeckSynthesizer(private val app: Context) {
                 offset += c.size
             }
             joined
+        } finally {
+            if (highPriority) samplePending.decrementAndGet()
         }
 
         if (pcm.isEmpty()) throw IllegalStateException("Empty Mesm audio")

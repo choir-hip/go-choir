@@ -75,6 +75,16 @@ type VerifiedCut = {
   url: string,
   seconds: number,
   reason: string,
+  chunkIndex: number,
+  chunkCount: number,
+  baseSeconds: number,
+  totalSeconds: number,
+  chunkStarts: number[],
+}
+
+type SpokenArticle = {
+  text: string,
+  fromArticle: bool,
 }
 
 type ClipFeedSummary = {
@@ -399,15 +409,16 @@ fn summaryOf(item: Track) -> Track:
 fn voiceSampleText(id: string, label: string) -> string:
   id == "auto" ? "Autoradio rotates naturally across studio voices. This is how a briefing sounds." : `Hi, I'm ${label}. This is how Autoradio sounds with my voice.`
 
-fn deckItemOf(track: Track, voice: string, startOverride: number) -> DeckItem:
+fn deckItemOf(track: Track, voice: string, startOverride: number, spokenOverride: string) -> DeckItem:
   let isEp = track.record.startsWith("episode:")
   let isClip = !isEp && track.record.startsWith("{")
   let mediaUrl = track.record.startsWith("episode:https://") ? track.record.slice(8) : ""
-  let spoken = track.dek != "" ? `${track.title}. ${track.dek}` : track.title
+  let fallbackSpoken = track.dek != "" ? `${track.title}. ${track.dek}` : track.title
+  let spoken = spokenOverride != "" ? spokenOverride : fallbackSpoken
   DeckItem(id=track.id, kind=(isEp ? "audio" : (isClip ? "clip" : "speech")), title=(track.title != "" ? track.title : (isEp ? "Episode" : "Autoradio")), artist=(track.show != "" ? track.show : (isEp ? "Shows" : "Autoradio")), text=(isEp ? "" : spoken.trim()), url=mediaUrl, clipRecord=(isClip ? track.record : ""), start=(isEp ? (startOverride > 0 ? startOverride : max(0, track.start)) : 0), end=(isEp ? max(0, track.end) : 0), voice=(isEp || isClip ? "" : (voice != "" ? voice : "auto")))
 
-fn deckQueueOf(rows: Track[], voice: string, places: ReaderPlace[]) -> DeckItem[]:
-  rows.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8).map(r => deckItemOf(r, voice, savedTop(places, r.id)))
+fn deckQueueOf(rows: Track[], voice: string, places: ReaderPlace[], spokenTexts: string[]) -> DeckItem[]:
+  rows.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8).map((r, i) => deckItemOf(r, voice, savedTop(places, r.id), (match spokenTexts.at(i) { case some(s) => s, case none => "" })))
 
 fn tracksByIds(ids: string[], all: Track[]) -> Track[]:
   let allIds = all.map(t => t.id)
@@ -1926,6 +1937,8 @@ component App:
         elapsed = 0
         duration = 0
         playSeq = 0
+        speechChunk = 0
+        pendingChunkSeek = 0
         if page.platform != "web":
           deckPlayedSeq = 0
           deckSyncedSig = ""
@@ -2137,6 +2150,8 @@ component App:
           sounded = false
           status = "Starting"
           playSeq = playSeq + 1
+          speechChunk = 0
+          pendingChunkSeek = 0
           playing = true
           index = hasTrack ? index + 1 : 0
         tracks = next
@@ -2146,21 +2161,39 @@ component App:
   derive shownRows = radioAll ? upcoming : upcoming.slice(0, 7)
   derive hasTrack = current.id != ""
   derive radioLoading = !seeded && !failed(front) && !failed(prepared) && (!sourceReady || pending(prepared) || prepared.length > 0)
+  state speechChunk = 0
+  state pendingChunkSeek = 0
   derive audioKey = `${current.id}|${playSeq}`
   derive titleSpace = !trayOpen && !asking && (hasTrack || (visitingPaper && radioLoading))
-  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice) when page.platform == "web" && hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
+  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice, current.route, current.articleRevision, speechChunk, current.title, current.dek) when page.platform == "web" && hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
+  resource spokenArticle = resolveSpokenStory(current.route, current.articleRevision, current.title, current.dek) when page.platform != "web" && hasTrack && current.record == "" && !isVideo && (playing || playSeq > 0) as shape SpokenArticle else empty()
+  derive spokenReady = current.record != "" || !pending(spokenArticle)
+  derive spokenText = current.record == "" && !pending(spokenArticle) && !failed(spokenArticle) && spokenArticle.text != "" ? spokenArticle.text : (current.dek != "" ? `${current.title}. ${current.dek}` : current.title)
   derive nativeDeckReady = page.platform != "web" && hasTrack && !isVideo && playSeq > 0 && status != "Failed" && status != "Finished"
-  derive cutReady = page.platform == "web" ? (hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != "") : nativeDeckReady
+  derive cutReady = page.platform == "web" ? (hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != "" && (current.record != "" || cut.chunkIndex == speechChunk)) : nativeDeckReady
   derive cutFailed = page.platform == "web" && hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
-  derive clipLength = page.platform == "web" ? (fullEpisode && duration > 0 ? duration : cutReady && !fullEpisode ? cut.seconds : max(0, current.end - current.start)) : (duration > 0 ? duration : max(0, current.end - current.start))
+  derive webChunked = page.platform == "web" && current.record == "" && !fullEpisode && cutReady && cut.chunkCount > 1
+  derive clipLength = page.platform == "web" ? (fullEpisode && duration > 0 ? duration : cutReady && !fullEpisode ? (cut.totalSeconds > 0 ? cut.totalSeconds : cut.seconds) : max(0, current.end - current.start)) : (duration > 0 ? duration : max(0, current.end - current.start))
   mutation deckCmd as shape DeckSnapshot queue
   mutation deckQueueSync as shape DeckSnapshot
   mutation nativeSampleCmd as shape DeckAck queue
+  mutation queueArticlePrefetch as shape number
   resource deck = deckObserve() when page.platform != "web" as shape DeckSnapshot else empty()
   state deckSeenSeq = 0
   state deckPlayedSeq = 0
   state deckSyncedSig = ""
-  derive nativeQueueSig = page.platform != "web" && playSeq > 0 ? upcoming.slice(0, 8).map(t => t.id).join("|") : ""
+  derive nativePrefetchRoutes = page.platform != "web" && seeded ? upcoming.filter(t => t.record == "" && t.route != "").slice(0, 2).map(t => t.articleRevision > 0 ? `${t.route}/v${t.articleRevision}` : t.route) : []
+  derive nativePrefetchKey = nativePrefetchRoutes.join("|")
+  action runNativeArticlePrefetch:
+    if page.platform != "web" && seeded && nativePrefetchRoutes.length > 0:
+      send queueArticlePrefetch = prefetchQueueStories(nativePrefetchRoutes)
+  task prefetchNativeArticles when page.platform != "web" && seeded && nativePrefetchKey != "" key=nativePrefetchKey:
+    after(1, runNativeArticlePrefetch)
+  derive queuePrefetchGen = !pending(queueArticlePrefetch) && !failed(queueArticlePrefetch) ? (queueArticlePrefetch ?? 0) : 0
+  derive nativeQueueRows = page.platform != "web" && playSeq > 0 ? upcoming.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8) : []
+  resource queueSpokenTexts = cachedQueueSpeech(nativeQueueRows, queuePrefetchGen) when page.platform != "web" && playSeq > 0 && nativeQueueRows.length > 0 as shape string[] else empty()
+  derive safeQueueSpoken = !pending(queueSpokenTexts) && !failed(queueSpokenTexts) ? queueSpokenTexts : []
+  derive nativeQueueSig = page.platform != "web" && playSeq > 0 ? `${upcoming.slice(0, 8).map(t => t.id).join("|")}|${queuePrefetchGen}` : ""
   derive clampedElapsed = min(clipLength, max(0, elapsed))
   derive remaining = max(0, clipLength - clampedElapsed)
   derive progressPct = clipLength > 0 ? `${min(100, max(0, clampedElapsed / clipLength * 100))}%` : "0%"
@@ -2508,32 +2541,38 @@ component App:
           sounded = false
           cutVoice = narratorId
           playSeq = playSeq + 1
+          speechChunk = 0
+          pendingChunkSeek = 0
         elif status == "Failed" || cutFailed:
           elapsed = 0
           duration = 0
           sounded = false
           cutVoice = narratorId
           playSeq = playSeq + 1
+          speechChunk = 0
+          pendingChunkSeek = 0
         elif playSeq == 0:
           cutVoice = narratorId
           playSeq = 1
+          speechChunk = 0
+          pendingChunkSeek = 0
         elif page.platform != "web" && !isVideo && deckPlayedSeq == playSeq:
           send deckCmd = deckAct(op="resume", value=0)
         playing = true
         status = "Starting"
 
   action startNativeDeck:
-    if page.platform != "web" && hasTrack && !isVideo && playing && playSeq > deckPlayedSeq:
+    if page.platform != "web" && hasTrack && !isVideo && playing && playSeq > deckPlayedSeq && spokenReady:
       let startSec = fullEpisode ? (requestedItem == current.id && requestedLine >= 0 ? requestedLine : savedTop(listening, current.id)) : 0
-      let nextQueue = deckQueueOf(upcoming, cutVoice, listening)
+      let nextQueue = deckQueueOf(upcoming, cutVoice, listening, safeQueueSpoken)
       deckPlayedSeq = playSeq
-      deckSyncedSig = upcoming.slice(0, 8).map(t => t.id).join("|")
+      deckSyncedSig = nativeQueueSig
       if fullEpisode:
         requestedItem = ""
         requestedLine = -1
-      send deckCmd = deckPlay(item=deckItemOf(current, cutVoice, startSec), queue=nextQueue, rate=speed, ticket=playSeq)
+      send deckCmd = deckPlay(item=deckItemOf(current, cutVoice, startSec, spokenText), queue=nextQueue, rate=speed, ticket=playSeq)
 
-  task dispatchNativePlay when page.platform != "web" && hasTrack && !isVideo && playing && playSeq > deckPlayedSeq:
+  task dispatchNativePlay when page.platform != "web" && hasTrack && !isVideo && playing && playSeq > deckPlayedSeq && spokenReady:
     after(1, startNativeDeck)
 
   action stopDeckForVideo:
@@ -2546,11 +2585,11 @@ component App:
     after(1, stopDeckForVideo)
 
   action pushNativeQueue:
-    if page.platform != "web" && deckPlayedSeq > 0 && nativeQueueSig != deckSyncedSig:
+    if page.platform != "web" && deckPlayedSeq > 0 && nativeQueueSig != deckSyncedSig && (nativeQueueRows.length == 0 || !pending(queueSpokenTexts)):
       deckSyncedSig = nativeQueueSig
-      send deckQueueSync = deckSyncQueue(queue=deckQueueOf(upcoming, cutVoice, listening))
+      send deckQueueSync = deckSyncQueue(queue=deckQueueOf(upcoming, cutVoice, listening, safeQueueSpoken))
 
-  task syncNativeQueue when page.platform != "web" && deckPlayedSeq > 0 && nativeQueueSig != deckSyncedSig:
+  task syncNativeQueue when page.platform != "web" && deckPlayedSeq > 0 && nativeQueueSig != deckSyncedSig && (nativeQueueRows.length == 0 || !pending(queueSpokenTexts)):
     after(1, pushNativeQueue)
 
   action applyDeck:
@@ -2613,6 +2652,8 @@ component App:
           elapsed = 0
           duration = 0
           playSeq = 0
+          speechChunk = 0
+          pendingChunkSeek = 0
           deckPlayedSeq = 0
           deckSyncedSig = ""
 
@@ -2634,6 +2675,8 @@ component App:
       status = autoplay ? "Starting" : "Paused"
       cutVoice = narratorId
       playSeq = playSeq + 1
+      speechChunk = 0
+      pendingChunkSeek = 0
       if !autoplay && page.platform != "web" && deckPlayedSeq > 0:
         send deckCmd = deckAct(op="pause", value=0)
     elif tracks.length > 0:
@@ -2763,6 +2806,8 @@ component App:
       status = "Starting"
       cutVoice = narratorId
       playSeq = playSeq + 1
+      speechChunk = 0
+      pendingChunkSeek = 0
 
   action readSummary:
     if status == "Failed" && current.record != "" && !fullEpisode:
@@ -2811,10 +2856,11 @@ component App:
   action measureScrub(width: number, height: number):
     scrubWidth = width
   action dragPosition(x: number, y: number):
-    if cutReady && scrubWidth > 0 && duration > 0 && (scrubSeq == -1 || scrubSeq == playSeq):
+    let seekMax = webChunked ? clipLength : duration
+    if cutReady && scrubWidth > 0 && seekMax > 0 && (scrubSeq == -1 || scrubSeq == playSeq):
       let fromTime = scrubSeq == -1 ? elapsed : scrubAt
       scrubSeq = playSeq
-      scrubAt = max(0, min(duration - 1, fromTime + duration * x / scrubWidth))
+      scrubAt = max(0, min(max(0, seekMax - 1), fromTime + seekMax * x / scrubWidth))
   action dropPosition(vx: number, vy: number):
     if scrubSeq == playSeq:
       jumpTo(scrubAt)
@@ -2822,10 +2868,21 @@ component App:
   action cancelPosition:
     scrubSeq = -1
   action jumpTo(seconds: number):
-    if cutReady && duration > 0 && status != "Finished" && status != "Failed":
-      let target = max(0, min(seconds, duration - 1))
+    let seekMax = webChunked ? clipLength : duration
+    if cutReady && seekMax > 0 && status != "Finished" && status != "Failed":
+      let target = max(0, min(seconds, max(0, seekMax - 1)))
       if page.platform == "web":
-        fastSeek("radio-audio", target)
+        if webChunked:
+          if target >= cut.baseSeconds && target < cut.baseSeconds + cut.seconds:
+            pendingChunkSeek = 0
+            fastSeek("radio-audio", max(0, target - cut.baseSeconds))
+          else:
+            let targetChunk = max(0, min(cut.chunkCount - 1, cut.chunkStarts.filter(s => s <= target).length - 1))
+            let chunkBase = match cut.chunkStarts.at(targetChunk) { case some(s) => s, case none => 0 }
+            pendingChunkSeek = max(0, target - chunkBase)
+            speechChunk = targetChunk
+        else:
+          fastSeek("radio-audio", target)
       else:
         send deckCmd = deckAct(op="seek", value=target)
       elapsed = target
@@ -2834,13 +2891,16 @@ component App:
     if fullEpisode && seconds > 0 && floor(seconds) != floor(savedTop(listening, current.id)):
       let savedEpisodes = listening.filter(place => place.page != current.id).concat([ReaderPlace(page=current.id, top=seconds)])
       listening = savedEpisodes.length > 12 ? savedEpisodes.slice(savedEpisodes.length - 12) : savedEpisodes
-    elapsed = seconds
+    elapsed = webChunked ? cut.baseSeconds + seconds : seconds
 
   action onDuration(seconds: number):
     if fullEpisode && duration == 0 && seconds > 0 && requestedItem == current.id && requestedLine >= 0 && seconds >= requestedLength - 3 && seconds <= requestedLength + 3:
       fastSeek("radio-audio", min(requestedLine, max(0, seconds - 1)))
     elif fullEpisode && duration == 0 && seconds > 0 && savedTop(listening, current.id) > 0:
       fastSeek("radio-audio", min(savedTop(listening, current.id), max(0, seconds - 1)))
+    elif webChunked && pendingChunkSeek > 0 && seconds > 0:
+      fastSeek("radio-audio", min(pendingChunkSeek, max(0, seconds - 0.25)))
+      pendingChunkSeek = 0
     if seconds > 0:
       requestedItem = ""
       requestedLine = -1
@@ -2850,7 +2910,12 @@ component App:
     if fullEpisode:
       listening = listening.filter(place => place.page != current.id)
     if playing:
-      advance(true)
+      if page.platform == "web" && current.record == "" && !fullEpisode && cut.chunkCount > 1 && speechChunk + 1 < cut.chunkCount:
+        pendingChunkSeek = 0
+        elapsed = cut.baseSeconds + cut.seconds
+        speechChunk = speechChunk + 1
+      else:
+        advance(true)
 
   action refuseCut:
     if cutFailed && status != "Failed":
@@ -3229,6 +3294,8 @@ component App:
         status = "Starting"
         cutVoice = narratorId
         playSeq = playSeq + 1
+        speechChunk = 0
+        pendingChunkSeek = 0
 
   action releasePaperFocus:
     paperActionEntry = -1
@@ -3329,7 +3396,7 @@ component App:
           for ticket in [sampleKey] key=ticket:
             audio sample.url paused=false ended=stopSample error=sampleFailed testId="voice-sample" height=0 width=0 aria-label="Narrator sample"
         if cutReady && recordingKey == "" && status != "Failed" && status != "Finished":
-          for load in [audioKey] key=load:
+          for load in [`${audioKey}|${speechChunk}`] key=load:
             audio cut.url id="radio-audio" metadata=MediaMetadata(title=current.title, artist=(fullEpisode ? "Shows" : "Autoradio"), album="Choir", artwork="") playbackRate=speed paused=(!playing) timeupdate=onTime durationchange=onDuration play=onPlay pause=onPause ended=onEnded error=onError testId="radio-audio" height=0 width=0 aria-label="Current programme audio"
 
       if policyOpen:
@@ -3426,7 +3493,7 @@ component App:
                           // Progress line and transport
                           column width="100%" height=44 justify-content="center" gap=6 resize=measureScrub pan=dragPosition panrelease=dropPosition pancancel=cancelPosition touch-action="pan-y" testId="radio-scrub" aria-label="Playback position":
                             box width="100%" height=3 background-color=theme.rule border-radius=2 overflow="hidden":
-                              box height=3 width=(scrubSeq == playSeq && duration > 0 ? `${scrubAt * 100 / duration}%` : progressPct) background-color=theme.accent testId="radio-progress"
+                              box height=3 width=(scrubSeq == playSeq && clipLength > 0 ? `${min(100, max(0, scrubAt * 100 / clipLength))}%` : progressPct) background-color=theme.accent testId="radio-progress"
                             row width="100%" justify-content="space-between":
                               text clock(scrubSeq == playSeq ? scrubAt : clampedElapsed) font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-elapsed"
                               text (clipLength > 0 ? `−${clock(scrubSeq == playSeq ? max(0, clipLength - scrubAt) : remaining)}` : "–:––") font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-remaining"

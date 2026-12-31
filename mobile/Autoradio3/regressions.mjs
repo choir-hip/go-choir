@@ -457,7 +457,19 @@ try {
     await page.getByTestId('reader-title').waitFor({timeout:3000})
     check(await page.getByTestId('reader-title').innerText()==='Report 4' && await sectionAudio.evaluate((a,t)=>a===document.querySelector('audio') && !a.paused && a.currentTime>=t,atOpen),'queued headline opens its own article without restarting current playback')
     const queuedAddress=page.url()
-    await sectionAudio.evaluate(a=>{a.currentTime=a.duration-0.1})
+    // Section exclusive has a multi-sentence summary that streams across 2 chunks.
+    for (let step = 0; step < 4; step++) {
+      const titleNow = await page.getByTestId('radio-onair-title').innerText();
+      if (titleNow === 'Report 5') break;
+      const curSrc = await page.locator('audio').evaluate(a => a.src);
+      await page.locator('audio').evaluate(a => { a.currentTime = Math.max(0, a.duration - 0.1); });
+      await page.waitForFunction(prevSrc => {
+        const title = document.querySelector('[data-testid="radio-onair-title"]')?.textContent;
+        const a = document.querySelector('audio');
+        if (title === 'Report 5') return (a?.currentTime ?? 0) > 0.1;
+        return a && a.src && a.src !== prevSrc && a.currentTime > 0.05;
+      }, curSrc, { timeout: 10000 });
+    }
     await page.waitForFunction(()=>document.querySelector('[data-testid="radio-onair-title"]')?.textContent==='Report 5' && document.querySelector('audio')?.currentTime>0.1,null,{timeout:10000})
     check(page.url()===queuedAddress && await page.getByTestId('reader-title').innerText()==='Report 4','automatic advance keeps the chosen upcoming article open')
     await page.getByTestId('reader-close').click()
@@ -2006,6 +2018,99 @@ try {
     await page.getByTestId('reader-menu-reload').click();
     await page.getByTestId('reader-page').getByText('Alpha body generation 2.').waitFor({ timeout: 5000 });
     check(resolveHits.length === hitsBeforeReload + 1, `reader-menu-reload triggers 1 fresh network request (delta=${resolveHits.length - hitsBeforeReload})`);
+    await context.close();
+  }
+  // Full-article sentence-streaming speech: plays multiple streaming chunks of a resolved article
+  // before advancing to the next story, instead of stopping after a 1-paragraph dek.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await fixturePage(context);
+    const streamStories = [
+      { title: 'Streamed Full Article', dek: 'One-line preview dek.', latest_revision: 1, route: { bare: '/pub/texture/stream-full', permalink: '/pub/texture/stream-full/v1' } },
+      { title: 'Next Streamed Story', dek: 'Short follow-up summary.', latest_revision: 1, route: { bare: '/pub/texture/stream-next', permalink: '/pub/texture/stream-next/v1' } },
+    ];
+    const fullArticleMarkdown = [
+      '# Streamed Full Article',
+      '',
+      'Utilities added fourteen gigawatts of new grid storage across coastal substations this quarter [1]. Engineers completed interconnection trials two weeks ahead of the spring forecast.',
+      '',
+      'Regional grid operators reported that evening wholesale spikes dropped noticeably after the largest installations came online. Additional battery sites are scheduled to join the network before summer.',
+    ].join('\n');
+    await page.route('**/api/platform/publications/front**', (r) =>
+      r.fulfill({ json: { stories: streamStories } }),
+    );
+    await page.route('**/api/platform/podcast-clips**', (r) =>
+      r.fulfill({ json: { generated_at: '2026-12-30T00:00:00Z', clips: [] } }),
+    );
+    await page.route('**/api/platform/publications/resolve**', (r) => {
+      const reqRoute = new URL(r.request().url()).searchParams.get('route') || '';
+      const s = streamStories.find((x) => x.route.permalink === reqRoute || x.route.bare === reqRoute);
+      if (!s) return r.fulfill({ status: 404, json: {} });
+      const content = s === streamStories[0] ? fullArticleMarkdown : '# ' + s.title;
+      return r.fulfill({
+        status: 200,
+        headers: { 'cache-control': 'public, max-age=300' },
+        json: {
+          route: { path: s.route.bare, state: 'active', bare: s.route.bare, permalink: s.route.permalink },
+          publication: { id: 'pub-' + s.route.bare, title: s.title, slug: s.route.bare.split('/').pop(), state: 'published', kind: 'story' },
+          version: { id: 'ver-1', revision: 1, content_hash: 'a', source_revision_hash: 'b', projection_hash: 'c', manifest_hash: 'd', published_at: '2026-12-30T10:00:00Z' },
+          artifact: {
+            manifest_id: 'm1', media_type: 'text/plain; charset=utf-8', content,
+            body_doc: { schema: 'choir.texture_doc.v1' },
+            render_model: [{ id: 'p1', kind: 'heading', text: '# ' + s.title, start: 0, end: s.title.length + 2, span_id: 's1', text_hash: 'h1' }],
+          },
+          references: [], citations: [],
+        },
+      });
+    });
+    await page.goto(base + prefix + '/', { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('radio-onair-title').filter({ hasText: 'Streamed Full Article' }).waitFor({ timeout: 5000 });
+    await page.getByTestId('radio-play').click();
+    await page.waitForFunction(() => (document.querySelector('audio')?.currentTime ?? 0) > 0.1, null, { timeout: 15000 });
+    const seenChunkSrcs = [];
+    const firstSrc = await page.locator('audio').evaluate((a) => a.src);
+    seenChunkSrcs.push(firstSrc);
+
+    // End chunk 0: MUST transition to chunk 1 of the SAME full article (not advance to Next Streamed Story).
+    await page.locator('audio').evaluate((a) => { a.currentTime = Math.max(0, a.duration - 0.08); });
+    await page.waitForFunction((prevSrc) => {
+      const a = document.querySelector('audio');
+      return a && a.src && a.src.startsWith('blob:') && a.src !== prevSrc && a.currentTime > 0.05;
+    }, firstSrc, { timeout: 15000 });
+    const secondSrc = await page.locator('audio').evaluate((a) => a.src);
+    const titleAfterChunk0 = await page.getByTestId('radio-onair-title').innerText();
+    const heardAfterChunk0 = await page.getByTestId('radio-heard-count').innerText();
+    check(
+      titleAfterChunk0 === 'Streamed Full Article' && heardAfterChunk0 === '0' && secondSrc !== firstSrc,
+      `multi-paragraph article streams chunk 1 without prematurely advancing (title=${titleAfterChunk0}, heard=${heardAfterChunk0})`,
+    );
+    seenChunkSrcs.push(secondSrc);
+
+    // Finish remaining chunks of Story 0 and verify it advances to Story 1 only after the final chunk.
+    let prev = secondSrc;
+    for (let step = 0; step < 8; step++) {
+      const curTitle = await page.getByTestId('radio-onair-title').innerText();
+      if (curTitle === 'Next Streamed Story') break;
+      await page.locator('audio').evaluate((a) => { if (Number.isFinite(a.duration) && a.duration > 0.1) a.currentTime = Math.max(0, a.duration - 0.08); });
+      await page.waitForFunction((lastSrc) => {
+        const title = document.querySelector('[data-testid="radio-onair-title"]')?.textContent;
+        const a = document.querySelector('audio');
+        if (title === 'Next Streamed Story') return (a?.currentTime ?? 0) > 0.05;
+        return a && a.src && a.src.startsWith('blob:') && a.src !== lastSrc && a.currentTime > 0.05;
+      }, prev, { timeout: 15000 });
+      const nextTitle = await page.getByTestId('radio-onair-title').innerText();
+      const nextSrc = await page.locator('audio').evaluate((a) => a.src);
+      if (nextTitle === 'Streamed Full Article' && !seenChunkSrcs.includes(nextSrc)) {
+        seenChunkSrcs.push(nextSrc);
+      }
+      prev = nextSrc;
+    }
+    const finalTitle = await page.getByTestId('radio-onair-title').innerText();
+    const finalHeard = await page.getByTestId('radio-heard-count').innerText();
+    check(
+      finalTitle === 'Next Streamed Story' && finalHeard === '1' && seenChunkSrcs.length >= 2,
+      `full article streamed ${seenChunkSrcs.length} chunks and then advanced cleanly to Next Streamed Story`,
+    );
     await context.close();
   }
 } finally {

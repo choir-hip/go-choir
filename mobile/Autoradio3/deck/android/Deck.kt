@@ -140,6 +140,8 @@ private data class ReadyMedia(
     val key: String,
     val voice: String,
     val file: File,
+    val chunkCount: Int = 1,
+    val duration: Double = 0.0,
 )
 
 private data class SynthJob(
@@ -176,6 +178,19 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     private var prepared = false
     private var currentFile: File? = null
     private var pendingSeekMs = 0
+
+    private var isStreamingSpeech = false
+    private val readyChunks = ArrayList<Pair<File, Double>>()
+    private var currentChunkIndex = 0
+    private var totalChunksExpected = 0
+    private var estimatedTotalDuration = 0.0
+    private var synthesisComplete = false
+    private var waitingForNextChunk = false
+    private var streamFinishedWhilePaused = false
+    private var pendingSeekTarget: Double? = null
+    private var nextPlayer: MediaPlayer? = null
+    private var nextPlayerPrepared = false
+    private var nextPlayerChunkIndex = -1
 
     private var session: MediaSession? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -226,9 +241,15 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             if (p != null && prepared) {
                 runCatching {
                     val pos = p.currentPosition / 1000.0
-                    val dur = p.duration / 1000.0
-                    if (pos.isFinite() && pos >= 0) elapsed = pos
-                    if (dur.isFinite() && dur > 0) duration = dur
+                    if (isStreamingSpeech) {
+                        if (pos.isFinite() && pos >= 0) {
+                            elapsed = cumulativeStreamPrefix(currentChunkIndex) + pos
+                        }
+                    } else {
+                        val dur = p.duration / 1000.0
+                        if (pos.isFinite() && pos >= 0) elapsed = pos
+                        if (dur.isFinite() && dur > 0) duration = dur
+                    }
                 }
                 emit()
             }
@@ -282,14 +303,16 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         if (app != null) appContext = app
         upcoming.clear()
         upcoming.addAll(queue)
-        val firstId = upcoming.firstOrNull()?.id
-        if ((prefetched != null && prefetched?.id != firstId) ||
+        val first = upcoming.firstOrNull()
+        val firstId = first?.id
+        val firstKey = if (first?.kind == "clip") first.clipRecord else first?.text?.trim().orEmpty()
+        if ((prefetched != null && (prefetched?.id != firstId || (prefetched?.kind == "speech" && prefetched?.key != firstKey))) ||
             (prefetchWorkJob != null && prefetchTargetId != firstId) ||
             (queuedPrefetch != null && queuedPrefetch?.itemId != firstId)
         ) {
             discardPrefetch()
         }
-        if (state == "playing") {
+        if (state == "playing" && (!isStreamingSpeech || synthesisComplete)) {
             maybePrefetchNext()
         }
         publishSession(startService = false)
@@ -596,45 +619,434 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         val ready = prefetched
         if (ready != null && ready.id == item.id && ready.kind == "speech" && ready.key == spoken && ready.voice == item.voice && ready.file.isFile && ready.file.length() > 44) {
             prefetched = null
-            preparePlayer(url = null, file = ready.file, startSec = item.start.coerceAtLeast(0.0), gen = gen)
+            val mesm = ensureMesm()
+            if (ready.chunkCount <= 1 || mesm == null || !mesm.isAvailable()) {
+                preparePlayer(url = null, file = ready.file, startSec = item.start.coerceAtLeast(0.0), gen = gen)
+                return
+            }
+            startStreamingSpeech(
+                mesm = mesm,
+                itemId = item.id,
+                spoken = spoken,
+                voice = item.voice,
+                gen = gen,
+                prefetchedChunk0 = Triple(ready.file, ready.duration, ready.chunkCount),
+            )
             return
         }
 
         val mesm = ensureMesm()
         if (mesm != null && mesm.isAvailable()) {
-            val itemId = item.id
-            val voice = item.voice
-            val startSec = item.start.coerceAtLeast(0.0)
-            activeWorkJob = workExecutor.submit {
-                val file = try {
-                    val t0 = System.currentTimeMillis()
-                    val out = mesm.synthesizeToWav(itemId, spoken, voice, 1.0)
-                    Log.i("AutoradioDeck", "mesm ready voice=$voice bytes=${out.length()} ms=${System.currentTimeMillis() - t0}")
-                    out
-                } catch (_: InterruptedException) {
-                    return@submit
-                } catch (e: Exception) {
-                    Log.e("AutoradioDeck", "mesm synth failed voice=$voice", e)
-                    null
-                }
-                main.post {
-                    if (generation != gen || closed) {
-                        file?.delete()
-                        return@post
-                    }
-                    activeWorkJob = null
-                    if (file != null && file.isFile && file.length() > 44) {
-                        preparePlayer(url = null, file = file, startSec = startSec, gen = gen)
-                    } else {
-                        file?.delete()
-                        failCurrent(gen, "Could not read this summary.")
-                    }
-                }
-            }
+            startStreamingSpeech(
+                mesm = mesm,
+                itemId = item.id,
+                spoken = spoken,
+                voice = item.voice,
+                gen = gen,
+                prefetchedChunk0 = null,
+            )
             return
         }
 
         requestSpeech(itemId = item.id, text = spoken, voice = item.voice, isPrefetch = false, gen = gen)
+    }
+
+    private fun cumulativeStreamPrefix(chunkIdx: Int): Double {
+        if (chunkIdx <= 0) return 0.0
+        val limit = chunkIdx.coerceAtMost(readyChunks.size)
+        var sum = 0.0
+        for (i in 0 until limit) sum += readyChunks[i].second
+        return sum
+    }
+
+    private fun updateStreamingDuration() {
+        val known = readyChunks.sumOf { it.second }
+        if (synthesisComplete) {
+            duration = known
+            return
+        }
+        val remaining = (totalChunksExpected - readyChunks.size).coerceAtLeast(0)
+        if (remaining == 0) {
+            duration = maxOf(known, estimatedTotalDuration)
+            return
+        }
+        val avg = if (readyChunks.isEmpty()) 6.0 else known / readyChunks.size.toDouble()
+        val estRem = maxOf(remaining.toDouble() * avg, estimatedTotalDuration - known)
+        duration = known + estRem.coerceAtLeast(0.0)
+    }
+
+    private fun releaseNextStreamPlayer() {
+        runCatching { player?.setNextMediaPlayer(null) }
+        val np = nextPlayer
+        nextPlayer = null
+        nextPlayerPrepared = false
+        nextPlayerChunkIndex = -1
+        if (np != null) {
+            runCatching { np.setOnPreparedListener(null) }
+            runCatching { np.setOnCompletionListener(null) }
+            runCatching { np.setOnErrorListener(null) }
+            runCatching { np.release() }
+        }
+    }
+
+    private fun releaseActiveStreamPlayersKeepFiles() {
+        stopTicker()
+        releaseNextStreamPlayer()
+        prepared = false
+        val p = player
+        player = null
+        if (p != null) {
+            runCatching { p.setOnPreparedListener(null) }
+            runCatching { p.setOnCompletionListener(null) }
+            runCatching { p.setOnErrorListener(null) }
+            runCatching { p.stop() }
+            runCatching { p.release() }
+        }
+    }
+
+    private fun startStreamingSpeech(
+        mesm: MesmDeckSynthesizer,
+        itemId: String,
+        spoken: String,
+        voice: String,
+        gen: Long,
+        prefetchedChunk0: Triple<File, Double, Int>?,
+    ) {
+        val chunks = MesmDeckSynthesizer.chunkSentences(spoken)
+        val estTotal = MesmDeckSynthesizer.estimateSpeechSeconds(spoken)
+        isStreamingSpeech = true
+        readyChunks.clear()
+        currentChunkIndex = 0
+        totalChunksExpected = maxOf(1, prefetchedChunk0?.third ?: chunks.size)
+        estimatedTotalDuration = estTotal
+        duration = estTotal
+        synthesisComplete = false
+        waitingForNextChunk = false
+        streamFinishedWhilePaused = false
+        pendingSeekTarget = null
+
+        val startChunk: Int
+        if (prefetchedChunk0 != null) {
+            startChunk = 1
+            onStreamChunkReady(
+                gen = gen,
+                totalChunks = maxOf(prefetchedChunk0.third, chunks.size),
+                file = prefetchedChunk0.first,
+                chunkDuration = prefetchedChunk0.second,
+            )
+        } else {
+            startChunk = 0
+        }
+
+        val t0 = System.currentTimeMillis()
+        activeWorkJob = workExecutor.submit {
+            try {
+                mesm.synthesizeStreaming(
+                    itemId = itemId,
+                    text = spoken,
+                    voice = voice,
+                    rate = 1.0,
+                    startChunk = startChunk,
+                    isCancelled = { closed || generation != gen || Thread.currentThread().isInterrupted },
+                ) { chunkIdx, total, file, seconds ->
+                    if (chunkIdx == 0) {
+                        Log.i("AutoradioDeck", "mesm stream chunk0 voice=$voice bytes=${file.length()} ms=${System.currentTimeMillis() - t0}")
+                    }
+                    main.post {
+                        onStreamChunkReady(gen = gen, totalChunks = total, file = file, chunkDuration = seconds)
+                    }
+                }
+                main.post { onStreamSynthesisFinished(gen) }
+            } catch (_: InterruptedException) {
+                return@submit
+            } catch (e: Exception) {
+                Log.e("AutoradioDeck", "mesm stream failed voice=$voice", e)
+                main.post { onStreamSynthesisError(gen) }
+            }
+        }
+    }
+
+    private fun seekIntoSynthesizedStream(clamped: Double, gen: Long) {
+        if (readyChunks.isEmpty()) return
+        var acc = 0.0
+        var targetIdx = 0
+        for (i in readyChunks.indices) {
+            val d = readyChunks[i].second
+            if (clamped < acc + d || i == readyChunks.lastIndex) {
+                targetIdx = i
+                break
+            }
+            acc += d
+        }
+        val offsetMs = ((clamped - acc).coerceAtLeast(0.0) * 1000.0).toInt()
+        elapsed = clamped
+        val p = player
+        if (targetIdx == currentChunkIndex && p != null && prepared && !waitingForNextChunk) {
+            runCatching { p.seekTo(offsetMs) }
+        } else {
+            waitingForNextChunk = false
+            startStreamChunkPlayer(chunkIndex = targetIdx, offsetMs = offsetMs, gen = gen)
+        }
+    }
+
+    private fun onStreamChunkReady(gen: Long, totalChunks: Int, file: File, chunkDuration: Double) {
+        if (generation != gen || closed || !isStreamingSpeech) {
+            file.delete()
+            return
+        }
+        readyChunks.add(Pair(file, chunkDuration.coerceAtLeast(0.05)))
+        totalChunksExpected = maxOf(totalChunksExpected, totalChunks)
+        updateStreamingDuration()
+
+        val seekTarget = pendingSeekTarget
+        if (seekTarget != null) {
+            val synthesized = readyChunks.sumOf { it.second }
+            if (synthesized <= seekTarget) {
+                waitingForNextChunk = true
+                elapsed = seekTarget
+                emit()
+                return
+            }
+            pendingSeekTarget = null
+            waitingForNextChunk = false
+            seekIntoSynthesizedStream(seekTarget, gen)
+            emit()
+            return
+        }
+
+        if (player == null && !waitingForNextChunk) {
+            startStreamChunkPlayer(chunkIndex = 0, offsetMs = 0, gen = gen)
+        } else if (waitingForNextChunk && currentChunkIndex < readyChunks.size) {
+            waitingForNextChunk = false
+            startStreamChunkPlayer(chunkIndex = currentChunkIndex, offsetMs = 0, gen = gen)
+        } else if (prepared && nextPlayer == null && currentChunkIndex + 1 < readyChunks.size) {
+            prepareNextStreamPlayer(gen)
+        }
+        emit()
+    }
+
+    private fun startStreamChunkPlayer(chunkIndex: Int, offsetMs: Int, gen: Long) {
+        if (generation != gen || closed || !isStreamingSpeech || chunkIndex !in readyChunks.indices) return
+        releaseActiveStreamPlayersKeepFiles()
+        currentChunkIndex = chunkIndex
+        pendingSeekMs = offsetMs.coerceAtLeast(0)
+        val file = readyChunks[chunkIndex].first
+        val mp = MediaPlayer()
+        player = mp
+        prepared = false
+        try {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            mp.setDataSource(file.absolutePath)
+            mp.setOnPreparedListener { readyPlayer ->
+                main.post {
+                    if (generation != gen || player !== readyPlayer || closed || !isStreamingSpeech) return@post
+                    prepared = true
+                    if (pendingSeekMs > 0) {
+                        runCatching { readyPlayer.seekTo(pendingSeekMs) }
+                        pendingSeekMs = 0
+                    }
+                    if (userPaused || interrupted) {
+                        state = "paused"
+                        emit()
+                    } else {
+                        if (!ensureSessionAndFocus()) {
+                            state = "paused"
+                            emit()
+                            return@post
+                        }
+                        runCatching {
+                            readyPlayer.start()
+                            applyRateIfPlaying(readyPlayer)
+                        }.onFailure {
+                            failCurrent(gen, "Audio playback failed.")
+                            return@post
+                        }
+                        state = "playing"
+                        emit()
+                        publishSession(startService = true)
+                        startTicker()
+                        prepareNextStreamPlayer(gen)
+                    }
+                }
+            }
+            mp.setOnCompletionListener { donePlayer ->
+                main.post {
+                    if (generation != gen || player !== donePlayer || closed || !isStreamingSpeech) return@post
+                    handleStreamChunkCompleted(gen)
+                }
+            }
+            mp.setOnErrorListener { failedPlayer, _, _ ->
+                main.post {
+                    if (generation != gen || player !== failedPlayer || closed) return@post
+                    failCurrent(gen, "Audio is unavailable for this story.")
+                }
+                true
+            }
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            failCurrent(gen, "Audio is unavailable for this story.")
+        }
+    }
+
+    private fun prepareNextStreamPlayer(gen: Long) {
+        if (generation != gen || closed || !isStreamingSpeech) return
+        val nextIdx = currentChunkIndex + 1
+        if (nextIdx !in readyChunks.indices) return
+        if (nextPlayer != null && nextPlayerChunkIndex == nextIdx) return
+        releaseNextStreamPlayer()
+        val file = readyChunks[nextIdx].first
+        val np = MediaPlayer()
+        nextPlayer = np
+        nextPlayerPrepared = false
+        nextPlayerChunkIndex = nextIdx
+        try {
+            np.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            np.setDataSource(file.absolutePath)
+            np.setOnPreparedListener { readyNext ->
+                main.post {
+                    if (generation != gen || nextPlayer !== readyNext || closed || !isStreamingSpeech) {
+                        runCatching { readyNext.release() }
+                        return@post
+                    }
+                    nextPlayerPrepared = true
+                    val active = player
+                    if (active != null && prepared) {
+                        runCatching { active.setNextMediaPlayer(readyNext) }
+                    }
+                }
+            }
+            np.setOnCompletionListener { donePlayer ->
+                main.post {
+                    if (generation != gen || player !== donePlayer || closed || !isStreamingSpeech) return@post
+                    handleStreamChunkCompleted(gen)
+                }
+            }
+            np.setOnErrorListener { failedPlayer, _, _ ->
+                main.post {
+                    if (generation != gen || closed) return@post
+                    if (nextPlayer === failedPlayer) {
+                        releaseNextStreamPlayer()
+                    } else if (player === failedPlayer) {
+                        failCurrent(gen, "Audio playback failed.")
+                    }
+                }
+                true
+            }
+            np.prepareAsync()
+        } catch (_: Exception) {
+            releaseNextStreamPlayer()
+        }
+    }
+
+    private fun handleStreamChunkCompleted(gen: Long) {
+        if (generation != gen || closed || !isStreamingSpeech || userPaused) return
+        val nextIdx = currentChunkIndex + 1
+        val chained = nextPlayer
+        if (chained != null && nextPlayerPrepared && nextPlayerChunkIndex == nextIdx) {
+            val finished = player
+            player = chained
+            prepared = true
+            currentChunkIndex = nextIdx
+            nextPlayer = null
+            nextPlayerPrepared = false
+            nextPlayerChunkIndex = -1
+            if (finished != null) {
+                runCatching { finished.setOnPreparedListener(null) }
+                runCatching { finished.setOnCompletionListener(null) }
+                runCatching { finished.setOnErrorListener(null) }
+                runCatching { finished.release() }
+            }
+            if (!userPaused && !interrupted) {
+                runCatching {
+                    if (!chained.isPlaying) chained.start()
+                    applyRateIfPlaying(chained)
+                }
+                state = "playing"
+                startTicker()
+            }
+            elapsed = cumulativeStreamPrefix(currentChunkIndex)
+            emit()
+            prepareNextStreamPlayer(gen)
+            return
+        }
+
+        if (nextIdx < readyChunks.size) {
+            startStreamChunkPlayer(chunkIndex = nextIdx, offsetMs = 0, gen = gen)
+            return
+        }
+
+        if (synthesisComplete) {
+            handleItemEnded(gen)
+            return
+        }
+
+        releaseActiveStreamPlayersKeepFiles()
+        currentChunkIndex = nextIdx
+        waitingForNextChunk = true
+        elapsed = cumulativeStreamPrefix(currentChunkIndex)
+        if (!userPaused && !interrupted) {
+            state = "starting"
+        }
+        emit()
+    }
+
+    private fun onStreamSynthesisFinished(gen: Long) {
+        if (generation != gen || closed || !isStreamingSpeech) return
+        activeWorkJob = null
+        synthesisComplete = true
+        updateStreamingDuration()
+        if (pendingSeekTarget != null || waitingForNextChunk || currentChunkIndex >= readyChunks.size) {
+            pendingSeekTarget = null
+            waitingForNextChunk = false
+            if (userPaused) {
+                streamFinishedWhilePaused = true
+                elapsed = duration
+                state = "paused"
+                emit()
+            } else {
+                handleItemEnded(gen)
+            }
+            return
+        }
+        emit()
+        if (state == "playing") {
+            maybePrefetchNext()
+        }
+    }
+
+    private fun onStreamSynthesisError(gen: Long) {
+        if (generation != gen || closed || !isStreamingSpeech) return
+        activeWorkJob = null
+        if (readyChunks.isEmpty()) {
+            failCurrent(gen, "Could not read this summary.")
+            return
+        }
+        synthesisComplete = true
+        updateStreamingDuration()
+        if (pendingSeekTarget != null || waitingForNextChunk || currentChunkIndex >= readyChunks.size) {
+            pendingSeekTarget = null
+            waitingForNextChunk = false
+            if (userPaused) {
+                streamFinishedWhilePaused = true
+                elapsed = duration
+                state = "paused"
+                emit()
+            } else {
+                handleItemEnded(gen)
+            }
+            return
+        }
+        emit()
     }
 
     private fun preparePlayer(url: String?, file: File?, startSec: Double, gen: Long) {
@@ -785,7 +1197,9 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             runCatching {
                 if (p.isPlaying) p.pause()
                 val pos = p.currentPosition / 1000.0
-                if (pos.isFinite() && pos >= 0) elapsed = pos
+                if (pos.isFinite() && pos >= 0) {
+                    elapsed = if (isStreamingSpeech) cumulativeStreamPrefix(currentChunkIndex) + pos else pos
+                }
             }
         }
     }
@@ -805,6 +1219,22 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         val item = current ?: return
         userPaused = false
         interrupted = false
+        if (isStreamingSpeech && streamFinishedWhilePaused) {
+            streamFinishedWhilePaused = false
+            handleItemEnded(generation)
+            return
+        }
+        if (isStreamingSpeech && waitingForNextChunk) {
+            if (!ensureSessionAndFocus()) {
+                state = "paused"
+                emit()
+                return
+            }
+            state = "starting"
+            emit()
+            publishSession(startService = true)
+            return
+        }
         val p = player
         if (p != null && prepared && state == "paused") {
             if (!ensureSessionAndFocus()) {
@@ -823,14 +1253,44 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             emit()
             publishSession(startService = true)
             startTicker()
-            maybePrefetchNext()
-        } else if (state == "finished" || state == "failed" || p == null) {
+            if (isStreamingSpeech) {
+                prepareNextStreamPlayer(generation)
+                if (synthesisComplete) maybePrefetchNext()
+            } else {
+                maybePrefetchNext()
+            }
+        } else if (state == "finished" || state == "failed" || (p == null && activeWorkJob == null && activeSynth == null)) {
             startItem(item, preserveEnded = true)
+        } else if (p == null) {
+            state = "starting"
+            emit()
         }
     }
 
     private fun seek(seconds: Double) {
         if (!seconds.isFinite()) return
+        if (isStreamingSpeech) {
+            val synthesized = readyChunks.sumOf { it.second }
+            val upper = maxOf(duration, synthesized)
+            val limit = if (upper > 0.5) upper - 0.25 else upper.coerceAtLeast(0.0)
+            val clamped = seconds.coerceIn(0.0, limit)
+            streamFinishedWhilePaused = false
+            if (!synthesisComplete && clamped >= synthesized) {
+                pendingSeekTarget = clamped
+                releaseActiveStreamPlayersKeepFiles()
+                waitingForNextChunk = true
+                elapsed = clamped
+                state = if (userPaused || interrupted) "paused" else "starting"
+                emit()
+                return
+            }
+            pendingSeekTarget = null
+            if (readyChunks.isEmpty()) return
+            val availLimit = if (synthesized > 0.5) synthesized - 0.25 else synthesized.coerceAtLeast(0.0)
+            seekIntoSynthesizedStream(clamped.coerceAtMost(availLimit), generation)
+            emit()
+            return
+        }
         val p = player
         if (p == null || !prepared) return
         val limit = if (duration > 1.0) duration - 0.25 else seconds.coerceAtLeast(0.0)
@@ -891,7 +1351,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         val speed = clampRate(rate)
         sampleWorkJob = workExecutor.submit {
             val file = try {
-                mesm.synthesizeToWav("", spoken, voice, speed)
+                mesm.synthesizeToWav("", spoken, voice, speed, highPriority = true)
             } catch (_: InterruptedException) {
                 return@submit
             } catch (_: Exception) {
@@ -984,6 +1444,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     }
 
     private fun teardownPlayerOnly() {
+        releaseNextStreamPlayer()
         prepared = false
         val p = player
         player = null
@@ -996,6 +1457,18 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         }
         currentFile?.delete()
         currentFile = null
+        for ((file, _) in readyChunks) {
+            file.delete()
+        }
+        readyChunks.clear()
+        isStreamingSpeech = false
+        currentChunkIndex = 0
+        totalChunksExpected = 0
+        estimatedTotalDuration = 0.0
+        synthesisComplete = false
+        waitingForNextChunk = false
+        streamFinishedWhilePaused = false
+        pendingSeekTarget = null
     }
 
     private fun speechDir(): File? {
@@ -1207,6 +1680,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             }
             return
         }
+        if (isStreamingSpeech && !synthesisComplete) return
         val spoken = next.text.trim()
         if (spoken.isEmpty()) return
         val ready = prefetched
@@ -1215,6 +1689,9 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         discardPrefetch()
         val mesm = ensureMesm()
         if (mesm != null && mesm.isAvailable()) {
+            val chunks = MesmDeckSynthesizer.chunkSentences(spoken)
+            val firstChunk = chunks.firstOrNull() ?: return
+            val chunkCount = chunks.size
             val targetId = next.id
             val targetVoice = next.voice
             prefetchTargetId = targetId
@@ -1222,7 +1699,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             val pgen = prefetchGeneration
             prefetchWorkJob = workExecutor.submit {
                 val file = try {
-                    mesm.synthesizeToWav(targetId, spoken, targetVoice, 1.0)
+                    mesm.synthesizeToWav(targetId, firstChunk, targetVoice, 1.0)
                 } catch (_: InterruptedException) {
                     return@submit
                 } catch (_: Exception) {
@@ -1237,11 +1714,12 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                     prefetchTargetId = null
                     if (upcoming.firstOrNull()?.id != targetId || file == null || !file.isFile || file.length() <= 44) {
                         file?.delete()
-                        if (state == "playing") maybePrefetchNext()
+                        if (state == "playing" && (!isStreamingSpeech || synthesisComplete)) maybePrefetchNext()
                         return@post
                     }
+                    val chunk0Dur = ((file.length() - 44L).coerceAtLeast(0L).toDouble() / 48000.0).coerceAtLeast(0.05)
                     prefetched?.file?.delete()
-                    prefetched = ReadyMedia(targetId, "speech", spoken, targetVoice, file)
+                    prefetched = ReadyMedia(targetId, "speech", spoken, targetVoice, file, chunkCount, chunk0Dur)
                 }
             }
             return

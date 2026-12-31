@@ -273,7 +273,8 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
   }).filter((b,i)=>i!==0 || b.kind!=='heading' || b.text!==title.trim());
 }
 
-import { samples, readCut, playableClip } from './cut-host.ts';
+import { samples, readCut, disposeCut, playableClip } from './cut-host.ts';
+import { cachedSpokenText, prefetchSpokenRoutes, resolveSpokenArticle } from './story-speech.ts';
 
 import { resolveVoice, voiceSampleLine, VOICES } from '../AutoradioLab/voice-catalog.ts';
 export function narrators(platform?: string): {id:string; label:string}[] {
@@ -289,16 +290,46 @@ export function narrators(platform?: string): {id:string; label:string}[] {
   return VOICES.map(({id,label}) => ({id,label}));
 }
 
-export async function voicePreview(id:string, key:string):Promise<{key:string;url:string;seconds:number;reason:string}> {
+export async function voicePreview(id:string, key:string):Promise<{key:string;url:string;seconds:number;reason:string;chunkIndex:number;chunkCount:number;baseSeconds:number;totalSeconds:number;chunkStarts:number[]}> {
   if(!key){
     samples.dispose()
-    return {key,url:'',seconds:0,reason:''}
+    return {key,url:'',seconds:0,reason:'',chunkIndex:0,chunkCount:1,baseSeconds:0,totalSeconds:0,chunkStarts:[0]}
   }
   return samples.read('',key,voiceSampleLine(resolveVoice(id)),id)
 }
 
-export async function verifiedCut(record: string, key: string, words: string, voice: string): Promise<{key:string; url:string; seconds:number; reason:string}> {
-  return readCut(record, key, words, voice);
+export async function verifiedCut(
+  record: string,
+  key: string,
+  words: string,
+  voice: string,
+  route = '',
+  articleRevision = 0,
+  chunkIndex = 0,
+  title = '',
+  dek = '',
+): Promise<{key:string; url:string; seconds:number; reason:string; chunkIndex:number; chunkCount:number; baseSeconds:number; totalSeconds:number; chunkStarts:number[]}> {
+  return readCut(record, key, words, voice, route, articleRevision, chunkIndex, title, dek);
+}
+
+export async function resolveSpokenStory(
+  route: string,
+  articleRevision: number,
+  title: string,
+  dek: string,
+): Promise<{ text: string; fromArticle: boolean }> {
+  return resolveSpokenArticle(route, articleRevision, title, dek);
+}
+
+export async function prefetchQueueStories(routes: string[]): Promise<number> {
+  return prefetchSpokenRoutes(routes);
+}
+
+export function cachedQueueSpeech(rows: Track[], _prefetchGen: number): string[] {
+  return rows.map((row) => {
+    if (row.record) return '';
+    return cachedSpokenText(row.route, row.articleRevision, row.title, row.dek);
+  });
 }
 
 function buildQueue(front: FrontFeed, clips: ClipFeed): Track[] {
@@ -689,6 +720,7 @@ export function videoChoice(words:string){
  return videoInput(words)
 }
 export function presentVideo(id:string,start:number,playing:boolean,sequence:number,visible:boolean){
+ if (id || visible) disposeCut()
  const src=embedUrl(id,start,true)
  mountVideo(src??'',playing,sequence,visible)
  return watchUrl(id,start)??''

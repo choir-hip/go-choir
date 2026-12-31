@@ -466,6 +466,22 @@ function lruGet(route: string, nowMs: number): ResolvedStoryData | null {
   return lruGetEntry(route, nowMs)?.data ?? null;
 }
 
+export function peekCachedStory(route: string, nowMs = Date.now()): ResolvedStoryData | null {
+  if (!route) return null;
+  const wantPinned = PINNED_STORY_ROUTE.test(route);
+  const direct = lruGet(route, nowMs);
+  if (direct && (!wantPinned || direct.route.permalink === route)) return direct;
+  for (const [key, entry] of storyCache) {
+    if (nowMs >= entry.expiresAt) continue;
+    if (entry.data.route.permalink === route || (!wantPinned && entry.data.route.bare === route)) {
+      storyCache.delete(key);
+      storyCache.set(key, entry);
+      return entry.data;
+    }
+  }
+  return null;
+}
+
 function lruSet(route: string, data: ResolvedStoryData, raw: unknown, ttlMs: number, nowMs: number): void {
   if (ttlMs <= 0) return;
   storyCache.delete(route);
