@@ -118,7 +118,7 @@ test('nativeReviewerLogin resolves real owner_id + computer_id, attaches X-Choir
   expect(calls).toHaveLength(0)
 
   const signed = await nativeReviewerLogin('reviewer', 'secret-pass')
-  expect(signed).toEqual({ state: 'signed', owner: 'usr_real_reviewer_42', message: 'Signed in to Choir' })
+  expect(signed).toEqual({ state: 'signed', owner: 'usr_real_reviewer_42', label: 'App Review account', message: 'Signed in to Choir' })
   expect(await readKey()).toBe('choir_sk_test_reviewer_key_1234')
   expect(await readKeyId()).toBe('kid-rev-1')
 
@@ -253,7 +253,7 @@ test('passkey registration validates 8 digits before spending code, and native i
   expect(afterSpendCheck.state).toBe('out')
 
   const created = await nativePasskeyFinish('register', JSON.stringify({ id: 'cred-reg' }))
-  expect(created).toEqual({ state: 'signed', owner: 'usr_alice_7', message: 'Signed in to Choir' })
+  expect(created).toEqual({ state: 'signed', owner: 'usr_alice_7', label: 'writer-abc123', message: 'Signed in to Choir' })
 
   // In-app passkey-confirmed account deletion (Google Play requirement).
   const delBegin = await nativePasskeyBegin('delete', '', 0)
@@ -307,7 +307,7 @@ test('pending deletion cancel preserves offer across transient server error and 
 
   // Second attempt succeeds (free-tier user with no cloud computer keeps handle as owner).
   const restored = await webAccount('cancel', '', '')
-  expect(restored).toEqual({ state: 'signed', owner: 'writer-free01', message: 'Signed in to Choir' })
+  expect(restored).toEqual({ state: 'signed', owner: 'writer-free01', label: 'writer-free01', message: 'Signed in to Choir' })
   expect(await readKey()).toBe('choir_sk_restored_key_9999')
 
   // Read-only check on expired key reports out without mutating exact:secrets.

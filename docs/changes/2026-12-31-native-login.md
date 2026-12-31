@@ -14,3 +14,5 @@ Proof: Native auth Bun tests and an Exact worker fixture through challenge, fini
 Undo: Revert the client change and distribute a replacement build.
 
 Paper on the same iPhone build also let a horizontal gesture shift the masthead and cards out of view. Explicitly confine the outer scroll to the vertical axis while retaining the horizontal section strip. Replace the justified native headline with left alignment. Device proof pending. Revert the Paper commit separately to undo.
+
+The native roster now consumes the verified single account label from the sign-in or check result. Each painted control owns a stacking context. This fix targets existing passkeys and the review account. It does not establish native workspace HTTP, multi-step registration or deletion cancellation.

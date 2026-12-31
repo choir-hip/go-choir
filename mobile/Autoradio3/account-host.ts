@@ -10,7 +10,7 @@ import { CEREMONY_TIMEOUT_MS, ceremonyMessage, postPublic, refusal, sendRegister
 const ORIGIN = 'https://choir.news'
 const APP_ID = 'news.choir.autoradio'
 
-export type NativeAccountResult = { state: string; owner: string; message: string }
+export type NativeAccountResult = { label?: string; state: string; owner: string; message: string }
 const res = (state: string, message: string, owner = ''): NativeAccountResult => ({ state, owner, message })
 
 type CachedSession = {
@@ -21,6 +21,11 @@ type CachedSession = {
   computerId: string
   reviewer: boolean
   computerEntitled: boolean
+}
+
+function signedAccount(session: CachedSession): NativeAccountResult {
+  return { ...res('signed', 'Signed in to Choir', session.ownerId),
+    label: session.reviewer ? 'App Review account' : session.handle }
 }
 
 let cachedSession: CachedSession | undefined
@@ -367,7 +372,7 @@ export async function webAccount(op: string, email: string, _owner: string): Pro
         pendingDeleteCancel = undefined
         cachedSession = undefined
         const resolved = await resolveSession(accountHTTP, apiKey, true)
-        if (resolved.state === 'signed') return res('signed', 'Signed in to Choir', resolved.session.ownerId)
+        if (resolved.state === 'signed') return signedAccount(resolved.session)
         return res('unavailable', 'Deletion cancelled, but could not reach Choir. Tap Check again.')
       }
       return res('deleting', 'Choir could not confirm cancellation. Try again.')
@@ -408,7 +413,7 @@ export async function webAccount(op: string, email: string, _owner: string): Pro
     return out
   }
   const resolved = await resolveSession(accountHTTP, kr.key, op === 'check')
-  if (resolved.state === 'signed') return res('signed', 'Signed in to Choir', resolved.session.ownerId)
+  if (resolved.state === 'signed') return signedAccount(resolved.session)
   if (resolved.state === 'out') {
     // Resource reads cannot mutate exact:secrets (LLP 1172.009.000 D3);
     // the next sign-in or logout send overwrites or removes the expired key.
@@ -565,7 +570,7 @@ export async function nativePasskeyFinish(mode: string, credentialJson: string):
     pendingAttempt = undefined
     pendingDeleteCancel = undefined
     const resolved = await resolveSession(accountHTTP, apiKey, true)
-    if (resolved.state === 'signed') return res('signed', 'Signed in to Choir', resolved.session.ownerId)
+    if (resolved.state === 'signed') return signedAccount(resolved.session)
     return res('unavailable', 'Signed in, but could not reach Choir. Tap Check again.')
   } catch (e) {
     return res('out', ceremonyMessage(e, mode === 'register' ? 'create' : 'signin', false))
@@ -592,7 +597,7 @@ export async function nativeReviewerLogin(username: string, password: string): P
     pendingAttempt = undefined
     pendingDeleteCancel = undefined
     const resolved = await resolveSession(accountHTTP, apiKey, true)
-    if (resolved.state === 'signed') return res('signed', 'Signed in to Choir', resolved.session.ownerId)
+    if (resolved.state === 'signed') return signedAccount(resolved.session)
     return res('unavailable', 'Signed in, but could not reach Choir. Tap Check again.')
   } catch {
     return res('out', 'Could not reach Choir. Check your connection and try again.')

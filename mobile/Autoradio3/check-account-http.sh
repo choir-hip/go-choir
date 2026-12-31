@@ -9,7 +9,8 @@ head -1 app.ts >probe.ts
 cat >>probe.ts <<'TS'
 import {nativePasskeyBegin, nativePasskeyFinish} from './account-host'
 export async function complete(): Promise<string> {
-  return (await nativePasskeyFinish('login','{}')).owner
+  const session = await nativePasskeyFinish('login','{}')
+  return session.owner + '/' + session.label
 }
 export async function challenge(): Promise<string> {
   const result = await nativePasskeyBegin('login','',0)
@@ -39,7 +40,7 @@ test "Sign-in prepares the server challenge on the native worker":
   answer fetch "https://choir.news/api/compute/status" method GET with 200 {"computers":[{"computer_id":"desktop"}]}
   answer fetch "https://choir.news/api/desktop/state" method GET with 200 {"owner_id":"listener-id"}
   tap "finish"
-  expect state result == "listener-id"
+  expect state result == "listener-id/listener"
   expect no failures
 CONTRACT
 "${EXACT3_BIN:-exact}" test app.contract

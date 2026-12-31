@@ -562,16 +562,16 @@ export async function showEpisodes(feed:string):Promise<{rows:Track[],summary:st
 }
 
 import {authFetch,browserOrigin,webAccount,selectedPassage,nativePasskeyBegin,nativePasskeyFinish,nativeReviewerLogin} from './account-host.ts'
-export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string}>{
+export async function accountAction(op:string,address:string,owner:string):Promise<{state:string,owner:string,message:string,label?:string}>{
   return webAccount(op,address,owner)
 }
 export async function passkeyBegin(mode:string,code:string,nonce:number):Promise<{ok:boolean,options:string,message:string}>{
   return nativePasskeyBegin(mode,code,nonce)
 }
-export async function passkeyFinish(mode:string,credential:string):Promise<{state:string,owner:string,message:string}>{
+export async function passkeyFinish(mode:string,credential:string):Promise<{state:string,owner:string,message:string,label?:string}>{
   return nativePasskeyFinish(mode,credential)
 }
-export async function reviewerSignIn(username:string,password:string):Promise<{state:string,owner:string,message:string}>{
+export async function reviewerSignIn(username:string,password:string):Promise<{state:string,owner:string,message:string,label?:string}>{
   return nativeReviewerLogin(username,password)
 }
 
@@ -678,7 +678,9 @@ export async function requestPackage(owner:string,computer:string,key:string,op:
 }
 
 import {members} from './session.ts'
-export async function signedMembers(owner:string,tick:number):Promise<{owner:string,tick:number,rows:{id:string,email:string,active:boolean}[]}>{
+export async function signedMembers(owner:string,tick:number,native:boolean,label:string):Promise<{owner:string,tick:number,rows:{id:string,email:string,active:boolean}[]}>{
+  // Native holds one key. The sent mutation already verified its owner and handle.
+  if(native)return {owner,tick,rows:owner&&label?[{id:owner,email:label,active:true}]:[]}
   const rows=await members(browserOrigin(),authFetch)
   if(!owner||!rows.some(row=>row.active&&row.id===owner))throw Error('Account changed')
   return {owner,tick,rows}

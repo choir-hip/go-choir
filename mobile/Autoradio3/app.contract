@@ -354,7 +354,7 @@ type MailOriginal = {ticket:string, slot:string}
 type LibraryPage = { hasOriginal: bool, crumbs: FolderCrumb[], unreadCount: number, structured: bool, panels: DeskRow[], envelope: string, slot: string, reply: string, subject: string, approval: string, thread: string, doc: string, base: string, preview: LibraryBlock[], ticket: string, error: bool, computer: string, title: string, body: string, more: string, rows: LibraryItem[] }
 type MemberRow = { id: string, email: string, active: bool }
 type MemberList = { owner: string, tick: number, rows: MemberRow[] }
-type AccountResult = { state: string, owner: string, message: string }
+type AccountResult = { state: string, owner: string, message: string, label: string? }
 
 type LauncherPage = { address: string, title: string }
 type SearchHit = { address: string, title: string, kind: string, detail: string }
@@ -761,7 +761,7 @@ component App:
       nativeDeleteReady = ""
   mutation account as shape AccountResult
   derive accountBusy = pending(channelReply) || composing || outstanding.length > 0 || savingAddress != "" || draft != "" || uncertainAsk || pending(response) || pending(approvalReply) || pending(receipt) || pending(stagedMail) || pending(extracted) || pending(uploaded) || pending(commandResult) || pending(computerReceipt)
-  resource roster = signedMembers(currentOwner, scopeGeneration) when settingsOpen && accountOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" as shape MemberList else empty()
+  resource roster = signedMembers(currentOwner, scopeGeneration, page.platform != "web", account?.label ?? "") when settingsOpen && accountOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" as shape MemberList else empty()
   state deletionOwner = ""
   action cancelRemoval:
     deletionOwner = ""
@@ -4675,16 +4675,16 @@ component App:
                                   button "Delete account" disabled=accountBusy press=explainRemoval testId="account-delete" appearance="none" color=theme.muted min-height=44
                           else:
                             text (nativeAuthNote != "" ? nativeAuthNote : (account?.message ?? "")) role="status" color=theme.fg
-                            box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                            box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                               if page.platform != "web":
                                 PaintedField(tag="account-address-field", layers=loginLayers, measure=loginSize, body="transparent")
                               input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=(page.platform == "web" ? 44 : 48) width="100%" font-size=17 color=theme.fg background-color=(page.platform == "web" ? theme.paper2 : "transparent") padding=(page.platform == "web" ? 0 : "0 14px") box-sizing="border-box"
                             if nameLogin:
-                              box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                              box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                 if page.platform != "web":
                                   PaintedField(tag="reviewer-password-field", layers=loginLayers, measure=loginSize, body="transparent")
                                 input type="password" value=reviewerPass input=editReviewerPass submit=submitReviewer aria-label="Password" testId="reviewer-password" placeholder="Password" min-height=(page.platform == "web" ? 44 : 48) width="100%" font-size=17 color=theme.fg background-color=(page.platform == "web" ? theme.paper2 : "transparent") padding=(page.platform == "web" ? 0 : "0 14px") box-sizing="border-box"
-                              box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                              box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                 if page.platform != "web":
                                   PaintedField(tag="reviewer-login-field", layers=loginLayers, measure=loginSize, body="transparent")
                                 button "Sign in" testId="reviewer-login" disabled=(reviewerPass == "" || pending(account)) appearance="none" press=submitReviewer min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
@@ -4692,15 +4692,15 @@ component App:
                               if page.platform == "web":
                                 button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent
                               else:
-                                box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                                box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                   if page.platform != "web":
                                     PaintedField(tag="account-login-field", layers=loginLayers, measure=loginSize, body="transparent")
                                   button "Sign in with a passkey" testId="account-login" disabled=(pending(nativeLoginOpts) || pending(nativePasskey) || pending(account)) appearance="none" press=startNativeLogin min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
-                              box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                              box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                 if page.platform != "web":
                                   PaintedField(tag="registration-mail-field", layers=loginLayers, measure=loginSize, body="transparent")
                                 button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
-                              box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                              box position="relative" z-index=0 width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
                                 if page.platform != "web":
                                   PaintedField(tag="recover-mail-field", layers=loginLayers, measure=loginSize, body="transparent")
                                 button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
