@@ -8,7 +8,7 @@
 
 let
   # Pinned Exact 3 commit for the host desk evaluator (kept beside hash and
-  # desk-evaluator.Cargo.lock so host Nix evaluation does not depend on mobile/).
+  # desk-evaluator.Cargo.lock so host Nix evaluation stays self-contained).
   rev = "f8b8fc9bf6c00d2e971b358615c5aef7e4431920";
   manifest = ../internal/deskprogram/evaluator/Cargo.toml.in;
   # On a pin change, seed this standalone crate with Exact's root Cargo.lock,
