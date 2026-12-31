@@ -96,7 +96,7 @@ func (s *Store) RetireColdPackBatches(ctx context.Context, batches []computereve
 		}
 		r.Batches++
 		r.CandidateItems += len(p.Items)
-		pages, err := s.reclaimFreePagesBounded(ctx, 256)
+		pages, err := s.reclaimFreePagesBounded(ctx, 1024)
 		r.ReclaimedPages += pages
 		if err != nil {
 			return r, err

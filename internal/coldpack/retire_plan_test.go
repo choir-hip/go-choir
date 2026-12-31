@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	og "github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -33,7 +34,9 @@ func TestBuildRetirePlan(t *testing.T) {
 	s := planArchive{}
 	var objs []og.Object
 	for i := 0; i < 513; i++ {
-		objs = append(objs, fixture(t, fmt.Sprintf("%04d", i)))
+		o := fixture(t, fmt.Sprintf("%04d", i))
+		o.VersionID = ""
+		objs = append(objs, o)
 	}
 	p, m, err := BuildPack(objs, "head")
 	if err != nil {
@@ -80,5 +83,24 @@ func TestBuildRetirePlan(t *testing.T) {
 			t.Fatal("changed", k)
 		}
 		s[k] = data
+	}
+}
+
+func TestReportPackIDs(t *testing.T) {
+	var r Report
+	r.Add(Manifest{})
+	raw, err := json.Marshal(r)
+	if err != nil || strings.Contains(string(raw), "pack_ids") {
+		t.Fatal(string(raw), err)
+	}
+	for _, id := range []string{digest([]byte("first")), digest([]byte("second"))} {
+		r.Add(Manifest{PackID: id})
+	}
+	raw, err = json.Marshal(r)
+	var got struct {
+		IDs []string `json:"pack_ids"`
+	}
+	if err != nil || json.Unmarshal(raw, &got) != nil || !reflect.DeepEqual(got.IDs, []string{digest([]byte("first")), digest([]byte("second"))}) {
+		t.Fatal(string(raw), err)
 	}
 }

@@ -39,6 +39,15 @@ func (s archive) GetToFile(_ context.Context, k, path, _ string) (int64, error) 
 }
 
 func TestColdPackRetireReplay(t *testing.T) {
+	testColdPackRetireReplay(t, "v")
+}
+
+func TestColdPackRetireEmptyVersion(t *testing.T) {
+	testColdPackRetireReplay(t, "")
+}
+
+func testColdPackRetireReplay(t *testing.T, version string) {
+	t.Helper()
 	for _, kind := range []string{"choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
@@ -78,7 +87,7 @@ func TestColdPackRetireReplay(t *testing.T) {
 			var objs []og.Object
 			at := time.Unix(123, 0).UTC()
 			for _, id := range []string{"a", "b", "c"} {
-				o := og.Object{ObjectKind: og.ObjectKind(kind), OwnerID: "o", ComputerID: "pc", VersionID: "v", Metadata: []byte(`{"doc_id":"doc"}`), Body: []byte(`{"x":1}`), CreatedAt: at, UpdatedAt: at}
+				o := og.Object{ObjectKind: og.ObjectKind(kind), OwnerID: "o", ComputerID: "pc", VersionID: version, Metadata: []byte(`{"doc_id":"doc"}`), Body: []byte(`{"x":1}`), CreatedAt: at, UpdatedAt: at}
 				switch kind {
 				case string(worldmachine.KindBacking):
 					o.Body = []byte(fmt.Sprintf(`{"source_id":%q,"event_id":"event"}`, id))
@@ -99,11 +108,13 @@ func TestColdPackRetireReplay(t *testing.T) {
 			if err != nil || r.Objects != 3 {
 				t.Fatal(r, err)
 			}
-			var id string
-			for k := range remote {
-				if strings.HasSuffix(k, ".pack.zst") {
-					id = strings.TrimSuffix(strings.TrimPrefix(k, coldpack.Prefix(remote, "pc", kind)), ".pack.zst")
-				}
+			if len(r.PackIDs) != 1 {
+				t.Fatal("exported pack IDs", r.PackIDs)
+			}
+			id := r.PackIDs[0]
+			pack := remote[coldpack.Prefix(remote, "pc", kind)+id+".pack.zst"]
+			if len(pack) == 0 || id != fmt.Sprintf("%x", sha256.Sum256(pack)) {
+				t.Fatal("reported ID differs from exported pack digest", id)
 			}
 			plan, err := coldpack.BuildRetirePlan(ctx, remote, "pc", kind, id)
 			if err != nil {

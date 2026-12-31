@@ -22,6 +22,29 @@ type ColdPackRetireItem struct {
 	ContentHash string `json:"content_hash"`
 }
 
+// UnmarshalJSON keeps an explicit empty version distinct from a missing or
+// null comparison field. Reject malformed bytes before JSON replaces them.
+func (item *ColdPackRetireItem) UnmarshalJSON(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("cold pack retirement: invalid item UTF-8")
+	}
+	var wire struct {
+		CanonicalID string  `json:"canonical_id"`
+		VersionID   *string `json:"version_id"`
+		ContentHash string  `json:"content_hash"`
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&wire); err != nil {
+		return err
+	}
+	if wire.VersionID == nil {
+		return errors.New("cold pack retirement: missing version_id")
+	}
+	*item = ColdPackRetireItem{wire.CanonicalID, *wire.VersionID, wire.ContentHash}
+	return nil
+}
+
 // ColdPackRetireProjection records whole-pack digests and one ordered subset
 // of its rows. Replay compares the recorded identities without reading S3.
 type ColdPackRetireProjection struct {
@@ -57,7 +80,8 @@ func (p ColdPackRetireProjection) Validate() error {
 	prev := ""
 	for i, item := range p.Items {
 		suffix, ok := strings.CutPrefix(item.CanonicalID, prefix)
-		if !ok || suffix == "" || strings.Contains(suffix, ":") || item.CanonicalID <= prev || !clean(item.CanonicalID) || !clean(item.VersionID) || !clean(item.ContentHash) {
+		if !ok || suffix == "" || strings.Contains(suffix, ":") || item.CanonicalID <= prev ||
+			!clean(item.CanonicalID) || (item.VersionID != "" && !clean(item.VersionID)) || !clean(item.ContentHash) {
 			return fmt.Errorf("cold pack retirement: invalid or unordered item %d", i)
 		}
 		prev = item.CanonicalID

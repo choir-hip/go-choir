@@ -24,16 +24,20 @@ type Store interface {
 }
 
 type Report struct {
-	DryRun          bool  `json:"dry_run"`
-	Packs           int   `json:"packs"`
-	Skipped         int   `json:"skipped"`
-	Objects         int   `json:"objects"`
-	LogicalBytes    int64 `json:"logical_bytes"`
-	CompressedBytes int64 `json:"compressed_bytes"`
+	DryRun          bool     `json:"dry_run"`
+	Packs           int      `json:"packs"`
+	PackIDs         []string `json:"pack_ids,omitempty"`
+	Skipped         int      `json:"skipped"`
+	Objects         int      `json:"objects"`
+	LogicalBytes    int64    `json:"logical_bytes"`
+	CompressedBytes int64    `json:"compressed_bytes"`
 }
 
 func (r *Report) Add(m Manifest) {
 	r.Packs++
+	if m.PackID != "" {
+		r.PackIDs = append(r.PackIDs, m.PackID)
+	}
 	r.Objects += m.ObjectCount
 	r.LogicalBytes += int64(m.LogicalBytes)
 	r.CompressedBytes += int64(m.CompressedBytes)

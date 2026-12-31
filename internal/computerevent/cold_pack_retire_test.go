@@ -68,7 +68,7 @@ func TestColdPackRetireEnvelope(t *testing.T) {
 		"extra colon":   func(q *ColdPackRetireProjection) { q.Items[0].CanonicalID = "obj:choir.source_ref:bw:a:b" },
 		"wrong owner":   func(q *ColdPackRetireProjection) { q.OwnerID = "other" },
 		"wrong kind":    func(q *ColdPackRetireProjection) { q.ObjectKind = "choir.web_capture" },
-		"version":       func(q *ColdPackRetireProjection) { q.Items[0].VersionID = "" },
+		"empty ID":      func(q *ColdPackRetireProjection) { q.Items[0].CanonicalID = "" },
 		"version space": func(q *ColdPackRetireProjection) { q.Items[0].VersionID = " v" },
 		"hash":          func(q *ColdPackRetireProjection) { q.Items[0].ContentHash = "" },
 		"hash space":    func(q *ColdPackRetireProjection) { q.Items[0].ContentHash = "h " },
@@ -81,5 +81,43 @@ func TestColdPackRetireEnvelope(t *testing.T) {
 				t.Fatal("accepted")
 			}
 		})
+	}
+}
+
+func TestColdPackRetireEmptyVersion(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	p := ColdPackRetireProjection{"o", "c", "choir.source_ref", sha, sha, sha, sha, 1,
+		[]ColdPackRetireItem{{"obj:choir.source_ref:bw:a", "", "h"}}}
+	if err := p.Validate(); err != nil {
+		t.Error(err)
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecodeColdPackRetire(raw); err != nil || !reflect.DeepEqual(got, p) {
+		t.Error(got, err)
+	}
+	for _, replacement := range []string{"", `"version_id":null,`} {
+		bad := strings.Replace(string(raw), `"version_id":"",`, replacement, 1)
+		if _, err := DecodeColdPackRetire([]byte(bad)); err == nil {
+			t.Fatal("accepted absent or null version")
+		}
+	}
+	for _, v := range []string{" ", " v", "v ", "\xff"} {
+		p.Items[0].VersionID = v
+		if p.Validate() == nil {
+			t.Errorf("accepted version %q", v)
+		}
+		// Inject raw bytes because json.Marshal replaces invalid UTF-8.
+		bad := strings.Replace(string(raw), `"version_id":""`, `"version_id":"`+v+`"`, 1)
+		if _, err := DecodeColdPackRetire([]byte(bad)); err == nil {
+			t.Errorf("decoded version %q", v)
+		}
+	}
+	p.Items[0].VersionID = ""
+	p.Items[0].ContentHash = ""
+	if p.Validate() == nil {
+		t.Fatal("accepted empty hash")
 	}
 }
