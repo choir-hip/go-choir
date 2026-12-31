@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
@@ -89,15 +90,27 @@ func publicEventCaptureMetadata(raw []byte) bool {
 	}
 }
 
+func publicEventCaptureEdgesSQL(lock bool, n int) string {
+	query := `SELECT to_id,tombstone FROM og_edges
+ WHERE from_id IN (` + inPlaceholders(n) + `) AND kind='has_policy'`
+	if lock {
+		query += " FOR SHARE"
+	}
+	return query
+}
+
 func publicEventCaptures(ctx context.Context, tx *sql.Tx, refs map[string]bool, lock bool) (bool, error) {
-	ids := string(mustJSONRaw(refs))
+	if len(refs) == 0 {
+		return false, nil
+	}
+	args := sortedRefArgs(refs)
 	query := `SELECT canonical_id,metadata FROM og_objects
- WHERE canonical_id IN (SELECT jsonb_object_keys(?::jsonb)) AND object_kind='choir.web_capture'
+ WHERE canonical_id IN (` + inPlaceholders(len(args)) + `) AND object_kind='choir.web_capture'
  AND NOT tombstone AND COALESCE(superseded_by,'')=''`
 	if lock {
 		query += " FOR SHARE"
 	}
-	rows, err := tx.QueryContext(ctx, query, ids)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}
@@ -116,12 +129,7 @@ func publicEventCaptures(ctx context.Context, tx *sql.Tx, refs map[string]bool, 
 	if err := rows.Err(); err != nil || len(refs) != 0 {
 		return false, err
 	}
-	query = `SELECT to_id,tombstone FROM og_edges
- WHERE from_id IN (SELECT jsonb_object_keys(?::jsonb)) AND kind='has_policy'`
-	if lock {
-		query += " FOR SHARE"
-	}
-	rows, err = tx.QueryContext(ctx, query, ids)
+	rows, err = tx.QueryContext(ctx, publicEventCaptureEdgesSQL(lock, len(args)), args...)
 	if err != nil {
 		return false, err
 	}
@@ -144,25 +152,57 @@ func publicEventCaptures(ctx context.Context, tx *sql.Tx, refs map[string]bool, 
 	return publicEventPolicies(ctx, tx, policies, lock, true)
 }
 
+func sortedRefArgs(refs map[string]bool) []any {
+	keys := make([]string, 0, len(refs))
+	for k := range refs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		args[i] = k
+	}
+	return args
+}
+
+func inPlaceholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// publicEventStoryEdgesSQL queries og_edges directly via explicit IN binds so
+// og_edges.from_id uses idx_og_edges_from under non-C database collations
+// instead of joining against COLLATE "C" og_objects.canonical_id or triggering
+// a Hash Semi Join Seq Scan over jsonb_object_keys.
+func publicEventStoryEdgesSQL(lock bool, n int) string {
+	query := `SELECT from_id,to_id FROM og_edges
+ WHERE from_id IN (` + inPlaceholders(n) + `) AND kind='has_policy' AND NOT tombstone`
+	if lock {
+		query += " FOR SHARE"
+	}
+	return query
+}
+
 // An inner join directly to policies would silently discard a dangling
 // second edge beside a valid public one.
 func publicEventStories(ctx context.Context, tx *sql.Tx, refs map[string]bool, lock bool) (bool, error) {
-	query := `SELECT o.canonical_id,o.object_kind,o.metadata,p.to_id
- FROM og_objects o JOIN og_edges p ON p.from_id=o.canonical_id AND p.kind='has_policy' AND NOT p.tombstone
- WHERE o.canonical_id IN (SELECT jsonb_object_keys(?::jsonb)) AND NOT o.tombstone AND COALESCE(o.superseded_by,'')=''`
-	if lock {
-		query += " FOR SHARE OF o,p"
+	if len(refs) == 0 {
+		return false, nil
 	}
-	rows, err := tx.QueryContext(ctx, query, string(mustJSONRaw(refs)))
+	args := sortedRefArgs(refs)
+	query := `SELECT canonical_id,object_kind,metadata FROM og_objects
+ WHERE canonical_id IN (` + inPlaceholders(len(args)) + `) AND NOT tombstone AND COALESCE(superseded_by,'')=''`
+	if lock {
+		query += " FOR SHARE"
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return false, err
 	}
 	defer rows.Close()
 	found := map[string]bool{}
-	policies := map[string]bool{}
 	for rows.Next() {
-		var id, kind, meta, policy string
-		if err := rows.Scan(&id, &kind, &meta, &policy); err != nil {
+		var id, kind, meta string
+		if err := rows.Scan(&id, &kind, &meta); err != nil {
 			return false, err
 		}
 		if kind != "choir.publication_version" && kind != "choir.publication" && kind != "choir.texture_document" {
@@ -173,12 +213,29 @@ func publicEventStories(ctx context.Context, tx *sql.Tx, refs map[string]bool, l
 			return false, nil
 		}
 		found[id] = true
-		policies[policy] = true
 	}
-	if err := rows.Err(); err != nil {
+	if err := rows.Err(); err != nil || len(found) != len(refs) {
 		return false, err
 	}
-	if len(found) != len(refs) || len(policies) == 0 {
+	edgeRows, err := tx.QueryContext(ctx, publicEventStoryEdgesSQL(lock, len(args)), args...)
+	if err != nil {
+		return false, err
+	}
+	defer edgeRows.Close()
+	withPolicy := map[string]bool{}
+	policies := map[string]bool{}
+	for edgeRows.Next() {
+		var fromID, policy string
+		if err := edgeRows.Scan(&fromID, &policy); err != nil {
+			return false, err
+		}
+		withPolicy[fromID] = true
+		policies[policy] = true
+	}
+	if err := edgeRows.Err(); err != nil {
+		return false, err
+	}
+	if len(withPolicy) != len(refs) || len(policies) == 0 {
 		return false, nil
 	}
 	return publicEventPolicies(ctx, tx, policies, lock, false)

@@ -200,6 +200,31 @@ type pinnedFrontStory struct {
 	count    int
 }
 
+// frontPinSQL builds the frontPin lookup query with explicit parameter binds on
+// og_edges.from_id and ev.to_id. Production og_objects.canonical_id is
+// COLLATE "C" while og_edges.from_id uses the database default collation;
+// joining og_edges.from_id = p.canonical_id promotes the equality to COLLATE
+// "C" and disqualifies idx_og_edges_from.
+func frontPinSQL(lock bool, pubID, versionID, routeID, routePath string, versionNumber int) (string, []any) {
+	query := `SELECT p.metadata,p.updated_at,v.metadata,m.body,m.body_ref,
+ (SELECT count(*) FROM og_edges WHERE from_id=? AND kind='has_version' AND NOT tombstone)
+ FROM og_objects p
+ JOIN og_objects route ON route.canonical_id=? AND route.object_kind='choir.public_route' AND NOT route.tombstone
+ AND route.metadata::jsonb->>'state'='active' AND route.metadata::jsonb->>'target_id'=?
+ AND route.metadata::jsonb->>'route_path'=?
+ JOIN og_edges ev ON ev.from_id=? AND ev.to_id=? AND ev.kind='has_version' AND NOT ev.tombstone
+ JOIN og_objects v ON v.canonical_id=? AND v.object_kind='choir.publication_version' AND NOT v.tombstone
+ JOIN og_edges em ON em.from_id=? AND em.kind='has_manifest' AND NOT em.tombstone
+ JOIN og_objects m ON m.canonical_id=em.to_id AND m.object_kind='choir.artifact_manifest' AND NOT m.tombstone
+ WHERE p.canonical_id=? AND p.object_kind='choir.publication' AND NOT p.tombstone
+ AND ev.metadata::jsonb->>'revision'=?`
+	if lock {
+		query += " FOR SHARE OF route,p,ev,v,em,m"
+	}
+	args := []any{pubID, routeID, pubID, routePath, pubID, versionID, versionID, versionID, pubID, fmt.Sprint(versionNumber)}
+	return query, args
+}
+
 // frontPin reads the publication and both live edges at one snapshot. On
 // admission, hold shared locks through the head commit against revocations.
 func (s *Service) frontPin(ctx context.Context, tx *sql.Tx, owner string, r types.FrontEditionEntry) (*pinnedFrontStory, error) {
@@ -215,27 +240,15 @@ func (s *Service) frontPin(ctx context.Context, tx *sql.Tx, owner string, r type
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT p.metadata,p.updated_at,v.metadata,m.body,m.body_ref,
- (SELECT count(*) FROM og_edges WHERE from_id=p.canonical_id AND kind='has_version' AND NOT tombstone)
- FROM og_objects p
- JOIN og_objects route ON route.canonical_id=? AND route.object_kind='choir.public_route' AND NOT route.tombstone
- AND route.metadata::jsonb->>'state'='active' AND route.metadata::jsonb->>'target_id'=p.canonical_id
- AND route.metadata::jsonb->>'route_path'=?
- JOIN og_edges ev ON ev.from_id=p.canonical_id AND ev.kind='has_version' AND NOT ev.tombstone
- JOIN og_objects v ON v.canonical_id=ev.to_id AND v.object_kind='choir.publication_version' AND NOT v.tombstone
- JOIN og_edges em ON em.from_id=v.canonical_id AND em.kind='has_manifest' AND NOT em.tombstone
- JOIN og_objects m ON m.canonical_id=em.to_id AND m.object_kind='choir.artifact_manifest' AND NOT m.tombstone
- WHERE p.canonical_id=? AND p.object_kind='choir.publication' AND NOT p.tombstone AND v.canonical_id=?
- AND ev.metadata::jsonb->>'revision'=?`
 	var q frontQuery = s.store.corpus()
 	if tx != nil {
 		q = tx
-		query += " FOR SHARE OF route,p,ev,v,em,m"
 	}
+	query, args := frontPinSQL(tx != nil, pubID, versionID, routeID, r.RoutePath, r.VersionNumber)
 	var p pinnedFrontStory
 	var pubMeta, vm, ref string
 	var manifest objectgraph.Object
-	err = q.QueryRowContext(ctx, query, routeID, r.RoutePath, pubID, versionID, fmt.Sprint(r.VersionNumber)).Scan(&pubMeta, &p.pub.UpdatedAt, &vm, &manifest.Body, &ref, &p.count)
+	err = q.QueryRowContext(ctx, query, args...).Scan(&pubMeta, &p.pub.UpdatedAt, &vm, &manifest.Body, &ref, &p.count)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
