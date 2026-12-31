@@ -213,3 +213,38 @@ func TestFitFrameNeverSplitsASeq(t *testing.T) {
 		t.Fatalf("expected some, not all, records stubbed (largest first, only until it fits): %d", stubs)
 	}
 }
+
+func TestFrontNominationsDeliveredPrefix(t *testing.T) {
+	for _, role := range []string{"front", "beat", "management", "research", "texture"} {
+		b, issuer := newTestBroker(t)
+		scope, err := NewChoirScope(b, issuer, "c1", "act1", 1, role, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := scope.ChoirExports()["choir/choir"]["FrontNominations"]; ok != (role == "front") {
+			t.Fatal(role, ok)
+		}
+	}
+	frame := SessionFrame{RunID: "next", Records: bigRecords(100, 100<<10)}
+	for i := range frame.Records {
+		frame.Records[i].Round = i + 1
+	}
+	_, sent, err := fitFrame(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithDeliveredRecords(t.Context(), sent)
+	if len(sent.Records) == 0 || len(sent.Records) >= len(frame.Records) {
+		t.Fatal("expected fitted prefix")
+	}
+	last := sent.Records[len(sent.Records)-1]
+	if seq, round := DeliveredRecords(ctx, "next"); seq != last.Seq || round != last.Round {
+		t.Fatal(seq, round)
+	}
+	if seq, _ := DeliveredRecords(ctx, "spawn"); seq != 0 {
+		t.Fatal(seq)
+	}
+	if seq, _ := DeliveredRecords(WithDeliveredRecords(ctx, SessionFrame{RunID: "next"}), "next"); seq != 0 {
+		t.Fatal(seq)
+	}
+}

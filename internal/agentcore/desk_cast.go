@@ -38,6 +38,12 @@ func (rt *Runtime) readDeskCastEgress(ctx context.Context, deskRole string, cell
 	if err := dec.Decode(&req); err != nil {
 		return nil, fmt.Errorf("choir.ReadDeskCast: decode call: %w", err)
 	}
+	if req.Factor == "FrontNominations" {
+		if !json.Valid(payload) || req.DeskID != "" || req.EntityID != "" {
+			return nil, errors.New("invalid Front nomination request")
+		}
+		return rt.frontNominations(ctx, role, cellExec, req.RevisionRef)
+	}
 	if req.Factor == "ClaimLedger" || req.Factor == "ConceptHistory" {
 		return rt.hypergraphRead(cellExec, req, payload)
 	}

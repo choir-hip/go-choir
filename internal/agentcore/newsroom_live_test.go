@@ -754,7 +754,7 @@ func TestNewsroomNestedNomination(t *testing.T) {
 func TestNewsroomFrontSelectivity(t *testing.T) {
 	for role, phrases := range map[string][]string{
 		"beat":  {"rank all eligible stories", "front-page-worthy", "nominations may be empty", "niche"},
-		"front": {"broad audience", "omissions", "niche", "retired"},
+		"front": {"broad audience", "omissions", "niche", "retired", "offbeats is eligible", "no obligation to retain"},
 	} {
 		for _, phrase := range phrases {
 			if !strings.Contains(newsroomPrompt(role), phrase) {

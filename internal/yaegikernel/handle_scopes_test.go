@@ -80,7 +80,7 @@ func TestHandleScopesAreExactlyTheDesksTable(t *testing.T) {
 var verbDispatch = map[string]BrokerAction{
 	"ReadFile": ActionReadFile, "ListDir": ActionListDir, "WriteFile": ActionWriteFile, "Exec": ActionExec,
 	"SearchStart": ActionSearchStart, "Read": ActionRead, "PollSource": ActionPollSource, "SourceAPI": ActionSourceAPI,
-	"ReadCapture": ActionReadCapture, "ReadDeskCast": ActionReadDeskCast, "SpeakerDependability": ActionReadDeskCast, "SearchWireCorpus": ActionSearchWireCorpus,
+	"ReadCapture": ActionReadCapture, "ReadDeskCast": ActionReadDeskCast, "FrontNominations": ActionReadDeskCast, "SpeakerDependability": ActionReadDeskCast, "SearchWireCorpus": ActionSearchWireCorpus,
 	"ReadEvidence": ActionReadEvidence, "ListEvidence": ActionListEvidence, "RunMemoryEntry": ActionGetRunMemoryEntry,
 	"ProductAPI": ActionProductAPI, "Stories": ActionStories, "ShotStart": ActionShotStart, "ShotWait": ActionShotWait, "Screens": ActionScreens, "InstallPacket": ActionInstallPacket, "Research": ActionResearch, "System1": ActionSystem1,
 	"RelateStories":  ActionRelateStories,

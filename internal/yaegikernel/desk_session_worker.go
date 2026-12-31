@@ -507,7 +507,7 @@ func (w *DeskSessionWorker) EvalFrame(ctx context.Context, frame SessionFrame) (
 	// The cell's handlers run under cellCtx: it ends when the cell ends, and
 	// at once when the cell is aborted (a read error, a forged frame, the
 	// host's kill), so no handler acts for an aborted cell (review r1, S2).
-	cellCtx, cancelCell := context.WithCancel(ctx)
+	cellCtx, cancelCell := context.WithCancel(WithDeliveredRecords(ctx, sent))
 	defer cancelCell()
 	w.cellCancel = cancelCell
 	defer func() { w.cellCancel = nil }()

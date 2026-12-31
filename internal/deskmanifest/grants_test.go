@@ -38,7 +38,7 @@ func TestGrantUnionReproducesTodaysAuthority(t *testing.T) {
 		"research_web":     {verbs: []string{"Captures", "Cut", "ListEvidence", "Outlet", "Read", "ReadAll", "ReadCapture", "ReadEvidence", "Reads", "Search", "SearchAll", "SearchStart", "SearchWait", "SearchWireCorpus", "Searches"}},
 		"research_texture": {verbs: []string{"SearchTexture"}},
 		"texture":          {verbs: []string{"Ask", "Cast", "CheckWrite", "CheckWriteV2", "Done", "ForecastImage", "ImagePriors", "ReadCapture", "ReadDeskCast", "SpeakerDependability", "ClaimLedger", "ConceptHistory", "ReadDoc", "Reject", "RefuseStoryImage", "SearchImages", "SelectStoryImage", "ViewImage", "Wait", "Write"}, modules: []string{"updates.read"}},
-		"front":            {verbs: []string{"Ask", "BeatSpawn", "Cast", "CheckWrite", "CheckWriteV2", "Precommit", "Reply", "ReportPacket", "ReadCapture", "ReadDeskCast", "SpeakerDependability", "ClaimLedger", "ConceptHistory", "ReadDoc", "Report", "Reject", "Wait", "WriteV2"}},
+		"front":            {verbs: []string{"Ask", "BeatSpawn", "Cast", "CheckWrite", "CheckWriteV2", "Precommit", "Reply", "ReportPacket", "ReadCapture", "ReadDeskCast", "FrontNominations", "SpeakerDependability", "ClaimLedger", "ConceptHistory", "ReadDoc", "Report", "Reject", "Wait", "WriteV2"}},
 		"beat":             {verbs: []string{"BeatSpawn", "Cast", "CheckWrite", "CheckWriteV2", "Precommit", "Reply", "ReportPacket", "ReadCapture", "ReadDeskCast", "SpeakerDependability", "ClaimLedger", "ConceptHistory", "ReadDoc", "Report", "Reject", "Wait", "WriteV2"}},
 	}
 	for name, w := range pinned {

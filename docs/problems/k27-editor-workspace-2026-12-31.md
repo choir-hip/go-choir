@@ -39,3 +39,17 @@ the document read before measuring this cell's untrusted reads. Check the
 whole stdout envelope on both fresh and retained workers without calling
 Records or any other egress. The repair notice must also never let retained
 variables masquerade as trusted output.
+
+## Front version 6
+
+On the unchanged a0b9631ceb deployment at 17:56 UTC the public Front and
+the desk's version 6 each showed one Politics story. The public pastcast
+called offbeats retired and the nowcast described a single supplied current
+nomination. The newest story age returned to 66 minutes while the stale
+publication alert was still open. Freshness alone misses this regression.
+
+The prompt warns about retired noncanonical slugs without naming the live
+offbeats exception in frontNominatingBeat. The decision text establishes
+the discrepancy, not which other stories should have been chosen. Fail
+if the instructions omit the exception or imply that eligibility compels
+inclusion. Use the active nomination read as the source of eligible pins.

@@ -511,6 +511,7 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"RequestLease":     func() reflect.Value { return reflect.ValueOf(s.RequestLease) },
 		"ReadMail":         func() reflect.Value { return reflect.ValueOf(s.ReadMail) },
 		"WorldView":        func() reflect.Value { return reflect.ValueOf(s.WorldView) },
+		"FrontNominations": func() reflect.Value { return reflect.ValueOf(s.FrontNominations) },
 		"ReadDeskCast":     func() reflect.Value { return reflect.ValueOf(s.ReadDeskCast) },
 
 		"ClaimLedger":          func() reflect.Value { return reflect.ValueOf(s.ClaimLedger) },
