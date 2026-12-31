@@ -30,3 +30,22 @@ test('anonymous text cannot block the next account and extraction is available w
   expect(contract).toContain('if (web && directory || fileView) && fileMenuOpen && canAct:')
   expect(contract).toContain('if web:\n                button (ownDownload')
 })
+// Failure list for iOS blank Radio after story/shows navigation:
+// 1. homeId took .at(0) while launchRadio pushed a newer home visit, leaving top(nav).id unbound on iOS UINavigationController.
+// 2. home used `if homeId >= 0:` instead of keying its route mount on home.id like paper/reader/shows.
+// 3. revealPlayer raised "home" without pushing home onto nav on compact phones.
+// 4. routeWindow skipped syncing frontWindow to top(nav).name on compact phones when focusRequested was set.
+test('home route tracks latest home visit, keys all stack visits, and keeps compact nav synced',()=>{
+  expect(contract).toContain('derive homeId = match stack(nav).filter(entry => entry.name == "home").at(-1) { case some(home) => home.id, case none => -1 }')
+  expect(contract).toContain('elif top(nav).name == "home" && stack(nav).filter(entry => entry.name == "home").length > 1:')
+  expect(contract).toContain('for home in stack(nav).filter(entry => entry.name == "home") key=home.id:')
+  expect(contract).toContain('if home.id == homeId:')
+  expect(contract).toMatch(/scroll navigationKey=`\$\{home\.id\}` id="radio-scroll"/)
+  expect(contract).toContain('box navigationKey=`${home.id}` position="absolute" inset=0 opacity=0 inert=true pointer-events="none" aria-hidden=true')
+  expect(contract).toContain('box navigationKey=`${e.id}` position="absolute" inset=0 opacity=0 inert=true pointer-events="none" aria-hidden=true')
+  const reveal=contract.slice(contract.indexOf('  action revealPlayer:'),contract.indexOf('  task revealPlayingVideo'))
+  expect(reveal).toContain('if homeId < 0 || (!desktop && top(nav).name != "home"):')
+  expect(reveal).toContain('nav = push(nav, path("home"))')
+  const routeWin=contract.slice(contract.indexOf('  action routeWindow:'),contract.indexOf('  task routeChanged'))
+  expect(routeWin).toContain('!desktop && (top(nav).name == "home" || top(nav).name == "paper" || top(nav).name == "reader" || top(nav).name == "shows")')
+})

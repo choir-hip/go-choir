@@ -415,6 +415,43 @@ try {
     check(true, '7. Landing Contact footer button and direct GET /contact render entity contact details');
     await context.close();
   }
+
+  // 8. Compact multi-home stack: opening Reader then returning to Autoradio via bar-title / Simplex / close never leaves Radio blank
+  {
+    const { context, page, errors, exact3Requests } = await createFixturePage(browser, {
+      signedIn: true,
+      viewport: { width: 390, height: 844 },
+    });
+    const id = (name) => page.getByTestId(name);
+    await page.goto(`${base}/`);
+    await id('radio-title').waitFor();
+    await id('radio-onair-cta').click();
+    await id('reader-title').filter({ hasText: frontStories[0].title }).waitFor();
+    // Pushes a second home visit above reader (home -> reader -> home)
+    await id('bar-title').click();
+    await id('radio-title').waitFor();
+    assert.equal(await page.locator('[data-testid="radio-page"]').count(), 1);
+    assert.equal(await page.locator('#radio-scroll').count(), 1);
+    assert.equal(await id('radio-page').evaluate((el) => getComputedStyle(el).opacity), '1');
+    assert.equal(await id('radio-page').isVisible(), true);
+    // Reopen Reader from Simplex dock, then return via Simplex Autoradio, then reopen and Close Reader
+    await id('bar-mark').click();
+    await id('dock-open-reader').click();
+    await id('reader-title').waitFor();
+    await id('bar-mark').click();
+    await id('menu-radio').click();
+    await id('radio-title').waitFor();
+    assert.equal(await id('radio-page').evaluate((el) => getComputedStyle(el).opacity), '1');
+    await id('bar-mark').click();
+    await id('dock-open-reader').click();
+    await id('reader-close').click();
+    await id('radio-title').waitFor();
+    assert.equal(await id('radio-page').evaluate((el) => getComputedStyle(el).opacity), '1');
+    assert.deepEqual(exact3Requests, []);
+    assert.deepEqual(errors, [], `zero console/page errors: ${errors.join('; ')}`);
+    check(true, '8. Compact multi-home stack (Reader -> bar-title / Simplex / close) keeps Radio visible with single active scroll');
+    await context.close();
+  }
 } finally {
   await browser.close();
 }

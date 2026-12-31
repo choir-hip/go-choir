@@ -1208,7 +1208,7 @@ component App:
       let prior = match stack(nav).at(-2) { case some(entry) => entry.name, case none => "" }
       if top(nav).name == "home" && prior == "shows":
         nav = back(nav)
-      elif top(nav).name == "home" && homeId != top(nav).id:
+      elif top(nav).name == "home" && stack(nav).filter(entry => entry.name == "home").length > 1:
         nav = replace(nav, path("shows"))
       else:
         nav = push(nav, path("shows"))
@@ -1905,7 +1905,7 @@ component App:
   state closedPapers: number[] = []
   derive paperClosed = closedPapers.indexOf(paperEntryId) >= 0
   state focusRequested = false
-  derive homeId = match stack(nav).filter(entry => entry.name == "home").at(0) { case some(home) => home.id, case none => -1 }
+  derive homeId = match stack(nav).filter(entry => entry.name == "home").at(-1) { case some(home) => home.id, case none => -1 }
   derive desktop = page.platform == "web" && viewport.width >= 840
   derive visibleAddresses = stack(nav).filter(e => e.name != "recover" && e.name != "emailLink" && (e.name != "reader" || e.id == readerEntryId && closedReaders.indexOf(e.id) < 0) && (e.name != "shows" || showsOpen && e.id == showsEntryId) && (e.name != "home" || !radioHidden && e.id == homeId) && (e.name != "paper" || e.id == paperEntryId && !paperClosed)).map(e => e.name).concat(privateWindows.map(v => v.address)).concat(deskOpen ? ["Choir Desk"] : []).concat(settingsOpen ? ["Settings"] : [])
   derive recency = order.filter(name => visibleAddresses.filter(v => v == name).length > 0)
@@ -2030,7 +2030,7 @@ component App:
       restoreWindow("Activity")
       order = recency.filter(name => name != "Activity").concat(["Activity"])
       focus(activityOrigin)
-    elif !closingRoute && !focusRequested:
+    elif !closingRoute && (!focusRequested || (!desktop && (top(nav).name == "home" || top(nav).name == "paper" || top(nav).name == "reader" || top(nav).name == "shows") && (frontWindow == "" || frontWindow == "home" || frontWindow == "paper" || frontWindow == "reader" || frontWindow == "shows"))):
       restoreWindow(top(nav).name)
       order = recency.filter(name => name != top(nav).name).concat([top(nav).name])
     if !readerOpen:
@@ -2159,6 +2159,8 @@ component App:
   action revealPlayer:
     radioHidden = false
     raiseWindow("home")
+    if homeId < 0 || (!desktop && top(nav).name != "home"):
+      nav = push(nav, path("home"))
 
   task revealPlayingVideo when isVideo && playing && videoBound key=audioKey:
     after(1, revealPlayer)
@@ -2250,8 +2252,6 @@ component App:
         else:
           addEpisode(item, true)
         revealPlayer()
-        if homeId < 0:
-          nav = push(nav, path("home"))
       elif current.id != key && upcoming.filter(t => t.id == key).length == 0:
         addEpisode(item, false)
   mutation submission as shape VideoInput
@@ -3883,222 +3883,226 @@ component App:
                         PaintedField(tag="launch-field", layers=launchLayers, measure=launchSize, body=theme.paper2)
                     column position="absolute" inset=0 align-items="center" justify-content="center" opacity=(radioLoading ? 1 : 0) translate=(radioLoading || desktop ? "0px 0px" : `${48 - viewport.width / 2}px ${viewport.height / 2 - 52}px`) scale=(radioLoading ? 1 : 0.13) transition=(reduced ? "none" : "translate 640ms ease-in-out, scale 640ms ease-out, opacity 480ms ease-in"):
                       SimplexMark(active=false, tray=false, closedAt=-1000, calm=reduced, ink=theme.accent, hero=true, size=max(1, min(launchW * 0.84, desktop ? launchH * 0.84 : launchH * 0.92 - min(launchH * 0.3, max(76, barFieldH) + 40)) * 0.82))
-                scroll navigationKey=`${homeId}` id="radio-scroll" inert=radioLoading height="100%" overflow-x="hidden" overflow-y="auto" position="absolute" inset=0 --radio-clear=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(radioLoading || (!desktop && frontWindow != "home") ? 0 : 1):
-                  column width="100%" overflow-x="clip" align-items="center" padding-top=(desktop ? "48px" : "calc(env(safe-area-inset-top) + 6px)") padding-bottom=(page.platform == "android" ? (noticeOpen ? "calc(env(safe-area-inset-bottom) + 218px)" : "calc(env(safe-area-inset-bottom) + 154px)") : (noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)")) padding-left=20 padding-right=20 box-sizing="border-box":
-                    column width="100%" max-width=(wide ? 1080 : 700) gap=18:
-                      column gap=8 width="100%":
-                        column gap=8 width="100%":
-                          text "AUTORADIO" class=theme.read font-size=34 font-weight=700 letter-spacing=-0.3 color=theme.fg testId="radio-title" role="heading" aria-level=1
-                          text (offlineEdition ? status + " · Offline" : status) font-family="system-ui" font-size=14 color=(status == "Failed" ? theme.danger : theme.muted) testId="radio-status"
-                          if editionKey != "" && failed(editionResult) && !pending(editionResult):
-                            button "Retry saving for offline use" testId="retry-edition" press=retryEdition appearance="none" color=theme.accent min-height=44
-                        row justify-content="center" width="100%" aria-hidden=true pointer-events="none":
-                          svg viewBox="0 0 96 16" width=96 height=16 fill="none" pointer-events="none":
-                            // central four-petal Gzhel diamond rosette
-                            path d="M48 1.5 C50 4.2 50 5.8 48 7.4 C46 5.8 46 4.2 48 1.5 Z" fill=theme.accent
-                            path d="M48 14.5 C50 11.8 50 10.2 48 8.6 C46 10.2 46 11.8 48 14.5 Z" fill=theme.accent
-                            path d="M41.5 8 C44.2 6 45.8 6 47.4 8 C45.8 10 44.2 10 41.5 8 Z" fill=theme.accent
-                            path d="M54.5 8 C51.8 6 50.2 6 48.6 8 C50.2 10 51.8 10 54.5 8 Z" fill=theme.accent
-                            circle cx=48 cy=8 r=1.15 fill=theme.accent2
-                            // symmetric brushstroke leaves (shaded cobalt slip)
-                            path d="M38.5 6.6 C34.5 2.4 29 2.4 25.8 5.6 C29.8 6.6 34.4 7.1 38.5 6.6 Z" fill=theme.accent fill-opacity=0.68
-                            path d="M38.5 9.4 C34.5 13.6 29 13.6 25.8 10.4 C29.8 9.4 34.4 8.9 38.5 9.4 Z" fill=theme.accent fill-opacity=0.68
-                            path d="M57.5 6.6 C61.5 2.4 67 2.4 70.2 5.6 C66.2 6.6 61.6 7.1 57.5 6.6 Z" fill=theme.accent fill-opacity=0.68
-                            path d="M57.5 9.4 C61.5 13.6 67 13.6 70.2 10.4 C66.2 9.4 61.6 8.9 57.5 9.4 Z" fill=theme.accent fill-opacity=0.68
-                            // delicate sweeping porcelain tendrils and terminal dots
-                            path d="M23.5 8 C18.5 4.4 13 4.4 8 8" stroke=theme.accent2 stroke-width=1.15 stroke-linecap="round"
-                            path d="M19.5 8.2 C16.6 10.8 13.4 11.2 10.6 9.8" stroke=theme.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
-                            path d="M72.5 8 C77.5 4.4 83 4.4 88 8" stroke=theme.accent2 stroke-width=1.15 stroke-linecap="round"
-                            path d="M76.5 8.2 C79.4 10.8 82.6 11.2 85.4 9.8" stroke=theme.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
-                            circle cx=4 cy=8 r=1.2 fill=theme.accent2
-                            circle cx=92 cy=8 r=1.2 fill=theme.accent2
+                for home in stack(nav).filter(entry => entry.name == "home") key=home.id:
+                  if home.id == homeId:
+                    scroll navigationKey=`${home.id}` id="radio-scroll" inert=radioLoading height="100%" overflow-x="hidden" overflow-y="auto" position="absolute" inset=0 --radio-clear=(noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)") width="100%" testId="radio-page" opacity=(radioLoading || (!desktop && frontWindow != "home") ? 0 : 1):
+                      column width="100%" overflow-x="clip" align-items="center" padding-top=(desktop ? "48px" : "calc(env(safe-area-inset-top) + 6px)") padding-bottom=(page.platform == "android" ? (noticeOpen ? "calc(env(safe-area-inset-bottom) + 218px)" : "calc(env(safe-area-inset-bottom) + 154px)") : (noticeOpen ? "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 208px)" : "calc(max(10px, calc(env(safe-area-inset-bottom) - 20px)) + 144px)")) padding-left=20 padding-right=20 box-sizing="border-box":
+                        column width="100%" max-width=(wide ? 1080 : 700) gap=18:
+                          column gap=8 width="100%":
+                            column gap=8 width="100%":
+                              text "AUTORADIO" class=theme.read font-size=34 font-weight=700 letter-spacing=-0.3 color=theme.fg testId="radio-title" role="heading" aria-level=1
+                              text (offlineEdition ? status + " · Offline" : status) font-family="system-ui" font-size=14 color=(status == "Failed" ? theme.danger : theme.muted) testId="radio-status"
+                              if editionKey != "" && failed(editionResult) && !pending(editionResult):
+                                button "Retry saving for offline use" testId="retry-edition" press=retryEdition appearance="none" color=theme.accent min-height=44
+                            row justify-content="center" width="100%" aria-hidden=true pointer-events="none":
+                              svg viewBox="0 0 96 16" width=96 height=16 fill="none" pointer-events="none":
+                                // central four-petal Gzhel diamond rosette
+                                path d="M48 1.5 C50 4.2 50 5.8 48 7.4 C46 5.8 46 4.2 48 1.5 Z" fill=theme.accent
+                                path d="M48 14.5 C50 11.8 50 10.2 48 8.6 C46 10.2 46 11.8 48 14.5 Z" fill=theme.accent
+                                path d="M41.5 8 C44.2 6 45.8 6 47.4 8 C45.8 10 44.2 10 41.5 8 Z" fill=theme.accent
+                                path d="M54.5 8 C51.8 6 50.2 6 48.6 8 C50.2 10 51.8 10 54.5 8 Z" fill=theme.accent
+                                circle cx=48 cy=8 r=1.15 fill=theme.accent2
+                                // symmetric brushstroke leaves (shaded cobalt slip)
+                                path d="M38.5 6.6 C34.5 2.4 29 2.4 25.8 5.6 C29.8 6.6 34.4 7.1 38.5 6.6 Z" fill=theme.accent fill-opacity=0.68
+                                path d="M38.5 9.4 C34.5 13.6 29 13.6 25.8 10.4 C29.8 9.4 34.4 8.9 38.5 9.4 Z" fill=theme.accent fill-opacity=0.68
+                                path d="M57.5 6.6 C61.5 2.4 67 2.4 70.2 5.6 C66.2 6.6 61.6 7.1 57.5 6.6 Z" fill=theme.accent fill-opacity=0.68
+                                path d="M57.5 9.4 C61.5 13.6 67 13.6 70.2 10.4 C66.2 9.4 61.6 8.9 57.5 9.4 Z" fill=theme.accent fill-opacity=0.68
+                                // delicate sweeping porcelain tendrils and terminal dots
+                                path d="M23.5 8 C18.5 4.4 13 4.4 8 8" stroke=theme.accent2 stroke-width=1.15 stroke-linecap="round"
+                                path d="M19.5 8.2 C16.6 10.8 13.4 11.2 10.6 9.8" stroke=theme.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
+                                path d="M72.5 8 C77.5 4.4 83 4.4 88 8" stroke=theme.accent2 stroke-width=1.15 stroke-linecap="round"
+                                path d="M76.5 8.2 C79.4 10.8 82.6 11.2 85.4 9.8" stroke=theme.accent2 stroke-width=1.0 stroke-linecap="round" stroke-opacity=0.72
+                                circle cx=4 cy=8 r=1.2 fill=theme.accent2
+                                circle cx=92 cy=8 r=1.2 fill=theme.accent2
 
-                      if hasTrack && (frontFailed || failed(prepared)):
-                        column testId="radio-cannot" gap=8 padding=16 background-color=theme.paper2 border-radius=theme.radius:
-                          text "The public paper could not be loaded." font-family="system-ui" font-size=18 color=theme.fg
-                          button "Try again" appearance="none" press=retryRadio testId="radio-retry"
+                          if hasTrack && (frontFailed || failed(prepared)):
+                            column testId="radio-cannot" gap=8 padding=16 background-color=theme.paper2 border-radius=theme.radius:
+                              text "The public paper could not be loaded." font-family="system-ui" font-size=18 color=theme.fg
+                              button "Try again" appearance="none" press=retryRadio testId="radio-retry"
 
-                      column width="100%" position="relative" z-index=0:
-                        if colorField:
-                          PaintedField(tag="onair-field", layers=layers, measure=measure, body=theme.paper2)
-                          // Exact 2 Radio lights the same contour without a second brush wash.
-                          for bounds in layers.slice(0,1) key=bounds.id:
-                            box --field-extra=`${0 - bounds.offset * 2}px` testId="onair-bloom" position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true opacity=(playing && status == "On air" && !reduced && bounds.animated ? theme.bloom : 0) transition=(reduced || !bounds.animated ? "none" : theme.bloomTransition):
-                              svg testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox="0 0 4096 4096" preserveAspectRatio="none":
-                                for coat in layers key=coat.id:
-                                  path d=coat.scaled fill=coat.bloomFill
-                        else:
-                          box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius box-shadow=theme.shadow pointer-events="none"
-
-                        if hasTrack:
-                          column width="100%" padding=(wide ? 34 : 16) gap=8 min-height=396 box-sizing="border-box":
-                            if current.record != "" && current.show != "":
-                              text current.show.toUpperCase() font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.3 color=theme.accent testId="radio-onair-kind"
-                            if isVideo:
-                              text current.title class=theme.read font-size=22 font-weight=700 color=theme.fg
-                              if visibleVideo:
-                                box testId="video-slot" width="100%" max-width=696 align-self="center"
-                                button "Started" testId="youtube-started" display="none" press=videoStarted
-                                button "Paused" testId="youtube-paused" display="none" press=videoPaused
-                                button "Ended" testId="youtube-ended" display="none" press=videoEnded
-                                if watchLink != "":
-                                  link "Watch on YouTube ↗" href=watchLink target="_blank" rel="noopener noreferrer" color=theme.accent
+                          column width="100%" position="relative" z-index=0:
+                            if colorField:
+                              PaintedField(tag="onair-field", layers=layers, measure=measure, body=theme.paper2)
+                              // Exact 2 Radio lights the same contour without a second brush wash.
+                              for bounds in layers.slice(0,1) key=bounds.id:
+                                box --field-extra=`${0 - bounds.offset * 2}px` testId="onair-bloom" position="absolute" inset=0 z-index=-1 pointer-events="none" aria-hidden=true opacity=(playing && status == "On air" && !reduced && bounds.animated ? theme.bloom : 0) transition=(reduced || !bounds.animated ? "none" : theme.bloomTransition):
+                                  svg testId="field-contour" position="absolute" left=bounds.offset top=bounds.offset width=bounds.width height=bounds.height viewBox="0 0 4096 4096" preserveAspectRatio="none":
+                                    for coat in layers key=coat.id:
+                                      path d=coat.scaled fill=coat.bloomFill
                             else:
-                              button press=details(current) testId="radio-onair-cta" id="read-story" aria-label=(fullEpisode ? `Episode: ${current.title}` : `Read story: ${current.title}`) appearance="none" width="100%" min-height=44:
-                                row width="100%" gap=8 align-items="center" min-height=48:
-                                  text current.title id=`track-${current.clipVersion}-${current.articleRevision}` class=theme.read font-size=(wide ? 30 : 22) font-weight=700 line-height=1.18 line-clamp=2 flex=1 min-width=0 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
-                                  text "›" font-size=22 color=theme.muted aria-hidden=true
-                              // Progress line and transport
-                              column width="100%" height=44 justify-content="center" gap=6 resize=measureScrub pan=dragPosition panrelease=dropPosition pancancel=cancelPosition touch-action="pan-y" testId="radio-scrub" aria-label="Playback position":
-                                box width="100%" height=3 background-color=theme.rule border-radius=2 overflow="hidden":
-                                  box height=3 width=(scrubSeq == playSeq && clipLength > 0 ? `${min(100, max(0, scrubAt * 100 / clipLength))}%` : progressPct) background-color=theme.accent testId="radio-progress"
-                                row width="100%" justify-content="space-between":
-                                  text clock(scrubSeq == playSeq ? scrubAt : clampedElapsed) font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-elapsed"
-                                  text (clipLength > 0 ? `−${clock(scrubSeq == playSeq ? max(0, clipLength - scrubAt) : remaining)}` : "–:––") font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-remaining"
+                              box position="absolute" inset=0 z-index=-1 background-color=theme.paper2 border-width=1 border-style="solid" border-color=theme.rule border-radius=theme.radius box-shadow=theme.shadow pointer-events="none"
 
-                            row width="100%" align-items="center" gap=(scrubWidth < 310 ? 0 : 4) justify-content="space-between" testId="radio-transport":
-                              if cutReady && duration > 0 && status != "Finished" && status != "Failed":
-                                button press=jumpTo(elapsed - 15) testId="radio-backward" aria-label="Back 15 seconds" min-height=44 min-width=44 appearance="none":
-                                  text "−15s" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
-                              button press=togglePlay testId="radio-play" aria-label=playLabel appearance="none" min-height=48:
-                                row min-height=48 padding=(scrubWidth < 360 ? "0" : "0px 8px") align-items="center" gap=6:
-                                  if playing:
-                                    image "symbol:pause-fill" alt="" width=22 height=22 color=theme.accent
-                                  else:
-                                    image "symbol:play-fill" alt="" width=22 height=22 color=theme.accent
-                                  if scrubWidth >= 310 || !cutReady:
-                                    text (playing ? "Pause" : "Play") font-family="system-ui" font-size=15 font-weight=600 color=theme.accent aria-hidden=true
-                              if cutReady && duration > 0 && status != "Finished" && status != "Failed":
-                                button press=jumpTo(elapsed + 15) testId="radio-forward" aria-label="Forward 15 seconds" min-height=44 min-width=44 appearance="none":
-                                  text "+15s" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
-                              button press=nextTrack testId="radio-next" aria-label="Next" appearance="none" min-height=44 min-width=44:
-                                row min-height=44 justify-content="center" padding=(scrubWidth < 360 ? "0" : "0px 8px") align-items="center" gap=6:
-                                  svg viewBox="0 0 20 20" width=18 height=18 fill=theme.fg aria-hidden=true:
-                                    path d="M3 3L14 10L3 17Z M14 3H17V17H14Z"
-                                  if scrubWidth >= 310 || !cutReady:
-                                    text "Next" font-family="system-ui" font-size=15 font-weight=600 color=theme.fg aria-hidden=true
-                              if !isVideo:
-                                button press=toggleSpeed aria-expanded=speedOpen testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
-                                  text `${shownRate}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
+                            if hasTrack:
+                              column width="100%" padding=(wide ? 34 : 16) gap=8 min-height=396 box-sizing="border-box":
+                                if current.record != "" && current.show != "":
+                                  text current.show.toUpperCase() font-family="system-ui" font-size=12 font-weight=700 letter-spacing=1.3 color=theme.accent testId="radio-onair-kind"
+                                if isVideo:
+                                  text current.title class=theme.read font-size=22 font-weight=700 color=theme.fg
+                                  if visibleVideo:
+                                    box testId="video-slot" width="100%" max-width=696 align-self="center"
+                                    button "Started" testId="youtube-started" display="none" press=videoStarted
+                                    button "Paused" testId="youtube-paused" display="none" press=videoPaused
+                                    button "Ended" testId="youtube-ended" display="none" press=videoEnded
+                                    if watchLink != "":
+                                      link "Watch on YouTube ↗" href=watchLink target="_blank" rel="noopener noreferrer" color=theme.accent
+                                else:
+                                  button press=details(current) testId="radio-onair-cta" id="read-story" aria-label=(fullEpisode ? `Episode: ${current.title}` : `Read story: ${current.title}`) appearance="none" width="100%" min-height=44:
+                                    row width="100%" gap=8 align-items="center" min-height=48:
+                                      text current.title id=`track-${current.clipVersion}-${current.articleRevision}` class=theme.read font-size=(wide ? 30 : 22) font-weight=700 line-height=1.18 line-clamp=2 flex=1 min-width=0 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
+                                      text "›" font-size=22 color=theme.muted aria-hidden=true
+                                  // Progress line and transport
+                                  column width="100%" height=44 justify-content="center" gap=6 resize=measureScrub pan=dragPosition panrelease=dropPosition pancancel=cancelPosition touch-action="pan-y" testId="radio-scrub" aria-label="Playback position":
+                                    box width="100%" height=3 background-color=theme.rule border-radius=2 overflow="hidden":
+                                      box height=3 width=(scrubSeq == playSeq && clipLength > 0 ? `${min(100, max(0, scrubAt * 100 / clipLength))}%` : progressPct) background-color=theme.accent testId="radio-progress"
+                                    row width="100%" justify-content="space-between":
+                                      text clock(scrubSeq == playSeq ? scrubAt : clampedElapsed) font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-elapsed"
+                                      text (clipLength > 0 ? `−${clock(scrubSeq == playSeq ? max(0, clipLength - scrubAt) : remaining)}` : "–:––") font-family="ui-monospace" font-size=12 color=theme.muted testId="radio-remaining"
 
-                            if speedOpen && !isVideo:
-                              row gap=6 width="100%" align-items="center" testId="radio-speed-drawer":
-                                button "−" press=changeRate(speed - 0.05) disabled=(speed <= 0.5) appearance="none" aria-label="Slower" testId="radio-speed-down" width=44 height=44 color=theme.fg font-size=22
-                                column flex=1 min-width=0 height=44 justify-content="center" resize=rateSize pan=dragRate panrelease=commitRate pancancel=cancelRate touch-action="pan-y" testId="radio-speed-slider" aria-label="Drag to change playback speed":
-                                  row width="100%" align-items="center":
-                                    box width=`${(shownRate - 0.5) * 40}%` height=4 background-color=theme.accent
-                                    box width=4 height=20 background-color=theme.accent margin-left=-2
-                                    box flex=1 height=4 background-color=theme.rule
-                                button "+" press=changeRate(speed + 0.05) disabled=(speed >= 3) appearance="none" aria-label="Faster" testId="radio-speed-up" width=44 height=44 color=theme.fg font-size=22
-                                button "1×" press=changeRate(1) disabled=(speed == 1) appearance="none" aria-label="Normal speed" testId="radio-speed-reset" width=44 height=44 color=(speed == 1 ? theme.muted : theme.accent)
-                            if current.imageUrl != "":
-                              image current.imageUrl testId="radio-visual-stage" width="100%" height=(viewport.height < 620 ? 124 : wide ? 220 : 164) object-fit="contain" aria-label=(current.imageAlt == "" ? current.title : current.imageAlt)
-                              if current.imageCredit != "":
-                                text current.imageCredit font-size=13 color=theme.muted testId="radio-visual-credit"
-                            if current.quote != "":
-                              text current.quote class=theme.read font-size=(wide ? 19 : 17) line-height=1.54 color=theme.fg testId="radio-onair-sentence"
+                                row width="100%" align-items="center" gap=(scrubWidth < 310 ? 0 : 4) justify-content="space-between" testId="radio-transport":
+                                  if cutReady && duration > 0 && status != "Finished" && status != "Failed":
+                                    button press=jumpTo(elapsed - 15) testId="radio-backward" aria-label="Back 15 seconds" min-height=44 min-width=44 appearance="none":
+                                      text "−15s" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
+                                  button press=togglePlay testId="radio-play" aria-label=playLabel appearance="none" min-height=48:
+                                    row min-height=48 padding=(scrubWidth < 360 ? "0" : "0px 8px") align-items="center" gap=6:
+                                      if playing:
+                                        image "symbol:pause-fill" alt="" width=22 height=22 color=theme.accent
+                                      else:
+                                        image "symbol:play-fill" alt="" width=22 height=22 color=theme.accent
+                                      if scrubWidth >= 310 || !cutReady:
+                                        text (playing ? "Pause" : "Play") font-family="system-ui" font-size=15 font-weight=600 color=theme.accent aria-hidden=true
+                                  if cutReady && duration > 0 && status != "Finished" && status != "Failed":
+                                    button press=jumpTo(elapsed + 15) testId="radio-forward" aria-label="Forward 15 seconds" min-height=44 min-width=44 appearance="none":
+                                      text "+15s" font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
+                                  button press=nextTrack testId="radio-next" aria-label="Next" appearance="none" min-height=44 min-width=44:
+                                    row min-height=44 justify-content="center" padding=(scrubWidth < 360 ? "0" : "0px 8px") align-items="center" gap=6:
+                                      svg viewBox="0 0 20 20" width=18 height=18 fill=theme.fg aria-hidden=true:
+                                        path d="M3 3L14 10L3 17Z M14 3H17V17H14Z"
+                                      if scrubWidth >= 310 || !cutReady:
+                                        text "Next" font-family="system-ui" font-size=15 font-weight=600 color=theme.fg aria-hidden=true
+                                  if !isVideo:
+                                    button press=toggleSpeed aria-expanded=speedOpen testId="radio-speed" aria-label=(speed == 1 ? "Playback speed: normal. Change speed" : `Playback speed: ${speed} times. Change speed`) min-height=44 min-width=44 appearance="none":
+                                      text `${shownRate}×` font-family="system-ui" font-size=14 font-weight=600 color=theme.accent aria-hidden=true
 
-                            if status == "Starting" && !isVideo:
-                              text "Starting playback…" font-family="system-ui" font-size=13 color=theme.muted role="status" testId="radio-starting"
-                            if status == "Failed":
-                              row gap=10 align-items="center" width="100%":
-                                text (error != "" ? `Cannot play this item: ${error}` : "Cannot play this item.") font-family="system-ui" font-size=13 color=theme.danger role="status" testId="radio-error" flex=1
-                                button "Try again" appearance="none" press=retryTrack testId="radio-retry-track"
-                              if current.record != "" && !fullEpisode:
-                                button (current.dek == "" ? "Play headline" : "Play summary") appearance="none" press=readSummary testId="radio-read-summary"
-                        else:
-                          column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
-                            if frontFailed || failed(prepared):
-                              text "Public listening is unavailable right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-empty"
-                              button "Try again" appearance="none" press=retryRadio testId="radio-retry" color=theme.accent min-height=44
-                            elif !radioLoading:
-                              text "There are no front-page stories right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-no-overlap"
+                                if speedOpen && !isVideo:
+                                  row gap=6 width="100%" align-items="center" testId="radio-speed-drawer":
+                                    button "−" press=changeRate(speed - 0.05) disabled=(speed <= 0.5) appearance="none" aria-label="Slower" testId="radio-speed-down" width=44 height=44 color=theme.fg font-size=22
+                                    column flex=1 min-width=0 height=44 justify-content="center" resize=rateSize pan=dragRate panrelease=commitRate pancancel=cancelRate touch-action="pan-y" testId="radio-speed-slider" aria-label="Drag to change playback speed":
+                                      row width="100%" align-items="center":
+                                        box width=`${(shownRate - 0.5) * 40}%` height=4 background-color=theme.accent
+                                        box width=4 height=20 background-color=theme.accent margin-left=-2
+                                        box flex=1 height=4 background-color=theme.rule
+                                    button "+" press=changeRate(speed + 0.05) disabled=(speed >= 3) appearance="none" aria-label="Faster" testId="radio-speed-up" width=44 height=44 color=theme.fg font-size=22
+                                    button "1×" press=changeRate(1) disabled=(speed == 1) appearance="none" aria-label="Normal speed" testId="radio-speed-reset" width=44 height=44 color=(speed == 1 ? theme.muted : theme.accent)
+                                if current.imageUrl != "":
+                                  image current.imageUrl testId="radio-visual-stage" width="100%" height=(viewport.height < 620 ? 124 : wide ? 220 : 164) object-fit="contain" aria-label=(current.imageAlt == "" ? current.title : current.imageAlt)
+                                  if current.imageCredit != "":
+                                    text current.imageCredit font-size=13 color=theme.muted testId="radio-visual-credit"
+                                if current.quote != "":
+                                  text current.quote class=theme.read font-size=(wide ? 19 : 17) line-height=1.54 color=theme.fg testId="radio-onair-sentence"
 
-                      column width="calc(100% + 16px)" margin-left="-8px" gap=0 position="relative" z-index=0 box-sizing="border-box":
-                        if colorField:
-                          PaintedField(tag="radio-queue-card", layers=queueLayers, measure=queueSize, body=theme.paper2)
-                        row width="100%" height=44 align-items="center" gap=4 role="group" aria-label="Radio queue" testId="radio-axis":
-                          button press=selectQueue aria-label=(upcoming.length > 0 ? `Go to Up next · ${upcoming.length}` : "Go to Up next") testId="radio-axis-prev" aria-pressed=(!showingHeard) flex=1 min-width=0 height=44 appearance="none" text-align="right":
-                            text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(showingHeard ? theme.muted : theme.fg) testId="radio-up-next"
-                          box testId="radio-axis-ornament" position="relative" overflow="clip" width=(viewport.width < 370 ? 38 : 64) height=20 pointer-events="none" aria-hidden=true:
-                            box position="absolute" inset=0 scale=(1 + 0.08 * reveal) transition=(reduced || axisTravel > 0 ? "none" : theme.diamondReturn):
-                              svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                path d="M36 4 L40.5 10 L36 16 L31.5 10 Z" fill=theme.accent fill-opacity=0.82
-                            box position="absolute" inset=0:
-                              svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                path d="M36 3 C37.8 5.2 37.8 6.8 36 8.4 C34.2 6.8 34.2 5.2 36 3 Z" fill=theme.accent
-                                path d="M36 17 C37.8 14.8 37.8 13.2 36 11.6 C34.2 13.2 34.2 14.8 36 17 Z" fill=theme.accent
-                                path d="M30.5 10 C33.2 8 34.8 8 36.4 10 C34.8 12 33.2 12 30.5 10 Z" fill=theme.accent2 fill-opacity=0.78
-                                path d="M41.5 10 C38.8 8 37.2 8 35.6 10 C37.2 12 38.8 12 41.5 10 Z" fill=theme.accent2 fill-opacity=0.78
-                                circle cx=36 cy=10 r=1.2 fill=theme.accent2
-                            box position="absolute" inset=0 opacity=(fromHeard ? 0.68 : 0.22) translate=`${wingLeft * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
-                              svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=theme.accent2
-                            box position="absolute" inset=0 opacity=(fromHeard ? 1 : 0.25) translate=`${wingLeft * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
-                              svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                circle cx=5 cy=10 r=1.6 fill=(fromHeard ? theme.accent : theme.accent2)
-                            box position="absolute" inset=0 opacity=(!fromHeard ? 0.68 : 0.22) translate=`${wingRight * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
-                              svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=theme.accent2
-                            box position="absolute" inset=0 opacity=(!fromHeard ? 1 : 0.25) translate=`${wingRight * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
-                              svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
-                                circle cx=67 cy=10 r=1.6 fill=(!fromHeard ? theme.accent : theme.accent2)
-                          button press=selectHeard aria-label=(heard.length > 0 ? `Go to Heard · ${heard.length}` : "Go to Heard") testId="radio-axis-next" aria-pressed=showingHeard flex=1 min-width=0 height=44 appearance="none":
-                            row height=44 align-items="center" gap=4:
-                              text "HEARD" font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(showingHeard ? theme.fg : theme.muted) testId="radio-heard"
-                              if heard.length > 0:
-                                text "·" color=theme.muted
-                              text `${heard.length}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 color=(showingHeard ? theme.fg : theme.muted) opacity=(heard.length > 0 ? 1 : 0) testId="radio-heard-count"
-                          if upcoming.length > 7 && showingHeard:
-                            box width=54 flex-shrink=0
-                          elif upcoming.length > 7:
-                            button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll width=54 flex-shrink=0 padding=0 min-height=44 appearance="none" font-size="-exact-caption2" font-weight=600 color=theme.accent
-                        scroll id="radio-panes" height=axisHeight transition=(!axisInteracted || reduced || returnFocus ? "none" : "height 200ms ease") --panes-scroll=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
-                          row width="100%" align-items="flex-start" flex-shrink=0:
-                            column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
-                              column width="100%" resize=sizeUpcoming flex-shrink=0 inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":
-                                if upcoming.length == 0 && hasTrack:
-                                  button "Browse Paper" focus=claimWindowControl press=browsePaper disabled=(frontWindow != "home") id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
-                                column width="100%" padding="12px 0" box-sizing="border-box":
-                                  list id="radio-next" testId="radio-next-list" listStyle="none" virtualized=true estimated-item-height=54 reorderdrop=radioDrop width="100%" height=(shownRows.length * 54):
-                                    for item, n in shownRows key=item.id:
-                                      row width="100%" align-items="center" height=54 gap=4 padding="0px 4px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
-                                        text `${n + 1}` width=16 flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
-                                        button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
-                                          column width="100%" gap=2 align-items="flex-start":
-                                            if item.record != "":
-                                              text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
-                                              text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=1
-                                            else:
-                                              text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=2
-                                        row flex-shrink=0 align-items="center":
-                                          button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("youtube:") ? `Open YouTube in Shows for ${item.title}` : item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
-                                            text "›" font-size=22 color=theme.muted aria-hidden=true
-                                          button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
-                                            row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
-                                              svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:
-                                                path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
-                                          box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${n}` aria-label=`Drag ${item.title} to reorder` width=44 height=44 display="flex" align-items="center" justify-content="center":
-                                            image "symbol:reorder" alt="" width=20 height=20 color=theme.muted
+                                if status == "Starting" && !isVideo:
+                                  text "Starting playback…" font-family="system-ui" font-size=13 color=theme.muted role="status" testId="radio-starting"
+                                if status == "Failed":
+                                  row gap=10 align-items="center" width="100%":
+                                    text (error != "" ? `Cannot play this item: ${error}` : "Cannot play this item.") font-family="system-ui" font-size=13 color=theme.danger role="status" testId="radio-error" flex=1
+                                    button "Try again" appearance="none" press=retryTrack testId="radio-retry-track"
+                                  if current.record != "" && !fullEpisode:
+                                    button (current.dek == "" ? "Play headline" : "Play summary") appearance="none" press=readSummary testId="radio-read-summary"
+                            else:
+                              column width="100%" padding=(wide ? 34 : 22) gap=10 box-sizing="border-box":
+                                if frontFailed || failed(prepared):
+                                  text "Public listening is unavailable right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-empty"
+                                  button "Try again" appearance="none" press=retryRadio testId="radio-retry" color=theme.accent min-height=44
+                                elif !radioLoading:
+                                  text "There are no front-page stories right now." font-family="system-ui" font-size=20 color=theme.fg testId="radio-no-overlap"
 
-                            column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
-                              column width="100%" resize=sizeHeard flex-shrink=0 inert=(!showingHeard) gap=0 min-height=(heard.length == 0 ? 64 : 0) testId="radio-heard-section":
-                                if heard.length == 0:
-                                  text "Nothing heard yet." font-family="system-ui" font-size=14 color=theme.muted testId="radio-heard-empty"
-                                if heard.length > 0:
-                                  column width="100%" box-sizing="border-box" padding=(colorField ? "12px 0" : "4px 14px") gap=0:
-                                    for item, n in heard key=item.id:
-                                      row width="100%" align-items="center" gap=8 padding="0px 6px" min-height=52 box-sizing="border-box" testId=`radio-heard-${n}`:
-                                        button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`${item.record.startsWith("youtube:") ? "YouTube" : item.record.startsWith("episode:") ? "Episode" : "Read story"}: ${item.title}${item.record == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
-                                          row width="100%" min-height=52 align-items="center" gap=8 pointer-events="none":
-                                            column flex=1 min-width=0 gap=2 align-items="flex-start":
-                                              if item.record != "" && item.show != "":
-                                                text item.show testId=`heard-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=theme.muted line-clamp=1
-                                              text item.title class=theme.read font-size="-exact-subheadline" font-weight=600 width="100%" text-align="left" color=theme.fg line-clamp=1
-                                            svg viewBox="0 0 16 16" width=16 height=16 aria-hidden=true pointer-events="none":
-                                              path d="M5 2 L11 8 L5 14 L4 13 L9 8 L4 3 Z" fill=theme.muted
-                                        button press=replayHeard(item) testId=`radio-heard-play-${n}` aria-label=`Replay ${item.title}` width=44 height=52 appearance="none" padding=0:
-                                          image "symbol:play-fill" alt="" width=18 height=18 color=theme.accent
+                          column width="calc(100% + 16px)" margin-left="-8px" gap=0 position="relative" z-index=0 box-sizing="border-box":
+                            if colorField:
+                              PaintedField(tag="radio-queue-card", layers=queueLayers, measure=queueSize, body=theme.paper2)
+                            row width="100%" height=44 align-items="center" gap=4 role="group" aria-label="Radio queue" testId="radio-axis":
+                              button press=selectQueue aria-label=(upcoming.length > 0 ? `Go to Up next · ${upcoming.length}` : "Go to Up next") testId="radio-axis-prev" aria-pressed=(!showingHeard) flex=1 min-width=0 height=44 appearance="none" text-align="right":
+                                text (upcoming.length > 0 ? `UP NEXT · ${upcoming.length}` : "UP NEXT") font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(showingHeard ? theme.muted : theme.fg) testId="radio-up-next"
+                              box testId="radio-axis-ornament" position="relative" overflow="clip" width=(viewport.width < 370 ? 38 : 64) height=20 pointer-events="none" aria-hidden=true:
+                                box position="absolute" inset=0 scale=(1 + 0.08 * reveal) transition=(reduced || axisTravel > 0 ? "none" : theme.diamondReturn):
+                                  svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                    path d="M36 4 L40.5 10 L36 16 L31.5 10 Z" fill=theme.accent fill-opacity=0.82
+                                box position="absolute" inset=0:
+                                  svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                    path d="M36 3 C37.8 5.2 37.8 6.8 36 8.4 C34.2 6.8 34.2 5.2 36 3 Z" fill=theme.accent
+                                    path d="M36 17 C37.8 14.8 37.8 13.2 36 11.6 C34.2 13.2 34.2 14.8 36 17 Z" fill=theme.accent
+                                    path d="M30.5 10 C33.2 8 34.8 8 36.4 10 C34.8 12 33.2 12 30.5 10 Z" fill=theme.accent2 fill-opacity=0.78
+                                    path d="M41.5 10 C38.8 8 37.2 8 35.6 10 C37.2 12 38.8 12 41.5 10 Z" fill=theme.accent2 fill-opacity=0.78
+                                    circle cx=36 cy=10 r=1.2 fill=theme.accent2
+                                box position="absolute" inset=0 opacity=(fromHeard ? 0.68 : 0.22) translate=`${wingLeft * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
+                                  svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                    path d="M30 10 C26.5 6.4 20.5 6.4 17 10 C20.5 13.6 26.5 13.6 30 10 Z" fill=theme.accent2
+                                box position="absolute" inset=0 opacity=(fromHeard ? 1 : 0.25) translate=`${wingLeft * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
+                                  svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                    circle cx=5 cy=10 r=1.6 fill=(fromHeard ? theme.accent : theme.accent2)
+                                box position="absolute" inset=0 opacity=(!fromHeard ? 0.68 : 0.22) translate=`${wingRight * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
+                                  svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                    path d="M42 10 C45.5 6.4 51.5 6.4 55 10 C51.5 13.6 45.5 13.6 42 10 Z" fill=theme.accent2
+                                box position="absolute" inset=0 opacity=(!fromHeard ? 1 : 0.25) translate=`${wingRight * (viewport.width < 370 ? 38 : 64) / 72}px 0px` transition=(reduced || axisTravel > 0 ? "none" : theme.wingReturn):
+                                  svg viewBox="0 0 72 20" width="100%" height="100%" fill="none" aria-hidden=true:
+                                    circle cx=67 cy=10 r=1.6 fill=(!fromHeard ? theme.accent : theme.accent2)
+                              button press=selectHeard aria-label=(heard.length > 0 ? `Go to Heard · ${heard.length}` : "Go to Heard") testId="radio-axis-next" aria-pressed=showingHeard flex=1 min-width=0 height=44 appearance="none":
+                                row height=44 align-items="center" gap=4:
+                                  text "HEARD" font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 color=(showingHeard ? theme.fg : theme.muted) testId="radio-heard"
+                                  if heard.length > 0:
+                                    text "·" color=theme.muted
+                                  text `${heard.length}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 color=(showingHeard ? theme.fg : theme.muted) opacity=(heard.length > 0 ? 1 : 0) testId="radio-heard-count"
+                              if upcoming.length > 7 && showingHeard:
+                                box width=54 flex-shrink=0
+                              elif upcoming.length > 7:
+                                button (radioAll ? "Fewer" : `All · ${upcoming.length}`) press=toggleAll testId="radio-next-all" aria-expanded=radioAll width=54 flex-shrink=0 padding=0 min-height=44 appearance="none" font-size="-exact-caption2" font-weight=600 color=theme.accent
+                            scroll id="radio-panes" height=axisHeight transition=(!axisInteracted || reduced || returnFocus ? "none" : "height 200ms ease") --panes-scroll=(reduced || returnFocus ? "auto" : "smooth") testId="radio-axis-view" width="100%" resize=sizeAxis scroll=axisScrolled overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollbar-width="none" flex-shrink=0:
+                              row width="100%" align-items="flex-start" flex-shrink=0:
+                                column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
+                                  column width="100%" resize=sizeUpcoming flex-shrink=0 inert=showingHeard gap=(colorField ? 0 : 10) testId="radio-queue":
+                                    if upcoming.length == 0 && hasTrack:
+                                      button "Browse Paper" focus=claimWindowControl press=browsePaper disabled=(frontWindow != "home") id="browse-paper" testId="radio-browse-paper" min-height=44 color=theme.accent appearance="none"
+                                    column width="100%" padding="12px 0" box-sizing="border-box":
+                                      list id="radio-next" testId="radio-next-list" listStyle="none" virtualized=true estimated-item-height=54 reorderdrop=radioDrop width="100%" height=(shownRows.length * 54):
+                                        for item, n in shownRows key=item.id:
+                                          row width="100%" align-items="center" height=54 gap=4 padding="0px 4px" box-sizing="border-box" background-color=(colorField ? "transparent" : theme.paper2) border-width=(colorField ? 0 : 1) border-style="solid" border-color=theme.rule border-radius=(colorField ? 0 : theme.radius) testId=`radio-next-${n}`:
+                                            text `${n + 1}` width=16 flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
+                                            button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
+                                              column width="100%" gap=2 align-items="flex-start":
+                                                if item.record != "":
+                                                  text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
+                                                  text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=1
+                                                else:
+                                                  text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=2
+                                            row flex-shrink=0 align-items="center":
+                                              button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("youtube:") ? `Open YouTube in Shows for ${item.title}` : item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
+                                                text "›" font-size=22 color=theme.muted aria-hidden=true
+                                              button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
+                                                row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
+                                                  svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:
+                                                    path d="M5 6.5 L6.5 5 L12 10.5 L17.5 5 L19 6.5 L13.5 12 L19 17.5 L17.5 19 L12 13.5 L6.5 19 L5 17.5 L10.5 12 Z"
+                                              box reorderFor="radio-next" touch-action="none" testId=`radio-next-grip-${n}` aria-label=`Drag ${item.title} to reorder` width=44 height=44 display="flex" align-items="center" justify-content="center":
+                                                image "symbol:reorder" alt="" width=20 height=20 color=theme.muted
+
+                                column width="100%" flex-shrink=0 position="relative" scroll-snap-align="start":
+                                  column width="100%" resize=sizeHeard flex-shrink=0 inert=(!showingHeard) gap=0 min-height=(heard.length == 0 ? 64 : 0) testId="radio-heard-section":
+                                    if heard.length == 0:
+                                      text "Nothing heard yet." font-family="system-ui" font-size=14 color=theme.muted testId="radio-heard-empty"
+                                    if heard.length > 0:
+                                      column width="100%" box-sizing="border-box" padding=(colorField ? "12px 0" : "4px 14px") gap=0:
+                                        for item, n in heard key=item.id:
+                                          row width="100%" align-items="center" gap=8 padding="0px 6px" min-height=52 box-sizing="border-box" testId=`radio-heard-${n}`:
+                                            button press=readRadioRow(item) testId=`radio-heard-read-${n}` id=`heard-read-${item.id}` aria-label=`${item.record.startsWith("youtube:") ? "YouTube" : item.record.startsWith("episode:") ? "Episode" : "Read story"}: ${item.title}${item.record == "" ? "" : " · " + item.show}. Played` appearance="none" flex=1 min-height=52 padding=0 text-align="left" min-width=0:
+                                              row width="100%" min-height=52 align-items="center" gap=8 pointer-events="none":
+                                                column flex=1 min-width=0 gap=2 align-items="flex-start":
+                                                  if item.record != "" && item.show != "":
+                                                    text item.show testId=`heard-kind-${n}` font-family="system-ui" font-size="-exact-caption2" font-weight=600 letter-spacing=0.8 text-transform="uppercase" width="100%" color=theme.muted line-clamp=1
+                                                  text item.title class=theme.read font-size="-exact-subheadline" font-weight=600 width="100%" text-align="left" color=theme.fg line-clamp=1
+                                                svg viewBox="0 0 16 16" width=16 height=16 aria-hidden=true pointer-events="none":
+                                                  path d="M5 2 L11 8 L5 14 L4 13 L9 8 L4 3 Z" fill=theme.muted
+                                            button press=replayHeard(item) testId=`radio-heard-play-${n}` aria-label=`Replay ${item.title}` width=44 height=52 appearance="none" padding=0:
+                                              image "symbol:play-fill" alt="" width=18 height=18 color=theme.accent
+                  else:
+                    box navigationKey=`${home.id}` position="absolute" inset=0 opacity=0 inert=true pointer-events="none" aria-hidden=true
 
             for e in stack(nav).filter(entry => entry.name == "reader" || entry.name == "shows" || entry.name == "paper") key=e.id:
               if (e.name != "reader" || e.id == readerEntryId && closedReaders.indexOf(e.id) < 0) && (e.name != "paper" || (e.id == paperEntryId && !paperClosed)) && (e.name != "shows" || showsOpen && e.id == showsEntryId):
@@ -4665,6 +4669,8 @@ component App:
                             button "Copy content" press=copyRevisionText testId="reader-copy-text" appearance="none" width="100%" height=44 text-align="left" font-family="system-ui" font-size=16 font-weight=600 color=theme.accent
                           if page.canShare:
                             button "Share…" press=shareRevision aria-label="Open system share sheet" testId="reader-share-system" appearance="none" width="100%" height=44 text-align="left" font-family="system-ui" font-size=16 font-weight=600 color=theme.accent
+              else:
+                box navigationKey=`${e.id}` position="absolute" inset=0 opacity=0 inert=true pointer-events="none" aria-hidden=true
 
             if deskOpen:
               DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=appW, screenH=(desktop && noticeOpen && !showLanding && !readerOpen && !paperOpen ? appH - 76 : appH), address="Choir Desk", title="Choir Desk", desktop=desktop, active=(frontWindow == "Choir Desk"), shown=(desktop || frontWindow == "Choir Desk"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
