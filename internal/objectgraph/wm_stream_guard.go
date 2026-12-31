@@ -13,16 +13,14 @@ var (
 )
 
 type streamGuard struct {
-	slot        chan struct{}
 	newCheck    func() func() error
 	poll, stall time.Duration
 }
 
 // SetStreamGuard installs the file owner's per-transaction WAL monitor before
-// sharing this reader. Only guarded, incrementally decoded scans get their own
-// slot. Materializing snapshots remain serialized behind snapshotSem.
+// sharing this reader. All full snapshots share snapshotSem.
 func (s *SQLStore) SetStreamGuard(newCheck func() func() error) {
-	s.stream = &streamGuard{slot: make(chan struct{}, 1), newCheck: newCheck, poll: time.Second, stall: time.Minute}
+	s.stream = &streamGuard{newCheck: newCheck, poll: time.Second, stall: time.Minute}
 }
 
 func (b *ScopedBackend) GuardedStream() bool {

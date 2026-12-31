@@ -566,13 +566,9 @@ func (s *SQLStore) acquireSnapshotSlot(ctx context.Context) (func(), error) {
 	if s.snapshotSem == nil {
 		s.snapshotSem = make(chan struct{}, 1)
 	}
-	return acquireReadSlot(ctx, s.snapshotSem)
-}
-
-func acquireReadSlot(ctx context.Context, slot chan struct{}) (func(), error) {
 	select {
-	case slot <- struct{}{}:
-		return func() { <-slot }, nil
+	case s.snapshotSem <- struct{}{}:
+		return func() { <-s.snapshotSem }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

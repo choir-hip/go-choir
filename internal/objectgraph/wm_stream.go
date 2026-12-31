@@ -80,13 +80,7 @@ func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer st
 		}
 		log.Printf("objectgraph: scope body scan rows=%d elapsed=%s success=%t slot_wait=%s phase=%s outcome=%s", count, time.Since(start).Round(time.Millisecond), phase == "done" && result == nil, slotWait.Round(time.Millisecond), phase, outcome)
 	}()
-	var release func()
-	var err error
-	if s.stream != nil {
-		release, err = acquireReadSlot(ctx, s.stream.slot)
-	} else {
-		release, err = s.acquireSnapshotSlot(ctx)
-	}
+	release, err := s.acquireSnapshotSlot(ctx)
 	slotWait = time.Since(start)
 	if err != nil {
 		return err

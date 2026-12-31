@@ -97,3 +97,8 @@ filtered reader, an extended beat budget and reload after repeated writes
 to one key. Keep distinct writes bounded. Prove concurrent writer isolation
 and retry with separate SQLite pools. Live throughput, memory during overlap,
 write mix and WAL growth over a full pass remain unknown.
+
+Review correction. The guarded reader also builds a full in-memory map.
+The separate slot would defeat the one-materialization OOM safeguard.
+Fail if another large filtered read enters during the scan. A waiter
+can time out on its own deadline. Verify point reads remain independent.

@@ -172,10 +172,13 @@ func TestGuardedStream(t *testing.T) {
 			}
 			err := run(c, func(o Object) error {
 				if mode == "success" {
-					short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+					short, stop := context.WithTimeout(ctx, 10*time.Millisecond)
 					defer stop()
 					_, e := reader.ReadObjectSnapshotFiltered(short, "o", "c", []ObjectKind{k}, nil)
-					return e
+					if !errors.Is(e, context.DeadlineExceeded) {
+						t.Fatalf("filtered snapshot overlapped stream: %v", e)
+					}
+					return nil
 				}
 				if mode == "pressure" {
 					pressure.Store(true)
