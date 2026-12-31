@@ -47,6 +47,7 @@ type PublishedStoryBlocksResponse struct {
 	SourceKind           string                `json:"source_kind"`
 	PublicationID        string                `json:"publication_id"`
 	PublicationVersionID string                `json:"publication_version_id"`
+	SourceDocID          string                `json:"source_doc_id,omitempty"`
 	ManifestHash         string                `json:"manifest_hash"`
 	Revision             int                   `json:"revision"`
 	RoutePath            string                `json:"route_path"`
@@ -318,6 +319,7 @@ func (s *Service) ReadPublishedStoryBlocks(ctx context.Context, q PublishedStory
 		SourceKind:           "publication_version",
 		PublicationID:        story.meta.PublicationID,
 		PublicationVersionID: story.versionCanonicalID,
+		SourceDocID:          story.meta.SourceDocID,
 		ManifestHash:         story.meta.ManifestHash,
 		Revision:             story.meta.Revision,
 		RoutePath:            story.routePath,

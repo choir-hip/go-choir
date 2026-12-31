@@ -14,6 +14,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/researchtools"
 	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
@@ -33,7 +34,7 @@ const (
 	maxPeerSubbeatCastsPerHostRound = 3
 	researchSubbeatRelatedMax       = 10
 
-	subbeatResearchInboxPrompt = "Your inbox has a host or peer research assignment for your persistent subbeat Research desk: read it with choir.Records() (each record has seq, kind, from, objective and body; a host subbeat assignment Cast carries assignment_id, subbeat, question, optional candidate_story_id and verified evidence capture_ids; a peer subbeat Cast from research:subbeat:<peer> asks for cross-subbeat context through the four-stroke protocol). The first message normally opens with your continuing beat 3-cast (pastcast/nowcast/forecast) and a corpus brief for the assigned question and evidence, or a sentence saying why there is none; if neither is there, search the corpus yourself first. The brief also carries a [Related stories (BM25 + graph + vector)] list of published stories found by BM25 keywords, object-graph clustering and the vector database: inspect any story's full content with choir.ReadStory(ref, maxChars) (publication_id, doc_id or /pub/texture/... route) and run choir.RelatedStories(query, seedRefs, limit) for more. Start from what the brief holds, read every assigned and cited capture with choir.ReadCapture(capture_id), read individual factors of peer or story 3-casts when helpful with choir.ReadDeskCast(desk_id, \"pastcast\"|\"nowcast\"|\"forecast\"), search this computer's corpus (including published Textures at exact revisions) with choir.SearchWireCorpus and choir.Read(read_url) for what the brief lacks, then search the web with choir.SearchAll only for what the corpus lacks, and read every page before citing it. If an existing live story already covers this same underlying incident, return action \"existing\" with its story_id (and read its full content with choir.ReadStory first) instead of recommending a duplicate; only return action \"new\" for a genuinely distinct incident, and cite relevant prior stories for transclusion when writing. When a development spans another subbeat and you need context from that beat, you may coordinate with peer subbeat Research desks (research:subbeat:<other_slug>) through the four-stroke protocol using choir.Cast with an explicit forecast probability and question, and reply to peer Casts with a sourced choir.ReportPacket(r.From, packet, \"\"). There is no direct story write here: this run happens before any open or feed, so investigate and recommend only. You must never open or feed a story, and never edit, draft or manage a story or document, and do not try to; you have no such authority. For a host assignment, return a sourced final recommendation to the host assignment's own inbox in r.From with choir.ReportPacket(r.From, packet, \"\"). Set top-level \"work_disposition\": \"completed\" on the final packet and carry \"recommendation\": {\"schema_version\": \"choir.research_subbeat_recommendation.v1\", \"assignment_id\": ..., \"subbeat\": ..., \"action\": \"new\" (with \"title\" and \"main_point\") | \"existing\" (with \"story_id\") | \"hold\" (with \"reason\"), \"summary\": ..., \"three_cast\": {\"schema_version\": \"choir.three_cast.v1\", \"pastcast\": {\"summary\": ...}, \"nowcast\": {\"summary\": ...}, \"forecast_summary\": ..., \"forecast\": [{\"claim_id\": \"f1\", \"claim\": ..., \"horizon_hours\": 24, \"probability\": 0.7}]}}. Every claim must name its source_ids and sources must carry the capture_id or URI you actually read. Optionally include up to 16 attributed_claims (speaker_entity_id, subject_entity_ids, source_capture_ids, statement, domain_tag, RFC3339 stated_at and optional horizon) and 16 claim_settlements (claim_id from choir.SpeakerDependability(entityID), outcome confirmed/contradicted/unresolved, RFC3339 observed_at, evidence_capture_ids, rationale). Use only public evidence and existing entity IDs. Interim packets before the final packet may carry findings, but no recommendation is complete until the final packet with top-level work_disposition \"completed\"."
+	subbeatResearchInboxPrompt = "Your inbox has a host or peer research assignment for your persistent subbeat Research desk: read it with choir.Records() (each record has seq, kind, from, objective and body; a host subbeat assignment Cast carries assignment_id, subbeat, question, optional candidate_story_id and verified evidence capture_ids; a peer subbeat Cast from research:subbeat:<peer> asks for cross-subbeat context through the four-stroke protocol). The first message normally opens with your continuing beat 3-cast (pastcast/nowcast/forecast) and a corpus brief for the assigned question and evidence, or a sentence saying why there is none; if neither is there, search the corpus yourself first. The brief also carries a [Related stories (BM25 + graph + vector)] list of published stories found by BM25 keywords, object-graph clustering and the vector database: inspect any story's full content with choir.ReadStory(ref, maxChars) (publication_id, doc_id or /pub/texture/... route) and run choir.RelatedStories(query, seedRefs, limit) for more. Start from what the brief holds, read every assigned and cited capture with choir.ReadCapture(capture_id), read individual factors of peer or story 3-casts when helpful with choir.ReadDeskCast(desk_id, \"pastcast\"|\"nowcast\"|\"forecast\"), search this computer's corpus (including published Textures at exact revisions) with choir.SearchWireCorpus and choir.Read(read_url) for what the brief lacks, then search the web with choir.SearchAll only for what the corpus lacks, and read every page before citing it. If an existing live story already covers this same underlying incident, return action \"existing\" with its story_id (preferred doc_id from the [Related stories] list, or a publication_id or /pub/texture/... route for a live story on this paper; read its full content with choir.ReadStory first) instead of recommending a duplicate; only return action \"new\" for a genuinely distinct incident, and cite relevant prior stories for transclusion when writing. When a development spans another subbeat and you need context from that beat, you may coordinate with peer subbeat Research desks (research:subbeat:<other_slug>) through the four-stroke protocol using choir.Cast with an explicit forecast probability and question, and reply to peer Casts with a sourced choir.ReportPacket(r.From, packet, \"\"). There is no direct story write here: this run happens before any open or feed, so investigate and recommend only. You must never open or feed a story, and never edit, draft or manage a story or document, and do not try to; you have no such authority. For a host assignment, return a sourced final recommendation to the host assignment's own inbox in r.From with choir.ReportPacket(r.From, packet, \"\"). Set top-level \"work_disposition\": \"completed\" on the final packet and carry \"recommendation\": {\"schema_version\": \"choir.research_subbeat_recommendation.v1\", \"assignment_id\": ..., \"subbeat\": ..., \"action\": \"new\" (with \"title\" and \"main_point\") | \"existing\" (with \"story_id\") | \"hold\" (with \"reason\"), \"summary\": ..., \"three_cast\": {\"schema_version\": \"choir.three_cast.v1\", \"pastcast\": {\"summary\": ...}, \"nowcast\": {\"summary\": ...}, \"forecast_summary\": ..., \"forecast\": [{\"claim_id\": \"f1\", \"claim\": ..., \"horizon_hours\": 24, \"probability\": 0.7}]}}. Every claim must name its source_ids and sources must carry the capture_id or URI you actually read. Optionally include up to 16 attributed_claims (speaker_entity_id, subject_entity_ids, source_capture_ids, statement, domain_tag, RFC3339 stated_at and optional horizon) and 16 claim_settlements (claim_id from choir.SpeakerDependability(entityID), outcome confirmed/contradicted/unresolved, RFC3339 observed_at, evidence_capture_ids, rationale). Use only public evidence and existing entity IDs. Interim packets before the final packet may carry findings, but no recommendation is complete until the final packet with top-level work_disposition \"completed\"."
 )
 
 // ErrSubbeatResearchAssignmentOpen refuses a second host assignment for one
@@ -604,7 +605,7 @@ func (rt *Runtime) researchSubbeatRelatedStoriesBrief(ctx context.Context, owner
 	}
 	var b strings.Builder
 	b.WriteString("[Related stories (BM25 + graph + vector)]\n")
-	b.WriteString("Related published stories for this assignment, found by BM25 keywords, object-graph clustering and the vector database. Inspect full story content with choir.ReadStory(ref, maxChars) (publication_id, doc_id or /pub/texture/... route); run choir.RelatedStories(query, seedRefs, limit) for more. If an existing live story below already covers this same underlying incident, return action \"existing\" with its story_id instead of opening a duplicate; only return action \"new\" for a genuinely distinct incident, and cite relevant prior stories for transclusion when writing.\n")
+	b.WriteString("Related published stories for this assignment, found by BM25 keywords, object-graph clustering and the vector database. Inspect full story content with choir.ReadStory(ref, maxChars) (publication_id, doc_id or /pub/texture/... route); run choir.RelatedStories(query, seedRefs, limit) for more. If an existing live story below already covers this same underlying incident, return action \"existing\" with its story_id (doc_id preferred; publication_id or /pub/texture/... route also accepted for a live story on this paper) instead of opening a duplicate; only return action \"new\" for a genuinely distinct incident, and cite relevant prior stories for transclusion when writing.\n")
 	for i, h := range res.Stories {
 		if i >= researchSubbeatRelatedMax {
 			break
@@ -698,6 +699,64 @@ func (rt *Runtime) verifyLiveStoryTarget(ctx context.Context, ownerID, computerI
 		return fmt.Errorf("%w: document %s has trajectory kind %q (computer %q)", errSubbeatInvalidStoryTarget, storyID, traj.Kind, traj.ComputerID)
 	}
 	return nil
+}
+
+// resolveLiveStoryTarget resolves action "existing" story_id to a live local
+// story doc id for (ownerID, computerID). It accepts a raw doc_id (verified
+// directly), a pub-... publication id, or a /pub/texture/... route.
+// Publication ids and routes resolve through the bounded local story index
+// and, when the story is outside that window or only named by route, through
+// the configured published-story reader (which also supplies source_doc_id).
+// Any resolved doc id is still verified fail-closed by verifyLiveStoryTarget
+// (owner/computer scope, unarchived, story trajectory).
+func (rt *Runtime) resolveLiveStoryTarget(ctx context.Context, ownerID, computerID, rawStoryID string) (string, error) {
+	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
+	rawStoryID = strings.TrimSpace(rawStoryID)
+	if rawStoryID == "" {
+		return "", fmt.Errorf("%w: empty story_id", errSubbeatInvalidStoryTarget)
+	}
+	origErr := rt.verifyLiveStoryTarget(ctx, ownerID, computerID, rawStoryID)
+	if origErr == nil {
+		return rawStoryID, nil
+	}
+	parsed, ok := texturewrite.ParsePublishedStoryRef(rawStoryID)
+	if !ok {
+		return "", origErr
+	}
+	candidate := ""
+	resolvePublication := func(pubID string) {
+		if candidate != "" || strings.TrimSpace(pubID) == "" {
+			return
+		}
+		if docID, found := rt.localStoryForPublication(ctx, ownerID, computerID, pubID); found {
+			candidate = docID
+		}
+	}
+	if parsed.PublicationID != "" {
+		resolvePublication(parsed.PublicationID)
+	}
+	if candidate == "" {
+		if backend := rt.publishedStoryBackend(); backend != nil {
+			callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			res, err := backend.ReadPublishedStory(callCtx, parsed, 0, 1)
+			cancel()
+			if err == nil && res != nil {
+				resolvePublication(firstNonEmpty(res.PublicationID, parsed.PublicationID))
+				if candidate == "" {
+					if docID := strings.TrimSpace(res.SourceDocID); docID != "" {
+						candidate = docID
+					}
+				}
+			}
+		}
+	}
+	if candidate == "" {
+		return "", origErr
+	}
+	if err := rt.verifyLiveStoryTarget(ctx, ownerID, computerID, candidate); err != nil {
+		return "", err
+	}
+	return candidate, nil
 }
 
 // validatePeerSubbeatCast enforces hop-depth=1 and cycle/fan-out bounds on
@@ -855,9 +914,11 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 		return fmt.Errorf("final subbeat research reply: %w", err)
 	}
 	if recommendation.Action == types.ResearchSubbeatActionExisting {
-		if err := rt.verifyLiveStoryTarget(ctx, strings.TrimSpace(r.scope.OwnerID), strings.TrimSpace(r.scope.ComputerID), recommendation.StoryID); err != nil {
+		resolvedStoryID, err := rt.resolveLiveStoryTarget(ctx, strings.TrimSpace(r.scope.OwnerID), strings.TrimSpace(r.scope.ComputerID), recommendation.StoryID)
+		if err != nil {
 			return fmt.Errorf("final subbeat research reply existing story_id %q is not a live story in scope: %w", recommendation.StoryID, err)
 		}
+		recommendation.StoryID = resolvedStoryID
 	}
 	assignmentID := types.SubbeatResearchAssignmentRecordID(subbeat, recommendation.AssignmentID)
 	assignmentRec, err := rt.store.GetCommitmentRecord(ctx, strings.TrimSpace(r.scope.OwnerID), strings.TrimSpace(r.scope.ComputerID), assignmentID)
@@ -1462,12 +1523,13 @@ func (rt *Runtime) liveOfferableStoryForEvent(ctx context.Context, ownerID, comp
 }
 
 func (rt *Runtime) feedStoryFromSubbeatResearch(ctx context.Context, ownerID, computerID, slug string, assignmentRec types.CommitmentRecord, assignment types.ResearchSubbeatAssignment, reportRec types.CommitmentRecord, rec types.ResearchSubbeatRecommendation) (bool, error) {
-	storyID := strings.TrimSpace(rec.StoryID)
-	if storyID == "" {
+	rawStoryID := strings.TrimSpace(rec.StoryID)
+	if rawStoryID == "" {
 		return false, fmt.Errorf("%w: existing recommendation requires story_id", errSubbeatInvalidStoryTarget)
 	}
-	if err := rt.verifyLiveStoryTarget(ctx, ownerID, computerID, storyID); err != nil {
-		return false, fmt.Errorf("verify existing story %s: %w", storyID, err)
+	storyID, err := rt.resolveLiveStoryTarget(ctx, ownerID, computerID, rawStoryID)
+	if err != nil {
+		return false, fmt.Errorf("verify existing story %s: %w", rawStoryID, err)
 	}
 	recordID := researchSubbeatFeedRecordPrefix + slug + ":" + assignment.AssignmentID
 	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
