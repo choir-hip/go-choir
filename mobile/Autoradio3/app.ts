@@ -547,7 +547,7 @@ export async function trayPaintedOut(visit:number):Promise<number>{
 }
 
 import {directoryRows,directory,episodes,readTranscript} from './shows.ts'
-export function searchResults(results:{feedUrl?:string,collectionName?:string,trackName?:string,artistName?:string}[]):{title:string,feed:string,author:string}[]{
+export function searchResults(results:{feedUrl:string|null,collectionName:string|null,trackName:string|null,artistName:string|null}[]):{title:string,feed:string,author:string}[]{
   return directoryRows({results},'search')
 }
 export async function findShows():Promise<{title:string,feed:string,author:string}[]>{
