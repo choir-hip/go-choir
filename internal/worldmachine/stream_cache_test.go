@@ -85,14 +85,18 @@ func TestStreamCache(t *testing.T) {
 			}
 			commitErr := errors.New("read commit failed")
 			hook.beforeCommit = func() error {
-				if mode == "commit" {
-					return commitErr
-				}
 				if err := put("later"); err != nil {
 					return err
 				}
+				if mode == "commit" {
+					return commitErr
+				}
 				if mode == "tombstone" || mode == "malformed" {
-					cache.ApplyObjects(scope, []objectgraph.Object{{OwnerID: scope.OwnerID, ComputerID: scope.ComputerID, ObjectKind: KindEntity, Tombstone: mode == "tombstone", Body: []byte("{")}})
+					body := []byte("{")
+					if mode == "tombstone" {
+						body = []byte(`{"id":"first"}`)
+					}
+					cache.ApplyObjects(scope, []objectgraph.Object{{OwnerID: scope.OwnerID, ComputerID: scope.ComputerID, ObjectKind: KindEntity, Tombstone: mode == "tombstone", Body: body}})
 				}
 				return nil
 			}
@@ -118,7 +122,7 @@ func TestStreamCache(t *testing.T) {
 					return
 				}
 				snap, err = wm.SharedSnapshot(ctx)
-				if err != nil || len(snap.Entities) != 2 {
+				if err != nil || len(snap.Entities) != 3 || snap.Entities["later"].ID != "later" {
 					t.Fatalf("retry failed: %v", err)
 				}
 			default:

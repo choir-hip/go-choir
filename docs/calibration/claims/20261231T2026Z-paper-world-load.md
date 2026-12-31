@@ -9,5 +9,8 @@ evidence_source: Paper aggregate scope body scan result and boot health after de
 status: open
 ---
 On the first Paper boot with the streaming world snapshot reader, the first
-full scan will report success for over 1.5 million rows in less than 15
+full scan will report success for over 1.5 million rows in less than five
 minutes without an OOM. A successful scan alone does not prove Front freshness.
+
+Before deployment at 20:37 UTC the budget was tightened from fifteen to
+five minutes to match the retained production deadline. Probability unchanged.

@@ -55,9 +55,9 @@ retains two copies of the object list and an unproductive header filter.
 Instead stream the required body, kind, identifier and hash directly into
 the private snapshot under a single SQLite read transaction. A slower
 historical header scan reached 900,023 in five minutes. At that rate
-the current scope needs 524 s before bodies. Allow the shared full load
-15 minutes for that scan plus body reads and decoding. Preserve each
-waiter's existing deadline and the separate routing cache deadline.
+the current scope needs 524 s before bodies. The initial proposal to allow 15 minutes
+was dropped before deployment. Streaming must finish within the existing
+five-minute shared budget, including decoding and slot wait.
 
 Failure list before implementation. Reject an empty scope or kind list,
 wrong reader, cross-computer or owner data, duplicate visits and tombstones.
@@ -75,3 +75,7 @@ after a missing body or a commit error, or a missing tombstone body
 silently skipped. The slow header rate describes the previous algorithm.
 Keep the deployed five-minute slot and WAL exposure bound for the first
 streaming measurement. Record slot wait and failure phase separately.
+
+Additional cache failures to exclude. A valid tombstone must invalidate
+even when its body decodes. A read commit failure must discard pending
+operations and retry from the concurrent writer's durable state.
