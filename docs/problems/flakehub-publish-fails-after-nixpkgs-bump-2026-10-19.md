@@ -123,3 +123,13 @@ Add `nix flake show --all-systems --json --no-write-lock-file .` to the
 flake-bump PR checks (`.github/workflows/flake-bump.yml`) so the publisher's
 precondition is tested before merge. Not done here; named for the next bump
 slice.
+
+## Separate archive size failure on 2026-12-31
+
+Main runs 53037200517 and 53044106482 failed rolling publication.
+The latter job reported at 21:59:34 UTC that FlakeHub refused the
+archive as too large. Node B deployed on the earlier run despite that
+failure. Treat rolling distribution and staging as separate outcomes.
+The October devShell fix cannot address an archive budget. Measure
+archive composition before changing packaging. The current size and
+a verified remedy remain open.

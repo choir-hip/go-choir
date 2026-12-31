@@ -1154,6 +1154,7 @@ in
     # CORPUSD_HOST_BUILD_SOURCE_DIR (Go-touching applies then fail with
     # host_builder_unconfigured and change nothing).
     path = [ config.nix.package pkgs.git ];
+    environment.CHOIR_RANK_BINARY = "${pkgs.callPackage ./desk-evaluator.nix {}}/bin/choir-rank";
     serviceConfig = commonServiceHardening // {
       ExecStart = "${serviceExec "corpusd" goChoirPackages.corpusd}";
       Restart = "on-failure";

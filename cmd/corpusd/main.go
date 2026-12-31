@@ -116,6 +116,7 @@ func main() {
 	// Front rows carry importance scores when the host scorer's file is
 	// present; absent or unreadable, the front list is unchanged.
 	svc.SetFrontImportancePath(cfg.FrontImportancePath)
+	svc.StartFrontProgram(context.Background())
 	// Periodic platform-artifacts reachability GC (dry-run unless explicitly
 	// activated). The on-demand endpoint /internal/platform/artifact-gc runs
 	// the same sweep, clamped to this policy.

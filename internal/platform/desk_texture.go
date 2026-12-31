@@ -32,14 +32,17 @@ type DeskLink struct {
 }
 
 type DeskMetadata struct {
-	DeskSlug       string                    `json:"desk_slug"`
-	ParentDeskSlug string                    `json:"parent_desk_slug"`
-	ChildDeskSlugs []string                  `json:"child_desk_slugs"`
-	Children       []DeskLink                `json:"children"`
-	Entries        []types.FrontEditionEntry `json:"entries"`
-	ThreeCast      *types.DeskCastSummary    `json:"three_cast"`
-	DecisionID     string                    `json:"decision_id"`
-	DecisionHash   string                    `json:"decision_hash"`
+	ProgramRevision   string          `json:"program_revision,omitempty"`
+	UnknownProminence map[string]bool `json:"unknown_prominence,omitempty"`
+	private           *deskPrivate
+	DeskSlug          string                    `json:"desk_slug"`
+	ParentDeskSlug    string                    `json:"parent_desk_slug"`
+	ChildDeskSlugs    []string                  `json:"child_desk_slugs"`
+	Children          []DeskLink                `json:"children"`
+	Entries           []types.FrontEditionEntry `json:"entries"`
+	ThreeCast         *types.DeskCastSummary    `json:"three_cast"`
+	DecisionID        string                    `json:"decision_id"`
+	DecisionHash      string                    `json:"decision_hash"`
 }
 
 type DeskTexture struct {
@@ -152,6 +155,7 @@ func (s *Service) readDeskPins(ctx context.Context, owner string, d *DeskMetadat
 	var pins []texturedoc.DeskPin
 	var stories []*pinnedFrontStory
 	filtered := *d
+	filtered.UnknownProminence = nil
 	filtered.Entries = make([]types.FrontEditionEntry, 0, len(d.Entries))
 	filtered.Children = make([]DeskLink, 0, len(d.Children))
 	filtered.ChildDeskSlugs = make([]string, 0, len(d.Children))
@@ -176,6 +180,12 @@ func (s *Service) readDeskPins(ctx context.Context, owner string, d *DeskMetadat
 		}
 		add(p)
 		stories = append(stories, p)
+		if d.UnknownProminence[r.PublicationID] || (d.ProgramRevision != "" && d.Entries[i].RevisionID != r.RevisionID) {
+			if filtered.UnknownProminence == nil {
+				filtered.UnknownProminence = make(map[string]bool)
+			}
+			filtered.UnknownProminence[r.PublicationID] = true
+		}
 		filtered.Entries = append(filtered.Entries, r)
 	}
 	if mode == liveDesk && d.DeskSlug == "front" {
@@ -241,6 +251,12 @@ func (s *Service) publishDesk(ctx context.Context, owner, computer string, e typ
 		return err
 	}
 	d := &DeskMetadata{DeskSlug: slug, ParentDeskSlug: types.ParentDesk(slug), Entries: e.Entries, DecisionID: e.EditionID, DecisionHash: sha256Hex(mustJSONRaw(e)), ThreeCast: e.ThreeCast}
+	if len(e.Omissions) > 0 || slug == "front" {
+		d.private = &deskPrivate{Policy: e.Program}
+		for _, omit := range e.Omissions {
+			d.private.OmittedIDs = append(d.private.OmittedIDs, omit.PublicationID)
+		}
+	}
 	revision := 1
 	for _, h := range heads {
 		if h.DeskSlug == slug {
@@ -260,6 +276,9 @@ func (s *Service) publishDesk(ctx context.Context, owner, computer string, e typ
 			if prior.vm.DecisionID != e.PredecessorEditionID {
 				return ErrFrontEditionConflict
 			}
+			if slug == "front" && e.Program == nil && prior.vm.DeskPrivate != nil {
+				d.private.Policy = prior.vm.DeskPrivate.Policy
+			}
 			revision = h.Version + 1
 		}
 		// Stories take priority. The v4.1 vocabulary has 36 slots. Select
@@ -278,6 +297,10 @@ func (s *Service) publishDesk(ctx context.Context, owner, computer string, e typ
 			return ErrFrontEditionConflict
 		}
 	}
+	return s.publishDeskDocumentLocked(ctx, owner, computer, slug, e.FrontRevisionID, revision, d)
+}
+
+func (s *Service) publishDeskDocumentLocked(ctx context.Context, owner, computer, slug, source string, revision int, d *DeskMetadata) error {
 	pins, _, err := s.deskPins(ctx, nil, owner, d)
 	if err != nil {
 		return err
@@ -287,7 +310,7 @@ func (s *Service) publishDesk(ctx context.Context, owner, computer string, e typ
 	if err != nil {
 		return fmt.Errorf("%w: %v", errInvalidFrontEdition, err)
 	}
-	_, err = s.publishTextureLocked(ctx, PublishTextureRequest{OwnerID: owner, ComputerID: computer, PublishMode: PublishModeDesk, SourceDocID: docID, SourceRevisionID: e.FrontRevisionID, RevisionNumber: revision, Title: deskLabel(slug), Slug: "desk-" + strings.ReplaceAll(slug, "/", "-"), BodyDoc: mustJSONRaw(doc), SourceEntities: mustJSONRaw(entities)}, d)
+	_, err = s.publishTextureLocked(ctx, PublishTextureRequest{OwnerID: owner, ComputerID: computer, PublishMode: PublishModeDesk, SourceDocID: docID, SourceRevisionID: source, RevisionNumber: revision, Title: deskLabel(slug), Slug: "desk-" + strings.ReplaceAll(slug, "/", "-"), BodyDoc: mustJSONRaw(doc), SourceEntities: mustJSONRaw(entities)}, d)
 	return err
 }
 
@@ -408,6 +431,9 @@ func (s *Service) deskPage(ctx context.Context, section string, limit int, after
 		p, r := stories[i], d.Entries[i]
 		row := s.frontVersionRow(ctx, p.pub, p.meta, p.version, p.vm, p.manifest, p.count, false)
 		row.Prominence, row.Rank, row.IsLead, row.FoldedUnder, row.BeatSlug = &r.Prominence, r.Rank, r.IsLead, r.FoldedUnder, r.BeatSlug
+		if d.UnknownProminence[r.PublicationID] {
+			row.Prominence = nil
+		}
 		page.Stories = append(page.Stories, row)
 	}
 	s.attachFrontEntities(ctx, s.ogStore(), page.Stories)

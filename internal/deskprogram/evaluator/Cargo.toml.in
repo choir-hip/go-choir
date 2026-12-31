@@ -1,0 +1,12 @@
+[package]
+name = "choir-rank"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+contract = { path = "@EXACT@/contract/cli" }
+exact-core-link = { path = "@EXACT@/engine/core-link" }
+exact-core-plan = { path = "@EXACT@/engine/core-plan" }
+exact-plan = { path = "@EXACT@/plan" }
+serde_json = "1"
+[profile.dev]
+debug = 0

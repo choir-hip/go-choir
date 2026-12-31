@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -18,7 +19,16 @@ type FrontEditionRequest struct {
 	Edition    FrontEdition `json:"edition"`
 }
 
+// FrontProgram replaces the continuing Front parameters as a unit.
+// An omitted program preserves the prior parameters. {} restores defaults.
+type FrontProgram struct {
+	CategoryWeights   map[string]float64 `json:"category_weights,omitempty"`
+	LeadPublicationID string             `json:"lead_publication_id,omitempty"`
+	LeadUntil         int64              `json:"lead_until,omitempty"` // exclusive Unix seconds
+}
+
 type FrontEdition struct {
+	Program              *FrontProgram          `json:"program,omitempty"`
 	ThreeCast            *DeskCastSummary       `json:"three_cast,omitempty"`
 	Section              string                 `json:"section,omitempty"`
 	SchemaVersion        string                 `json:"schema_version"`
@@ -63,6 +73,11 @@ func NormalizeFrontEdition(e FrontEdition) FrontEdition {
 	e.FrontDocID = trim(e.FrontDocID)
 	e.FrontRevisionID = trim(e.FrontRevisionID)
 	e.DecisionDigest = trim(e.DecisionDigest)
+	if e.Program != nil {
+		p := *e.Program
+		p.CategoryWeights = maps.Clone(p.CategoryWeights)
+		e.Program = &p
+	}
 	e.Entries = slices.Clone(e.Entries)
 	for i := range e.Entries {
 		r := &e.Entries[i]
@@ -135,6 +150,23 @@ func ValidateFrontEdition(e FrontEdition) error {
 	for i, r := range e.Entries {
 		if r.FoldedUnder != "" && (r.FoldedUnder == r.PublicationID || !seen[r.FoldedUnder]) {
 			return fmt.Errorf("invalid folded_under at rank %d", i+1)
+		}
+	}
+	if p := e.Program; p != nil {
+		if e.Section != "" {
+			return fmt.Errorf("only Front may set the program")
+		}
+		for slug, weight := range p.CategoryWeights {
+			if !slices.Contains(CanonicalSections(), slug) || weight < 0 || math.IsNaN(weight) || math.IsInf(weight, 0) {
+				return fmt.Errorf("invalid Front category weight for %q", slug)
+			}
+		}
+		// Validate against selections before adding omissions. Expiry is
+		// evaluated by the program at its replay clock, never at ingestion.
+		if p.LeadPublicationID != "" || p.LeadUntil != 0 {
+			if p.LeadUntil <= 0 || !seen[p.LeadPublicationID] {
+				return fmt.Errorf("Front lead requires a selected publication and positive lead_until")
+			}
 		}
 	}
 	for _, o := range e.Omissions {

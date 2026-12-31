@@ -1,0 +1,51 @@
+test "One vote per category and publication, ordinal and weight changes":
+  answer events "event" with [at 0 {"cutoff":1,"fingerprint":"fixture","clock":1,"lead":"","until":0,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true}]}, at 10 {"cutoff":2,"fingerprint":"fixture","clock":2,"lead":"","until":0,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"world","rank":2,"prominence":0.8,"weight":1,"allowed":true}]}, at 20 {"cutoff":3,"fingerprint":"fixture","clock":3,"lead":"","until":0,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"world","rank":2,"prominence":0.8,"weight":0.5,"allowed":true}]}, at 30 {"cutoff":4,"fingerprint":"fixture","clock":4,"lead":"","until":0,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"world","rank":4,"prominence":0.8,"weight":1,"allowed":true}]}, at 40 {"cutoff":5,"fingerprint":"fixture","clock":5,"lead":"","until":0,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"world","rank":2,"prominence":0.2,"weight":1,"allowed":true}]}]
+  expect text "order" == "a@a1 b@b1"
+  clock +10
+  expect text "order" == "a@a1 b@b1"
+  clock +10
+  expect text "order" == "a@a1 b@b1"
+  clock +10
+  expect text "order" == "a@a1 b@b1"
+  clock +10
+  expect text "order" == "a@a1 b@b1"
+
+test "Unranked observations, unknown evidence and stable ties":
+  answer events "event" with [at 0 {"cutoff":1,"fingerprint":"fixture","clock":1,"lead":"","until":0,"rows":[{"publication":"d","revision":"d1","beat":"local","rank":0,"prominence":-1,"weight":1,"allowed":true},{"publication":"e","revision":"e1","beat":"local","rank":0,"prominence":0.5,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true}]}, at 10 {"cutoff":2,"fingerprint":"fixture","clock":2,"lead":"","until":0,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"e","revision":"e1","beat":"local","rank":0,"prominence":0.5,"weight":1,"allowed":true},{"publication":"d","revision":"d1","beat":"local","rank":0,"prominence":-1,"weight":1,"allowed":true}]}, at 20 {"cutoff":3,"fingerprint":"fixture","clock":3,"lead":"","until":0,"rows":[]}]
+  expect text "order" == "e@e1 a@a1 b@b1 d@d1"
+  clock +10
+  expect text "order" == "e@e1 a@a1 b@b1 d@d1"
+  clock +10
+  expect text "order" == ""
+
+test "Offline correction, conflicting revisions and revocation":
+  answer events "event" with [at 0 {"cutoff":1,"fingerprint":"fixture","clock":1,"lead":"","until":0,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true}]}, at 10 {"cutoff":2,"fingerprint":"fixture","clock":2,"lead":"","until":0,"rows":[{"publication":"a","revision":"a2","beat":"local","rank":1,"prominence":0.1,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true}]}, at 20 {"cutoff":3,"fingerprint":"fixture","clock":3,"lead":"","until":0,"rows":[{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"world","rank":2,"prominence":0.8,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"world","rank":2,"prominence":0.8,"weight":1,"allowed":false},{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true}]}, at 30 {"cutoff":4,"fingerprint":"fixture","clock":4,"lead":"","until":0,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"a","revision":"a2","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"b","revision":"b1","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true}]}, at 40 {"cutoff":5,"fingerprint":"fixture","clock":5,"lead":"","until":0,"rows":[{"publication":"b","revision":"","beat":"local","rank":1,"prominence":0.4,"weight":1,"allowed":true}]}]
+  expect text "order" == "a@a1 b@b1"
+  clock +10
+  expect text "order" == "b@b1 a@a2"
+  clock +10
+  expect text "order" == "a@a1"
+  clock +10
+  expect text "order" == "b@b1"
+  clock +10
+  expect text "order" == ""
+
+test "Edited policy follows corrections and expires, exclusion wins":
+  answer events "event" with [at 0 {"cutoff":1,"fingerprint":"fixture","clock":9,"lead":"lead","until":12,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"lead","revision":"lead1","beat":"local","rank":1,"prominence":0.1,"weight":1,"allowed":true},{"publication":"blocked","revision":"blocked1","beat":"local","rank":1,"prominence":1,"weight":1,"allowed":true}]}, at 10 {"cutoff":2,"fingerprint":"fixture","clock":10,"lead":"lead","until":12,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"lead","revision":"lead2","beat":"local","rank":1,"prominence":0.1,"weight":1,"allowed":true},{"publication":"blocked","revision":"blocked1","beat":"local","rank":1,"prominence":1,"weight":1,"allowed":true}]}, at 20 {"cutoff":3,"fingerprint":"fixture","clock":11,"lead":"lead","until":12,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"lead","revision":"lead1","beat":"local","rank":1,"prominence":0.1,"weight":1,"allowed":false},{"publication":"blocked","revision":"blocked1","beat":"local","rank":1,"prominence":1,"weight":1,"allowed":true}]}, at 30 {"cutoff":4,"fingerprint":"fixture","clock":12,"lead":"lead","until":12,"rows":[{"publication":"a","revision":"a1","beat":"local","rank":1,"prominence":0.7,"weight":1,"allowed":true},{"publication":"lead","revision":"lead1","beat":"local","rank":1,"prominence":0.1,"weight":1,"allowed":true},{"publication":"blocked","revision":"blocked1","beat":"local","rank":1,"prominence":1,"weight":1,"allowed":true}]}]
+  expect text "order" == "lead@lead1 a@a1"
+  clock +10
+  expect text "order" == "lead@lead2 a@a1"
+  clock +10
+  expect text "order" == "a@a1"
+  clock +10
+  expect text "order" == "a@a1 lead@lead1"
+
+test "Category emits ordinal and cardinal separately":
+  answer events "event" with [at 0 {"cutoff":1,"fingerprint":"fixture","clock":1,"lead":"","until":0,"rows":[{"publication":"x","revision":"x1","beat":"local","rank":0,"prominence":0.25,"weight":1,"allowed":true},{"publication":"y","revision":"y1","beat":"local","rank":0,"prominence":0.75,"weight":1,"allowed":true}]}]
+  expect text "order" == "y@y1 x@x1"
+  expect state ranks == [1,2]
+  expect state scores == [0.75,0.25]
+
+test "Edited policy weights a category in source":
+  answer events "event" with [at 0 {"cutoff":1,"fingerprint":"fixture","clock":1,"lead":"","until":0,"rows":[{"publication":"x","revision":"x1","beat":"local","rank":1,"prominence":0.75,"weight":1,"allowed":true},{"publication":"y","revision":"y1","beat":"science","rank":1,"prominence":0.5,"weight":1,"allowed":true}]}]
+  expect text "order" == "y@y1 x@x1"

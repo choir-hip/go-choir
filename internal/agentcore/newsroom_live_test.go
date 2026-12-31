@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -181,7 +183,13 @@ func TestLiveNewsroom(t *testing.T) {
 	pin.BeatSlug = "technology"
 	secondPin.BeatSlug = "technology"
 	front := types.FrontDecision{SchemaVersion: types.FrontDecisionSchemaV1, EditionID: "edition-1", Entries: []types.NewsroomEntry{pin, secondPin}, ThreeCast: tc, NominationRefs: []string{ref}, Forecasts: claims}
+	front.Program = &types.FrontProgram{CategoryWeights: map[string]float64{"technology": 1.5}, LeadPublicationID: secondPin.PublicationID, LeadUntil: 1800000000}
 	bad := front
+	bad.Program = &types.FrontProgram{LeadPublicationID: "other", LeadUntil: 1800000000}
+	if types.ValidateFrontDecision(bad) == nil {
+		t.Fatal("unselected lead accepted")
+	}
+	bad = front
 	bad.NominationRefs = []string{"invented"}
 	candidate := types.CommitmentRecord{SenderInbox: "front:front", Inbox: "front-host:front", Final: true, Provenance: types.CommitmentProvenance{AgentID: "front:front", Desk: "front:front", Origin: types.OriginDeskRun}, Report: &types.CommitmentReport{FrontDecision: &bad}}
 	if err := rt.validateNewsReply(ctx, o, c, "front:front", candidate); err == nil {
@@ -200,15 +208,30 @@ func TestLiveNewsroom(t *testing.T) {
 	if n, _ := s.ReaderCursor(ctx, o, c, "front-host:front", "front-host:front"); n != 0 {
 		t.Fatal("advanced on failure")
 	}
-	pub.failed = false
+	if len(pub.editions) != 1 {
+		t.Fatal("missing first export")
+	}
+	// Replay through the actual platform client. Compare the complete wire
+	// request to the failed export, including the original decision digest.
+	first := pub.editions[0]
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req types.FrontEditionRequest
+		if r.Method != http.MethodPost || r.URL.Path != types.FrontEditionPath || json.NewDecoder(r.Body).Decode(&req) != nil || string(mustCanonicalJSON(req)) != string(mustCanonicalJSON(first)) {
+			http.Error(w, "replay diverged", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"edition_id": req.Edition.EditionID, "decision_digest": req.Edition.DecisionDigest, "recorded": len(req.Edition.Entries)})
+	}))
+	defer srv.Close()
+	rt.SetStoryPublisher(NewHTTPStoryPublisher("", srv.URL))
 	if e := rt.HandleNewsroomHostInbox(ctx, o, c, "front-host:front"); e != nil {
 		t.Fatal(e)
 	}
-	if len(pub.editions) != 2 || string(mustCanonicalJSON(pub.editions[0])) != string(mustCanonicalJSON(pub.editions[1])) {
-		t.Fatal("replay diverged")
-	}
-	if entries := pub.editions[1].Edition.Entries; len(entries) != 2 || entries[0].PublicationID != pin.PublicationID || entries[1].PublicationID != secondPin.PublicationID {
+	if entries := first.Edition.Entries; len(entries) != 2 || entries[0].PublicationID != pin.PublicationID || entries[1].PublicationID != secondPin.PublicationID {
 		t.Fatal("lost editorial order", entries)
+	}
+	if got := first.Edition; string(mustCanonicalJSON(got.Program)) != string(mustCanonicalJSON(front.Program)) || got.DecisionDigest != newsDigest(&front) {
+		t.Fatal("program lost on retry", got)
 	}
 	candidate.SenderInbox = "front:front"
 	if err := rt.validateNewsReply(ctx, o, c, "front:front", candidate); err == nil {
@@ -221,7 +244,7 @@ func TestLiveNewsroom(t *testing.T) {
 	if err := rt.validateNewsReply(ctx, o, c, "front:front", candidate); err != nil {
 		t.Fatal("valid successor rejected", err)
 	}
-	rev, e := s.GetTextureRevisionOG(ctx, o, pub.editions[1].Edition.FrontRevisionID)
+	rev, e := s.GetTextureRevisionOG(ctx, o, first.Edition.FrontRevisionID)
 	if e != nil || !strings.Contains(string(rev.BodyDoc), "transclusion") {
 		t.Fatal("index", e)
 	}
@@ -273,6 +296,9 @@ func TestLiveNewsroom(t *testing.T) {
 				run := fmt.Sprintf("workspace-%s-%d-%d", role, cycle, i)
 				rec := &types.RunRecord{RunID: run, AgentID: desk, OwnerID: o, ComputerID: c, AgentProfile: role, AgentRole: role}
 				ec := toolregistry.WithExecutionContext(ctx, toolregistry.ExecutionContext{RunID: run, AgentID: desk, OwnerID: o, ComputerID: c, Profile: role, Role: role, WorkingDir: root, RunRecord: rec})
+				if role == "front" {
+					src += "; print(choir.ReadDoc().Content)"
+				}
 				out := evalDeskCell(t, tool, ec, src)
 				want := doc.CurrentRevisionID
 				if i == 1 {
@@ -281,6 +307,13 @@ func TestLiveNewsroom(t *testing.T) {
 						t.Fatal(err)
 					}
 					want = "42" + want + string(stored.BodyDoc) + string(stored.SourceEntities)
+				}
+				if role == "front" {
+					stored, err := s.GetTextureRevisionOG(newsKernelReader(ctx), o, doc.CurrentRevisionID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					want += "Front program: " + string(mustCanonicalJSON(front.Program)) + "\n" + stored.Content
 				}
 				want = frameLabelled(worldReadLabels, want)
 				if out.Error != "" || out.Stdout != want {
@@ -775,7 +808,7 @@ func TestNewsroomNestedNomination(t *testing.T) {
 func TestNewsroomFrontSelectivity(t *testing.T) {
 	for role, phrases := range map[string][]string{
 		"beat":  {"rank all eligible stories", "front-page-worthy", "nominations may be empty", "niche"},
-		"front": {"broad audience", "omissions", "niche", "retired", "offbeats is eligible", "no obligation to retain"},
+		"front": {"category_weights", "lead_until", "program", "broad audience", "omissions", "niche", "retired", "offbeats is eligible", "no obligation to retain"},
 	} {
 		for _, phrase := range phrases {
 			if !strings.Contains(newsroomPrompt(role), phrase) {
@@ -859,5 +892,38 @@ func TestNewsroomUnavailableWorkspace(t *testing.T) {
 	}
 	if d, e := editorReadResult(nil, nil); e != nil || d != nil {
 		t.Fatal("first edition unavailable")
+	}
+}
+
+func TestFrontProgramHistory(t *testing.T) {
+	rt, s := testRuntime(t)
+	ctx := objectgraph.WithWriter(t.Context(), objectgraph.WriterKernel)
+	const o, desk = "history", "front:front"
+	c, host := rt.cfg.ComputerID, newsHost(desk)
+	fixture := subCallFixture{s: s, owner: o, computer: c}
+	var seq int64
+	add := func(id string, p *types.FrontProgram) {
+		fixture.commitInbox(t, "assign-"+id, nil, newsAssignment(c, desk, "cast-"+id, nil, nil))
+		rec := deskReport(id, desk, host, "decision", true)
+		rec.Provenance.Origin = types.OriginDeskRun
+		rec.Report.FrontDecision = &types.FrontDecision{Program: p}
+		fixture.commitInbox(t, "report-"+id, fixture.readAll(t, desk), rec)
+		seq++
+	}
+	add("old", &types.FrontProgram{CategoryWeights: map[string]float64{"world": 2}})
+	add("refused", &types.FrontProgram{})
+	if _, err := s.AppendCommitmentRecord(ctx, o, c, newsRejectionNotice(c, desk, host, "refused", "test")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 33; i++ {
+		add(fmt.Sprintf("keep-%d", i), nil)
+	}
+	beforeReset := seq
+	add("reset", &types.FrontProgram{})
+	for seq, want := range map[int64]string{0: "{}", beforeReset: `{"category_weights":{"world":2}}`, seq: "{}"} {
+		got, err := rt.frontProgramAt(ctx, o, c, seq)
+		if err != nil || string(mustCanonicalJSON(got)) != want {
+			t.Fatalf("at %d: %+v %v", seq, got, err)
+		}
 	}
 }

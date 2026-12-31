@@ -396,6 +396,7 @@ func navFor(versions []publishedVersion, revision int) PublicationNav {
 
 // versionMetadata is the stored metadata of a choir.publication_version.
 type versionMetadata struct {
+	DeskPrivate *deskPrivate `json:"desk_private,omitempty"`
 	*DeskMetadata
 	EditionLabel         string `json:"edition_label"`
 	Revision             int    `json:"revision"`

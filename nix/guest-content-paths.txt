@@ -37,6 +37,8 @@ skills
 !nix/choir-host.nix
 !nix/choir-home.nix
 !nix/choir-home-paths.nix
+!nix/desk-evaluator.nix
+!nix/desk-evaluator.Cargo.lock
 !nix/hardware.nix
 !nix/disks.nix
 !nix/node-a-choir-backup-target.nix
@@ -117,6 +119,7 @@ internal/decisionpolicy
 internal/deskjudge
 internal/deskmanifest
 internal/deskmcp
+internal/deskprogram
 internal/deskprotocol
 internal/desktopstate
 internal/deskworker

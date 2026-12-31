@@ -1,0 +1,60 @@
+type Vote = {
+  publication: string, revision: string, beat: string,
+  rank: number, prominence: number, weight: number, allowed: bool,
+}
+type Snapshot = { cutoff: number, clock: number, fingerprint: string, lead: string, until: number, rows: Vote[] }
+type Story = { publication: string, revision: string, score: number, beat: string }
+
+// The desk edits these choices. Empty identities cannot match a live story.
+fn categoryWeight(beat: string) -> number:
+  1
+
+fn contribution(v: Vote) -> number:
+  let signal = v.prominence < 0 ? 0 : v.prominence
+  let ordinal = v.rank > 0 ? v.rank : 1
+  signal * v.weight * categoryWeight(v.beat) / ordinal
+
+fn story(votes: Vote[]) -> Story:
+  let id = match votes.at(0) { case some(v) => v.publication, case none => "" }
+  let revision = match votes.at(0) { case some(v) => v.revision, case none => "" }
+  let conflicts = votes.filter(v => !v.allowed || v.revision != revision)
+  let ranked = votes.filter(v => v.rank > 0)
+  let eligible = ranked.length > 0 ? ranked : votes
+  let strongest = sortBy(sortBy(eligible, v => v.beat), v => contribution(v), "desc")
+  let best = match strongest.at(0) { case some(v) => contribution(v), case none => 0 }
+  let origin = match strongest.at(0) { case some(v) => v.beat, case none => "" }
+  Story(beat=origin, publication=id, revision=conflicts.length == 0 ? revision : "", score=best)
+
+fn publicationAt(rows: Vote[], i: number) -> string:
+  match rows.at(i) { case some(v) => v.publication, case none => "" }
+
+fn endOfRun(starts: number[], i: number, size: number) -> number:
+  match starts.at(i + 1) { case some(next) => next, case none => size }
+
+fn rankStories(input: Snapshot) -> Story[]:
+  let exclude = ""
+  let lead = input.lead
+  let until = input.until
+  // Contiguous runs avoid rescanning the snapshot once per publication.
+  let rows = sortBy(input.rows, v => v.publication)
+  let starts = rows.map((v, i) => i).filter(i => i == 0 || publicationAt(rows, i) != publicationAt(rows, i - 1))
+  let candidates = starts.map((start, i) => story(rows.slice(start, endOfRun(starts, i, rows.length))))
+  let live = candidates.filter(s => s.publication != "" && s.publication != exclude && s.revision != "")
+  // Stable sort preserves publication order for equal scores.
+  let ordered = sortBy(live, s => s.score, "desc")
+  sortBy(ordered, s => input.clock < until && s.publication == lead ? 0 : 1)
+
+component Desk:
+  resource snapshot = exactSurface("paper") as shape Snapshot
+  derive observed = snapshot.cutoff
+  derive digest = snapshot.fingerprint
+  derive ordered = rankStories(snapshot)
+  derive beats = ordered.map(s => s.beat)
+  derive slots = ordered.slice(0, 30).map(s => s.publication)
+  derive ids = ordered.map(s => s.publication)
+  derive versions = ordered.map(s => s.revision)
+  derive ranks = ordered.map((s, i) => i + 1)
+  derive peak = match sortBy(ordered, s => s.score, "desc").at(0) { case some(s) => s.score, case none => 0 }
+  derive scores = ordered.map(s => s.score / (peak > 1 ? peak : 1))
+  view:
+    text ordered.slice(0, 30).map(s => `${s.publication}@${s.revision}`).join(" ") testId="order"

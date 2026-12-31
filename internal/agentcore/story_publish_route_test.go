@@ -102,15 +102,18 @@ func TestStoryVersionWithoutAProxyURLIsAGapThatSaysSo(t *testing.T) {
 func TestNewsroomFrontPublisherRequiresMatchingReceipt(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req types.FrontEditionRequest
-		if r.Method != "POST" || r.URL.Path != types.FrontEditionPath || json.NewDecoder(r.Body).Decode(&req) != nil || req.Edition.PredecessorEditionID != "prior" || req.ComputerID != "paper" {
+		if r.Method != "POST" || r.URL.Path != types.FrontEditionPath || json.NewDecoder(r.Body).Decode(&req) != nil || req.Edition.PredecessorEditionID != "prior" || req.ComputerID != "paper" || req.Edition.Program == nil || req.Edition.Program.CategoryWeights["world"] != 2 {
 			http.Error(w, "wrong request", 400)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"edition_id": "edition", "decision_digest": "digest", "recorded": 1})
 	}))
 	defer srv.Close()
-	p := NewHTTPStoryPublisher("", srv.URL).(FrontEditionPublisher)
+	rt, _ := testRuntime(t)
+	rt.cfg.CorpusdURL = srv.URL
+	p := rt.storyPublisher().(FrontEditionPublisher)
 	req := types.FrontEditionRequest{OwnerID: "owner", ComputerID: "paper", Edition: types.FrontEdition{EditionID: "edition", DecisionDigest: "digest", PredecessorEditionID: "prior", Entries: []types.FrontEditionEntry{{}}}}
+	req.Edition.Program = &types.FrontProgram{CategoryWeights: map[string]float64{"world": 2}}
 	if err := p.PublishFrontEdition(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}

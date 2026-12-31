@@ -2,6 +2,7 @@ package agentcore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -69,7 +70,37 @@ func (rt *Runtime) editorDocument(ctx context.Context, role string, e toolregist
 	if rev.AuthorKind != types.AuthorAppAgent || rev.AuthorLabel != role || len(rev.BodyDoc) == 0 || len(rev.SourceEntities) == 0 {
 		return nil, errors.New("invalid editor revision")
 	}
-	return &yaegikernel.DocSnapshot{DocID: docID, RevisionID: revID, Content: rev.Content, BodyDoc: string(rev.BodyDoc), SourceEntities: string(rev.SourceEntities)}, nil
+	content := rev.Content
+	if desk == deskmanifest.FrontInbox {
+		program := prior.Report.FrontDecision.Program
+		if program == nil {
+			program, err = rt.frontProgramAt(ctx, r.OwnerID, r.ComputerID, prior.InboxSeq-1)
+			if err != nil {
+				return nil, err
+			}
+		}
+		raw, err := json.Marshal(program)
+		if err != nil {
+			return nil, err
+		}
+		content = "Front program: " + string(raw) + "\n" + content
+	}
+	return &yaegikernel.DocSnapshot{DocID: docID, RevisionID: revID, Content: content, BodyDoc: string(rev.BodyDoc), SourceEntities: string(rev.SourceEntities)}, nil
+}
+
+// Read only accepted history at the snapshot cutoff. Leave omitted
+// parameters absent in the original decision and its replay digest.
+func (rt *Runtime) frontProgramAt(ctx context.Context, o, c string, at int64) (*types.FrontProgram, error) {
+	rec, err := rt.lastMatchingNewsDecision(ctx, o, c, deskmanifest.FrontInbox, at, func(r *types.CommitmentReport) bool {
+		return r.FrontDecision.Program != nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if rec == nil {
+		return &types.FrontProgram{}, nil
+	}
+	return rec.Report.FrontDecision.Program, nil
 }
 
 var errEditorScope = errors.New("invalid editor scope")

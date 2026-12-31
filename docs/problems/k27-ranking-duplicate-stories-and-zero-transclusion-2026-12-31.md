@@ -23,3 +23,11 @@ Remaining error. Verify public versions, canonical coverage, nested rollup and
 revocation on staging. Separately measure duplicate and citation rates after
 programmatic BM25, object graph and vector retrieval feeds the batched Jev
 event_layer and Research subbeat digest and REPL with full story reads.
+
+Activation review found three failures in the proposed writer. The first
+pass could race scorer setup. A legacy decision digest cannot recover
+omissions. Missing prominence could appear as measured zero in signed
+history. Require initialization before scheduling, refuse legacy replacement
+and distinguish missing evidence on selected stories through signing and
+filtering. Test an old head without private metadata and a current unscored
+observation. Remaining risk is delayed activation on a quiet legacy desk.

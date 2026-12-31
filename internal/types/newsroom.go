@@ -41,6 +41,7 @@ type BeatDecision struct {
 	ThreeCast      ThreeCast        `json:"three_cast"`
 }
 type FrontDecision struct {
+	Program              *FrontProgram            `json:"program,omitempty"`
 	SchemaVersion        string                   `json:"schema_version"`
 	EditionID            string                   `json:"edition_id"`
 	PredecessorEditionID string                   `json:"predecessor_edition_id"`
@@ -123,7 +124,7 @@ func ValidateFrontDecision(d FrontDecision) error {
 	}
 	// Validate the shared ordering, lead, fold, omission and identity contract
 	// before the host resolves route and revision provenance.
-	e := FrontEdition{SchemaVersion: FrontEditionSchemaVersion, EditionID: d.EditionID, PredecessorEditionID: d.PredecessorEditionID, PublishedAt: time.Unix(0, 0), FrontDocID: "pending", FrontRevisionID: "pending", DecisionDigest: "pending", NominationRefs: d.NominationRefs, Omissions: d.Omissions}
+	e := FrontEdition{Program: d.Program, SchemaVersion: FrontEditionSchemaVersion, EditionID: d.EditionID, PredecessorEditionID: d.PredecessorEditionID, PublishedAt: time.Unix(0, 0), FrontDocID: "pending", FrontRevisionID: "pending", DecisionDigest: "pending", NominationRefs: d.NominationRefs, Omissions: d.Omissions}
 	for _, r := range d.Entries {
 		if strings.TrimSpace(r.BeatSlug) == "" {
 			return fmt.Errorf("missing beat slug")

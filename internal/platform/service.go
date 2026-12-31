@@ -631,6 +631,10 @@ func (s *Service) publishTextureLocked(ctx context.Context, req PublishTextureRe
 			PublicationID:        respondsTo.PublicationID,
 		}
 	}
+	var private *deskPrivate
+	if desk != nil {
+		private = desk.private
+	}
 	manifestJSON, err := json.Marshal(publicationManifest{
 		DeskMetadata:             desk,
 		Schema:                   publicationManifestSchema,
@@ -722,6 +726,7 @@ func (s *Service) publishTextureLocked(ctx context.Context, req PublishTextureRe
 		FrontUpdatedAt:             frontUpdatedAt,
 		PublicationUpdatedAt:       publicationUpdatedAt,
 		VersionMetadata: versionMetadata{
+			DeskPrivate:           private,
 			DeskMetadata:          desk,
 			EditionLabel:          "v" + strconv.Itoa(revision),
 			Revision:              revision,

@@ -1613,3 +1613,19 @@ remote episode audio are outside it. The Web bundle uses its existing live
 cache and does not start device downloads. The static web bundler refuses
 local package imports from bundled TypeScript. Use the Web storage port at
 that boundary. A disconnected path or a negative reachability report selects saved text.
+
+## K27 headless desk evaluation
+
+The platform runs the release's [desk contract](../../internal/deskprogram/desk.contract)
+with the Exact 3 commit pinned in [the Nix package](../../nix/desk-evaluator.nix)
+(separate from the Exact 2 client and decoupled from `mobile/` so host Nix
+evaluation stays self-contained). The package builds the Rust executable and
+runs a 300-placement install check. A pin change requires checking the commit
+rev, source archive hash and standalone Cargo lock.
+
+The process receives the embedded source and a JSON-encoded `paper`
+surface as two strings. It compiles the contract, validates the surface,
+boots with host facts and returns named derives. The host checks the
+fingerprint, invocation number, complete ordered identities, revisions,
+scores, category paths and visible prefix. Preserve the full ranking
+when changing the layout. See [offline checks](../../internal/deskprogram/README.md).
