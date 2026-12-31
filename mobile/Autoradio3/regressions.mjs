@@ -1762,10 +1762,17 @@ try {
     // 3. Story Action Sheet (...) + In-App Share Sheet (Copy link + Copy content + Share...).
     await page.getByTestId('reader-menu').click();
     await page.getByTestId('reader-menu-sheet').waitFor();
-    for (const tid of ['reader-menu-play', 'reader-menu-queue', 'reader-menu-versions', 'reader-menu-sources', 'reader-menu-ask', 'reader-menu-share', 'reader-menu-web', 'reader-menu-reload']) {
+    for (const tid of ['reader-menu-play', 'reader-menu-queue', 'reader-menu-versions', 'reader-menu-sources', 'reader-menu-ask', 'reader-menu-share', 'reader-menu-copy-link', 'reader-menu-web', 'reader-menu-reload']) {
       check(await page.getByTestId(tid).isVisible(), 'Wave 8: menu sheet shows ' + tid);
     }
     check(await page.getByTestId('reader-menu-web').getAttribute('href') === `https://choir.news${bare}/v4`, 'Wave 8: Open on the web links to pinned revision');
+
+    // Direct Copy link button in the ... sheet copies the pinned revision URL and closes the sheet.
+    await page.getByTestId('reader-menu-copy-link').click();
+    await page.getByTestId('reader-menu-sheet').waitFor({ state: 'detached' });
+    check(await page.evaluate((want) => window.w8Copied === want, `https://choir.news${bare}/v4`), 'Wave 8: menu sheet Copy link copies pinned revision URL');
+    await page.getByTestId('reader-menu').click();
+    await page.getByTestId('reader-menu-sheet').waitFor();
 
     // Share ALWAYS opens our in-app share sheet (never jumps straight to OS share) with Copy link + Copy content + Share...
     await page.getByTestId('reader-menu-share').click();

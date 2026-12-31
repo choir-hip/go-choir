@@ -817,7 +817,9 @@ try {
  check(await id('launcher-search').evaluate(el=>el===document.activeElement),'typing into a newly opened launcher keeps search focus')
  await id('launcher-clear').click()
  assert.equal(await id('launcher-search').inputValue(),'')
- assert.ok(await id('launcher-search').evaluate(el=>document.activeElement===el))
+ await id('launcher-grid').waitFor()
+ assert.ok(await id('launcher-search').evaluate(el=>document.activeElement!==el))
+ assert.equal(await id('launcher-clear').count(),0)
  await id('menu-settings').click()
  await id('settings-page').waitFor()
  // Each Settings row needs the ground's distinct rim and body inks.
