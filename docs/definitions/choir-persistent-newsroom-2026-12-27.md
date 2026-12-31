@@ -18,7 +18,7 @@ start:
     - {path: all other worktrees including storage implementation, status: unknown, class: other_agent_wip, owner: other agents, touch: forbidden, recovery: leave in place}
 finish:
   deliver: Autopaper ranks consequential news first and sustains deeply sourced unfolding stories without increasing inference per useful outcome.
-  artifact: Deployed desk-owned REPL workspaces with versioned three-casts, accountable conversations, living Exact Textures with executable ranking, live story references, historical comparisons and restore evidence.
+  artifact: Deployed desk-owned REPL workspaces with versioned three-casts, accountable conversations, living Exact Textures with weighted composition of ordinal and cardinal category rankings, live story references, historical comparisons and restore evidence.
   acceptance:
     - action: Run the Exact Texture proof below for Front and each category with the editing RLM unavailable and then reawakened.
       proves: One desk-owned program updates its transclusions on new public evidence and preserves explicit edits and historical replay.
@@ -63,14 +63,14 @@ stations:
   - {id: S0, name: K23 storage contract, scope: Measure an isolated sealed copy and inventory desk readers and restore classes, class: yellow, review: none, depends_on: [], carrier: K23, status: working}
   - {id: N1, name: Persistent desk runtime, scope: Continue the same desk thread and REPL with its own Texture and three-cast across warm and cold wakes, class: red, review: two seats, depends_on: [], carrier: none, status: working}
   - {id: N1a, name: Accountable inbox rounds, scope: Preserve unanswered host and peer obligations independently of the read cursor, class: red, review: two seats, depends_on: [], carrier: none, status: pending}
-  - {id: N1b, name: Programmable desk Textures, scope: Edit the Exact Texture and its ranking program in the continuing REPL and verify automatic and manual changes to its transclusions, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
+  - {id: N1b, name: Programmable desk Textures, scope: Edit ranking and layout in the continuing REPL and verify category rank and magnitude updates with editors offline, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
   - {id: N2, name: Beat world models, scope: Maintain incidents and beliefs with uncertainty and contrary evidence, class: red, review: two seats, depends_on: [N1], carrier: none, status: pending}
   - {id: N3, name: Predictive subscriptions, scope: Match forecasts to later evidence and explain wakes and deferrals, class: red, review: two seats, depends_on: [N2], carrier: none, status: pending}
   - {id: N4, name: Shared Research, scope: Coalesce equivalent inquiries and return attributed answers across beats, class: red, review: two seats, depends_on: [N1, N1a], carrier: none, status: pending}
   - {id: N5, name: Continuing publications, scope: Revise through Texture and preserve legitimate distinct angles, class: red, review: two seats, depends_on: [N4], carrier: none, status: pending}
   - {id: N6, name: Front world model, scope: Deliberate across beats and challenge omissions and commission missing coverage, class: red, review: two seats, depends_on: [N1b, N5], carrier: none, status: pending}
   - {id: N7, name: Nowcasting and learning, scope: Test current judgments and settle predictions and demonstrate changed decisions, class: red, review: two seats, depends_on: [N3, N6], carrier: none, status: pending}
-  - {id: N8, name: Shared edition, scope: Publish the Front Texture with ordered live story transclusions and verify the K26 and digest projections, class: red, review: two seats, depends_on: [N1b], carrier: none, status: pending}
+  - {id: N8, name: Shared edition, scope: Prove weighted category composition and unique live stories in Front and its K26 and digest views after an offline update and a replay, class: red, review: two seats, depends_on: [N1b], carrier: none, status: pending}
   - {id: N9, name: Private personalization, scope: Preserve a shared editorial baseline through selection and listening, class: red, review: two seats, depends_on: [N8], carrier: none, status: pending}
   - {id: S1, name: K23 recovery proof, scope: Consume the K23 recovery receipt for newsroom state, class: red, review: two seats, depends_on: [S0], carrier: K23, status: pending}
   - {id: N10, name: Paired decision and release, scope: Compare held-out arms and verify live editorial results and learning, class: red, review: two seats, depends_on: [N0, N7, N9, S1], carrier: none, status: pending}
@@ -237,11 +237,14 @@ revocation. On staging observe ordinary arrivals, one real desk program
 edit and the resulting reader views across Front and all categories.
 Do not interrupt live desks to simulate failure.
 
-### Test a hierarchy of ranking programs
+### The hierarchy of ranking programs
 
-The editor's primary work is maintaining the program. Test whether Front
-can consume rankings produced by category Textures and return a new order
-of individual current stories without an editorial wake. Each category
+The editor's primary work is maintaining the program. Front must
+combine category rankings with weights maintained in its own Exact Texture.
+A category change recomputes the ordered individual current stories without
+waiting for Front to wake. Each category does the same with lower-level
+evidence. The last accepted program keeps running during editor downtime.
+An editorial override belongs to that program and records when it ends. Each category
 supplies stable story IDs, ordinal positions, cardinal judgments and the
 forecast references behind those judgments. Preserve the category revision
 as evidence. Do not render it as a story. The existing [live sample](../problems/live-front-story-reads-2026-12-31.md#current-links-with-a-stalled-selection)

@@ -21,7 +21,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Owner revision 2026-12-31. Run the persistent newsroom throughline alongside K26. Each desk continues its REPL and usually updates its three-cast even when its public Texture stays unchanged. Importance is the editorial value. Forecast reporting volume, substantive updates, claim resolution and higher-desk transclusion separately. Front and category Exact programs can rank individual live stories from lower-level evidence while editors are offline. Return outcomes through the four strokes and keep editorial uptake separate from world evidence.'
+    note: 'Owner revision 2026-12-31. Run the persistent newsroom throughline alongside K26. Each desk continues its REPL and usually updates its three-cast even when its public Texture stays unchanged. Importance is the editorial value. Forecast reporting volume, substantive updates, claim resolution and higher-desk transclusion separately. Front must weight ordinal and cardinal category rankings in its Exact Texture and transclude individual current stories even while editors are offline. Personal editions follow later. Return outcomes through the four strokes and keep editorial uptake separate from world evidence.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable
@@ -452,8 +452,7 @@ developments the best placement and sustain a deeply sourced account as
 each major story unfolds. Judge the [story and edition together](choir-persistent-newsroom-2026-12-27.md#editorial-depth-and-order).
 Raw articles are input to editorial desks. Editors covering a beat, the global
 front, a reader's edition and Autoradio write their own accounts and
-select what they transclude. The editor can encode that judgment in the Texture program so new material
-can reach readers between wakes. Preserve the underlying articles. Measure
+select what they transclude. Editors primarily maintain [the ranking programs](choir-persistent-newsroom-2026-12-27.md#the-hierarchy-of-ranking-programs) that express that judgment. Front consumes category rankings as data and renders each selected story once. Preserve the underlying articles. Measure
 the understanding conveyed and the attention consumed.
 
 Seed research topics from the Paper categories. Learn sub-beats from

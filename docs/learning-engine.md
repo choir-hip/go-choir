@@ -808,6 +808,15 @@ are replaced by **prominence** forecast at multiple time horizons at once
 ("will there be more news about this story, topic, entity or idea?"), while
 rejecting single-source lead-time publishing (R46).
 
+**Editorial feedback (K27, December 31).** Importance is the editorial
+value. Predict reporting volume, substantive changes, specific claim
+outcomes and upstream selection separately. A category's cardinal judgment
+expresses local preference. It is not a forecast of importance. Send each
+outcome down the recorded paths to the original forecasters. Score uptake
+separately so Front cannot reward its own weighting by selecting a story.
+Replay one changed input or weight at the original cutoff and evaluate
+the proposed lesson on later cases before adopting it.
+
 **Lessons and trust (ratified 2026-12-16).** Lessons are about **world
 modeling** (updating how desks understand the world in context); trust is about
 **sources** (and desks/actors as information channels), with natural crossover

@@ -117,6 +117,12 @@ neighbour desk's commitment; a standalone world forecast).
   **multiple time horizons at once** (short horizons give fast feedback; long
   horizons measure lasting significance). Surprise drives attention; capture
   density naturally carries weight.
+- **Editorial composition (K27, December 31).** Each category's Exact
+  Texture supplies its story order and strength of preference. Front's
+  Texture weights these judgments, calibrating local scales against held-out
+  outcomes. It transcludes each selected current story once. Keep all its
+  contributing paths for replay. Neither a high placement nor a large
+  number of mentions settles a claim about the world.
 - **Capture desk and local-region compression (R29, R46, R50–R52, R59):**
   - Corroboration stays required for publishing (at least two independent
     original publishers in 24h, R20, R46, R90); trust never allows single-source
