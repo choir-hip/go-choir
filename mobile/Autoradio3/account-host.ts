@@ -171,39 +171,17 @@ async function resolveSession(transport: typeof fetch, key: string, force = fals
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  })
+  return { status, ok: status >= 200 && status < 300, json: async () => body, text: async () => JSON.stringify(body) } as Response
 }
 
-function buildAuthHeaders(reqHeaders: HeadersInit | undefined, initHeaders: HeadersInit | undefined, key: string, computerId: string): Headers {
-  const headers = new Headers(reqHeaders)
-  if (initHeaders) {
-    new Headers(initHeaders).forEach((v, k) => headers.set(k, v))
-  }
-  headers.delete('x-choir-expected-owner')
-  headers.delete('authorization')
-  if (key) headers.set('Authorization', 'Bearer ' + key)
-  if (computerId && !headers.has('x-choir-computer')) {
-    headers.set('X-Choir-Computer', computerId)
-  }
-  return headers
-}
-
-// Resource callers must never enter the mutation-only Exact HTTP port.
-export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-  const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  let parsed: URL
-  try {
-    parsed = new URL(rawUrl)
-  } catch {
-    return fetch(input, init)
-  }
-  if (parsed.origin !== ORIGIN) {
-    return fetch(input, init)
-  }
-
+// Shared clients pass string URLs and plain headers. Keep credentials inside
+// the Choir origin and obtain them from the device for each request.
+export const authFetch = (async (input: string, init: RequestInit = {}): Promise<Response> => {
+  if (typeof input !== 'string') throw Error('Expected a URL string')
+  const parsed = new URL(input)
+  if (parsed.origin !== ORIGIN) return accountHTTP(input, init)
+  if (parsed.username || parsed.password) throw Error('Unexpected URL credentials')
+  if (init.credentials === 'omit') return accountHTTP(input, init)
   const pathname = parsed.pathname
   const kr = await readKeyState()
   if (kr.state === 'unavailable') {
@@ -214,7 +192,7 @@ export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): 
   const key = kr.state === 'present' ? kr.key : ''
 
   if (pathname === '/auth/session') {
-    const r = await resolveSession(fetch, key)
+    const r = await resolveSession(accountHTTP, key)
     if (r.state === 'signed') {
       const s = r.session
       const label = s.reviewer ? 'App Review account' : s.handle
@@ -223,7 +201,7 @@ export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): 
     return jsonResponse({ authenticated: false }, r.state === 'out' ? 200 : 503)
   }
   if (pathname === '/auth/accounts') {
-    const r = await resolveSession(fetch, key)
+    const r = await resolveSession(accountHTTP, key)
     if (r.state === 'signed') {
       const s = r.session
       const label = s.reviewer ? 'App Review account' : s.handle
@@ -245,26 +223,18 @@ export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): 
     if (cachedSession && cachedSession.key === key && cachedSession.computerId) {
       computerId = cachedSession.computerId
     } else {
-      const resolved = await resolveSession(fetch, key)
+      const resolved = await resolveSession(accountHTTP, key)
       if (resolved.state === 'signed') computerId = resolved.session.computerId
     }
   }
 
   const targetUrl = ORIGIN + nextPath + parsed.search
-  const reqObj = input instanceof Request ? input : undefined
-  const headers = buildAuthHeaders(reqObj?.headers, init?.headers, key, computerId)
-  const nextInit: RequestInit = {
-    method: init?.method ?? reqObj?.method,
-    body: init?.body !== undefined ? init.body : reqObj?.body,
-    signal: init?.signal ?? reqObj?.signal,
-    cache: init?.cache ?? reqObj?.cache,
-    redirect: init?.redirect ?? reqObj?.redirect,
-    headers,
-  }
-  const creds = init?.credentials ?? reqObj?.credentials
-  if (creds && creds !== 'include') nextInit.credentials = creds
-  else if (creds === 'include') nextInit.credentials = 'omit'
-  return fetch(targetUrl, nextInit)
+  const headers = Object.fromEntries(Object.entries(init.headers ?? {})
+    .map(([name,value]) => [name.toLowerCase(), value] as const)
+    .filter(([name,value]) => name !== 'authorization' && name !== 'x-choir-expected-owner' && typeof value === 'string'))
+  if (key) headers.authorization = 'Bearer ' + key
+  if (computerId && !headers['x-choir-computer']) headers['x-choir-computer'] = computerId
+  return accountHTTP(targetUrl, {...init, credentials:'omit', headers})
 }) as typeof fetch
 
 function ceremonyEnv() {

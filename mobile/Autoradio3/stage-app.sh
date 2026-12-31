@@ -126,7 +126,7 @@ else
     stage_ts "$here/account-http-native.ts" "account-http.ts"
     stage_ts "$here/secrets-native.ts" "secrets-host.ts"
     # Native hosts keep Choir session keys in Apple Keychain / Android Keystore.
-    perl -0777 -i -pe 'my $c = s/export const grants = "([^"]+)"/export const grants = "$1\\nnet.fetch https:\/\/choir.news\\nsecret.keep choir.key\\nsecret.keep choir.key-id"/; die "expected grants line in app.ts\n" unless $c == 1' "$stage/app.ts"
+    perl -0777 -i -pe 'my $c = s/export const grants = "([^"]+)"/export const grants = "$1\\nnet.fetch https:\/\/choir.news\\nnet.fetch https:\/\/itunes.apple.com\\nsecret.keep choir.key\\nsecret.keep choir.key-id"/; die "expected grants line in app.ts\n" unless $c == 1' "$stage/app.ts"
   else
     stage_ts "$here/account-http.ts" "account-http.ts"
     stage_ts "$here/secrets-host.ts" "secrets-host.ts"

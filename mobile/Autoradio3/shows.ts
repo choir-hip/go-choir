@@ -67,10 +67,15 @@ function loader(){
     }
   }
 }
-const browse=loader(),readFeed=loader()
+import {publicDirectory} from './account-http.ts'
+const readFeed=loader()
 export async function directory(query:string,active:boolean){
-  const text=await browse(active?(query?searchURL(query):'/api/platform/podcast-popular?limit=30'):'')
-  return active?directoryRows(JSON.parse(text),query):[]
+  if(!active)return []
+  const reply=await publicDirectory(query?searchURL(query):'https://choir.news/api/platform/podcast-popular?limit=30')
+  if(!reply.ok)throw Error('Directory unavailable')
+  const text=await reply.text()
+  if(new TextEncoder().encode(text).length>maxBytes)throw Error('Directory too large')
+  return directoryRows(JSON.parse(text),query)
 }
 export async function episodes(feed:string){
   const text=await readFeed(publicURL(feed))

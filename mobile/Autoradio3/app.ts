@@ -659,7 +659,7 @@ export async function controlComputer(owner:string,id:string,op:string):Promise<
 
 import {evaluatePanel,readDesk,liveDesk,documentPanels,superLabel,type Panel} from './desk.ts'
 export async function deskReading(generation:number,live:boolean,owner:string):Promise<{rows:Panel[],stale:boolean,measured:string,generation:number}>{
-  return {...await (live?liveDesk(authFetch,browserOrigin(),owner):readDesk()),generation}
+  return {...await (live?liveDesk(authFetch,browserOrigin(),owner):readDesk(requestHTTP)),generation}
 }
 
 import {moderate} from './listener.ts'

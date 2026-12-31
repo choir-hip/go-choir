@@ -41,8 +41,8 @@ export function deskPage(raw:unknown,now:number){
  return {rows,stale:v.stale,measured:v.measuredAt}
 }
 
-export async function readDesk(){
- const res=await fetch('https://choir.news/api/desk/choir/textures',{credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',...withDeadline(8000)})
+export async function readDesk(request:typeof fetch=fetch){
+ const res=await request('https://choir.news/api/desk/choir/textures',{credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',...withDeadline(8000)})
  if(!res.ok)throw Error('Desk unavailable')
  return deskPage(await res.json(),Date.parse(res.headers.get('Date')||''))
 }

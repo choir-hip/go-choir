@@ -26,8 +26,8 @@ test('minimized desktop frames release GPU layers and Ask heights are non-negati
  const html=scopedHTML(minimal)
  expect(html).toContain('@media (min-width:840px){[data-testid^="frame-"][inert]{visibility:hidden!important;content-visibility:hidden!important}[data-testid="frame-paper"]:not([inert]) [data-testid="paper-page"]{transform:translateZ(0)}}')
  const contract=readFileSync(new URL('./app.contract',import.meta.url),'utf8')
- expect(contract).toContain('height=(max(0, min(560, (viewport.height - viewport.keyboardHeight) * 0.55)))')
- expect(contract).toContain('max-height=(max(0, expandedAsk ? min(640, (viewport.height - viewport.keyboardHeight) * 0.66) : min(320, (viewport.height - viewport.keyboardHeight) * 0.34)))')
+ expect(contract).toContain('height=(max(0, min(560, (viewport.height - keyboardInset) * 0.55)))')
+ expect(contract).toContain('max-height=(max(0, expandedAsk ? min(640, (viewport.height - keyboardInset) * 0.66) : min(320, (viewport.height - keyboardInset) * 0.34)))')
 })
 test('release builds clean client only',()=>{
  const build=readFileSync(new URL('../../scripts/build-exact3-web',import.meta.url),'utf8')
