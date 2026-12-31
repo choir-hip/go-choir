@@ -107,3 +107,11 @@ test('advertised sections retain labels and nested names never enter storage pat
   expect(Array.from(data.keys()).some(k=>k.includes('/'))).toBe(false)
   await expect(readEdition(store,'../world')).rejects.toThrow()
 })
+
+test('Paper refresh cannot drop a completed step while the live front is pending',async()=>{
+  const contract=await Bun.file(new URL('./app.contract',import.meta.url)).text()
+  const completion=contract.split('  action savedStep:')[1].split('  action fetchPage:')[0]
+  expect(completion).not.toContain('editionKey')
+  expect(completion).toContain('editionCursor = editionResult')
+  expect(contract).toMatch(/action fetchPage:\s+if editionJob != editionKey:\s+editionCursor = ""/)
+})

@@ -1414,8 +1414,7 @@ component App:
   derive editionKey = page.platform != "web" && current(networkPath) && !offlineEdition && !policyOpen && !pending(frontLive) && !failed(frontLive) && frontLive.stories.length > 0 ? `${networkPath.revision}|${frontLive.edition_id ?? ""}|${frontLive.stories.map(story => story.route.permalink).join("|")}` : ""
   mutation editionResult as shape string then savedStep
   action savedStep:
-    if editionJob == editionKey && editionKey != "":
-      editionCursor = editionResult ?? ""
+    editionCursor = editionResult ?? ""
   action fetchPage:
     if editionJob != editionKey:
       editionCursor = ""

@@ -54,3 +54,9 @@ including any since-withdrawn version, until a complete refresh. Treat 408
 and 425 as temporary. Preserve advertised labels and encode nested section
 keys. Skip live clip discovery offline. Failed saves can be retried from
 Radio or by refreshing Paper. Ten cache tests pass.
+
+Review identified a second interruption case. A step can complete while
+Paper refreshes, temporarily clearing the front key. Keep the cursor on the
+single in-flight job. Resume only if the front matches, otherwise begin a
+fresh plan. The unversioned article keys were confined to development
+builds and never distributed. No migration from the prototype.
