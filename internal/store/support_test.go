@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	ce "github.com/yusefmosiah/go-choir/internal/computerevent"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -133,6 +135,36 @@ func TestSupportPairsAreListedByCheckAndVerdictsAreASystemAct(t *testing.T) {
 		if err != nil || !found || v.Pair == nil || v.Pair.BlockID != p.BlockID {
 			t.Fatalf("verdict memo %s = %+v, %v, %v", p.Key, v, found, err)
 		}
+	}
+
+	// Retire just the check through the same projection used on replay.
+	check, err := s.ogGetByIdentityKey(ctx, ogKindCitationCheck, owner, computer, a.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := strings.Repeat("a", 64)
+	raw, err := json.Marshal(ce.ColdPackRetireProjection{
+		OwnerID: owner, ComputerID: computer, ObjectKind: string(ogKindCitationCheck),
+		ProofVersion: ce.ColdPackRetireProofVersion, PackID: hash, ManifestSHA256: hash,
+		UncompressedSHA256: hash, CanonicalIDsSHA256: hash,
+		Items: []ce.ColdPackRetireItem{{CanonicalID: check.CanonicalID, VersionID: check.VersionID, ContentHash: check.ContentHash}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := projectColdPackRetire(ctx, tx, raw, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.CitationCheck(ctx, owner, computer, a.Key); err != nil || found {
+		t.Fatal(found, err)
 	}
 
 	// A second verdict on a judged pair is a memo hit: nothing new reaches

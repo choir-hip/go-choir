@@ -580,7 +580,7 @@ func (h *Handler) probeChoirTelemetryFront(ctx context.Context, now time.Time) f
 	if h == nil || h.cfg == nil || strings.TrimSpace(h.cfg.CorpusdURL) == "" {
 		return -1
 	}
-	status, raw, err := h.corpusdCall(ctx, http.MethodGet, "/internal/platform/publications/front?limit=1", "", nil)
+	status, raw, err := h.corpusdCall(ctx, http.MethodGet, "/internal/platform/publications/front?limit=50", "", nil)
 	if err != nil || status != http.StatusOK {
 		return -1
 	}

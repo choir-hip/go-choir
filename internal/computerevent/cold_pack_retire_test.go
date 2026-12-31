@@ -121,3 +121,20 @@ func TestColdPackRetireEmptyVersion(t *testing.T) {
 		t.Fatal("accepted empty hash")
 	}
 }
+
+func TestColdPackRetireKinds(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	check := func(kind string, eligible bool) {
+		t.Helper()
+		p := ColdPackRetireProjection{"o", "c", kind, sha, sha, sha, sha, 1, []ColdPackRetireItem{{"obj:" + kind + ":bw:a", "", "h"}}}
+		if err := p.Validate(); (err == nil) != eligible {
+			t.Errorf("%s: eligible=%t, validation error=%v", kind, eligible, err)
+		}
+	}
+	for _, kind := range []string{"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record"} {
+		check(kind, true)
+	}
+	for _, suffix := range []string{"run", "commitment_record", "lifecycle_command", "lifecycle_event", "management_task", "capture_disposition", "agent", "inbox_cursor", "story_library_head", "story_index", "lease", "texture_document", "texture_revision", "event", "unknown"} {
+		check("choir."+suffix, false)
+	}
+}

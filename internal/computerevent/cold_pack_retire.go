@@ -59,14 +59,23 @@ type ColdPackRetireProjection struct {
 	Items              []ColdPackRetireItem `json:"items"`
 }
 
+// ColdPackEligibleKind keeps guest export and tape replay in lockstep.
+// Only include historical kinds that can retire by age without head or cursor checks.
+func ColdPackEligibleKind(kind string) bool {
+	switch kind {
+	case "choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture",
+		"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record":
+		return true
+	}
+	return false
+}
+
 func (p ColdPackRetireProjection) Validate() error {
 	clean := func(s string) bool { return s != "" && utf8.ValidString(s) && strings.TrimSpace(s) == s }
 	if !clean(p.OwnerID) || !clean(p.ComputerID) || p.ProofVersion != ColdPackRetireProofVersion || len(p.Items) < 1 || len(p.Items) > ColdPackRetireMaxItems {
 		return errors.New("cold pack retirement: invalid scope, proof version or item count")
 	}
-	switch p.ObjectKind {
-	case "choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture":
-	default:
+	if !ColdPackEligibleKind(p.ObjectKind) {
 		return errors.New("cold pack retirement: ineligible object kind")
 	}
 	for _, hash := range []string{p.PackID, p.ManifestSHA256, p.UncompressedSHA256, p.CanonicalIDsSHA256} {

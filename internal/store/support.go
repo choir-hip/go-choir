@@ -164,17 +164,19 @@ func (s *Store) planSupportVerdicts(ctx context.Context, ownerID, computerID, ju
 			continue
 		}
 		seen[v.Key] = true
+		// A verdict outlives its check during cold retirement. Only a new
+		// judgement needs proof that Texture listed the pair.
+		if _, judged, err := s.SupportVerdict(ctx, ownerID, computerID, v.Key); err != nil {
+			return nil, nil, nil, nil, err
+		} else if judged {
+			continue
+		}
 		check, listed, err := s.CitationCheck(ctx, ownerID, computerID, v.Key)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
 		if !listed {
 			return nil, nil, nil, nil, inboxRefused("pair %s was not listed by a Texture commit", v.Key)
-		}
-		if _, judged, err := s.SupportVerdict(ctx, ownerID, computerID, v.Key); err != nil {
-			return nil, nil, nil, nil, err
-		} else if judged {
-			continue
 		}
 		pair := check.Pair
 		v.Pair, v.Memo, v.RecordID = &pair, false, ""

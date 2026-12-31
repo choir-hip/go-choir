@@ -209,3 +209,23 @@ func TestGuestPacksCLI(t *testing.T) {
 	call(2, export, src, "--kind", "choir.event")
 	call(2, export, src, "--max-objects-per-pack", "0")
 }
+
+func TestGuestPacksHistoricalAgeFloor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "guest.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := og.NewSQLStore(db).EnsureSchema(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record"} {
+		for age, want := range map[string]int{"0": 2, "24h": 2, "168h": 0, "720h": 0} {
+			var out, stderr bytes.Buffer
+			if got := runGuest("guest-packs", []string{"--db", path, "--computer", "pc", "--kind", kind, "--dry-run", "--min-age", age}, &out, &stderr); got != want {
+				t.Errorf("%s age %s: exit %d want %d: %s", kind, age, got, want, stderr.String())
+			}
+		}
+	}
+}

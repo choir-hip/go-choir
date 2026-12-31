@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	og "github.com/yusefmosiah/go-choir/internal/objectgraph"
 	// Registers guest derived key families and their SQLite functions.
 	_ "github.com/yusefmosiah/go-choir/internal/store"
@@ -64,7 +67,7 @@ func scan(row interface{ Scan(...any) error }) (og.Object, error) {
 	return o, err
 }
 
-// ExportAgedGuestKindPacks holds one read snapshot and buffers one pack.
+// ExportAgedGuestKindPacks holds one read snapshot and buffers one pack plus one label chain.
 // A byte boundary can end a pack before the requested object count.
 func ExportAgedGuestKindPacks(ctx context.Context, path string, s Store, opt ExportOptions) (Report, error) {
 	r := Report{DryRun: opt.DryRun}
@@ -79,8 +82,35 @@ func ExportAgedGuestKindPacks(ctx context.Context, path string, s Store, opt Exp
 		return r, err
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, logicalSelect+`WHERE h.object_kind=? AND h.computer_id=? AND h.updated_at < ?
- ORDER BY h.owner_id,h.canonical_id`, opt.Kind, opt.Computer, opt.Before.UTC())
+	query := logicalSelect + `WHERE h.object_kind=? AND h.computer_id=? AND h.updated_at < ?`
+	args := []any{opt.Kind, opt.Computer, opt.Before.UTC()}
+	labels := opt.Kind == "choir.capture_label"
+	if labels {
+		// Each retirement batch commits independently. Keep a label pack
+		// within one append even when the operator permits larger packs.
+		opt.MaxObjects = min(opt.MaxObjects, computerevent.ColdPackRetireMaxItems)
+		// Compute eligibility over all versions before joining the bodies.
+		// Surface malformed IDs even when recent so we never silently drop
+		// a version from the eligibility calculation.
+		query = `WITH labels AS (
+            SELECT obj_id, json_extract(metadata,'$.capture_id') AS capture,
+                   json_type(metadata,'$.capture_id') AS id_type,
+                   max(updated_at) OVER (PARTITION BY owner_id,json_extract(metadata,'$.capture_id')) AS newest
+            FROM og_objects WHERE object_kind=? AND computer_id=?
+        ) ` + logicalSelect + `JOIN labels l ON l.obj_id=h.obj_id
+        WHERE l.newest < ? OR l.id_type IS NOT 'text' OR trim(l.capture)=''
+        ORDER BY h.owner_id,l.capture,h.canonical_id`
+	} else {
+		if opt.Kind == "choir.citation_check" {
+			query += ` AND EXISTS (SELECT 1 FROM og_objects v
+                WHERE v.canonical_id='obj:choir.support_verdict:' || substr(h.canonical_id,length('obj:choir.citation_check:')+1)
+                AND v.object_kind='choir.support_verdict' AND v.owner_id=h.owner_id
+                AND v.computer_id=h.computer_id AND v.updated_at < ?)`
+			args = append(args, opt.Before.UTC())
+		}
+		query += ` ORDER BY h.owner_id,h.canonical_id`
+	}
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return r, err
 	}
@@ -95,6 +125,9 @@ func ExportAgedGuestKindPacks(ctx context.Context, path string, s Store, opt Exp
 	flush := func() error {
 		if len(batch) == 0 {
 			return nil
+		}
+		if labels {
+			slices.SortFunc(batch, func(a, b og.Object) int { return strings.Compare(a.CanonicalID, b.CanonicalID) })
 		}
 		p, m, err := BuildPack(batch, opt.SourceStoreHead)
 		if err != nil {
@@ -118,39 +151,73 @@ func ExportAgedGuestKindPacks(ctx context.Context, path string, s Store, opt Exp
 		return nil
 	}
 	full := func() bool { return opt.MaxPacks > 0 && r.Packs >= opt.MaxPacks }
+	// Non-label objects form singleton groups. A chain must fit in full
+	// before any of its versions can enter a pack.
+	var group []og.Object
+	var groupSize int
+	var capture string
+	addGroup := func() error {
+		if len(group) == 0 {
+			return nil
+		}
+		if len(batch) > 0 && (batch[0].OwnerID != group[0].OwnerID || len(batch)+len(group) > opt.MaxObjects || size+groupSize > budget) {
+			if err := flush(); err != nil || full() {
+				return err
+			}
+		}
+		batch = append(batch, group...)
+		size += groupSize
+		clear(group)
+		group = group[:0]
+		groupSize = 0
+		if len(batch) == opt.MaxObjects {
+			return flush()
+		}
+		return nil
+	}
 	for rows.Next() {
 		o, err := scan(rows)
 		if err != nil {
 			return r, err
 		}
+		if labels {
+			var meta map[string]json.RawMessage
+			var id string
+			if json.Unmarshal(o.Metadata, &meta) != nil || json.Unmarshal(meta["capture_id"], &id) != nil || strings.TrimSpace(id) == "" {
+				return r, errors.New("capture label missing valid capture_id")
+			}
+			if len(group) > 0 && (group[0].OwnerID != o.OwnerID || capture != id) {
+				if err := addGroup(); err != nil || full() {
+					return r, err
+				}
+			}
+			capture = id
+		}
 		if !o.UpdatedAt.Before(opt.Before) {
+			if labels {
+				return r, errors.New("capture label chain includes recent version")
+			}
 			continue
 		}
 		h, err := frameHeader(o)
 		if err != nil {
 			return r, err
 		}
-		n := len(h) + len(o.Body) + 2
-		if len(batch) > 0 && (batch[0].OwnerID != o.OwnerID || size+n > budget) {
-			if err := flush(); err != nil {
-				return r, err
-			}
-			if full() {
-				return r, nil
-			}
+		groupSize += len(h) + len(o.Body) + 2
+		if len(group) >= opt.MaxObjects || groupSize > budget {
+			return r, errors.New("object or capture label chain exceeds pack limits")
 		}
-		batch = append(batch, o)
-		size += n
-		if len(batch) == opt.MaxObjects {
-			if err := flush(); err != nil {
+		group = append(group, o)
+		if !labels {
+			if err := addGroup(); err != nil || full() {
 				return r, err
-			}
-			if full() {
-				return r, nil
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return r, err
+	}
+	if err := addGroup(); err != nil || full() {
 		return r, err
 	}
 	err = flush()

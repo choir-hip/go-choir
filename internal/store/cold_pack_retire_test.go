@@ -48,7 +48,8 @@ func TestColdPackRetireEmptyVersion(t *testing.T) {
 
 func testColdPackRetireReplay(t *testing.T, version string) {
 	t.Helper()
-	for _, kind := range []string{"choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture"} {
+	for _, kind := range []string{"choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture",
+		"choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			s, path, replay := store.ColdPackTestHarness(t)
@@ -89,6 +90,14 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 			for _, id := range []string{"a", "b", "c"} {
 				o := og.Object{ObjectKind: og.ObjectKind(kind), OwnerID: "o", ComputerID: "pc", VersionID: version, Metadata: []byte(`{"doc_id":"doc"}`), Body: []byte(`{"x":1}`), CreatedAt: at, UpdatedAt: at}
 				switch kind {
+				case "choir.capture_label":
+					o.Metadata = []byte(fmt.Sprintf(`{"capture_id":%q}`, id))
+				case "choir.citation_check":
+					v := o
+					v.ObjectKind = "choir.support_verdict"
+					v.CanonicalID, _ = og.BuildCanonicalID(v.ObjectKind, "o", id)
+					v.ContentHash = og.ContentHash(v.ObjectKind, v.Body, v.Metadata)
+					put(v)
 				case string(worldmachine.KindBacking):
 					o.Body = []byte(fmt.Sprintf(`{"source_id":%q,"event_id":"event"}`, id))
 				case string(worldmachine.KindCitation):
@@ -136,14 +145,20 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 				return snap
 			}
 			isWM := kind == string(worldmachine.KindBacking) || kind == string(worldmachine.KindCitation)
+			warm := wmSnapshot(s)
 			if isWM {
-				warm := wmSnapshot(s)
 				if len(warm.Backings)+len(warm.Citations) != len(objs) {
 					t.Fatal("missing warm relations")
 				}
 			}
 			retire()
-			if isWM {
+			if !isWM {
+				_, release, ok := s.WorldMachine("o", "pc").TryAcquireSharedSnapshot()
+				if !ok {
+					t.Fatal("unrelated retirement invalidated warm WorldMachine cache")
+				}
+				release()
+			} else {
 				live := wmSnapshot(s)
 				if len(live.Backings)+len(live.Citations) != 0 {
 					t.Fatalf("retired relations still cached: %d backings, %d citations", len(live.Backings), len(live.Citations))
@@ -152,9 +167,13 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 					t.Fatal("post-retirement snapshot differs from replay")
 				}
 			}
-			for _, q := range []string{"SELECT count(*) FROM og_objects", "SELECT count(*) FROM og_bodies", "SELECT count(*) FROM og_key_index WHERE canonical_id LIKE 'obj:%'"} {
-				if count(q) != 0 {
-					t.Fatal(q)
+			survivors := 0
+			if kind == "choir.citation_check" {
+				survivors = 3
+			}
+			for q, want := range map[string]int{"SELECT count(*) FROM og_objects": survivors, "SELECT count(*) FROM og_bodies": survivors, "SELECT count(*) FROM og_key_index WHERE canonical_id LIKE 'obj:%'": 0} {
+				if got := count(q); got != want {
+					t.Fatalf("%s = %d, want %d", q, got, want)
 				}
 			}
 			empty := snapshot(db)
@@ -162,7 +181,14 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 			if snapshot(db) != empty {
 				t.Fatal("repeat changed graph")
 			}
-			replay()
+			rebuilt := replay().ReadDB()
+			if snapshot(rebuilt) != empty {
+				t.Fatal("replayed witness or derived keys differ")
+			}
+			var bodies int
+			if err := rebuilt.QueryRow("SELECT count(*) FROM og_bodies").Scan(&bodies); err != nil || bodies != survivors {
+				t.Fatal("replayed bodies", bodies, err)
+			}
 			// Rehydrate only a disposable copy, keeping the live tape authoritative.
 			offline := t.TempDir() + "/offline.db"
 			if _, err := s.DB().ExecContext(ctx, "VACUUM INTO ?", offline); err != nil {
@@ -180,7 +206,7 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 				t.Fatal("restored witness or keys differ")
 			}
 			for _, o := range objs {
-				got, err := og.NewSQLStore(restored).GetObject(ctx, o.CanonicalID)
+				got, err := og.NewSQLStore(restored).GetObject(og.WithReader(ctx, og.WriterStore), o.CanonicalID)
 				if err != nil || !reflect.DeepEqual(o, got) {
 					t.Fatalf("restored %#v want %#v: %v", got, o, err)
 				}
@@ -192,11 +218,11 @@ func testColdPackRetireReplay(t *testing.T, version string) {
 				put(o)
 			}
 			retire()
-			if count("SELECT count(*) FROM og_objects") != 2 {
+			if count("SELECT count(*) FROM og_objects") != 2+survivors {
 				t.Fatal("CAS count")
 			}
 			for _, o := range objs[:2] {
-				got, err := og.NewSQLStore(db).GetObject(ctx, o.CanonicalID)
+				got, err := og.NewSQLStore(db).GetObject(og.WithReader(ctx, og.WriterStore), o.CanonicalID)
 				if err != nil || !reflect.DeepEqual(o, got) {
 					t.Fatal("CAS survivor", got, err)
 				}
@@ -241,5 +267,46 @@ func TestColdPackRetireRefusals(t *testing.T) {
 	cancel()
 	if _, err := s.RetireColdPackBatches(canceled, []ce.ColdPackRetireProjection{p}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestColdPackCaptureLabelVersions(t *testing.T) {
+	ctx := t.Context()
+	s, path, _ := store.ColdPackTestHarness(t)
+	before := time.Unix(10000, 0).UTC()
+	old := before.Add(-time.Hour)
+	put := func(id string, at time.Time) int {
+		t.Helper()
+		v, err := s.AppendCaptureLabel(ctx, store.CaptureLabel{OwnerID: "o", ComputerID: "pc", CaptureID: id, LabelledAt: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Version
+	}
+	put("A", old)
+	put("A", before)
+	put("B", old)
+	put("B", old)
+	remote := archive{}
+	opt := coldpack.ExportOptions{Computer: "pc", Kind: "choir.capture_label", Before: before, MaxObjects: 2}
+	r, err := coldpack.ExportAgedGuestKindPacks(ctx, path, remote, opt)
+	if err != nil || r.Objects != 2 || len(r.PackIDs) != 1 {
+		t.Fatal(r, err)
+	}
+	plan, err := coldpack.BuildRetirePlan(ctx, remote, "pc", opt.Kind, r.PackIDs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RetireColdPackBatches(ctx, plan.Batches); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.LatestCaptureLabel(ctx, "o", "pc", "B"); err != nil || found {
+		t.Fatal(found, err)
+	}
+	if v := put("B", before); v != 1 {
+		t.Fatal(v)
+	}
+	if v, found, err := s.LatestCaptureLabel(ctx, "o", "pc", "A"); err != nil || !found || v.Version != 2 {
+		t.Fatal(v, found, err)
 	}
 }

@@ -105,7 +105,7 @@ func TestOversizedFrame(t *testing.T) {
 	}
 }
 func TestPolicy(t *testing.T) {
-	for _, k := range []string{"run", "commitment_record", "decision_record", "lease", "texture_document", "texture_revision", "event", "unknown"} {
+	for _, k := range []string{"run", "commitment_record", "lifecycle_command", "lifecycle_event", "management_task", "capture_disposition", "agent", "inbox_cursor", "story_library_head", "story_index", "lease", "texture_document", "texture_revision", "event", "unknown"} {
 		if ValidateScope("computer", "choir."+k) == nil {
 			t.Fatal(k)
 		}

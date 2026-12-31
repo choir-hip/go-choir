@@ -44,6 +44,13 @@ func runGuest(sub string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "choir-cold-tier %s: require --db, --computer, eligible --kind and valid limits and prefix\n", sub)
 		return 2
 	}
+	if !restore && age < 168*time.Hour {
+		switch *kind {
+		case "choir.capture_label", "choir.inbox_command", "choir.citation_check", "choir.support_verdict", "choir.decision_record":
+			fmt.Fprintf(stderr, "choir-cold-tier %s: --min-age must be at least 168h for %s\n", sub, *kind)
+			return 2
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Minute)
 	defer cancel()
 	rep := coldpack.Report{DryRun: *dry}

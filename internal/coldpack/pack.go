@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/yusefmosiah/go-choir/internal/computerevent"
 	og "github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
@@ -50,8 +51,7 @@ func ValidateScope(computer, kind string) error {
 	if !computerRE.MatchString(computer) {
 		return errors.New("invalid computer")
 	}
-	switch kind {
-	case "choir.source_ref", "choir.source_entity", "choir.wm_backing", "choir.wm_citation", "choir.web_capture":
+	if computerevent.ColdPackEligibleKind(kind) {
 		return nil
 	}
 	return errors.New("kind ineligible for guest packs")

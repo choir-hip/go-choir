@@ -756,3 +756,26 @@ func TestChoirPublicTelemetryStaleGuestReadingNotHealthy(t *testing.T) {
 		t.Fatalf("stale guest reading = health:%s paper:%s, want degraded/stale", resp.Health.Status, resp.Sources[0].Status)
 	}
 }
+
+func TestChoirTelemetryFrontPinnedLead(t *testing.T) {
+	now := time.Now().UTC()
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/platform/publications/front" {
+			http.NotFound(w, r)
+			return
+		}
+		stories := []platform.FrontStory{{PublicationID: "pinned", Rank: 1, UpdatedAt: now.Add(-3 * time.Hour)}}
+		if limit := r.URL.Query().Get("limit"); limit == "50" {
+			stories = append(stories, platform.FrontStory{PublicationID: "fresh", Rank: 2, UpdatedAt: now.Add(-2 * time.Minute)},
+				platform.FrontStory{PublicationID: "older", Rank: 3, UpdatedAt: now.Add(-45 * time.Minute)})
+		} else {
+			t.Errorf("front limit = %q, want 50", limit)
+		}
+		_ = json.NewEncoder(w).Encode(platform.FrontPage{Stories: stories})
+	}))
+	defer front.Close()
+	h, _ := opinionTestHandler(t, "", front.URL)
+	if got := h.probeChoirTelemetryFront(t.Context(), now); got != 2 {
+		t.Fatalf("newest story age = %v min, want 2", got)
+	}
+}
