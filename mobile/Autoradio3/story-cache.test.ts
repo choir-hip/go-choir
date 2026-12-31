@@ -33,7 +33,7 @@ import {
   resetStoryCacheForTest,
   resolveStoryCached,
 } from './story-cache.ts';
-import { storyPanels } from './app.ts';
+import { readDiagrams } from './app.ts';
 import { externalizeRuntimeScript } from './package-web.mjs';
 
 function makeResolved(slug: string, rev = 1, extra: Record<string, unknown> = {}) {
@@ -522,13 +522,13 @@ describe('story LRU cache, reload, coalescing and adjacent prefetch (S1-S8)', ()
       expect(getCachedStoryView(permalink, bare, 'ver-typed-cached-2', 2, 'proj-typed-cached-2', 'choir.texture_doc.v4')).not.toBeNull();
 
       // Exact identity match -> 0 additional fetch
-      const rows = await storyPanels('choir.texture_doc.v4', bare, permalink, 2, 'ver-typed-cached-2', 'proj-typed-cached-2');
+      const {rows} = await readDiagrams("test",'choir.texture_doc.v4', bare, permalink, 2, 'ver-typed-cached-2', 'proj-typed-cached-2');
       expect(rows).toHaveLength(1);
       expect(fetchCount).toBe(1);
 
       // Mismatched projection_hash -> cache misses and falls back to fresh fetch
       expect(getCachedStoryView(permalink, bare, 'ver-typed-cached-2', 2, 'proj-typed-cached-fresh', 'choir.texture_doc.v4')).toBeNull();
-      const freshRows = await storyPanels('choir.texture_doc.v4', bare, permalink, 2, 'ver-typed-cached-2', 'proj-typed-cached-fresh');
+      const {rows:freshRows} = await readDiagrams("test",'choir.texture_doc.v4', bare, permalink, 2, 'ver-typed-cached-2', 'proj-typed-cached-fresh');
       expect(freshRows).toHaveLength(1);
       expect(fetchCount).toBe(2);
     } finally {

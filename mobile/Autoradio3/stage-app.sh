@@ -26,6 +26,8 @@ if [[ $platform == android ]]; then
 </manifest>
 XML
   bun "$here/theme-data.mjs" "$stage/app.contract" --android-serif
+elif [[ $platform == web ]]; then
+  bun "$here/theme-data.mjs" "$stage/app.contract" --web
 else
   bun "$here/theme-data.mjs" "$stage/app.contract"
 fi
@@ -110,6 +112,7 @@ for port in surface tray account upload record cut slow-host timeout; do
   stage_ts "$here/$port-$port_platform.ts" "$port-host.ts"
 done
 if [[ $platform == web ]]; then
+  stage_ts "$here/account-http.ts" "account-http.ts"
   stage_ts "$here/secrets-host.ts" "secrets-host.ts"
   for source in "$here"/{cut,briefing,commands-web}.ts "$here"/../AutoradioLab/{slow-host,clip-fingerprint,clip-locator,mesm-tts}.ts; do
     stage_ts "$source" "${source##*/}"

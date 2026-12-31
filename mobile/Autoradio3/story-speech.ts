@@ -143,8 +143,8 @@ function targetRouteFor(route: string, articleRevision: number): string {
     : bare;
 }
 
-function speechFromResolved(
-  resolved: ResolvedStoryData,
+export function speechFromResolved(
+  resolved: {publication:{title:string};artifact:{content:string;render_model:SpeechRenderBlock[]}},
   title: string,
   dek: string,
 ): { text: string; fromArticle: boolean } {

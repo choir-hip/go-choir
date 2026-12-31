@@ -12,3 +12,13 @@ Replaced: Browser assumptions in the standalone client.
 Proof: Pending simulator verification.
 
 Undo: Revert the client change and ship a replacement build.
+
+The first simulator pass displayed the reported version 4 body on iPhone
+and iPad, but audio advanced after about 18 seconds. The speech lookup
+had a separate browser fetch and silently fell back to the summary.
+The deck now requests the same pinned resource as Reader and uses shared
+paragraph extraction for the current item and two successors. Reject an
+unrelated route, revision or withdrawn publication. Accept missing optional
+span metadata and legacy documents. Open-ended diagram projections use a
+ticketed send for the exact version and projection. Keep Web Settings type
+unchanged and size mobile paint with the controls. Full audio proof pending.

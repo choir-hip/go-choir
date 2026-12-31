@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { paperChoices, publicationSteps, revisionLink, prepareQueue, presentBlocks, presentSources, storyPanels } from './app.ts';
+import { paperChoices, publicationSteps, revisionLink, prepareQueue, presentBlocks, presentSources, readDiagrams } from './app.ts';
 import { previousRevision } from './publication-route.ts';
 import { resetStoryCacheForTest, setPublicClipsCache } from './story-cache.ts';
 
@@ -313,7 +313,7 @@ test('storyPanels preserves bracketless citation numbers and aligned superscript
     ],
   }),{status:200,headers:{'content-type':'application/json'}})) as typeof fetch
   try{
-    const rows=await storyPanels('choir.texture_doc.v4',bare,permalink,2,'ver-2','proj-2')
+    const {rows}=await readDiagrams("test",'choir.texture_doc.v4',bare,permalink,2,'ver-2','proj-2')
     expect(rows).toHaveLength(1)
     const cited=rows[0].runs.filter(r=>r.source)
     expect(cited.map(r=>[r.text,r.sup,r.url])).toEqual([

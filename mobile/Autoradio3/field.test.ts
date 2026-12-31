@@ -77,6 +77,19 @@ test('Paper scrolls vertically while its sections keep their horizontal viewport
 test('Settings previews paint the sample palette and use editorial type', async () => {
   const ui = await Bun.file(import.meta.dir + '/app.contract').text()
   expect(ui).toContain('layers=card.layers')
-  expect(ui).toContain('text card.name class=theme.read')
+  expect(ui).toContain('text card.name class=settingsRead')
   expect(ui).toContain('tag="settings-voice-field"')
+})
+
+// A short summary must never replace a matching full story or borrow another revision.
+test('the deck reads the same public revision as the Reader, even without spans', async () => {
+  const {narrationTexts} = await import('./app.ts')
+  const route = '/pub/texture/story-pub0123456789'
+  const track = {route, articleRevision:4, record:'', title:'Title', dek:'Summary'}
+  const view = {route:{bare:route,permalink:route+'/v4',state:'active'},publication:{title:'Title',state:'published'},
+    version:{revision:4},artifact:{content:'Full report. More reporting.',render_model:[]}}
+  expect(narrationTexts([track],[view])[0]).toContain('Full report.')
+  for (const bad of [{...view,version:{revision:5}},{...view,publication:{state:'withdrawn'}},{...view,route:{...view.route,bare:'/other'}}]) {
+    expect(narrationTexts([track],[bad])).toEqual([''])
+  }
 })

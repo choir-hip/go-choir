@@ -92,8 +92,8 @@ type RenderBlock = {
   text: string;
   start: number;
   end: number;
-  span_id: string;
-  text_hash: string;
+  span_id?: string|null;
+  text_hash?: string|null;
 };
 type SourceParagraph = {type?:string|null;text?:string|null;attrs?:{id?:string|null;source_entity_id?:string|null;display_mode?:string|null}|null;content?:SourceParagraph[]|null}
 type Evidence = {ref?:{quote?:string|null}|null;anchor_id?:string|null;source_entity_id?:string|null; snapshot_text?:string|null; access_policy?:{route?:string|null;visibility?:string|null}|null}
@@ -274,7 +274,7 @@ export function presentBlocks(blocks: RenderBlock[], title='', refs:ArticleRefer
 }
 
 import { samples, readCut, disposeCut, playableClip } from './cut-host.ts';
-import { cachedSpokenText, prefetchSpokenRoutes, resolveSpokenArticle } from './story-speech.ts';
+import { speechFromResolved } from './story-speech.ts';
 
 import { resolveVoice, voiceSampleLine, VOICES } from '../AutoradioLab/voice-catalog.ts';
 export function narrators(platform?: string): {id:string; label:string}[] {
@@ -312,23 +312,17 @@ export async function verifiedCut(
   return readCut(record, key, words, voice, route, articleRevision, chunkIndex, title, dek);
 }
 
-export async function resolveSpokenStory(
-  route: string,
-  articleRevision: number,
-  title: string,
-  dek: string,
-): Promise<{ text: string; fromArticle: boolean }> {
-  return resolveSpokenArticle(route, articleRevision, title, dek);
+type NarrationView = {
+  route:{bare:string;permalink:string;state:string}; publication:{title:string;state:string};
+  version:{revision:number}; artifact:{content:string;render_model:RenderBlock[]};
 }
-
-export async function prefetchQueueStories(routes: string[]): Promise<number> {
-  return prefetchSpokenRoutes(routes);
-}
-
-export function cachedQueueSpeech(rows: Track[], _prefetchGen: number): string[] {
-  return rows.map((row) => {
-    if (row.record) return '';
-    return cachedSpokenText(row.route, row.articleRevision, row.title, row.dek);
+export function narrationTexts(rows: Track[], views: NarrationView[]): string[] {
+  return rows.map(row => {
+    if (row.record || !(row.articleRevision > 0)) return '';
+    const view = views.find(v => v?.route?.bare === row.route &&
+      v.route.permalink === row.route + '/v' + row.articleRevision &&
+      v.version.revision === row.articleRevision && v.publication.state === 'published' && v.route.state === 'active');
+    return view ? speechFromResolved(view, row.title, row.dek).text : '';
   });
 }
 
@@ -753,15 +747,20 @@ export async function followedEpisodes(following:{feed:string,title:string,autho
  return latestEpisodes(active?following:[])
 }
 
+import {accountHTTP as requestHTTP} from './account-http.ts'
+export async function readDiagrams(key:string,schema:string,bare:string,permalink:string,revision:number,version:string,projection:string){
+  return {key,rows:await storyPanels(schema,bare,permalink,revision,version,projection)}
+}
+
 // Exact projects v1 paragraph fields only. Read the immutable public revision
 // for open-ended Texture nodes and reject any different projection.
-export async function storyPanels(schema:string,bare:string,permalink:string,revision:number,version:string,projection:string):Promise<Panel[]>{
+async function storyPanels(schema:string,bare:string,permalink:string,revision:number,version:string,projection:string):Promise<Panel[]>{
   if(!publicationRoute.test(bare)||!Number.isSafeInteger(revision)||revision<1||permalink!==bare+'/v'+revision||!version||!projection)throw Error('Invalid revision')
   let view:any=getCachedStoryView(permalink,bare,version,revision,projection,schema)
   if(!view){
     const origin=browserOrigin().replace(/\/+$/,'')
     const url=(origin?origin:'')+'/api/platform/publications/resolve?route='+encodeURIComponent(permalink)
-    const response=await fetch(url,{credentials:'omit',redirect:'error',...withDeadline(15000)})
+    const response=await requestHTTP(url,{credentials:'omit',redirect:'error',...withDeadline(15000)})
     if(response.status!==200)throw Error('Unavailable revision')
     view=await response.json()
   }
