@@ -52,3 +52,4 @@ if grep -q 'Noto Serif' "$work/web/app.contract"; then
   echo "Unexpected Noto Serif reference in Web app.contract" >&2
   exit 1
 fi
+EXACT3_BIN="$EXACT3_BIN" bash "$here/check-account-http.sh"

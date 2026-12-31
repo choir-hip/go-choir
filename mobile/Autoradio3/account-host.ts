@@ -1,3 +1,4 @@
+import { accountHTTP } from './account-http.ts'
 // Native iOS and Android account session backed by device secret storage
 // (Apple Keychain / Android Keystore via exact:secrets) and @exact/passkeys.
 // Supports signed-out listening, passkey sign-in/registration/deletion, and
@@ -40,7 +41,7 @@ type Whoami =
 async function fetchWhoami(key: string): Promise<Whoami> {
   if (!key) return { state: 'out' }
   try {
-    const r = await fetch(ORIGIN + '/auth/whoami', {
+    const r = await accountHTTP(ORIGIN + '/auth/whoami', {
       method: 'GET',
       cache: 'no-store',
       redirect: 'manual',
@@ -70,7 +71,7 @@ async function fetchWhoami(key: string): Promise<Whoami> {
 
 async function discoverComputerId(key: string): Promise<string> {
   try {
-    const r = await fetch(ORIGIN + '/api/compute/status', {
+    const r = await accountHTTP(ORIGIN + '/api/compute/status', {
       method: 'GET',
       cache: 'no-store',
       redirect: 'manual',
@@ -97,7 +98,7 @@ async function discoverComputerId(key: string): Promise<string> {
 async function fetchOwnerId(key: string, computerId: string): Promise<string> {
   if (!computerId) return ''
   try {
-    const r = await fetch(ORIGIN + '/api/desktop/state', {
+    const r = await accountHTTP(ORIGIN + '/api/desktop/state', {
       method: 'GET',
       cache: 'no-store',
       redirect: 'manual',
@@ -262,7 +263,7 @@ export const authFetch = (async (input: RequestInfo | URL, init?: RequestInit): 
 
 function ceremonyEnv() {
   const timed = (url: RequestInfo | URL, init?: RequestInit) =>
-    fetch(url, { ...init, ...withDeadline(init?.method === 'POST' ? CEREMONY_TIMEOUT_MS : 8000) })
+    accountHTTP(url, { ...init, ...withDeadline(init?.method === 'POST' ? CEREMONY_TIMEOUT_MS : 8000) })
   return {
     origin: ORIGIN,
     cookies: false,
@@ -317,7 +318,7 @@ export async function webAccount(op: string, email: string, _owner: string): Pro
       return res('signed', 'Could not identify this device key to revoke it. Try Sign out again.', _owner)
     }
     try {
-      const r = await fetch(ORIGIN + '/auth/api-keys/' + encodeURIComponent(keyId), {
+      const r = await accountHTTP(ORIGIN + '/auth/api-keys/' + encodeURIComponent(keyId), {
         method: 'DELETE',
         cache: 'no-store',
         redirect: 'manual',
@@ -458,7 +459,7 @@ export async function nativePasskeyBegin(mode: string, code: string, _nonce: num
       if (w.state === 'signed' && w.reviewer) {
         return { ok: false, options: '', message: 'This review account cannot be deleted from the app.' }
       }
-      const r = await fetch(ORIGIN + '/auth/account/delete/begin', {
+      const r = await accountHTTP(ORIGIN + '/auth/account/delete/begin', {
         method: 'POST',
         cache: 'no-store',
         redirect: 'manual',
@@ -511,7 +512,7 @@ export async function nativePasskeyFinish(mode: string, credentialJson: string):
       return res('unavailable', 'Could not read the passkey confirmation. No deletion was submitted.')
     }
     try {
-      const r = await fetch(ORIGIN + '/auth/account/delete/finish', {
+      const r = await accountHTTP(ORIGIN + '/auth/account/delete/finish', {
         method: 'POST',
         cache: 'no-store',
         redirect: 'manual',
@@ -572,7 +573,7 @@ export async function nativePasskeyFinish(mode: string, credentialJson: string):
 
 export async function nativeReviewerLogin(username: string, password: string): Promise<NativeAccountResult> {
   const user = username.trim()
-  if (!user || !password) return res('out', 'Enter your user name and password.')
+  if (user !== 'reviewer' || !password) return res('out', 'Enter your user name and password.')
   try {
     const reply = await postPublic(ceremonyEnv(), '/auth/app/demo/login', {
       app: APP_ID,

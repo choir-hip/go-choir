@@ -733,8 +733,15 @@ component App:
   state nativeAuthNote = ""
   state nativeRegReady = ""
   state nativeDeleteReady = ""
-  derive nameLogin = page.platform != "web" && addressInput.trim() != "" && !addressInput.includes("@")
-  resource nativeLoginOpts = passkeyBegin("login", "", nativeAuthNonce) when page.platform != "web" && settingsOpen && accountOpen && !pending(account) && (account?.state ?? "") != "signed" && (account?.state ?? "") != "code" as shape PasskeyOptions else empty()
+  derive nameLogin = page.platform != "web" && addressInput.trim() == "reviewer"
+  mutation nativeLoginOpts as shape PasskeyOptions then loginPrepared
+  action loginPrepared:
+    if nativeAuthNote == "Retrying sign-in…":
+      nativeAuthNote = (nativeLoginOpts?.ok ?? false) ? "Ready. Tap Sign in with a passkey." : "Could not prepare sign-in. Try again."
+  task prepareLogin when page.platform != "web" && settingsOpen && accountOpen && !pending(account) && (account?.state ?? "") != "signed" && (account?.state ?? "") != "code" key=nativeAuthNonce:
+    after(1, loadLogin)
+  action loadLogin:
+    send nativeLoginOpts = passkeyBegin("login", "", nativeAuthNonce)
   mutation nativeRegPrep as shape PasskeyOptions then onNativeRegPrep
     on failed(e):
       nativeAuthNote = "Could not verify the code. Try again."
@@ -808,11 +815,11 @@ component App:
   action startNativeLogin:
     if page.platform != "web" && !pending(account) && !pending(nativePasskey):
       nativeAuthNote = ""
-      if !pending(nativeLoginOpts) && !failed(nativeLoginOpts) && nativeLoginOpts.ok && nativeLoginOpts.options != "":
+      if !pending(nativeLoginOpts) && !failed(nativeLoginOpts) && (nativeLoginOpts?.ok ?? false) && (nativeLoginOpts?.options ?? "") != "":
         nativeAuthMode = "login"
-        send nativePasskey = passkeyGet(options=nativeLoginOpts.options)
+        send nativePasskey = passkeyGet(options=(nativeLoginOpts?.options ?? ""))
       else:
-        nativeAuthNote = nativeLoginOpts.message != "" ? nativeLoginOpts.message : "Preparing passkey sign-in…"
+        nativeAuthNote = "Retrying sign-in…"
         nativeAuthNonce = nativeAuthNonce + 1
   action verifyNativeCode:
     if page.platform != "web" && !pending(account) && !pending(nativeRegPrep) && !pending(nativePasskey):
@@ -1217,6 +1224,10 @@ component App:
     searchH = height
   resource searchLayers = fieldLayers("launcher-search", searchW, searchH, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper, "") when (colorField) && searchW > 0 && searchH > 0 as shape FieldLayer[] else empty()
   derive colorField = theme.paper != ""
+  state loginWidth = 0
+  action loginSize(width: number, height: number):
+    loginWidth = width
+  resource loginLayers = fieldLayers("account-entry", loginWidth, 48, theme.paper2, theme.inks, viewport.prefersReducedTransparency, theme.paper, "") when page.platform != "web" && accountOpen && loginWidth > 0 as shape FieldLayer[] else empty()
   state queueW = 0
   state queueH = 0
   action queueSize(width: number, height: number):
@@ -4575,7 +4586,7 @@ component App:
 
             if settingsOpen:
               DeskWindow(backSettings=settingsHome, quietInk=theme.muted, lights=lights, maximized=maximized, toggleZoom=toggleZoom, stackOrder=stackOrder, exposed=exposed, minimize=minimizeWindow, slot=0, claim=claimWindowControl, drag=drag, preview=previewDrag, cancel=cancelDrag, screenW=appW, screenH=(desktop && noticeOpen && !showLanding && !readerOpen && !paperOpen ? appH - 76 : appH), address="Settings", title=settingsPane, desktop=desktop, active=(frontWindow == "Settings"), shown=(desktop || frontWindow == "Settings"), frames=frames, save=saveFrame, activate=activateWindow, raiseWindow=raiseWindow, dismiss=dismissWindow, paper=theme.paper, ink=theme.fg, accent=theme.accent, rule=theme.rule):
-                scroll navigationKey=settingsPane testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(desktop ? 0 : viewport.keyboardHeight > 0 ? viewport.keyboardHeight : max(76, barFieldH)) margin-bottom=(desktop || viewport.keyboardHeight > 0 ? "0px" : page.platform == "android" ? "calc(env(safe-area-inset-bottom) + 10px)" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") background-color=theme.paper:
+                scroll navigationKey=settingsPane testId="settings-page" position="absolute" top=0 left=0 right=0 bottom=(desktop ? 0 : viewport.keyboardHeight > 0 ? (page.platform == "web" ? viewport.keyboardHeight : 0) : max(76, barFieldH)) margin-bottom=(desktop || viewport.keyboardHeight > 0 ? "0px" : page.platform == "android" ? "calc(env(safe-area-inset-bottom) + 10px)" : "max(10px, calc(env(safe-area-inset-bottom) - 20px))") background-color=theme.paper:
                   column width="100%" max-width=680 margin="0 auto" padding=(desktop ? "48px 8px 20px" : "max(6px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom))") box-sizing="border-box":
                     if !desktop:
                       row width="100%" align-items="center" gap=12 padding="0 12px" box-sizing="border-box":
@@ -4659,17 +4670,35 @@ component App:
                                   button "Delete account" disabled=accountBusy press=explainRemoval testId="account-delete" appearance="none" color=theme.muted min-height=44
                           else:
                             text (nativeAuthNote != "" ? nativeAuthNote : (account?.message ?? "")) role="status" color=theme.fg
-                            input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
+                            box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                              if page.platform != "web":
+                                PaintedField(tag="account-address-field", layers=loginLayers, measure=loginSize, body="transparent")
+                              input type="email" value=addressInput input=editAddress aria-label="Email address" testId="account-address" placeholder="Email address" min-height=(page.platform == "web" ? 44 : 48) width="100%" font-size=17 color=theme.fg background-color=(page.platform == "web" ? theme.paper2 : "transparent") padding=(page.platform == "web" ? 0 : "0 14px") box-sizing="border-box"
                             if nameLogin:
-                              input type="password" value=reviewerPass input=editReviewerPass submit=submitReviewer aria-label="Password" testId="reviewer-password" placeholder="Password" min-height=44 width="100%" font-size=17 color=theme.fg background-color=theme.paper2
-                              button "Sign in" testId="reviewer-login" disabled=(reviewerPass == "" || pending(account)) appearance="none" press=submitReviewer min-height=44 color=theme.accent
+                              box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                                if page.platform != "web":
+                                  PaintedField(tag="reviewer-password-field", layers=loginLayers, measure=loginSize, body="transparent")
+                                input type="password" value=reviewerPass input=editReviewerPass submit=submitReviewer aria-label="Password" testId="reviewer-password" placeholder="Password" min-height=(page.platform == "web" ? 44 : 48) width="100%" font-size=17 color=theme.fg background-color=(page.platform == "web" ? theme.paper2 : "transparent") padding=(page.platform == "web" ? 0 : "0 14px") box-sizing="border-box"
+                              box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                                if page.platform != "web":
+                                  PaintedField(tag="reviewer-login-field", layers=loginLayers, measure=loginSize, body="transparent")
+                                button "Sign in" testId="reviewer-login" disabled=(reviewerPass == "" || pending(account)) appearance="none" press=submitReviewer min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
                             else:
                               if page.platform == "web":
                                 button "Sign in with a passkey" testId="account-login" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("login") min-height=44 color=theme.accent
                               else:
-                                button "Sign in with a passkey" testId="account-login" disabled=(pending(nativePasskey) || pending(account)) appearance="none" press=startNativeLogin min-height=44 color=theme.accent
-                              button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=44 color=theme.accent
-                              button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=44 color=theme.accent
+                                box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                                  if page.platform != "web":
+                                    PaintedField(tag="account-login-field", layers=loginLayers, measure=loginSize, body="transparent")
+                                  button "Sign in with a passkey" testId="account-login" disabled=(pending(nativeLoginOpts) || pending(nativePasskey) || pending(account)) appearance="none" press=startNativeLogin min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
+                              box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                                if page.platform != "web":
+                                  PaintedField(tag="registration-mail-field", layers=loginLayers, measure=loginSize, body="transparent")
+                                button "Email a code to create an account" testId="registration-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("mail") min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
+                              box position="relative" width="100%" flex-shrink=0 margin-top=(page.platform == "web" ? 0 : 12):
+                                if page.platform != "web":
+                                  PaintedField(tag="recover-mail-field", layers=loginLayers, measure=loginSize, body="transparent")
+                                button "Email a recovery link" testId="recover-mail" disabled=(addressInput.trim() == "") appearance="none" press=accountRequest("recover") min-height=(page.platform == "web" ? 44 : 48) color=theme.accent width="100%"
                     elif voicesOpen:
                       column width="100%" flex-shrink=0:
                         column testId="voices-field" gap=0 width="100%" padding=16 box-sizing="border-box":
