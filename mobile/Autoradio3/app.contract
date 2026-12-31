@@ -1179,7 +1179,9 @@ component App:
     question = ""
     draftOwner = ""
     clearSource()
-  task discardChangedDraft when !pending(account) && draftOwner != "" && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != draftOwner)):
+  // An anonymous draft never transfers to an account or blocks its controls.
+  derive anonymousDraftEnded = draftOwner == "" && draft != "" && currentOwner != ""
+  task discardChangedDraft when !pending(account) && (anonymousDraftEnded || (draftOwner != "" && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != draftOwner)))):
     after(1, forgetAsk)
   state launcherQuery = ""
   derive queryText = launcherQuery.trim().toLowerCase()
@@ -5616,7 +5618,7 @@ component LibraryPane(foreground: LibraryPage, fileActive: bool, radioPlaying: b
   state fileTicket = ""
   state fileTitle = ""
   state fileMenuOpen = false
-  derive fileView = web && (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:")
+  derive fileView = (area == "Files" || area == "Imported documents") && keyNow.startsWith("file:")
   derive canAct = bound && !listing.error && fileTicket == ticket && listing.ticket == ticket && fileTarget.startsWith("file:") && (fileView ? fileTarget == keyNow : directory && listing.rows.filter(r => r.key == fileTarget).length > 0)
   derive canExtract = canAct && (fileView ? listing.rows.filter(r => r.key == "extract").length > 0 : listing.rows.filter(r => r.key == fileTarget && r.canCopy).length > 0)
   action fileOptions(key: string, title: string):
@@ -5874,7 +5876,7 @@ component LibraryPane(foreground: LibraryPage, fileActive: bool, radioPlaying: b
                 button "Scorecard" press=openItem("score") testId="notebook-score" focus=claim min-height=44 appearance="none" color=accent
               if area == "Textures" && keyNow == "":
                 button "New document" testId="edit-Textures" focus=claim press=newDoc min-height=44 color=accent appearance="none"
-            if fileView && bound && listing.ticket == ticket && !listing.error:
+            if fileView && bound && listing.ticket == ticket && !listing.error && (web || listing.rows.filter(r => r.key == "extract").length > 0):
               button "⋯" aria-label="File actions" testId="viewer-actions" press=fileOptions(keyNow, listing.title) appearance="none" min-width=44 min-height=44 font-size=22 color=accent
             if area == "Computers":
               button "Refresh" focus=claim press=loadAgain testId="computer-refresh" disabled=controlling color=accent appearance="none" min-height=44
@@ -5922,7 +5924,7 @@ component LibraryPane(foreground: LibraryPage, fileActive: bool, radioPlaying: b
                   text "Could not request approval. Refresh the draft." color=muted
           if !directory && area != "Mail" && listing.rows.length > 8 && listing.body == "":
             input type="search" focus=claim input=filterRows value=search aria-label="Filter items" placeholder=(area == "Files" ? "Find a file" : area == "Textures" ? "Find a document" : "Filter items") min-height=44 background-color=paper color=ink
-          if web && (directory || fileView) && fileMenuOpen && canAct:
+          if (web && directory || fileView) && fileMenuOpen && canAct:
             button press=closeFileMenu tabindex=-1 aria-keyshortcuts="Escape" aria-label="Close file actions" position="absolute" inset=0 background-color="rgba(0,0,0,0.22)" appearance="none" z-index=5
             column role="group" aria-label="File actions" testId="file-actions" position="absolute" left="50%" top="50%" translate="-50% -50%" z-index=6 width=240 max-width="88vw" padding=16 box-sizing="border-box" background-color=second color=ink border-width=0:
               text fileTitle font-weight=600 font-size=15 line-clamp=2 overflow-wrap="anywhere"
@@ -5935,11 +5937,12 @@ component LibraryPane(foreground: LibraryPage, fileActive: bool, radioPlaying: b
                   button (extracting ? "Opening…" : "Open as Texture") testId="extract-copy" appearance="none" press=requestCopy disabled=extracting min-height=44 color=accent
                   if fileTarget == copyKey && !extracting:
                     text "Could not confirm a copy. Check Textures before retrying." color=muted
-              button (ownDownload && pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
-              if ownDownload && !pending(original) && (original?.state ?? "") == "large":
-                text "This file is too large to download in this browser." color=muted
-              elif ownDownload && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
-                text "Could not download this file. Check your connection and refresh." color=muted
+              if web:
+                button (ownDownload && pending(original) ? "Downloading…" : "Download original") testId="download-original" press=download disabled=pending(original) appearance="none" min-height=44 color=accent
+                if ownDownload && !pending(original) && (original?.state ?? "") == "large":
+                  text "This file is too large to download in this browser." color=muted
+                elif ownDownload && !pending(original) && (failed(original) || (original?.state ?? "") == "failed"):
+                  text "Could not download this file. Check your connection and refresh." color=muted
           if listing.slot != "":
             column flex=1 min-height=0 width="100%" padding-bottom=8 box-sizing="border-box":
               if listing.slot.startsWith("media-slot-") && radioPlaying:

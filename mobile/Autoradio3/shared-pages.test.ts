@@ -25,3 +25,8 @@ test('Ask works from the reader and failures settle for the current ticket',()=>
   expect(contract).toContain('failed(listingReply) ? blankLibrary(activeTicket)')
   expect(contract).toContain('draftOwner == currentOwner && !pending(account) ? draft')
 })
+test('anonymous text cannot block the next account and extraction is available without a browser viewer',()=>{
+  expect(contract).toContain('draftOwner == "" && draft != "" && currentOwner != ""')
+  expect(contract).toContain('if (web && directory || fileView) && fileMenuOpen && canAct:')
+  expect(contract).toContain('if web:\n                button (ownDownload')
+})

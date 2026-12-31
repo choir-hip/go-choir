@@ -31,3 +31,8 @@ file presenters and a missing failed ticket. Use the existing shared file
 description and extraction path where the host has no inline viewer.
 External publisher RSS and media previews still require transport or viewer
 support. Do not grant arbitrary hosts to the signed request client.
+
+Keep pre-login text visible until sign-in and clear it at the account
+boundary. Never carry it into a different identity. Offer the existing
+explicit Texture copy command for extractable files on phones. Keep browser
+downloads inside the Web host. Match missing directory fields to Exact nulls.
