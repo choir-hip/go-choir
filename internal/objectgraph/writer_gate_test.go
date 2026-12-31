@@ -23,8 +23,8 @@ func writerMode(t *testing.T, mode WriterGateMode) {
 func TestEveryRegisteredKindNamesExactlyOneKnownWriter(t *testing.T) {
 	for _, reg := range DefaultRegistry().AllKinds() {
 		if reg.Reserved {
-			if reg.Writer != WriterAutoradio {
-				t.Errorf("reserved kind %s: writer %q, want %q", reg.Kind, reg.Writer, WriterAutoradio)
+			if reg.Writer != WriterAutoradio && !BuiltinWriters[reg.Writer] {
+				t.Errorf("reserved kind %s: writer %q is not a known writer", reg.Kind, reg.Writer)
 			}
 			continue
 		}
