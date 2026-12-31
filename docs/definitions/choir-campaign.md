@@ -21,7 +21,7 @@ metamission:
     readiness: executable
     status: working
     depends_on: []
-    note: 'Owner revision 2026-12-31. Run the persistent newsroom throughline alongside K26. Each desk continues its REPL and usually updates its three-cast even when its public Texture stays unchanged. Front and category Exact programs consume lower-level importance forecasts while their editors are offline. Independent outcomes return to contributing desks through the four strokes.'
+    note: 'Owner revision 2026-12-31. Run the persistent newsroom throughline alongside K26. Each desk continues its REPL and usually updates its three-cast even when its public Texture stays unchanged. Importance is the editorial value. Forecast reporting volume, substantive updates, claim resolution and higher-desk transclusion separately. Front and category Exact programs can rank individual live stories from lower-level evidence while editors are offline. Return outcomes through the four strokes and keep editorial uptake separate from world evidence.'
   - id: K9
     path: docs/definitions/choir-world-machine-learning-engine-2026-12-16.md
     readiness: executable

@@ -25,6 +25,8 @@ cannot read the assertions. It sorts by publication first, then stably by
 impact plus two points for reports under three hours old. River goes first until
 hour 12. Its placement follows the current public revision, including a
 correction with lower impact. Withdrawal still removes it.
+The synthetic `impact` field only exercises sorting. It does not establish
+a production forecast, an importance scale or a settlement rule.
 Rumor is always excluded. The first surviving row gets lead typography.
 
 With no editor action, River and Rail become River, Fire r1, Rail. Fire r2

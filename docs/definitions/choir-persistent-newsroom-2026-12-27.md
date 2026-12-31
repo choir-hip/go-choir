@@ -237,25 +237,48 @@ revocation. On staging observe ordinary arrivals, one real desk program
 edit and the resulting reader views across Front and all categories.
 Do not interrupt live desks to simulate failure.
 
-### Importance travels up and outcomes travel back
+### Importance is the value. Forecast observable criteria.
 
-Keep the same desk, four-stroke records and Exact program at each level.
-A desk predicts a consequence within its scope. Research asks what further
-reporting will establish before it opens or updates a story. The story
-predicts what will change. A subbeat judges effects across related stories,
-a category compares subbeats and Front compares consequences across
-categories. Each can disagree with a contributor. Cite the lower judgment
-instead of copying it as another independent prediction.
+The editorial question is what deserves a reader's attention and why.
+Each desk's Exact program expresses its judgment through selection, order
+and layout. Keep the reasons for that judgment. There is no ground-truth
+importance number to predict or pass up the tree. Follow
+[the learning engine](../learning-engine.md) and
+[the world-machine specification, R56–R58](../design/world-machine-spec-2026-12-10.md).
+A widely repeated minor announcement and a poorly reported disaster test
+whether editors can explain a choice that goes against volume.
 
-The lower desk can propose a story by its stable publication identity
-and explain why it matters. Bind it to the original forecast reference,
-observed revision, scope, consequence, likelihood, horizon and evidence cutoff. Preserve the
-falsifier and settlement rule on the original record. A high probability
-of a small effect can still merit little space. A parent program decides
-how to use these signals alongside its placement rules. Missing predictions
-mean unknown. Keep eligible public candidates visible to the program even
-when a lower editor has made no recommendation. Private working casts
-stay with their author.
+Keep three questions separate on the existing four-stroke records.
+
+| Criterion | Example precommitment | What settles it |
+| --- | --- | --- |
+| Future reporting and updates | How many additional sources will cover this port in six hours and in a day? How many substantive developments will require a story update? | Count qualifying arrivals after the cutoff at each horizon. Count material changes separately under a rule stated in advance. A syndicated repeat or spelling edit contributes no new development. |
+| Claim resolution | Will at least two named carriers divert ships by Friday? | Later independent evidence meeting the stated test, including disconfirming evidence. Insufficient observation leaves the claim unresolved. |
+| Higher-desk transclusion | Will the transport category include this story by noon? Will Front include it by evening? | For each target, check the actual accepted Texture output for the stable story ID after the prediction. A nomination or a category appearing in navigation earns no credit. |
+
+For uptake, specify first inclusion or continued placement, the target desk
+and the observation window. Distinguish a program decision from an editor
+intervention. An offline editor can have a running program. If no eligible
+evaluation occurred, record that gap. Never let a desk score itself by
+placing a story. Keep the uptake prediction out of the target's selection
+inputs when scoring independent predictive skill. Selection can teach
+coordination but cannot verify a claim about the world.
+
+Research forecasts before recommending an opening or update. The story,
+subbeat, category and Front can each add their own testable predictions or
+cite a lower one. Front has no higher public desk to forecast. Keep the
+original reference, scope, evidence cutoff, probability or count range,
+horizon, falsifier and settlement rule. Count a shared prediction once.
+The program can act on lower-level evidence when a parent is silent. Missing
+forecasts remain unknown. Eligible stories stay visible without a nomination.
+Private working casts stay with their author.
+
+The existing [prominence check](../../internal/worldmachine/prominence.go)
+counts distinct eligible source IDs mentioning the topical entities. That
+count alone establishes neither independent corroboration nor material
+changes. The [newsroom writer](../../internal/agentcore/newsroom_live.go)
+records claims. Separate settlement of substantive updates and higher-desk
+uptake still needs end-to-end proof.
 
 A lower prediction revision is itself an input change. Reevaluate dependent
 Textures in order, even if the story text and the child's visible order did
@@ -264,7 +287,7 @@ result. An offline category can pass through lower evidence without claiming
 a new category judgment. Bind the exact prediction revisions and layout to
 the render receipt. Replaying it reads the same inputs and sends no wakes.
 
-Settle each forecast against independent evidence at its own horizon.
+Settle each forecast against its specified observation at its own horizon.
 Promotion, clicks and a parent's approval cannot settle a consequence.
 Route the observation back along the cited records to each contributing
 desk through the four strokes. Each desk can update its three-cast, cite
@@ -278,8 +301,10 @@ only a subbeat forecast about a port closure from local delay to likely
 carrier diversions. Use desk rules that promote this change at both levels.
 Verify changed story order in both readers, the same layout, no invented
 parent forecast, identical replay and no RLM calls. Check that a manual
-exclusion still wins. Then settle actual diversions separately from the
-predicted rise in global prices. Trace each outcome to the relevant desks
+exclusion still wins. Run a second case with many repeats, one substantive
+update, confirmed diversions, category inclusion and no Front inclusion
+despite a completed evaluation. Check those outcomes separately, including
+a predicted rise in global prices that never materializes. Trace each outcome to the relevant desks
 and show a subsequent decision using the lesson. On staging trace ordinary
 updates without disabling any desk.
 
@@ -311,8 +336,9 @@ updates without disabling any desk.
 The 27 December 14:50 UTC diagnostic found 57 neutral scores, two at 0.475
 and one absent among 60 front rows. With 59 usable values, the half-coverage
 fallback in `mobile/AutoradioLab/paper-model.ts` did not explain that sample.
-`internal/agentcore/wm_bundle.go` supplies 0.5 when forecasts are omitted.
-Trace declarations before assigning that cause to an individual story.
+The current `wmBuildProminenceItems` in `internal/agentcore/wm_bundle.go`
+leaves omitted forecasts absent. Check provenance before interpreting any
+historical 0.5 as either a default or a declared probability.
 World was primary on 43 rows. Membership can overlap in
 `internal/sectionlist`. Geography alone does not establish editorial priority.
 
@@ -405,9 +431,11 @@ cutoffs. Never reconstruct a missing forecast after seeing the outcome.
    changing production code. No new live writer or public API in N0.
 
 **N1–N8 implementation.** Replace scripted decisions with actual REPL
-precommitments under the existing station gates. The front must predict
-comparative importance against a named alternative before publishing.
-Include a case where the story prediction succeeds and the lead loses.
+precommitments under the existing station gates. Front explains its lead against
+a named alternative and precommits to observable differences before
+publishing. Include a case where the story's claim resolves correctly
+but Front overpredicts later coverage. Judge the lead separately against
+the independent editorial rubric.
 Score matured predictions by task and horizon against the frozen baseline.
 Keep unresolved cases visible. Require a subsequent decision that cites the
 settlement and revised explanation. Never award four independent successes
