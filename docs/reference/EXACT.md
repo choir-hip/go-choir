@@ -1551,3 +1551,13 @@ Android without patching the Exact 3 host:
   work without host patches. `app.contract` reconciles `deckObserve()` stream
   snapshots back into shared state using `playSeq` tickets to ignore stale ticks.
 
+
+### Exact 3 native Account HTTP (2026-12-31)
+
+The native sign-in challenge needs a sent mutation using `exact:http` with
+`net.fetch https://choir.news`. A resource cannot send that request. Prepare
+on Account entry and after an attempt so the passkey sheet still opens from
+a press. See the pin's docs/site/pages/typescript.md and modules/PACKAGES.md.
+Native page bounds already exclude the keyboard on this nonmodal screen.
+Run mobile/Autoradio3/check-account-http.sh to exercise the staged worker
+against fixture replies. This does not test the system sheet or a live account.

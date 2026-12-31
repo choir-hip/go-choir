@@ -183,6 +183,7 @@ export function paintControls(id:string,paper:string,paper2:string,inks:string,r
     :is(${rowSelector}):not([data-testid^="chapter-"],[data-testid^="mode-"]){text-align:left!important}
     ${settingsRow}[data-testid^="mode-"]{padding-inline:3px!important}
     ${settingsRow}{padding-block:8px!important}
+    [data-testid="account-field"]>:has(>[data-testid="account-address"],>[data-testid="registration-mail"],>[data-testid="recover-mail"]){display:contents!important}
     [data-testid="account-field"]>:not(button,input){margin-block:6px}
     [data-testid="landing-embedded-app"]>[data-testid="app-main"]{
       -webkit-mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 14px),transparent),linear-gradient(to bottom,transparent,#000 14px,#000 calc(100% - 14px),transparent);

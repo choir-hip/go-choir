@@ -110,6 +110,9 @@ test('nativeReviewerLogin resolves real owner_id + computer_id, attaches X-Choir
     return new Response(JSON.stringify({ ok: true }), { status: 200 })
   }) as typeof fetch
 
+  for (const prefix of ['y', 'review', 'reviewer@example.test', 'reviewers']) {
+    expect((await nativeReviewerLogin(prefix, 'unused')).state).toBe('out')
+  }
   const empty = await nativeReviewerLogin('reviewer', '')
   expect(empty.state).toBe('out')
   expect(calls).toHaveLength(0)
@@ -354,6 +357,12 @@ test('stage-app.sh stages exact:secrets and passkeys grants for ios/android whil
       expect(appTs).toContain('secret.keep choir.key')
       expect(appTs).toContain('secret.keep choir.key-id')
       const manifest = JSON.parse(readFileSync(join(dir, 'app.json'), 'utf8'))
+      expect(readFileSync(join(dir, 'app.ts'), 'utf8')).toContain('net.fetch https://choir.news')
+      const ui = readFileSync(join(dir, 'app.contract'), 'utf8')
+      expect(ui).toContain('addressInput.trim() == "reviewer"')
+      expect(ui).toContain('send nativeLoginOpts = passkeyBegin')
+      expect(ui).toContain('tag="account-address-field"')
+      expect(readFileSync(join(dir,'account-http.ts'),'utf8')).toContain("from 'exact:http'")
       expect(manifest.packages).toContain('@exact/passkeys')
       expect(manifest.grants).toContain('passkeys')
       expect(manifest.config['@exact/passkeys']['passkeys.rpId']).toBe('choir.news')
