@@ -71,3 +71,18 @@ Failure list before the red scheduling change
 - A different scope, new nomination, new answer, changed surviving pin age,
   clock reversal or newly due future revision inherits an old miss.
 - A cached result creates work or survives a process restart.
+
+## Silent refresh decisions
+
+At 20:06 UTC staging and Paper ran af0efed05465. The health check showed
+Front stale by its 90 minute test (194 minutes since the newest story).
+Console summaries since 20:00 showed Research cells and no Front cell or
+refresh failure. These observations cannot establish whether the sweep
+reached the Front check, or which condition stopped it. An independently
+observed capture ingestion timeout does not establish causality.
+
+Failure list for diagnostics. Distinguish the cutoff, no eligible evidence,
+an interrupted nomination, pending export and a committed request. A read
+error must remain an error. Emit fixed categories only, with no identities,
+model output, raw error messages or story content. Preserve the original
+sweep, inbox, wake and publication outcomes.

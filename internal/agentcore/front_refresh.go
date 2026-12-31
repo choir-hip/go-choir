@@ -13,38 +13,38 @@ import (
 // publication clock. This is a reason to ask the editor, never to publish.
 const frontStoryAge = 90 * time.Minute
 
-func (rt *Runtime) refreshStaleFront(ctx context.Context, o, c string, now time.Time) error {
+func (rt *Runtime) refreshStaleFront(ctx context.Context, o, c string, now time.Time) (string, error) {
 	ctx = newsKernelReader(ctx)
 	const desk = deskmanifest.FrontInbox
 	host := newsHost(desk)
 	at, err := rt.store.ReaderCursor(ctx, o, c, host, host)
 	if err != nil || at == 0 {
-		return err
+		return "no_host_cursor", err
 	}
 	if head, err := rt.store.InboxHead(ctx, o, c, host); err != nil || head != at {
-		return err
+		return "pending_export", err
 	}
 	head, err := rt.store.InboxHead(ctx, o, c, desk)
 	if err != nil || head == 0 {
-		return err
+		return "empty_inbox", err
 	}
 	// A refresh adds no evidence. Even a new edition retaining old pins or
 	// a crash closure must wait for another real Beat assignment.
 	tail, err := rt.store.ListInboxRecords(ctx, o, c, desk, head-1, head)
 	if err != nil || len(tail) != 1 || !trustedNewsAssignment(tail[0], desk) || tail[0].SubjectRefs["nomination_ref"] == "" {
-		return err
+		return "no_nomination_tail", err
 	}
 	if open, err := rt.store.OpenRoundBetween(ctx, o, c, host, desk); err != nil || open != nil {
-		return err
+		return "open_round", err
 	}
 	prior, err := rt.lastNewsDecision(ctx, o, c, desk, at, false)
 	if err != nil || prior == nil {
-		return err
+		return "no_decision", err
 	}
 	// The last accepted reply must have answered this nomination round.
 	// An interrupted or rejected round cannot borrow an earlier decision.
 	if prior.Round != tail[0].Round || prior.ConversationID != tail[0].ConversationID {
-		return nil
+		return "unanswered", nil
 	}
 	var newest time.Time
 	for _, e := range prior.Report.FrontDecision.Entries {
@@ -55,10 +55,10 @@ func (rt *Runtime) refreshStaleFront(ctx context.Context, o, c string, now time.
 			continue
 		}
 		if err != nil {
-			return err
+			return "pin_read", err
 		}
 		if s.revisedAt.IsZero() || now.Sub(s.revisedAt) <= frontStoryAge {
-			return nil
+			return "fresh", nil
 		}
 		if s.revisedAt.After(newest) {
 			newest = s.revisedAt
@@ -91,13 +91,13 @@ func (rt *Runtime) refreshStaleFront(ctx context.Context, o, c string, now time.
 		return evidence, due, err
 	})
 	if err != nil || evidence == "" {
-		return err
+		return "no_evidence", err
 	}
 	if h, err := rt.store.InboxHead(ctx, o, c, desk); err != nil || h != head {
-		return err
+		return "desk_changed", err
 	}
 	if h, err := rt.store.InboxHead(ctx, o, c, host); err != nil || h != at {
-		return err
+		return "host_changed", err
 	}
 	id := "front-refresh:" + newsDigest([]string{o, c, prior.RecordID, evidence})
 	cast := newsAssignment(c, desk, id, map[string]string{
@@ -106,7 +106,7 @@ func (rt *Runtime) refreshStaleFront(ctx context.Context, o, c string, now time.
 	}, []string{prior.RecordID, evidence})
 	// Fence the accepted predecessor in the same transaction, without
 	// consuming a host report or advancing the editor's cursor.
-	return rt.commitNews(ctx, types.CommitInboxRecordsRequest{
+	return "cast", rt.commitNews(ctx, types.CommitInboxRecordsRequest{
 		OwnerID: o, ComputerID: c, CommandID: id,
 		Records: []types.CommitmentRecord{cast},
 		Cursor:  &types.InboxCursorAdvance{ReaderAgentID: host, Inbox: host, ExpectedSeq: at, Seq: at},

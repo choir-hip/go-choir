@@ -546,10 +546,17 @@ func (rt *Runtime) runWMHorizonSweepPass(ctx context.Context, now time.Time) (in
 	// beats' real topical entity:* IDs; active ones append nothing.
 	rt.sweepAllNewsroomGroundForecasts(ctx, now)
 	// A new editorial question on stored evidence, never a boot resumer.
-	for _, owner := range rt.knownWorldMachineOwners(ctx) {
-		if ferr := rt.refreshStaleFront(ctx, owner, rt.TextureComputerID(), now); ferr != nil {
+	owners := rt.knownWorldMachineOwners(ctx)
+	if len(owners) == 0 {
+		log.Printf("worldmachine: Front refresh result=no_scope")
+	}
+	for _, owner := range owners {
+		result, ferr := rt.refreshStaleFront(ctx, owner, rt.TextureComputerID(), now)
+		if ferr != nil {
 			// Retrying the next pass must not slow settlement or other desks.
-			log.Printf("worldmachine: Front refresh failed (%T)", ferr)
+			log.Printf("worldmachine: Front refresh failed at=%s (%T)", result, ferr)
+		} else {
+			log.Printf("worldmachine: Front refresh result=%s", result)
 		}
 	}
 	return settled, err
