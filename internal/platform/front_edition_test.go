@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -345,4 +346,66 @@ func TestFrontEditionDiscoveryAndRender(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	f.svc.FlushFrontRenders()
+}
+
+// Failure list for frontPin index-plan regression:
+//   FP1  Joining og_edges.from_id = og_objects.canonical_id crosses Postgres's
+//        default vs COLLATE "C" boundary, causing three full Seq Scans on
+//        og_edges per committed edition story (1.8s/story on Node B). Binding
+//        pubID/versionID directly must plan zero Seq Scans on og_edges and use
+//        idx_og_edges_from while returning the exact same pinned story.
+func TestFrontPinUsesEdgeIndexWithoutCollationSeqScan(t *testing.T) {
+	f, a := editionFixture(t)
+	ctx := t.Context()
+	entry := a.Entries[0]
+	if _, err := f.svc.store.corpus().ExecContext(ctx, `INSERT INTO og_edges (edge_id, from_id, to_id, kind, metadata, created_at)
+		SELECT 'front-pin-filler-' || g, 'filler-from-' || g, 'filler-to-' || g,
+			CASE WHEN g % 2 = 0 THEN 'has_version' ELSE 'has_manifest' END, '{}', now()
+		FROM generate_series(1, 20000) g`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.store.corpus().ExecContext(ctx, `ANALYZE og_edges; ANALYZE og_objects`); err != nil {
+		t.Fatal(err)
+	}
+	pubID, err := publicationCanonicalFor("paper-owner", entry.PublicationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	versionID, err := publicationVersionCanonicalID("paper-owner", publicationVersionID(entry.PublicationID, entry.VersionNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	routeID, err := objectgraph.BuildCanonicalID("choir.public_route", "paper-owner", objectgraph.StableSuffixFromKey(entry.RoutePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.svc.store.corpus().QueryContext(ctx, "EXPLAIN "+frontPinSQL,
+		pubID, routeID, pubID, entry.RoutePath, pubID, versionID, versionID, versionID, pubID, fmt.Sprint(entry.VersionNumber))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	got := plan.String()
+	if strings.Contains(got, "Seq Scan on og_edges") {
+		t.Fatalf("frontPin planned Seq Scan on og_edges (collation mismatch):\n%s", got)
+	}
+	if !strings.Contains(got, "idx_og_edges_from") {
+		t.Fatalf("frontPin did not use idx_og_edges_from:\n%s", got)
+	}
+	pin, err := f.svc.frontPin(ctx, nil, "paper-owner", entry)
+	if err != nil || pin == nil || pin.count != 1 {
+		t.Fatalf("frontPin returned pin=%v err=%v, want non-nil count=1", pin, err)
+	}
 }
