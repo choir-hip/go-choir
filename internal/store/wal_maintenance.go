@@ -25,6 +25,8 @@ package store
 //      ONLY once Stage 1 is caught up (uncheckpointed frames <=
 //      walMaintenanceCaughtUpFrames), retrying briefly across commit gaps and
 //      backing off cleanly on busy or error.
+//   5. After repeated starvation on a large, nearly backfilled WAL, allow
+//      one TRUNCATE with a bounded SQLite busy wait on this connection.
 
 import (
 	"context"
@@ -73,19 +75,27 @@ const (
 // walMaintenanceState.mu so tests never mutate package globals or race across
 // stores. Zero fields fall back to the defaultWALMaintenance* constants.
 type walMaintenanceConfig struct {
-	triggerBytes  int64
-	interval      time.Duration
-	maxBackoff    time.Duration
-	openHook      func(statePath string) (*sql.DB, error)
-	beforePassive func(round int)
-	beforeReset   func(attempt int)
+	escalateBytes              int64
+	escalateAfterStarved       int64
+	escalateMaxRemainingFrames int64
+	escalateBusyTimeoutMS      int64
+	triggerBytes               int64
+	interval                   time.Duration
+	maxBackoff                 time.Duration
+	openHook                   func(statePath string) (*sql.DB, error)
+	beforePassive              func(round int)
+	beforeReset                func(attempt int)
 }
 
 func (s *Store) walMaintenanceSettings() walMaintenanceConfig {
 	cfg := walMaintenanceConfig{
-		triggerBytes: defaultWALMaintenanceTriggerBytes,
-		interval:     defaultWALMaintenanceInterval,
-		maxBackoff:   defaultWALMaintenanceMaxBackoff,
+		escalateBytes:              8 * dbx.SQLiteJournalSizeLimit,
+		escalateAfterStarved:       3,
+		escalateMaxRemainingFrames: 16384,
+		escalateBusyTimeoutMS:      1000,
+		triggerBytes:               defaultWALMaintenanceTriggerBytes,
+		interval:                   defaultWALMaintenanceInterval,
+		maxBackoff:                 defaultWALMaintenanceMaxBackoff,
 	}
 	if s == nil {
 		return cfg
@@ -100,6 +110,18 @@ func (s *Store) walMaintenanceSettings() walMaintenanceConfig {
 	}
 	if s.walMaint.cfg.maxBackoff > 0 {
 		cfg.maxBackoff = s.walMaint.cfg.maxBackoff
+	}
+	if v := s.walMaint.cfg.escalateBytes; v > 0 {
+		cfg.escalateBytes = v
+	}
+	if v := s.walMaint.cfg.escalateAfterStarved; v > 0 {
+		cfg.escalateAfterStarved = v
+	}
+	if v := s.walMaint.cfg.escalateMaxRemainingFrames; v > 0 {
+		cfg.escalateMaxRemainingFrames = v
+	}
+	if v := s.walMaint.cfg.escalateBusyTimeoutMS; v > 0 {
+		cfg.escalateBusyTimeoutMS = v
 	}
 	cfg.openHook = s.walMaint.cfg.openHook
 	cfg.beforePassive = s.walMaint.cfg.beforePassive
@@ -137,6 +159,7 @@ type WALMaintenanceCycle struct {
 	WriterFramesDelta  int64     `json:"writer_frames_delta"`
 	BackfillIncomplete bool      `json:"backfill_incomplete,omitempty"`
 	ResetAttempted     bool      `json:"reset_attempted,omitempty"`
+	EscalatedReset     bool      `json:"escalated_reset,omitempty"`
 	ResetSucceeded     bool      `json:"reset_succeeded,omitempty"`
 	ResetBusy          bool      `json:"reset_busy,omitempty"`
 	SkippedOverlap     bool      `json:"skipped_overlap,omitempty"`
@@ -154,6 +177,7 @@ type WALMaintenanceStats struct {
 	GapWaitTimeouts     int64                `json:"gap_wait_timeouts,omitempty"`
 	TriggerBytes        int64                `json:"trigger_bytes"`
 	Runs                int64                `json:"runs"`
+	EscalatedResets     int64                `json:"escalated_resets,omitempty"` // Attempts, including busy outcomes.
 	Resets              int64                `json:"resets"`
 	IncompleteBackfills int64                `json:"incomplete_backfills"`
 	BusySkips           int64                `json:"busy_skips"`
@@ -164,20 +188,21 @@ type WALMaintenanceStats struct {
 }
 
 type walMaintenanceState struct {
-	mu             sync.Mutex
-	cancel         context.CancelFunc
-	done           chan struct{}
-	wake           chan struct{}
-	gaps           chan snapshotGap
-	gapEligible    bool
-	window         snapshotGap
-	activeWorkers  int
-	stopping       bool
-	canceled       bool
-	restartOnDrain bool
-	cfg            walMaintenanceConfig
-	stats          WALMaintenanceStats
-	cycleActive    atomic.Bool
+	mu                 sync.Mutex
+	cancel             context.CancelFunc
+	done               chan struct{}
+	wake               chan struct{}
+	gaps               chan snapshotGap
+	gapEligible        bool
+	window             snapshotGap
+	activeWorkers      int
+	stopping           bool
+	canceled           bool
+	restartOnDrain     bool
+	cfg                walMaintenanceConfig
+	stats              WALMaintenanceStats
+	consecutiveStarved int64
+	cycleActive        atomic.Bool
 }
 
 func (s *Store) openWALMaintenanceDB(statePath string) (*sql.DB, error) {
@@ -341,6 +366,7 @@ func (s *Store) resetWALMaintenanceStats() {
 	}
 	s.walMaint.mu.Lock()
 	s.walMaint.stats = WALMaintenanceStats{}
+	s.walMaint.consecutiveStarved = 0
 	s.walMaint.gapEligible = false
 	s.walMaint.mu.Unlock()
 }
@@ -535,6 +561,9 @@ func (s *Store) runWALCycle(ctx context.Context, gap bool) WALMaintenanceCycle {
 
 	cfg := s.walMaintenanceSettings()
 	if cyc.WALBefore <= cfg.triggerBytes {
+		s.walMaint.mu.Lock()
+		s.walMaint.consecutiveStarved = 0
+		s.walMaint.mu.Unlock()
 		cyc.WALAfter = cyc.WALBefore
 		cyc.Duration = time.Since(started).Round(time.Millisecond).String()
 		return cyc
@@ -574,7 +603,7 @@ func (s *Store) runWALCycle(ctx context.Context, gap bool) WALMaintenanceCycle {
 	defer func() { _ = conn.Close() }()
 
 	// Pin busy_timeout = 0 and disable autocheckpoint on this single
-	// maintenance connection so TRUNCATE never waits on writers or readers.
+	// maintenance connection so ordinary TRUNCATE never waits on writers or readers.
 	if _, err := conn.ExecContext(cycleCtx, `PRAGMA busy_timeout = 0`); err != nil {
 		cyc.interrupted = errors.Is(err, context.Canceled)
 		cyc.Error = fmt.Sprintf("set busy_timeout=0: %v", err)
@@ -607,7 +636,12 @@ func (s *Store) runWALCycle(ctx context.Context, gap bool) WALMaintenanceCycle {
 		firstLogFrames   int64 = -1
 		prevCheckpointed int64 = -1
 		caughtUp         bool
+		nearHead         bool // Last PASSIVE result, independent of TRUNCATE output.
 	)
+	nearEnough := func(busy, logFrames, checkpointed int64) bool {
+		return busy == 0 && logFrames > 0 && checkpointed >= 0 && checkpointed <= logFrames &&
+			logFrames-checkpointed <= cfg.escalateMaxRemainingFrames
+	}
 passiveLoop:
 	for round := 1; round <= walMaintenanceMaxPassiveRounds; round++ {
 		if err := cycleCtx.Err(); err != nil {
@@ -624,6 +658,7 @@ passiveLoop:
 			cyc.Error = fmt.Sprintf("passive round %d: %v", round, err)
 			break passiveLoop
 		}
+		nearHead = nearEnough(busy, logFrames, checkpointed)
 		cyc.PassiveRounds = round
 		cyc.LogFrames = logFrames
 		cyc.Checkpointed = checkpointed
@@ -716,6 +751,7 @@ passiveLoop:
 					cyc.Error = fmt.Sprintf("pre-reset passive %d: %v", attempt, err)
 					break resetLoop
 				}
+				nearHead = nearEnough(pBusy, pLog, pCkpt)
 				cyc.LogFrames, cyc.Checkpointed = pLog, pCkpt
 				if pBusy == 0 && (pCkpt < 0 || pLog < pCkpt) {
 					cyc.Error = "invalid pre-reset WAL frame counts"
@@ -732,24 +768,29 @@ passiveLoop:
 			if fn := s.walMaintenanceSettings().beforeReset; fn != nil {
 				fn(attempt)
 			}
-			cyc.ResetAttempted = true
-			var tBusy, tLog, tCkpt int64
-			if err := conn.QueryRowContext(cycleCtx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&tBusy, &tLog, &tCkpt); err != nil {
+			if err := cyc.truncateWAL(cycleCtx, conn); err != nil {
 				cyc.interrupted = errors.Is(err, context.Canceled)
 				cyc.Error = fmt.Sprintf("truncate attempt %d: %v", attempt, err)
 				break resetLoop
 			}
-			cyc.LogFrames, cyc.Checkpointed = tLog, tCkpt
-			if tBusy == 0 {
-				if tLog != 0 || tCkpt != 0 {
-					cyc.Error = "truncate did not return zero WAL frame counts"
-					break resetLoop
-				}
-				cyc.ResetSucceeded = true
-				cyc.ResetBusy = false
+			if cyc.ResetSucceeded {
 				break resetLoop
 			}
-			cyc.ResetBusy = true
+		}
+	}
+
+	// Count only previously completed cycles. A small tail limits the work
+	// observed at PASSIVE time, but even a recent mark can still be pinned.
+	if cyc.Error == "" && !cyc.ResetSucceeded && (!caughtUp || cyc.ResetBusy) && nearHead &&
+		s.walFileBytes() >= cfg.escalateBytes {
+		s.walMaint.mu.Lock()
+		starved := s.walMaint.consecutiveStarved
+		s.walMaint.mu.Unlock()
+		if starved >= cfg.escalateAfterStarved {
+			if err := cyc.escalateWALReset(cycleCtx, conn, cfg.escalateBusyTimeoutMS); err != nil {
+				cyc.interrupted = errors.Is(err, context.Canceled)
+				cyc.Error = fmt.Sprintf("escalated truncate: %v", err)
+			}
 		}
 	}
 
@@ -766,6 +807,38 @@ passiveLoop:
 	return cyc
 }
 
+func (cyc *WALMaintenanceCycle) truncateWAL(ctx context.Context, conn *sql.Conn) error {
+	cyc.ResetAttempted = true
+	var busy int64
+	if err := conn.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &cyc.LogFrames, &cyc.Checkpointed); err != nil {
+		return err
+	}
+	cyc.ResetBusy = busy != 0
+	if cyc.ResetBusy {
+		return nil
+	}
+	if cyc.LogFrames != 0 || cyc.Checkpointed != 0 {
+		return errors.New("truncate did not return zero WAL frame counts")
+	}
+	cyc.ResetSucceeded = true
+	cyc.BackfillIncomplete = false
+	return nil
+}
+
+func (cyc *WALMaintenanceCycle) escalateWALReset(ctx context.Context, conn *sql.Conn, timeoutMS int64) (err error) {
+	defer func() {
+		// Restore even when the worker was canceled during the checkpoint.
+		if _, restoreErr := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA busy_timeout = 0`); restoreErr != nil {
+			err = errors.Join(err, fmt.Errorf("restore busy_timeout: %w", restoreErr))
+		}
+	}()
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", timeoutMS)); err != nil {
+		return fmt.Errorf("set busy_timeout: %w", err)
+	}
+	cyc.EscalatedReset = true
+	return cyc.truncateWAL(ctx, conn)
+}
+
 func (s *Store) recordWALMaintenanceCycle(cyc WALMaintenanceCycle) {
 	m := &s.walMaint
 	m.mu.Lock()
@@ -774,15 +847,27 @@ func (s *Store) recordWALMaintenanceCycle(cyc WALMaintenanceCycle) {
 		m.stats.OverlapSkips++
 		return
 	}
+	trigger := m.cfg.triggerBytes
+	if trigger <= 0 {
+		trigger = defaultWALMaintenanceTriggerBytes
+	}
+	if cyc.Error != "" || cyc.ResetSucceeded || cyc.WALAfter <= trigger {
+		m.consecutiveStarved = 0
+	} else if cyc.BackfillIncomplete || cyc.ResetBusy {
+		m.consecutiveStarved++
+	}
 	// A shutdown intentionally interrupts the running cycle.
 	if m.canceled && cyc.interrupted {
 		return
 	}
 	// Report only the final disposition when a reset retry cannot proceed.
-	if cyc.Error != "" || cyc.BackfillIncomplete {
+	if cyc.Error != "" || (cyc.BackfillIncomplete && !cyc.EscalatedReset) {
 		cyc.ResetBusy = false
 	}
 	m.stats.Runs++
+	if cyc.EscalatedReset {
+		m.stats.EscalatedResets++
+	}
 	if cyc.SnapshotGap {
 		m.stats.GapRuns++
 		if cyc.ResetSucceeded {

@@ -14,6 +14,11 @@ package store
 //     external commit can steal the reset), the automatic background worker
 //     itself fails to execute Stage 2 TRUNCATE (Resets==1, ResetAttempted,
 //     ResetSucceeded, WALAfter==0, WALBytes==0);
+//   - WM1c: Eight overlapping short readers starve non-waiting resets.
+//     Escalation fires too early, never shrinks the WAL, loses traffic,
+//     stalls a commit beyond two seconds, or leaves quick_check failing.
+//   - WM3b: Repeated incomplete cycles escalate despite a distant pinned
+//     read mark or prevent a writer from committing.
 //   - WM2 (Writer latency & progress during PASSIVE backfill): Running PASSIVE
 //     monopolizes s.db (the single write-pool connection) or stalls concurrent
 //     writers during backfill instead of allowing continuous commits off-pool;
@@ -1182,5 +1187,197 @@ func TestWALMaintenanceShutdownAccounting(t *testing.T) {
 	st := s.walMaint.stats
 	if st.IncompleteBackfills != 1 || st.BusySkips != 0 || st.LastMaintenance.ResetBusy {
 		t.Fatal("ambiguous final status")
+	}
+}
+
+func TestWALMaintenanceWM1cOverlappingReaders(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.escalateBytes = dbx.SQLiteJournalSizeLimit
+		c.escalateAfterStarved = 2
+		c.interval = time.Hour
+	})
+	// Keep checkpoint work on the independent worker throughout the test.
+	if _, err := s.db.ExecContext(ctx, "PRAGMA wal_autocheckpoint=0"); err != nil {
+		t.Fatal(err)
+	}
+	_, release := seedAndPinWAL(t, ctx, s, 70)
+	defer release()
+	s.ReadDB().SetMaxOpenConns(12)
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(stop); wg.Wait() })
+	defer finish()
+	ready := make(chan struct{}, 8)
+	for i := range 8 {
+		wg.Go(func() {
+			first := true
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				tx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var id int
+				if err := tx.QueryRowContext(ctx, "SELECT max(id) FROM wal_maint_probe").Scan(&id); err != nil {
+					_ = tx.Rollback()
+					t.Error(err)
+					return
+				}
+				if first {
+					ready <- struct{}{}
+					first = false
+				}
+				time.Sleep(time.Duration(25+2*i) * time.Millisecond)
+				if err := tx.Rollback(); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	for range 8 {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	release()
+	var writes int
+	var longest time.Duration
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			start := time.Now()
+			if _, err := s.db.ExecContext(ctx, "INSERT INTO wal_maint_probe(tag,payload) VALUES ('traffic',zeroblob(4096))"); err != nil {
+				t.Error(err)
+				return
+			}
+			longest = max(longest, time.Since(start))
+			writes++
+		}
+	})
+	for range 2 {
+		c := s.relieveWALOnce(ctx)
+		if c.Error != "" || c.EscalatedReset || c.ResetSucceeded || !(c.BackfillIncomplete || c.ResetBusy) {
+			t.Fatalf("before escalation: %+v", c)
+		}
+	}
+	if st := s.walMaintenanceStatsSnapshot(); st.IncompleteBackfills+st.BusySkips != 2 {
+		t.Fatalf("starvation: %+v", st)
+	}
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) { c.interval = 30 * time.Millisecond })
+	for {
+		st := s.walMaintenanceStatsSnapshot()
+		c := st.LastMaintenance
+		if st.Errors != 0 {
+			t.Fatalf("worker: %+v", c)
+		}
+		if st.EscalatedResets > 0 && c.EscalatedReset && c.ResetSucceeded {
+			if !c.ResetAttempted || c.ResetBusy || c.BackfillIncomplete || c.WALAfter > dbx.SQLiteJournalSizeLimit {
+				t.Fatalf("reset: %+v", c)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no reset: %+v last %+v", st, c)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	finish()
+	if writes == 0 || longest > 2*time.Second {
+		t.Fatalf("%d writes, longest %s", writes, longest)
+	}
+	assertQuickCheckOK(t, ctx, s)
+}
+
+func TestWALMaintenanceWM3bDistantPin(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := t.Context()
+	s.configureWALMaintenance(func(c *walMaintenanceConfig) {
+		c.interval = time.Hour
+		c.triggerBytes = dbx.SQLiteJournalSizeLimit
+		c.escalateBytes = dbx.SQLiteJournalSizeLimit
+		c.escalateAfterStarved = 2
+	})
+	_, release := seedAndPinWAL(t, ctx, s, 70)
+	defer release()
+	for range 4 {
+		c := s.relieveWALOnce(ctx)
+		if c.Error != "" || !c.BackfillIncomplete || c.LogFrames-c.Checkpointed <= s.walMaintenanceSettings().escalateMaxRemainingFrames || c.ResetAttempted || c.EscalatedReset {
+			t.Fatalf("distant pin: %+v", c)
+		}
+		start := time.Now()
+		if _, err := s.db.ExecContext(ctx, "INSERT INTO wal_maint_probe(tag,payload) VALUES ('pinned',zeroblob(1))"); err != nil {
+			t.Fatal(err)
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Fatal("blocked writer")
+		}
+	}
+}
+
+// A reader that remains pinned during escalation must produce a clean busy
+// result and leave no busy timeout on the maintenance connection.
+func TestWALMaintenanceEscalationRestoresTimeout(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(filepath.Join(t.TempDir(), "runtime.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.db.ExecContext(ctx, "CREATE TABLE busy_probe(id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.ReadDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM busy_probe").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "INSERT INTO busy_probe VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	db, err := s.openWALMaintenanceDB(s.statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var c WALMaintenanceCycle
+	if err := c.escalateWALReset(ctx, conn, 25); err != nil || !c.EscalatedReset || !c.ResetBusy || c.ResetSucceeded {
+		t.Fatalf("busy escalation: %+v (%v)", c, err)
+	}
+	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("busy_timeout = %d (%v)", n, err)
 	}
 }
