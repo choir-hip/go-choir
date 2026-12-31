@@ -53,3 +53,29 @@ offbeats exception in frontNominatingBeat. The decision text establishes
 the discrepancy, not which other stories should have been chosen. Fail
 if the instructions omit the exception or imply that eligibility compels
 inclusion. Use the active nomination read as the source of eligible pins.
+
+## Assignment timeout cluster, December 31
+
+At 18:44–18:50 UTC on e961b644f82a the retained Paper console counted
+seven newsroom assignment failures after story publication. Six expired
+scanning an objectgraph header and one expired iterating headers by kind
+and owner. At 18:59 the deployed a509758a013f was ready after the startup
+sweep but the newest Front pin was 127.4 minutes old. These observations
+do not attribute a particular editorial choice to a timeout.
+
+Several operations that know both parties still search unrelated history.
+The host prepares a Cast by scanning the owner's conversation heads, then
+filters for one known pair. With an open round, the active-run check also
+searches run headers. Both paths can return the observed error. The same
+store already looks up a conversation by its canonical key during commit.
+Use that read for a known pair and label the two failure stages separately.
+Keep complete enumeration for the crash path and other multi-party callers.
+A failed assignment after successful publication still lacks durable retry.
+
+Failure list for this red change
+
+- A missing, closed, reverse, foreign or unrelated pair affects a Cast.
+- A caller mistakes a read error for absence and closes or opens a round.
+- An unread round is lost, a replay closes later work, or a completed
+  orphan is never reclaimed.
+- The known pair still depends on enumerating other conversation heads.

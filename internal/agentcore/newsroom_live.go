@@ -184,44 +184,41 @@ func (rt *Runtime) prepareNewsCast(ctx context.Context, o, c string, cast types.
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	rounds, err := rt.store.OpenRoundsAddressedTo(ctx, o, c, desk)
+	state, err := rt.store.OpenRoundBetween(ctx, o, c, host, desk)
+	if err != nil {
+		return fmt.Errorf("newsroom conversation head: %w", err)
+	}
+	if state == nil {
+		return nil
+	}
+	if _, err := rt.latestActiveRunByAgent(ctx, o, desk); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("newsroom active run: %w", err)
+	}
+	head, err := rt.store.InboxHead(ctx, o, c, desk)
 	if err != nil {
 		return err
 	}
-	for _, state := range rounds {
-		if state.CasterInbox != host {
-			continue
-		}
-		if _, err := rt.latestActiveRunByAgent(ctx, o, desk); err == nil {
-			return nil
-		} else if !errors.Is(err, store.ErrNotFound) {
-			return err
-		}
-		head, err := rt.store.InboxHead(ctx, o, c, desk)
-		if err != nil {
-			return err
-		}
-		cur, err := rt.store.ReaderCursor(ctx, o, c, desk, desk)
-		if err != nil {
-			return err
-		}
-		if head > cur {
-			if rt.DispatchActorActive() {
-				content := mustCanonicalJSON(map[string]any{"inbox": desk, "re_wake": state.ConversationID, "round": state.Round, "head": head})
-				if err := rt.DispatchActor(ctx, o, c, desk, "inbox_record", string(content), "", ""); err != nil {
-					log.Printf("newsroom: re-wake %s round %d head %d: %v", desk, state.Round, head, err)
-				}
-			}
-			return nil
-		}
-		if pending, err := rt.subbeatHasPendingResumeWake(ctx, o, c, desk); err != nil || pending {
-			return err
-		}
-		closure := types.NewRoundClosureRecord(host, desk, state.Round, "orphaned_round_reclaimed", "")
-		closure.ComputerID = c
-		return rt.commitNews(ctx, types.CommitInboxRecordsRequest{OwnerID: o, ComputerID: c, CommandID: "news-orphan:" + closure.RecordID, Records: []types.CommitmentRecord{closure}})
+	cur, err := rt.store.ReaderCursor(ctx, o, c, desk, desk)
+	if err != nil {
+		return err
 	}
-	return nil
+	if head > cur {
+		if rt.DispatchActorActive() {
+			content := mustCanonicalJSON(map[string]any{"inbox": desk, "re_wake": state.ConversationID, "round": state.Round, "head": head})
+			if err := rt.DispatchActor(ctx, o, c, desk, "inbox_record", string(content), "", ""); err != nil {
+				log.Printf("newsroom: re-wake %s round %d head %d: %v", desk, state.Round, head, err)
+			}
+		}
+		return nil
+	}
+	if pending, err := rt.subbeatHasPendingResumeWake(ctx, o, c, desk); err != nil || pending {
+		return err
+	}
+	closure := types.NewRoundClosureRecord(host, desk, state.Round, "orphaned_round_reclaimed", "")
+	closure.ComputerID = c
+	return rt.commitNews(ctx, types.CommitInboxRecordsRequest{OwnerID: o, ComputerID: c, CommandID: "news-orphan:" + closure.RecordID, Records: []types.CommitmentRecord{closure}})
 }
 
 func (rt *Runtime) commitNews(ctx context.Context, req types.CommitInboxRecordsRequest) error {

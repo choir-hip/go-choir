@@ -119,3 +119,38 @@ func assertOpenRoundsAgree(t *testing.T, s *Store, inbox string) {
 		t.Fatalf("other computer's open rounds for %s = %v, %v", inbox, other, err)
 	}
 }
+
+func TestOpenRoundBetween(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	from, to := "management:"+inboxTestOwner, "texture:d1"
+	check := func(owner, computer, a, b string, want bool) {
+		t.Helper()
+		got, err := s.OpenRoundBetween(ctx, owner, computer, a, b)
+		if err != nil || (got != nil) != want {
+			t.Fatalf("pair %s to %s = %+v, %v", a, b, got, err)
+		}
+		if got != nil {
+			head, err := s.ConversationState(ctx, owner, computer, types.InboxConversationID(a, b))
+			lhs, _ := json.Marshal(got)
+			rhs, _ := json.Marshal(head)
+			if err != nil || string(lhs) != string(rhs) {
+				t.Fatalf("point read %s fold %s: %v", lhs, rhs, err)
+			}
+		}
+	}
+	check(inboxTestOwner, inboxTestComputer, from, to, false)
+	mustCommitInbox(t, s, "pair-open", nil, inboxCast("pair-cast", from, to, types.CommitmentCast{Hypotheses: []types.CastHypothesis{hyp("pair", 0.4)}}))
+	check(inboxTestOwner, inboxTestComputer, from, to, true)
+	check(inboxTestOwner, inboxTestComputer, to, from, false)
+	check(inboxTestOwner, inboxTestComputer, from, "texture:d2", false)
+	check(inboxTestOwner, "other", from, to, false)
+	check("other", inboxTestComputer, from, to, false)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.OpenRoundBetween(canceled, inboxTestOwner, inboxTestComputer, from, to); err == nil {
+		t.Fatal("cancellation hidden")
+	}
+	mustCommitInbox(t, s, "pair-close", nil, types.NewRoundClosureRecord(from, to, 1, "run_completed", ""))
+	check(inboxTestOwner, inboxTestComputer, from, to, false)
+}

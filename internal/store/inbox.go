@@ -1244,6 +1244,28 @@ func (s *Store) OpenRounds(ctx context.Context, ownerID, computerID, inbox strin
 	return open, nil
 }
 
+// OpenRoundBetween reads the one head that a Cast from caster to recipient
+// would update. The key is symmetric, but an open obligation is directional.
+// Absence, a closed round or a round in the other direction returns nil.
+func (s *Store) OpenRoundBetween(ctx context.Context, ownerID, computerID, caster, recipient string) (*types.ConversationHead, error) {
+	id := types.InboxConversationID(caster, recipient)
+	cached, err := loadInboxCached[types.ConversationHead](ctx, s, ogKindConversationHead, ownerID, computerID, id)
+	if err != nil {
+		return nil, err
+	}
+	if !cached.exists || cached.prior.Tombstone {
+		return nil, nil
+	}
+	h := cached.value
+	if cached.prior.ComputerID != computerID || cached.prior.OwnerID != ownerID || cached.prior.ObjectKind != ogKindConversationHead || h.ConversationID != id {
+		return nil, fmt.Errorf("conversation head identity mismatch")
+	}
+	if !h.Open || h.CasterInbox != caster || h.RecipientInbox != recipient {
+		return nil, nil
+	}
+	return &h, nil
+}
+
 // OpenRoundsAddressedTo returns the open rounds whose recipient is inbox,
 // sorted by conversation id: OpenRounds filtered to RecipientInbox == inbox,
 // read from the conversation heads instead of folded from records.
