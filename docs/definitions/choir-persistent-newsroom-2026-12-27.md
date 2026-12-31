@@ -70,7 +70,7 @@ stations:
   - {id: N5, name: Continuing publications, scope: Revise through Texture and preserve legitimate distinct angles, class: red, review: two seats, depends_on: [N4], carrier: none, status: pending}
   - {id: N6, name: Front world model, scope: Deliberate across beats and challenge omissions and commission missing coverage, class: red, review: two seats, depends_on: [N1b, N5], carrier: none, status: pending}
   - {id: N7, name: Nowcasting and learning, scope: Test current judgments and settle predictions and demonstrate changed decisions, class: red, review: two seats, depends_on: [N3, N6], carrier: none, status: pending}
-  - {id: N8, name: Shared edition, scope: Publish the front Texture with ordered pinned transclusions and verify the K26 and digest projections, class: red, review: two seats, depends_on: [N1b], carrier: none, status: pending}
+  - {id: N8, name: Shared edition, scope: Publish the Front Texture with ordered live story transclusions and verify the K26 and digest projections, class: red, review: two seats, depends_on: [N1b], carrier: none, status: pending}
   - {id: N9, name: Private personalization, scope: Preserve a shared editorial baseline through selection and listening, class: red, review: two seats, depends_on: [N8], carrier: none, status: pending}
   - {id: S1, name: K23 recovery proof, scope: Consume the K23 recovery receipt for newsroom state, class: red, review: two seats, depends_on: [S0], carrier: K23, status: pending}
   - {id: N10, name: Paired decision and release, scope: Compare held-out arms and verify live editorial results and learning, class: red, review: two seats, depends_on: [N0, N7, N9, S1], carrier: none, status: pending}
@@ -300,7 +300,7 @@ updates without disabling any desk.
   Trace each role through a belief change, a justified hold and a later
   settlement. Separate absent observations from negative outcomes.
 - After deployment check Front and all canonical sections for desk authorship,
-  exact pinned order and working links. Independently search the web by topic
+  agreement with program order and current public story links. Independently search the web by topic
   at the same cutoff. Record major misses, misplaced stories, source depth,
   developments beyond the headline and consequential long-tail discoveries.
   Trace gaps back through intake, Research, writing and selection. Recheck
@@ -589,12 +589,13 @@ Publishing a raw article alone confers no placement on any of these surfaces.
    rewrite. Newness, coverage volume and number of outlets cannot settle
    importance on their own.
 
-The front must be able to name which beat revision supplied each story,
-including the pinned story revision and part. Multiple beats can transclude
+Record which beat revision or lower-level forecast informed each selection
+and which story revision and part the program evaluated. A live link follows
+the story's current public head. Multiple beats can transclude
 the same story and explain different implications without multiplying
 either front slots or independent corroboration. Retain both paths.
-A missing beat update must remain visible as missing. Never silently
-substitute a newer publication. The front can challenge an omission and
+Keep a missing beat update visible as missing. Never substitute a different
+story for the selected publication. Recheck public access on every read. The front can challenge an omission and
 ask the responsible beat for a revision. Replaying an edition must
 preserve the original path through both levels.
 
@@ -616,10 +617,11 @@ requires explicit owner authority, retained references and reversible
 lineage.
 
 Replay the same raw library with two different authored beat revisions.
-A newly available article alone must leave the pinned edition unchanged.
-A deliberate selection must reach the intended surface at the selected
-revision, with the desk's own text intact. Verify that an original passage
-without a child article can lead. Require a personal selection to leave
+New evidence must leave historical replay unchanged. In the live Texture
+it can change rank by the accepted program's rules. With both editors
+offline, correct a selected story and check that its current version
+reaches both pages, preserving any explicit placement until it expires.
+Verify that a desk can write an introduction without a child article. Require a personal selection to leave
 the public edition unchanged. Trace what Autoradio actually says.
 Count duplicate openings separately as a cost diagnostic. Multiple raw
 articles about one event incur no editorial penalty by themselves.
@@ -733,10 +735,11 @@ coverage, increasing duplicate investigations or degrading forecast skill.
 Record that forecast before adopting a child. Retain the parent and its
 history so the hypothesis can be reversed.
 
-A sub-beat reports pinned selections to its parent. The parent writes a
-synthesis, choosing what to transclude and resolving overlapping coverage.
-Only the category reports to the global front. This editorial merge happens
-each edition and preserves the original revisions. Folding a quiet desk
+A subbeat reports its selections and forecasts to its parent. The category
+synthesizes overlapping coverage and reports to Front. Each level preserves
+its own prediction and the revisions it evaluated. When a parent is silent,
+the accepted program can still rank the individual stories from lower-level
+predictions. Outcomes flow back to the desks that made those predictions. Folding a quiet desk
 back into a parent is a separate lifecycle decision. For example, a Mumbai
 report can inform both India and health without creating another copy of
 the story or another poll of its source.
