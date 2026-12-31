@@ -216,13 +216,8 @@ func (rt *Runtime) assignSubbeatResearchWithEvidence(ctx context.Context, ownerI
 		return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: conversation %s: %w", conversation, err)
 	}
 	if state.Open {
-		// An open round whose subbeat desk has no active/blocked run, no unread
-		// inbox records, and no pending actor mailbox or outbox wake is
-		// provably orphaned (its Cast was already read by a run that exited or
-		// was passivated after initial_dispatch without committing a final
-		// Report) and would otherwise block the subbeat indefinitely. Reclaim
-		// it deterministically; preserve live, blocked, unread, or
-		// planned-restart-resumable work.
+		// A read host request can still be outstanding after a peer reply.
+		// An empty mailbox does not authorize a terminal disposition.
 		kctx := withKernelReader(ctx)
 		if _, activeErr := rt.latestActiveRunByAgent(kctx, ownerID, deskID); activeErr == nil {
 			return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
@@ -237,45 +232,25 @@ func (rt *Runtime) assignSubbeatResearchWithEvidence(ctx context.Context, ownerI
 		if cErr != nil {
 			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: open-round cursor %s: %w", deskID, cErr)
 		}
-		if head > cur {
-			// Unread assignment is still waiting to run; nudge the actor wake
-			// with round and head so each round gets a distinct update_id, and
-			// keep the round open.
-			if rt.DispatchActorActive() {
-				content, _ := json.Marshal(map[string]any{
-					"inbox":   deskID,
-					"re_wake": conversation,
-					"round":   state.Round,
-					"head":    head,
-				})
-				if dErr := rt.DispatchActor(ctx, ownerID, computerID, deskID, "inbox_record", string(content), "", ""); dErr != nil {
-					log.Printf("subbeat research: re-wake dispatch %s round %d head %d: %v", deskID, state.Round, head, dErr)
-				}
+		if head <= cur {
+			if pending, err := rt.subbeatHasPendingResumeWake(kctx, ownerID, computerID, deskID); err != nil {
+				return SubbeatResearchReceipt{}, err
+			} else if pending {
+				return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
 			}
-			return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
 		}
-		if pending, pErr := rt.subbeatHasPendingResumeWake(kctx, ownerID, computerID, deskID); pErr != nil {
-			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: pending wake check %s: %w", deskID, pErr)
-		} else if pending {
-			return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
+		if rt.DispatchActorActive() {
+			content, _ := json.Marshal(map[string]any{
+				"inbox":   deskID,
+				"re_wake": conversation,
+				"round":   state.Round,
+				"head":    head,
+			})
+			if dErr := rt.DispatchActor(ctx, ownerID, computerID, deskID, "inbox_record", string(content), "", ""); dErr != nil {
+				log.Printf("subbeat research: re-wake dispatch %s round %d head %d: %v", deskID, state.Round, head, dErr)
+			}
 		}
-		closure := types.NewRoundClosureRecord(hostInbox, deskID, state.Round, "orphaned_round_reclaimed", "")
-		closure.ComputerID = computerID
-		closeReq := types.CommitInboxRecordsRequest{
-			OwnerID:    ownerID,
-			ComputerID: computerID,
-			CommandID:  fmt.Sprintf("subbeat-orphan-closure:%s:%d", conversation, state.Round),
-			Records:    []types.CommitmentRecord{closure},
-		}
-		closeDigest, dErr := store.ComputeCommitInboxRecordsDigest(closeReq)
-		if dErr != nil {
-			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: orphan closure digest %s: %w", conversation, dErr)
-		}
-		closeReq.CommandDigest = closeDigest
-		if _, err := rt.store.CommitInboxRecords(ctx, closeReq); err != nil {
-			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: reclaim orphaned round %d of %s: %w", state.Round, deskID, err)
-		}
-		log.Printf("subbeat research: reclaimed orphaned open round %d of %s (no active run, no pending wake, cursor=%d head=%d)", state.Round, deskID, cur, head)
+		return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
 	}
 
 	raw, err := json.Marshal(assignment)
@@ -903,6 +878,7 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 		if !head.Open || head.RecipientInbox != deskID || head.CasterInbox != toInbox {
 			return fmt.Errorf("peer subbeat research reply has no open peer round in %s", conversation)
 		}
+		rec.Round = head.Round
 		if len(rec.Report.Sources) == 0 {
 			rec.Report.Sources = append([]types.CoagentPacketSource(nil), packet.Sources...)
 		}
@@ -975,6 +951,7 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 	if len(rec.Report.Sources) == 0 {
 		rec.Report.Sources = append([]types.CoagentPacketSource(nil), packet.Sources...)
 	}
+	rec.Round = head.Round
 	rec.ParentID = assignmentRec.RecordID
 	rec.RelatedIDs = appendUniqueString(rec.RelatedIDs, assignmentRec.RecordID)
 	return nil

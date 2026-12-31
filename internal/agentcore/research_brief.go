@@ -990,6 +990,10 @@ func (rt *Runtime) researchBriefRecords(ctx context.Context, rec *types.RunRecor
 	if err != nil {
 		return nil, after, err
 	}
+	if deskmanifest.IsResearchSubbeatInbox(inbox) {
+		recs, _, err := rt.outstandingRecords(ctx, rec.OwnerID, rec.ComputerID, inbox, after, min(head, after+cellRecordsWindowSeqs), head)
+		return recs, after, err
+	}
 	if head <= after {
 		return nil, after, nil
 	}

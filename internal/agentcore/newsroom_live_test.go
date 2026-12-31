@@ -639,7 +639,20 @@ func TestNewsroomRoundRecovery(t *testing.T) {
 			advanceSubbeatCursor(t, rt, o, c, desk, 3, 4, "read-again")
 			pending = false
 			send("fourth", 1)
-			send("fifth", 2)
+			if desk == "capture:capture" {
+				send("fifth", 1)
+				h, err := rt.store.ConversationState(ctx, o, c, types.InboxConversationID(newsHost(desk), desk))
+				if err != nil || len(h.PendingCasts) != 5 {
+					t.Fatalf("pending Capture measurements after read and replay: %v, %v", h, err)
+				}
+				for i, id := range []string{"first", "second", "third", "fourth", "fifth"} {
+					if h.PendingCasts[id] != int64(i+1) {
+						t.Fatalf("wrong pending sequence for %s: %v", id, h.PendingCasts)
+					}
+				}
+			} else {
+				send("fifth", 2)
+			}
 		})
 	}
 }

@@ -115,7 +115,8 @@ type Runtime struct {
 	// recordsRunStart holds each running desk run's cursor at its first
 	// cell (run id -> int64): choir.Records() shows the run every record
 	// past it (B13).
-	recordsRunStart sync.Map
+	recordsRunStart    sync.Map
+	recordsRunAnswered sync.Map // run ID -> committed an accountable final this turn
 	// One completed, empty Front search per owner and computer. Never
 	// stores a nomination, publication or authorization result.
 	frontEmptySearches sync.Map

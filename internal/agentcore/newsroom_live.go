@@ -216,6 +216,11 @@ func (rt *Runtime) prepareNewsCast(ctx context.Context, o, c string, cast types.
 		}
 		return nil
 	}
+	// A Capture cursor acknowledges delivery only. Unanswered measurements
+	// stay in the same round even when the mailbox is empty.
+	if deskmanifest.IsCaptureInbox(desk) {
+		return nil
+	}
 	if pending, err := rt.subbeatHasPendingResumeWake(ctx, o, c, desk); err != nil || pending {
 		return err
 	}

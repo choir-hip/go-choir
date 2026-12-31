@@ -293,6 +293,34 @@ func inboxRecordWakes(rec types.CommitmentRecord) bool {
 
 func isEngineeringInbox(inbox string) bool { return deskmanifest.IsAssignmentInbox(inbox) }
 
+func tracksCasts(inbox string) bool {
+	return deskmanifest.IsCaptureInbox(inbox) || deskmanifest.IsResearchSubbeatInbox(inbox)
+}
+
+func trackCast(head *types.ConversationHead, rec types.CommitmentRecord) {
+	if head.PendingCasts == nil {
+		head.PendingCasts = make(map[string]int64)
+	}
+	head.PendingCasts[rec.RecordID] = rec.InboxSeq
+}
+
+// Pre-N1a open heads lack the index. Recover only that conversation, never
+// infer completion from a reader cursor or reopen an already closed head.
+func (s *Store) recoverPendingCasts(ctx context.Context, ownerID, computerID string, head *types.ConversationHead) error {
+	if !head.Open || !tracksCasts(head.RecipientInbox) || head.PendingCasts != nil {
+		return nil
+	}
+	rebuilt, err := s.ConversationState(ctx, ownerID, computerID, head.ConversationID)
+	if err != nil {
+		return err
+	}
+	if !rebuilt.Open || rebuilt.Round != head.Round || len(rebuilt.PendingCasts) == 0 {
+		return fmt.Errorf("cannot recover pending casts for %s round %d", head.ConversationID, head.Round)
+	}
+	head.PendingCasts = rebuilt.PendingCasts
+	return nil
+}
+
 // stepConversation validates rec against its conversation head, stamps its
 // round and new hypothesis ids, and advances the head. It is the only
 // writer of round and hypothesis state; any error refuses the whole plan.
@@ -445,7 +473,26 @@ func stepConversation(head *types.ConversationHead, rec *types.CommitmentRecord)
 		}
 		rec.Cast = &cast
 	}
+	if rec.IsCast() && tracksCasts(rec.Inbox) {
+		trackCast(head, *rec)
+	}
+	// A Capture final answers one measurement. Stamp the binding outside
+	// the payload so a permanently invalid payload still folds after the
+	// host strips it for rejection. System closure terminates the whole round.
+	if closed && deskmanifest.IsCaptureInbox(sender) && rec.EmitterKind != types.CommitmentEmitterSystem {
+		if rec.Report == nil || rec.Report.CaptureLearningUpdate == nil {
+			return false, false, nil, inboxRefused("missing capture assignment")
+		}
+		id := rec.Report.CaptureLearningUpdate.ThreeCast.RevisionRef
+		if head.PendingCasts[id] == 0 || (rec.ParentID != "" && rec.ParentID != id) {
+			return false, false, nil, inboxRefused("capture assignment %s is not pending", id)
+		}
+		rec.ParentID = id
+		delete(head.PendingCasts, id)
+		closed = len(head.PendingCasts) == 0
+	}
 	if closed {
+		head.PendingCasts = nil
 		head.Open = false
 	}
 	rec.Round = round
@@ -522,6 +569,13 @@ func (s *Store) planInboxRecords(ctx context.Context, ownerID, computerID string
 				return nil, nil, receipt, err
 			}
 			conversation.value.ConversationID = rec.ConversationID
+			// A system final disposes of the whole round. Crash closure must
+			// work even if the legacy pending index cannot be reconstructed.
+			if !(rec.Final && rec.EmitterKind == types.CommitmentEmitterSystem) {
+				if err := s.recoverPendingCasts(ctx, ownerID, computerID, &conversation.value); err != nil {
+					return nil, nil, receipt, err
+				}
+			}
 			conversations[rec.ConversationID] = conversation
 		}
 		if rec.Cast != nil {
@@ -536,7 +590,7 @@ func (s *Store) planInboxRecords(ctx context.Context, ownerID, computerID string
 		if err != nil {
 			return nil, nil, receipt, err
 		}
-		if closed && rec.EmitterKind != types.CommitmentEmitterSystem {
+		if rec.Final && rec.EmitterKind != types.CommitmentEmitterSystem {
 			if err := s.refuseFinalOverUnreadCast(ctx, ownerID, computerID, rec, conversation.value, cursor, loadHead); err != nil {
 				return nil, nil, receipt, err
 			}
@@ -704,6 +758,9 @@ func (s *Store) refuseFinalOverUnreadCast(ctx context.Context, ownerID, computer
 	}
 	for _, other := range unread {
 		if other.IsCast() && other.ConversationID == rec.ConversationID && other.Round == conversation.Round {
+			if deskmanifest.IsCaptureInbox(recipient) && other.RecordID != rec.ParentID {
+				continue
+			}
 			return inboxRefused("final report %s: round %d has an unread Cast (seq %d); read it with choir.Records() before your final Report", rec.RecordID, conversation.Round, other.InboxSeq)
 		}
 	}
@@ -1124,7 +1181,7 @@ func foldConversation(conversationID string, records []types.CommitmentRecord) t
 		if rec.Round > head.Round {
 			head.Round = rec.Round
 		}
-		if rec.Final {
+		if rec.Final && !(deskmanifest.IsCaptureInbox(rec.SenderInbox) && rec.EmitterKind != types.CommitmentEmitterSystem && rec.ParentID != "") {
 			finals[rec.Round] = true
 		}
 		if !rec.IsCast() || rec.Round == 0 {
@@ -1179,6 +1236,25 @@ func foldConversation(conversationID string, records []types.CommitmentRecord) t
 	if head.Round > 0 {
 		head.Open = !finals[head.Round]
 		head.CasterInbox, head.RecipientInbox = parties[head.Round].caster, parties[head.Round].recipient
+		if head.Open && tracksCasts(head.RecipientInbox) {
+			// The two inboxes are ordered independently. Collect before subtracting.
+			for _, r := range sorted {
+				if r.Round == head.Round && r.IsCast() {
+					trackCast(&head, r)
+				}
+			}
+			if deskmanifest.IsCaptureInbox(head.RecipientInbox) {
+				for _, r := range sorted {
+					if r.Round == head.Round && r.Final {
+						delete(head.PendingCasts, r.ParentID)
+					}
+				}
+				head.Open = len(head.PendingCasts) > 0
+				if !head.Open {
+					head.PendingCasts = nil
+				}
+			}
+		}
 	}
 	return head
 }
@@ -1299,6 +1375,26 @@ func (s *Store) OpenRoundsCastBy(ctx context.Context, ownerID, computerID, inbox
 	return s.openConversationHeads(ctx, ownerID, computerID, func(conversationID string) bool {
 		return strings.HasPrefix(conversationID, "conv:"+inbox+"|") || strings.HasSuffix(conversationID, "|"+inbox)
 	}, func(head types.ConversationHead) bool { return head.CasterInbox == inbox })
+}
+
+// PendingRounds recovers legacy Cast indexes only for a desk reading
+// its own obligations or checking the requests it sent. Crash enumeration
+// and unrelated head-only callers never need this record fold.
+func (s *Store) PendingRounds(ctx context.Context, ownerID, computerID, inbox string, sent bool) ([]types.ConversationHead, error) {
+	read := s.OpenRoundsAddressedTo
+	if sent {
+		read = s.OpenRoundsCastBy
+	}
+	heads, err := read(ctx, ownerID, computerID, inbox)
+	if err != nil {
+		return nil, err
+	}
+	for i := range heads {
+		if err := s.recoverPendingCasts(ctx, ownerID, computerID, &heads[i]); err != nil {
+			return nil, err
+		}
+	}
+	return heads, nil
 }
 
 // OpenConversationHeads returns every open round of the computer, sorted by
@@ -1445,6 +1541,9 @@ func (s *Store) VerifyInboxHeads(ctx context.Context, ownerID, computerID string
 	for _, obj := range conversationObjs {
 		head, err := decodeLifecycleObject[types.ConversationHead](obj)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.recoverPendingCasts(ctx, ownerID, computerID, &head); err != nil {
 			return nil, err
 		}
 		seen[head.ConversationID] = true

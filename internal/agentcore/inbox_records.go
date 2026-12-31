@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -58,6 +59,60 @@ type cellRecords struct {
 	framed bool
 }
 
+func accountableInbox(inbox string) bool {
+	return deskmanifest.IsResearchSubbeatInbox(inbox) || deskmanifest.IsCaptureInbox(inbox)
+}
+
+// outstandingRecords joins the bounded unread window to open requests that
+// fell behind the read cursor. Fetch the original records for provenance.
+// An unread Cast closed by a crash is no longer actionable.
+func (rt *Runtime) outstandingRecords(ctx context.Context, o, c, inbox string, from, through, head int64) ([]types.CommitmentRecord, int64, error) {
+	heads, err := rt.store.PendingRounds(ctx, o, c, inbox, false)
+	if err != nil {
+		return nil, from, err
+	}
+	pending := map[string]int64{}
+	var older []string
+	for _, h := range heads {
+		for id, seq := range h.PendingCasts {
+			pending[id] = seq
+			if seq <= from {
+				older = append(older, id)
+			}
+		}
+	}
+	sort.Slice(older, func(i, j int) bool { return pending[older[i]] < pending[older[j]] })
+	var out []types.CommitmentRecord
+	for _, id := range older[:min(len(older), cellRecordsWindowSeqs)] {
+		r, err := rt.store.GetCommitmentRecord(ctx, o, c, id)
+		if err != nil {
+			return nil, from, err
+		}
+		if r == nil || r.Inbox != inbox || r.InboxSeq != pending[id] || !r.IsCast() {
+			return nil, from, fmt.Errorf("missing outstanding Cast %s in %s", id, inbox)
+		}
+		out = append(out, *r)
+	}
+	// Skip windows consisting entirely of closed Casts. Their old wake
+	// may have been interrupted before the cursor moved.
+	for from < through {
+		page, err := rt.store.ListInboxRecords(ctx, o, c, inbox, from, through)
+		if err != nil {
+			return nil, from, err
+		}
+		for _, r := range page {
+			if !r.IsCast() || pending[r.RecordID] == r.InboxSeq {
+				out = append(out, r)
+			}
+		}
+		if len(out) > 0 || through >= head {
+			break
+		}
+		from, through = through, min(head, through+cellRecordsWindowSeqs)
+	}
+	return out, through, nil
+}
+
 // loadCellRecords reads the records in (cursor, head] of a records desk's
 // inbox for one cell.
 //
@@ -99,34 +154,41 @@ func (rt *Runtime) loadCellRecords(ctx context.Context, ownerID, computerID, des
 		out.through = after + cellRecordsWindowSeqs
 	}
 	out.remaining = max(0, head-out.through)
-	if out.through <= from {
+	if out.through <= from && !accountableInbox(inbox) {
 		return out, nil
 	}
 	var recs []types.CommitmentRecord
-	// A supersede sweep leaves one closing Report per retired task in
-	// management's inbox, thousands at once. They stay on the tape and are
-	// read past: never shown, and taking no room in the window.
-	for lo, hi := from, out.through; ; {
-		page, err := rt.store.ListInboxRecords(ctx, ownerID, computerID, inbox, lo, hi)
+	if accountableInbox(inbox) {
+		recs, out.through, err = rt.outstandingRecords(ctx, ownerID, computerID, inbox, from, out.through, head)
 		if err != nil {
-			return cellRecords{}, fmt.Errorf("records: list %s (%d, %d]: %w", inbox, after, head, err)
+			return cellRecords{}, err
 		}
-		skipped := int64(0)
-		for _, rec := range page {
-			if deskmanifest.IsNewsroomInbox(inbox) && !trustedNewsAssignment(rec, inbox) {
-				return cellRecords{}, fmt.Errorf("untrusted newsroom input %s", rec.RecordID)
+	} else {
+		// A supersede sweep leaves one closing Report per retired task in
+		// management's inbox, thousands at once. They stay on the tape and are
+		// read past: never shown, and taking no room in the window.
+		for lo, hi := from, out.through; ; {
+			page, err := rt.store.ListInboxRecords(ctx, ownerID, computerID, inbox, lo, hi)
+			if err != nil {
+				return cellRecords{}, fmt.Errorf("records: list %s (%d, %d]: %w", inbox, after, head, err)
 			}
-			if !isSupersededTaskReport(rec) {
-				recs = append(recs, rec)
-			} else if rec.InboxSeq > after {
-				skipped++
+			skipped := int64(0)
+			for _, rec := range page {
+				if deskmanifest.IsNewsroomInbox(inbox) && !trustedNewsAssignment(rec, inbox) {
+					return cellRecords{}, fmt.Errorf("untrusted newsroom input %s", rec.RecordID)
+				}
+				if !isSupersededTaskReport(rec) {
+					recs = append(recs, rec)
+				} else if rec.InboxSeq > after {
+					skipped++
+				}
 			}
+			out.through = hi
+			if skipped == 0 || hi >= head {
+				break
+			}
+			lo, hi = hi, min(head, hi+skipped)
 		}
-		out.through = hi
-		if skipped == 0 || hi >= head {
-			break
-		}
-		lo, hi = hi, min(head, hi+skipped)
 	}
 	// Jev's labels join a captures record's view here, where the store is,
 	// and only when intake labels are on (L2a A2 / R2-6).
@@ -805,6 +867,9 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			}
 		}
 		if deskmanifest.IsResearchSubbeatInbox(r.scope.DeskAgentID) && rec.Report != nil {
+			if !open {
+				return nil, fmt.Errorf("reduce: no open subbeat round for %s", toInbox)
+			}
 			if err := r.bindResearchSubbeatReply(ctx, &rec, toInbox, in); err != nil {
 				return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
 			}
@@ -829,7 +894,7 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 				return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
 			}
 		}
-		if rec.Final {
+		if rec.Final && !deskmanifest.IsCaptureInbox(sender) {
 			openRound[conversation] = false
 		}
 		records = append(records, rec)
@@ -940,6 +1005,14 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 				}
 			}
 			return nil, fmt.Errorf("reduce: commit records: %w", err)
+		}
+	}
+	if accountableInbox(sender) && !committed.Replay {
+		for _, record := range records {
+			if record.Final {
+				rt.recordsRunAnswered.Store(r.scope.RunID, true)
+				break
+			}
 		}
 	}
 	// The committed requests (a records-route Cast, a Delegate's task Casts
@@ -1133,6 +1206,26 @@ func (rt *Runtime) inboxUnread(ctx context.Context, ownerID, computerID, deskAge
 	head, err := rt.store.InboxHead(ctx, ownerID, computerID, deskAgentID)
 	if err != nil {
 		return false, err
+	}
+	if accountableInbox(deskAgentID) {
+		rounds, err := rt.store.OpenRoundsAddressedTo(ctx, ownerID, computerID, deskAgentID)
+		if err != nil || len(rounds) > 0 {
+			return len(rounds) > 0, err
+		}
+		// A non-Cast (for example a peer response) is still new information.
+		for cursor < head {
+			hi := min(head, cursor+cellRecordsWindowSeqs)
+			page, err := rt.store.ListInboxRecords(ctx, ownerID, computerID, deskAgentID, cursor, hi)
+			if err != nil {
+				return false, err
+			}
+			for _, r := range page {
+				if !r.IsCast() {
+					return true, nil
+				}
+			}
+			cursor = hi
+		}
 	}
 	return head > cursor, nil
 }
@@ -1434,9 +1527,11 @@ func (rt *Runtime) recheckRecordsInbox(ctx context.Context, rec *types.RunRecord
 	rt.markTurnRecordsRead(ctx, rec)
 	rt.closeRoundsOfEndedRun(ctx, rec)
 	// A parked run counts too (B7): its turn ended though the run did not.
+	var answered bool
 	parked := rec != nil && rec.State == types.RunPassivated
 	if rt != nil && rec != nil && (rec.State.Terminal() || parked) {
 		rt.recordsRunStart.Delete(rec.RunID)
+		_, answered = rt.recordsRunAnswered.LoadAndDelete(rec.RunID)
 		rt.updatesRunShown.Delete(rec.RunID)
 		rt.releaseRunDeskEpochs(rec.RunID)
 		rt.recordsRunShown.Delete(rec.RunID)
@@ -1463,35 +1558,48 @@ func (rt *Runtime) recheckRecordsInbox(ctx context.Context, rec *types.RunRecord
 		// nothing re-arms it.
 		return
 	}
-	failedTurns := rt.failedRecordsTurns(rec)
-	cursor, err := rt.store.ReaderCursor(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID, rec.AgentID)
-	if err != nil {
-		log.Printf("runtime: records re-check after %s: %v", rec.RunID, err)
-		return
-	}
-	head, err := rt.store.InboxHead(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID)
-	if err != nil || head <= cursor {
-		return
-	}
-	unread, err := rt.store.ListInboxRecords(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID, cursor, head)
-	if err != nil {
-		return
-	}
-	late := false
-	for _, r := range unread {
-		// One wake predicate (R2-3): a record that did not wake its reader
-		// on commit (a clean task Report) does not start a turn here either.
-		if !store.RecordWakesReader(r) {
-			continue
+	// Only progress can re-arm old work. Coalesce a late arrival and
+	// an unanswered sibling into the same post-turn wake.
+	if answered {
+		pending, err := rt.inboxUnread(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID)
+		if err != nil {
+			log.Printf("runtime: pending records after %s: %v", rec.RunID, err)
+			return
 		}
-		if committed, perr := time.Parse(time.RFC3339Nano, r.Provenance.CommittedAt); perr == nil && committed.After(rec.CreatedAt) {
-			late = true
-			break
+		if !pending {
+			return
 		}
-	}
-	if !late {
-		rt.scheduleFailedTurnRetry(ctx, rec, failedTurns)
-		return
+	} else {
+		failedTurns := rt.failedRecordsTurns(rec)
+		cursor, err := rt.store.ReaderCursor(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID, rec.AgentID)
+		if err != nil {
+			log.Printf("runtime: records re-check after %s: %v", rec.RunID, err)
+			return
+		}
+		head, err := rt.store.InboxHead(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID)
+		if err != nil || head <= cursor {
+			return
+		}
+		unread, err := rt.store.ListInboxRecords(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID, cursor, head)
+		if err != nil {
+			return
+		}
+		late := false
+		for _, r := range unread {
+			// One wake predicate (R2-3): a record that did not wake its reader
+			// on commit (a clean task Report) does not start a turn here either.
+			if !store.RecordWakesReader(r) && !livePeerClosure(r) {
+				continue
+			}
+			if committed, perr := time.Parse(time.RFC3339Nano, r.Provenance.CommittedAt); perr == nil && committed.After(rec.CreatedAt) {
+				late = true
+				break
+			}
+		}
+		if !late {
+			rt.scheduleFailedTurnRetry(ctx, rec, failedTurns)
+			return
+		}
 	}
 	content, _ := json.Marshal(map[string]string{"inbox": rec.AgentID, "recheck_after_run": rec.RunID})
 	if err := rt.DispatchActor(ctx, rec.OwnerID, rec.ComputerID, rec.AgentID, "inbox_record", string(content), "", ""); err != nil {
@@ -1600,6 +1708,67 @@ func (rt *Runtime) closeRoundsChunkAfterCrash(ctx context.Context, ownerID, comp
 	return closed, commits
 }
 
+// A live run-end closure wakes the caster explicitly. If the caster was
+// busy it needs the same late-arrival check as an ordinary peer answer.
+func livePeerClosure(r types.CommitmentRecord) bool {
+	return r.Final && r.EmitterKind == types.CommitmentEmitterSystem && r.Report != nil &&
+		strings.HasPrefix(r.Report.StopReason, "run_") && deskmanifest.IsResearchSubbeatInbox(r.Inbox) && deskmanifest.IsResearchSubbeatInbox(r.SenderInbox)
+}
+
+// Only a peer Cast rooted in this host assignment can defer it. Read open
+// requests first, then check for a reply that raced the ending turn.
+func (rt *Runtime) subbeatWaitingForPeer(ctx context.Context, rec *types.RunRecord, host types.ConversationHead) (bool, error) {
+	o, c, desk := rec.OwnerID, rec.ComputerID, rec.AgentID
+	sent, err := rt.store.PendingRounds(ctx, o, c, desk, true)
+	if err != nil {
+		return false, err
+	}
+	for _, peer := range sent {
+		if !deskmanifest.IsResearchSubbeatInbox(peer.RecipientInbox) {
+			continue
+		}
+		for id := range peer.PendingCasts {
+			cast, err := rt.store.GetCommitmentRecord(ctx, o, c, id)
+			if err != nil {
+				return false, err
+			}
+			if cast == nil {
+				return false, fmt.Errorf("missing peer Cast %s", id)
+			}
+			if host.PendingCasts == nil {
+				var err error
+				host, err = rt.store.ConversationState(ctx, o, c, host.ConversationID)
+				if err != nil {
+					return false, err
+				}
+			}
+			if host.PendingCasts[cast.ParentID] > 0 {
+				return true, nil
+			}
+		}
+	}
+	cursor, err := rt.store.ReaderCursor(ctx, o, c, desk, desk)
+	if err != nil {
+		return false, err
+	}
+	rows, err := rt.store.ListInboxRecords(ctx, o, c, desk, cursor, 0)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range rows {
+		if r.Final && deskmanifest.IsResearchSubbeatInbox(r.SenderInbox) && (store.RecordWakesReader(r) || livePeerClosure(r)) {
+			at, err := time.Parse(time.RFC3339Nano, r.Provenance.CommittedAt)
+			if err != nil {
+				return false, err
+			}
+			if at.After(rec.CreatedAt) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // closeRoundsOfEndedRun closes the rounds a research or management run
 // leaves open when its turn ends without a final Report (B6). Only the
 // recipient's final Report or a system closure closes a round, and nothing
@@ -1612,6 +1781,15 @@ func (rt *Runtime) closeRoundsChunkAfterCrash(ctx context.Context, ownerID, comp
 func (rt *Runtime) closeRoundsOfEndedRun(ctx context.Context, rec *types.RunRecord) {
 	if rt == nil || rt.store == nil || rec == nil || rec.Error == runFateInterruptedByRestart {
 		return
+	}
+	subbeat := deskmanifest.IsResearchSubbeatInbox(rec.AgentID)
+	if subbeat {
+		// A committed answer earns the sibling its follow-up turn. A
+		// restart park is a continuation, not an unsuccessful turn.
+		if _, answered := rt.recordsRunAnswered.Load(rec.RunID); answered ||
+			(rec.State == types.RunPassivated && metadataStringValue(rec.Metadata, "passivated_reason") == "runtime_restarted") {
+			return
+		}
 	}
 	if isManagementTaskRun(rec) {
 		// A task's round closes with the host's final Report from its
@@ -1645,7 +1823,7 @@ func (rt *Runtime) closeRoundsOfEndedRun(ctx context.Context, rec *types.RunReco
 	}
 	inbox := strings.TrimSpace(rec.AgentID)
 	deskReadsItsInbox := !deskmanifest.IsAssignmentPerformer(profile)
-	if deskReadsItsInbox {
+	if deskReadsItsInbox && !subbeat {
 		// A Cast this run was started by or could read, whose round a final
 		// Report had already closed, can no longer be answered.
 		rt.wakeCastersOfCastsAfterClose(ctx, rec)
@@ -1674,6 +1852,16 @@ func (rt *Runtime) closeRoundsOfEndedRun(ctx context.Context, rec *types.RunReco
 		if unseen[roundKey{round.ConversationID, round.Round}] {
 			log.Printf("runtime: round %d of %s stays open after %s: its Cast arrived after that run began and is unread", round.Round, round.ConversationID, rec.RunID)
 			continue
+		}
+		if subbeat && deskmanifest.IsResearchHostInbox(round.CasterInbox) {
+			wait, err := rt.subbeatWaitingForPeer(ctx, rec, round)
+			if err != nil {
+				log.Printf("runtime: peer check after %s: %v", rec.RunID, err)
+				continue
+			}
+			if wait {
+				continue
+			}
 		}
 		if deskmanifest.AdmitsAssignments(profile) && deskmanifest.IsDocumentInbox(round.CasterInbox) && rt.childAssignmentsHoldRound(ctx, rec, round) {
 			log.Printf("runtime: round %d of %s stays open after %s: an assignment it opened has an outcome management has not read", round.Round, round.ConversationID, rec.RunID)

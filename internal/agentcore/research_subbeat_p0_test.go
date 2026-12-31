@@ -31,7 +31,7 @@ func advanceSubbeatCursor(t *testing.T, rt *Runtime, owner, computer, deskID str
 	}
 }
 
-func TestAssignSubbeatResearchReclaimsOrphanedOpenRoundOnlyWhenIdleAndRead(t *testing.T) {
+func TestAssignSubbeatResearchKeepsReadRoundUntilDisposition(t *testing.T) {
 	rt, owner, computer := eventRuntime(t, nil)
 	ctx := context.Background()
 	deskID := deskmanifest.ResearchSubbeatInbox("news")
@@ -81,34 +81,18 @@ func TestAssignSubbeatResearchReclaimsOrphanedOpenRoundOnlyWhenIdleAndRead(t *te
 	// Advance reader cursor to head=1 with NO active run.
 	advanceSubbeatCursor(t, rt, owner, computer, deskID, 0, 1, "test-advance-news-cursor-1")
 
-	// Deterministic closure digest: calling ComputeCommitInboxRecordsDigest twice
-	// with empty committedAt yields identical digests (no ErrLifecycleCommandConflict on retry).
-	hostInbox := deskmanifest.ResearchSubbeatHostInbox("news")
-	conv := types.InboxConversationID(hostInbox, deskID)
-	c1 := types.NewRoundClosureRecord(hostInbox, deskID, 1, "orphaned_round_reclaimed", "")
-	c1.ComputerID = computer
-	req1 := types.CommitInboxRecordsRequest{OwnerID: owner, ComputerID: computer, CommandID: "subbeat-orphan-closure:" + conv + ":1", Records: []types.CommitmentRecord{c1}}
-	d1, err := store.ComputeCommitInboxRecordsDigest(req1)
-	if err != nil {
-		t.Fatalf("digest 1: %v", err)
+	second := types.ResearchSubbeatAssignment{AssignmentID: "asgn-orphan-2", Subbeat: "news", Question: "Investigate event two", CaptureIDs: []string{"cap-2"}}
+	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, second); !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
+		t.Fatalf("read alone released host round: %v", err)
 	}
-	d2, err := store.ComputeCommitInboxRecordsDigest(req1)
-	if err != nil || d1 != d2 {
-		t.Fatalf("non-deterministic closure digest: %q vs %q (%v)", d1, d2, err)
+	host := deskmanifest.ResearchSubbeatHostInbox("news")
+	closure := types.NewRoundClosureRecord(host, deskID, 1, types.ClosureReasonInterruptedByRestart, "")
+	closure.ComputerID = computer
+	if _, err := commitUnreadCast(t, rt.store, owner, computer, "interrupt", nil, closure); err != nil {
+		t.Fatal(err)
 	}
-
-	// Now AssignSubbeatResearch must reclaim the orphaned round 1 and open round 2.
-	r2, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-orphan-2",
-		Subbeat:      "news",
-		Question:     "Investigate event two",
-		CaptureIDs:   []string{"cap-2"},
-	})
-	if err != nil {
-		t.Fatalf("second assignment after orphaned round: %v", err)
-	}
-	if r2.Round != 2 {
-		t.Fatalf("round = %d, want 2", r2.Round)
+	if r2, err := rt.AssignSubbeatResearch(ctx, owner, computer, second); err != nil || r2.Round != 2 {
+		t.Fatal(r2, err)
 	}
 
 	// Round 2 unread nudge must carry round=2, head=2 (distinct from round 1).
@@ -200,22 +184,18 @@ func TestAssignSubbeatResearchPreservesBlockedAndRestartParkedRuns(t *testing.T)
 		t.Fatalf("expected pending mailbox wake to preserve open round, got %v", err)
 	}
 
-	// 4. Once mailbox inspector confirms zero unprocessed wakes (initial_dispatch already consumed),
-	// the orphaned round is safely reclaimed and round 2 opens.
+	// 4. Consuming initial_dispatch is not a reply.
 	rt.SetActorMailboxPendingReader(func(context.Context, string, string, string) (bool, error) {
 		return false, nil
 	})
-	r2, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
+	_, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
 		AssignmentID: "asgn-keep-2",
 		Subbeat:      "science",
-		Question:     "Reclaim once no pending wake exists",
+		Question:     "Wait for a disposition",
 		CaptureIDs:   []string{"cap-2"},
 	})
-	if err != nil {
-		t.Fatalf("expected reclaim once mailbox empty, got %v", err)
-	}
-	if r2.Round != 2 {
-		t.Fatalf("round = %d, want 2", r2.Round)
+	if !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
+		t.Fatalf("empty mailbox released assignment: %v", err)
 	}
 }
 
