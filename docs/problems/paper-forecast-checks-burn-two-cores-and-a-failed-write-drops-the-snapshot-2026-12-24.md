@@ -66,3 +66,12 @@ read-slot and transaction consistency. Fail a missing body, cancellation
 or a decoder error without exposing a partial snapshot. Preserve non-SQL
 backends. Check for an indexed seek without sorting a joined body. Neither
 the speedup nor the subsequent editorial response is yet proved live.
+
+Review failure list. The counting test wrapper falls back to the old
+reader. Exercise concrete SQL stores with separate connections and a
+write at the last point before the read transaction commits. Fail on a
+lost pending write, a discarded invalidation, a cached partial result
+after a missing body or a commit error, or a missing tombstone body
+silently skipped. The slow header rate describes the previous algorithm.
+Keep the deployed five-minute slot and WAL exposure bound for the first
+streaming measurement. Record slot wait and failure phase separately.

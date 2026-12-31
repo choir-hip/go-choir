@@ -15,11 +15,10 @@ import (
 var errSnapshotLoadPanicked = errors.New("worldmachine: snapshot load panicked")
 
 const (
-	// Paper on Dec 31 scanned 900k headers in five minutes on a
-	// 1.57M-row scope. Allow for that observed rate plus bodies and decode.
-	// This is the shared load's deadline. Each waiter keeps its own.
-	snapshotLoadTimeout    = 15 * time.Minute
-	beatRoutingLoadTimeout = 5 * time.Minute
+	// On Paper (2026-12-30), 1,352,540 headers took 53.366 s and only
+	// 368,890 bodies had arrived at the old 90 s cutoff. Give the shared
+	// load time to warm the cache. Each waiter still owns its deadline.
+	snapshotLoadTimeout = 5 * time.Minute
 	// maxPendingWrites bounds the writes held for replay onto an in-flight
 	// load; past it the load is dropped from the cache.
 	maxPendingWrites = 4096
@@ -723,7 +722,7 @@ func (c *SnapshotCache) getBeatRoutingIndex(ctx context.Context, scope Scope, lo
 		}
 		e := c.beatRouting[scope]
 		if e == nil {
-			loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), beatRoutingLoadTimeout)
+			loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotLoadTimeout)
 			e = &beatRoutingEntry{gen: c.beatRoutingGens[scope], done: make(chan struct{}), cancel: cancel}
 			c.beatRouting[scope] = e
 			go c.runBeatRoutingLoad(loadCtx, scope, e, load)

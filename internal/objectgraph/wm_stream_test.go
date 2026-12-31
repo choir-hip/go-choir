@@ -60,13 +60,19 @@ func TestStreamWorldMachine(t *testing.T) {
 	if err := read(canceled, visit); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec("DELETE FROM og_bodies WHERE obj_id=?", objIDOf(t, db, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := read(ctx, visit); !errors.Is(err, ErrMissingBody) {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec("DELETE FROM og_bodies WHERE obj_id=?", objIDOf(t, db, "a")); err != nil {
 		t.Fatal(err)
 	}
 	if err := read(ctx, visit); !errors.Is(err, ErrMissingBody) {
 		t.Fatal(err)
 	}
-	if got != "az" {
+	if got != "aza" {
 		t.Fatal(got)
 	}
 }

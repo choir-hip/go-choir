@@ -12,17 +12,17 @@ import (
 
 // A missing body must remain visible as corruption. The scope index yields
 // canonical order within each kind without sorting the joined bodies.
-const scopeBodiesSQL = `SELECT h.canonical_id,h.content_hash,b.obj_id,b.body
+const scopeBodiesSQL = `SELECT h.canonical_id,h.content_hash,h.tombstone,b.obj_id,b.body
  FROM og_objects h INDEXED BY idx_og_objects_owner_computer_kind
  LEFT JOIN og_bodies b ON b.obj_id=h.obj_id
- WHERE h.owner_id=? AND h.computer_id=? AND h.object_kind=? AND h.tombstone=0
+ WHERE h.owner_id=? AND h.computer_id=? AND h.object_kind=?
  ORDER BY h.canonical_id`
 
 // VisitScopeBodies feeds a private snapshot builder. Only kind, canonical ID,
 // content hash and decoded body are supplied. Ordering between kinds is
 // unspecified. The visitor must not reenter the store and must discard all
 // results on any error, including one returned by the final read commit.
-func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer string, kinds []ObjectKind, visit func(Object) error) error {
+func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer string, kinds []ObjectKind, visit func(Object) error) (result error) {
 	owner, computer = strings.TrimSpace(owner), strings.TrimSpace(computer)
 	if b == nil || b.readStore == nil || owner == "" || computer == "" || len(kinds) == 0 || visit == nil {
 		return fmt.Errorf("objectgraph: invalid body scan")
@@ -34,6 +34,9 @@ func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer st
 	if err := checkReadKinds(ctx, kinds); err != nil {
 		return err
 	}
+	kinds = slices.Clone(kinds)
+	slices.Sort(kinds)
+	kinds = slices.Compact(kinds)
 	s, ok := b.readStore.(*SQLStore)
 	if !ok {
 		objs, err := b.LoadScope(ctx, owner, computer, kinds)
@@ -59,41 +62,56 @@ func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer st
 
 	start := time.Now()
 	count := 0
-	committed := false
+	phase := "slot"
+	var slotWait time.Duration
 	defer func() {
-		log.Printf("objectgraph: scope body scan rows=%d elapsed=%s success=%t", count, time.Since(start).Round(time.Millisecond), committed)
+		outcome := "ok"
+		if result != nil {
+			outcome = classifySnapshotFailureErr(ctx, result)
+		}
+		log.Printf("objectgraph: scope body scan rows=%d elapsed=%s success=%t slot_wait=%s phase=%s outcome=%s", count, time.Since(start).Round(time.Millisecond), phase == "done", slotWait.Round(time.Millisecond), phase, outcome)
 	}()
 	release, err := s.acquireSnapshotSlot(ctx)
+	slotWait = time.Since(start)
 	if err != nil {
 		return err
 	}
 	defer release()
+	phase = "gap"
 	if s.beforeSnapshot != nil {
 		s.beforeSnapshot(ctx)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
+	phase = "begin"
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	unique := slices.Clone(kinds)
-	slices.Sort(unique)
-	for _, k := range slices.Compact(unique) {
+	for _, k := range kinds {
+		phase = "query"
 		rows, err := tx.QueryContext(ctx, scopeBodiesSQL, owner, computer, string(k))
 		if err != nil {
 			return fmt.Errorf("scope body query: %w", err)
 		}
+		phase = "scan"
 		for rows.Next() {
 			o := Object{ObjectKind: k}
 			var id sql.NullInt64
-			if err = rows.Scan(&o.CanonicalID, &o.ContentHash, &id, ScanBody(&o.Body)); err != nil {
+			if err = rows.Scan(&o.CanonicalID, &o.ContentHash, &o.Tombstone, &id, ScanBody(&o.Body)); err != nil {
 				break
 			}
 			if !id.Valid {
 				err = fmt.Errorf("%w: %s", ErrMissingBody, o.CanonicalID)
 				break
 			}
+			if o.Tombstone {
+				continue
+			}
 			if err = visit(o); err != nil {
+				phase = "decode"
 				break
 			}
 			count++
@@ -109,7 +127,10 @@ func (b *ScopedBackend) VisitScopeBodies(ctx context.Context, owner, computer st
 			return fmt.Errorf("scope body scan after %d rows in %s: %w", count, time.Since(start).Round(time.Millisecond), err)
 		}
 	}
+	phase = "commit"
 	err = tx.Commit()
-	committed = err == nil
+	if err == nil {
+		phase = "done"
+	}
 	return err
 }
