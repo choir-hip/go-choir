@@ -133,7 +133,7 @@ capture to answer those questions.
 
 ## December 31 operating contract
 
-This revision governs execution. The December 27 start and December 29
+This revision governs execution alongside the owner-ratified global-scale composable RLM architecture ([docs/design/choir-global-rlm-architecture-2026-12-31.md](../design/choir-global-rlm-architecture-2026-12-31.md), slices R1–R6, ratified 2026-12-31: desks write arbitrarily composable Pure Exact and Effectful RLM methods rather than relying on hardcoded host-Go switchboards). The December 27 start and December 29
 replay remain historical controls. Start N1 and N1a immediately. N0 and
 K23 measurements run alongside them. The earlier K27-C1 comparison
 ([claim](../calibration/claims/20261227T1519Z-newsroom-shared-evidence.md))
