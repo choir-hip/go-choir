@@ -54,6 +54,21 @@ var declarations = []Declaration{
 		HistoricalReaders: []string{"reader:texture_source_graph", "reader:texture_source_set_retire", "reader:texture_source_entity_retire"},
 		Dependencies:      []string{"choir.texture_revision", "choir.source_entity"},
 	},
+	{
+		Kind:              "choir.invocation_head",
+		Family:            FamilyObject,
+		ScopeHome:         "guest_sqlite",
+		Custodian:         "system:kernel",
+		Restore:           "included",
+		Retention:         RetentionRetain,
+		ContentPlacement:  "guest_table",
+		Schema:            "store.invocationHead",
+		QueryKeys:         []string{},
+		Privacy:           PrivacySystem,
+		HotLookback:       LookbackCurrent,
+		HistoricalReaders: []string{},
+		Dependencies:      []string{"choir.commitment_record"},
+	},
 }
 
 // Declarations returns a copy of the package's lifecycle declarations.

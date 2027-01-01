@@ -56,7 +56,7 @@ func (rt *Runtime) methodSelection(ctx context.Context, lineage researchLineage,
 			role = modelpolicy.VerifierRole
 		}
 		if q.ModelClass == "frontier" {
-			role = deskmanifest.Management
+			role = deskmanifest.AdmitterName()
 		}
 		spec := policy.Resolve(role)
 		if q.ModelClass != "" && policy.HasPool(q.ModelClass) {
