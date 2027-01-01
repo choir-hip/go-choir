@@ -542,6 +542,25 @@ fn tracksByIds(ids: string[], all: Track[]) -> Track[]:
 fn reverseTracks(rows: Track[]) -> Track[]:
   rows.map((row, i) => trackAt(rows, rows.length - 1 - i))
 
+fn spokenNameOf(track: Track) -> string:
+  let isMedia = track.record.startsWith("episode:") || track.record.startsWith("{")
+  let raw = (isMedia && track.show.trim() != "" ? track.show : track.title).trim()
+  raw.endsWith(".") ? raw.slice(0, raw.length - 1).trim() : raw
+
+fn prependLocalWelcome(greeting: string, rows: Track[]) -> Track[]:
+  let first = trackAt(rows, 0)
+  if rows.length == 0 || first.id == "" || isBridgeTrack(first) || first.record.startsWith("youtube:"):
+    rows
+  else:
+    let opener = greeting.trim() != "" ? greeting.trim() : "Welcome"
+    let firstName = spokenNameOf(first)
+    let follow = rows.slice(1).filter(t => !isBridgeTrack(t) && !t.record.startsWith("youtube:") && spokenNameOf(t) != "" && spokenNameOf(t) != firstName).slice(0, 2).map(t => spokenNameOf(t))
+    let tail = follow.length > 0 ? `, and after that, ${follow.join(" and ")}` : ""
+    let body = firstName != "" ? ` — starting with ${firstName}${tail}` : ""
+    let line = opener == "Welcome" ? `Welcome to Autoradio${body}.` : `${opener}, welcome to Autoradio${body}.`
+    let welcome = Track(imageUrl="", imageAlt="", imageCredit="", id=`welcome-back-${first.id}`.slice(0, 64), title="Welcome to Autoradio", dek="", route="", clipVersion=0, articleRevision=0, show="Autoradio", episodeTitle="", quote=line, record="desk:opening", start=0, end=0, durationSeconds=0)
+    [welcome].concat(rows)
+
 // A matching archive excerpt may come from a different revision.
 fn editionHit(hit: SearchHit, rows: Track[]) -> SearchHit:
   match rows.filter(row => `pub:${row.route}` == hit.address).at(0) {
@@ -2674,6 +2693,7 @@ component App:
   derive matchingHeadline = match listings.concat(tracks).filter(row => (row.route == readerPage || (row.articleRevision > 0 && `${row.route}/v${row.articleRevision}` == readerPage)) && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
   derive articleTitle = resolved.publication.title.trim() != "" ? resolved.publication.title : matchingHeadline
 
+  resource greetingPhrase = timeOfDayGreeting() when !seeded && page.platform != "web" as shape string else empty()
   derive allSeenKeys = seenStories.concat(sheetHeardKeys)
   derive pendingSeenClear = !pending(account) && ((seenOwner != "" && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != seenOwner))) || (seenOwner == "" && seenStories.length > 0 && currentOwner != ""))
   derive pendingDeskClear = !pending(account) && ((programmeOwner != "" && currentOwner != programmeOwner) || (sheetLoadedOwner != "" && currentOwner != sheetLoadedOwner))
@@ -2684,7 +2704,7 @@ component App:
       let nextGen = sheetGen + 1
       sheetGen = nextGen
       sheetLoadedOwner = currentOwner
-      send sheetReply = loadRunSheet(currentOwner, prepared, nextGen, (clips.ready ? clips.gen : 0))
+      send sheetReply = loadRunSheet(currentOwner, prepared, allSeenKeys, nextGen, (clips.ready ? clips.gen : 0), !seeded, page.platform != "web")
 
   task loadInitialSheet when sourceReady && !offlineEdition && !policyOpen && !pending(account) && !pendingSeenClear && !pendingDeskClear && currentOwner != "" && sheetLoadedOwner != currentOwner && !pending(sheetReply) key=`${currentOwner}|${sheetEpoch}`:
     after(1, requestSheet)
@@ -2754,8 +2774,9 @@ component App:
     after(1, refreshSheetEpoch)
 
   action seedNow:
-    if !seeded && sourceReady && prepared.length > 0 && !waitingForSheet:
-      let initialTracks = filterUnseen(prepared, allSeenKeys)
+    if !seeded && sourceReady && prepared.length > 0 && !waitingForSheet && (page.platform == "web" || !pending(greetingPhrase)):
+      let baseTracks = filterUnseen(prepared, allSeenKeys)
+      let initialTracks = page.platform != "web" ? prependLocalWelcome(greetingPhrase, baseTracks) : baseTracks
       tracks = initialTracks
       index = 0
       seeded = true
@@ -2775,7 +2796,7 @@ component App:
       else:
         status = "Ready"
 
-  task seedQueue when !seeded && sourceReady && prepared.length > 0 && !waitingForSheet:
+  task seedQueue when !seeded && sourceReady && prepared.length > 0 && !waitingForSheet && (page.platform == "web" || !pending(greetingPhrase)):
     after(1, seedNow)
 
   derive deskAheadStories = upcoming.filter(t => isDeskTrack(t) && !isBridgeTrack(t))

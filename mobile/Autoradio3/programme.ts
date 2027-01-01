@@ -1083,12 +1083,85 @@ async function confirmSameOwner(request: typeof fetch, origin: string, owner: st
   }
 }
 
+export function timeOfDayPhrase(now: Date = new Date()): string {
+  const h = now.getHours()
+  if (h < 12) return 'Good morning'
+  if (h < 18) return 'Good afternoon'
+  return 'Good evening'
+}
+
+function crispTrackName(track: ProgrammeTrack): string {
+  const isClipOrEpisode = track.record.startsWith('episode:') || track.record.startsWith('{')
+  const raw = isClipOrEpisode ? (track.show.trim() || track.title.trim()) : track.title.trim()
+  return oneLine(raw, 120).replace(/[.!?…]+$/u, '').trim()
+}
+
+export function buildWelcomeTrack(
+  rows: ProgrammeTrack[],
+  resuming: boolean,
+  now: Date = new Date(),
+): ProgrammeTrack | null {
+  const first = rows.at(0)
+  if (!first || !first.id) return null
+  if (
+    first.record.startsWith('desk:opening') ||
+    first.record.startsWith('desk:transition') ||
+    first.record.startsWith('youtube:')
+  ) {
+    return null
+  }
+  const opener = timeOfDayPhrase(now)
+  const firstName = crispTrackName(first)
+  const nextNames: string[] = []
+  for (let i = 1; i < rows.length && nextNames.length < 2; i++) {
+    const row = rows.at(i)
+    if (!row) continue
+    if (
+      row.record.startsWith('desk:opening') ||
+      row.record.startsWith('desk:transition') ||
+      row.record.startsWith('youtube:')
+    ) {
+      continue
+    }
+    const name = crispTrackName(row)
+    if (name && name !== firstName && !nextNames.includes(name)) {
+      nextNames.push(name)
+    }
+  }
+  const tail = nextNames.length > 0 ? `, and after that, ${nextNames.join(' and ')}` : ''
+  const lead = resuming
+    ? `${opener}, welcome back to Autoradio — picking up ${firstName ? `with ${firstName}` : 'where you left off'}${tail}.`
+    : `${opener}, welcome to Autoradio${firstName ? ` — starting with ${firstName}${tail}` : ''}.`
+
+  return {
+    imageUrl: '',
+    imageAlt: '',
+    imageCredit: '',
+    id: `welcome-back-${first.id}`.slice(0, 64),
+    title: resuming ? 'Welcome back' : 'Welcome to Autoradio',
+    dek: '',
+    route: '',
+    clipVersion: 0,
+    articleRevision: 0,
+    show: 'Autoradio',
+    episodeTitle: '',
+    quote: lead,
+    record: 'desk:opening',
+    start: 0,
+    end: 0,
+    durationSeconds: 0,
+  }
+}
+
 export function sheetClient(request: typeof fetch, origin: string) {
   return async (
     owner: string,
     referenceTracks: ProgrammeTrack[],
     generation: number,
     extraClips: ProgrammeTrack[] = [],
+    seenKeys: string[] = [],
+    allowOpen = false,
+    includeWelcome = false,
   ): Promise<SheetResult> => {
     const empty = (state: string): SheetResult => ({
       state,
@@ -1122,12 +1195,66 @@ export function sheetClient(request: typeof fetch, origin: string) {
       const body = await response.json()
       if (!(await confirmSameOwner(request, origin, owner))) return empty('out')
 
-      const parsed = sheetToTracks(body, [...referenceTracks, ...extraClips])
+      const allRef = [...referenceTracks, ...extraClips]
+      const parsed = sheetToTracks(body, allRef)
+      let activeTracks = parsed.activeTracks
+
+      if (allowOpen) {
+        if (activeTracks.length === 0) {
+          const storyCandidates = referenceTracks.filter(
+            t =>
+              t.route &&
+              !t.record.startsWith('episode:') &&
+              !t.record.startsWith('youtube:') &&
+              !t.record.startsWith('desk:transition') &&
+              !t.record.startsWith('desk:opening'),
+          )
+          const unseenCandidates = filterUnseenTracks(storyCandidates, [...seenKeys, ...parsed.heardKeys])
+          if (unseenCandidates.length > 0) {
+            try {
+              const reqBody = buildProgrammeRequest(mintRequestId(), 'open', [], unseenCandidates)
+              const openResp = await request(origin + '/api/autoradio/programme', {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  accept: 'text/event-stream, application/json',
+                  'X-Choir-Computer': target.computer,
+                },
+                credentials: 'include',
+                redirect: 'error',
+                ...withDeadline(20000),
+                body: JSON.stringify(reqBody),
+              })
+              if (openResp.status === 401 || openResp.status === 403) return empty('out')
+              if (openResp.ok) {
+                const rawOpen = await openResp.text()
+                if (!(await confirmSameOwner(request, origin, owner))) return empty('out')
+                const openSegs = parseProgrammeStream(rawOpen)
+                const openTracks = segmentsToTracks(openSegs, allRef, []).filter(t => t.record === 'desk:opening')
+                if (openTracks.length > 0) {
+                  activeTracks = openTracks.slice(0, 1)
+                }
+              }
+            } catch {
+              // Fall back cleanly below if the opening LLM call times out or fails.
+            }
+          }
+          if (activeTracks.length === 0 && includeWelcome && unseenCandidates.length > 0) {
+            const fallbackWelcome = buildWelcomeTrack(unseenCandidates, false)
+            if (fallbackWelcome) activeTracks = [fallbackWelcome]
+          }
+        } else if (includeWelcome) {
+          const welcome = buildWelcomeTrack(activeTracks, true)
+          if (welcome) activeTracks = [welcome, ...activeTracks]
+        }
+      }
+
       return {
         state: 'ok',
         owner,
         generation,
         ...parsed,
+        activeTracks,
       }
     } catch {
       return empty('failed')

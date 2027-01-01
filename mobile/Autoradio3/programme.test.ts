@@ -14,6 +14,8 @@ import {
   buildSheetOps,
   sheetClient,
   sheetOpsClient,
+  timeOfDayPhrase,
+  buildWelcomeTrack,
   type ProgrammeTrack,
 } from './programme.ts'
 import { playableClip } from './playable-clip.ts'
@@ -730,4 +732,166 @@ test('S5: B1/N1/N2/N3/N4/N6 edge cases (heard-anchored transitions, mentioned ci
   }) as unknown as typeof fetch
   const driftRes = await sheetOpsClient(driftFetch, 'https://choir.news')('owner-1', 'finished', 'd-s9.s2', 'Desk script.')
   expect(driftRes.state).toBe('out')
+})
+
+test('O1: timeOfDayPhrase and buildWelcomeTrack craft clean local greetings without polluting sheet ops', () => {
+  expect(timeOfDayPhrase(new Date(2026, 11, 31, 8, 15))).toBe('Good morning')
+  expect(timeOfDayPhrase(new Date(2026, 11, 31, 14, 0))).toBe('Good afternoon')
+  expect(timeOfDayPhrase(new Date(2026, 11, 31, 20, 30))).toBe('Good evening')
+  expect(timeOfDayPhrase(new Date(2026, 11, 31, 23, 45))).toBe('Good evening')
+
+  const s1 = baseTrack({ id: 'd-s1', route: 'story-a', title: 'Markets steady after rate pause.' })
+  const bridge = baseTrack({ id: 'd-b1', route: '', title: 'Autoradio', record: 'desk:transition|d-s1|d-s2' })
+  const s2 = baseTrack({ id: 'd-s2', route: 'story-b', title: 'New fusion milestone' })
+  const s3 = baseTrack({ id: 'd-s3', route: 'story-c', title: 'Antarctic ice survey' })
+  const clip = baseTrack({ id: 'd-c1', route: 'story-a', title: 'Episode 12', show: 'The Ezra Show', record: '{"clip_id":"clip-1234567890ab"}' })
+
+  // Fresh launch greeting
+  const fresh = buildWelcomeTrack([s1, bridge, s2, s3], false, new Date(2026, 11, 31, 21, 0))
+  expect(fresh).not.toBeNull()
+  expect(fresh!.id).toBe('welcome-back-d-s1')
+  expect(fresh!.id.startsWith('d-')).toBe(false)
+  expect(fresh!.record).toBe('desk:opening')
+  expect(fresh!.title).toBe('Welcome to Autoradio')
+  expect(fresh!.show).toBe('Autoradio')
+  expect(fresh!.route).toBe('')
+  expect(fresh!.quote).toBe('Good evening, welcome to Autoradio — starting with Markets steady after rate pause, and after that, New fusion milestone and Antarctic ice survey.')
+  expect(buildSheetOps('finished', fresh!.id, fresh!.quote)).toEqual([])
+
+  // Resuming greeting uses podcast show name when first item is a clip/episode
+  const resuming = buildWelcomeTrack([clip, s2], true, new Date(2026, 11, 31, 9, 0))
+  expect(resuming).not.toBeNull()
+  expect(resuming!.title).toBe('Welcome back')
+  expect(resuming!.quote).toBe('Good morning, welcome back to Autoradio — picking up with The Ezra Show, and after that, New fusion milestone.')
+
+  // Returns null if queue is empty, already starts with opening/transition, or starts with YouTube
+  expect(buildWelcomeTrack([], false)).toBeNull()
+  expect(buildWelcomeTrack([bridge, s2], true)).toBeNull()
+  expect(buildWelcomeTrack([baseTrack({ id: 'd-open', record: 'desk:opening', quote: 'Hi' }), s1], true)).toBeNull()
+  expect(buildWelcomeTrack([baseTrack({ id: 'youtube:abc', record: 'youtube:abc' })], false)).toBeNull()
+})
+
+test('O2: sheetClient requests cause=open on empty run sheet when allowOpen is true and falls back cleanly on error', async () => {
+  const s1 = baseTrack({ id: 'front-a', route: 'story-a', articleRevision: 2, title: 'Story A' })
+  const s2 = baseTrack({ id: 'front-b', route: 'story-b', articleRevision: 1, title: 'Story B' })
+  let postedBody: Record<string, unknown> | null = null
+  let progCalls = 0
+  const okOpenFetch = (async (input: string, init: RequestInit = {}) => {
+    if (input.endsWith('/auth/session')) return new Response(JSON.stringify({ authenticated: true, user: { id: 'owner-1' } }), { status: 200 })
+    if (input.endsWith('/api/compute/status')) return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-1', kind: 'interactive', current: true }] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/sheet')) return new Response(JSON.stringify({ version: 1, sheet_epoch: 0, on_air: '', entries: [] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/programme')) {
+      progCalls++
+      postedBody = JSON.parse(String(init.body ?? '{}'))
+      const sse = [
+        'event: stretch',
+        'data: {"stretch_id":"st-open"}',
+        '',
+        'event: segment',
+        'data: {"segment_id":"st-open.s0","entry_id":"d-st-open.s0","kind":"opening","title":"","text":"Good evening, welcome to Autoradio. Two stories lead tonight."}',
+        '',
+        'event: done',
+        'data: {}',
+        '',
+      ].join('\n')
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+
+  // allowOpen=true calls cause=open and returns the desk opening track
+  const res = await sheetClient(okOpenFetch, 'https://choir.news')('owner-1', [s1, s2], 1, [], [], true, true)
+  expect(res.state).toBe('ok')
+  expect(progCalls).toBe(1)
+  expect(postedBody?.cause).toBe('open')
+  expect(res.activeTracks.length).toBe(1)
+  expect(res.activeTracks[0]).toMatchObject({
+    id: 'd-st-open.s0',
+    record: 'desk:opening',
+    title: 'Opening',
+    show: 'Autoradio',
+    quote: 'Good evening, welcome to Autoradio. Two stories lead tonight.',
+  })
+
+  // allowOpen=false (e.g. mid-session epoch refresh) does NOT call cause=open or prepend welcome
+  progCalls = 0
+  const noOpenRes = await sheetClient(okOpenFetch, 'https://choir.news')('owner-1', [s1, s2], 2, [], [], false, true)
+  expect(noOpenRes.state).toBe('ok')
+  expect(progCalls).toBe(0)
+  expect(noOpenRes.activeTracks).toEqual([])
+
+  // If cause=open fails (500) and includeWelcome=true, falls back to local welcome track instead of failing launch
+  const failOpenFetch = (async (input: string) => {
+    if (input.endsWith('/auth/session')) return new Response(JSON.stringify({ authenticated: true, user: { id: 'owner-1' } }), { status: 200 })
+    if (input.endsWith('/api/compute/status')) return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-1', kind: 'interactive', current: true }] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/sheet')) return new Response(JSON.stringify({ version: 1, sheet_epoch: 0, on_air: '', entries: [] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/programme')) return new Response('boom', { status: 500 })
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+  const fallbackRes = await sheetClient(failOpenFetch, 'https://choir.news')('owner-1', [s1, s2], 3, [], [], true, true)
+  expect(fallbackRes.state).toBe('ok')
+  expect(fallbackRes.activeTracks.length).toBe(1)
+  expect(fallbackRes.activeTracks[0].id).toBe('welcome-back-front-a')
+  expect(fallbackRes.activeTracks[0].record).toBe('desk:opening')
+
+  // If cause=open returns 401 (signed out mid-flight), fail closed with state='out'
+  const outOpenFetch = (async (input: string) => {
+    if (input.endsWith('/auth/session')) return new Response(JSON.stringify({ authenticated: true, user: { id: 'owner-1' } }), { status: 200 })
+    if (input.endsWith('/api/compute/status')) return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-1', kind: 'interactive', current: true }] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/sheet')) return new Response(JSON.stringify({ version: 1, sheet_epoch: 0, on_air: '', entries: [] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/programme')) return new Response('unauth', { status: 401 })
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+  const outRes = await sheetClient(outOpenFetch, 'https://choir.news')('owner-1', [s1, s2], 4, [], [], true, true)
+  expect(outRes.state).toBe('out')
+})
+
+test('O3: sheetClient prepends welcome-back on native resume without duplicating openings or breaking Web', async () => {
+  const s1 = baseTrack({ id: 'front-a', route: 'story-a', articleRevision: 2, title: 'Story A' })
+  const s2 = baseTrack({ id: 'front-b', route: 'story-b', articleRevision: 1, title: 'Story B' })
+  let progCalls = 0
+  const makeResumeFetch = (entries: unknown[]) => (async (input: string) => {
+    if (input.endsWith('/auth/session')) return new Response(JSON.stringify({ authenticated: true, user: { id: 'owner-1' } }), { status: 200 })
+    if (input.endsWith('/api/compute/status')) return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-1', kind: 'interactive', current: true }] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/sheet')) return new Response(JSON.stringify({ version: 5, sheet_epoch: 0, on_air: 'd-s1', entries }), { status: 200 })
+    if (input.endsWith('/api/autoradio/programme')) {
+      progCalls++
+      return new Response('', { status: 500 })
+    }
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+
+  const storyEntries = [
+    { id: 'd-s1', kind: 'story', state: 'on_air', title: 'Story A', text: 'Body A.', cites: [{ ref: 'pub:story-a@v2', role: 'subject', label: 'Story A' }] },
+    { id: 'd-t1', kind: 'transition', state: 'ahead', title: '', text: 'Next up B.', between: { after: 'd-s1', before: 'd-s2' } },
+    { id: 'd-s2', kind: 'story', state: 'ahead', title: 'Story B', text: 'Body B.', cites: [{ ref: 'pub:story-b@v1', role: 'subject', label: 'Story B' }] },
+  ]
+
+  // Native resume (includeWelcome=true) prepends welcome-back before d-s1 and keeps d-t1 intact
+  const nativeRes = await sheetClient(makeResumeFetch(storyEntries), 'https://choir.news')('owner-1', [s1, s2], 1, [], [], true, true)
+  expect(progCalls).toBe(0)
+  expect(nativeRes.activeTracks.map(t => t.id)).toEqual(['welcome-back-d-s1', 'd-s1', 'd-t1', 'd-s2'])
+  expect(nativeRes.activeTracks[0].quote).toContain('welcome back to Autoradio')
+
+  // Web resume (includeWelcome=false) returns sheet entries without prepending welcome-back
+  const webRes = await sheetClient(makeResumeFetch(storyEntries), 'https://choir.news')('owner-1', [s1, s2], 2, [], [], true, false)
+  expect(webRes.activeTracks.map(t => t.id)).toEqual(['d-s1', 'd-t1', 'd-s2'])
+
+  // Sheet that already begins with an opening never gets a duplicate welcome-back
+  const alreadyOpening = [
+    { id: 'd-open', kind: 'opening', state: 'on_air', title: '', text: 'Good morning, welcome to Autoradio.' },
+    { id: 'd-s1', kind: 'story', state: 'ahead', title: 'Story A', text: 'Body A.', cites: [{ ref: 'pub:story-a@v2', role: 'subject', label: 'Story A' }] },
+    { id: 'd-t1', kind: 'transition', state: 'ahead', title: '', text: 'Next up B.', between: { after: 'd-s1', before: 'd-s2' } },
+    { id: 'd-s2', kind: 'story', state: 'ahead', title: 'Story B', text: 'Body B.', cites: [{ ref: 'pub:story-b@v1', role: 'subject', label: 'Story B' }] },
+  ]
+  const noDupRes = await sheetClient(makeResumeFetch(alreadyOpening), 'https://choir.news')('owner-1', [s1, s2], 3, [], [], true, true)
+  expect(noDupRes.activeTracks.map(t => t.id)).toEqual(['d-open', 'd-s1', 'd-t1', 'd-s2'])
+})
+
+test('O4: contract wires local time-of-day greeting for native launch and allowOpen/includeWelcome for run sheet', () => {
+  const contract = readFileSync(new URL('./app.contract', import.meta.url), 'utf8')
+  expect(contract).toContain('resource greetingPhrase = timeOfDayGreeting()')
+  expect(contract).toContain('fn prependLocalWelcome(')
+  expect(contract).toContain('loadRunSheet(currentOwner, prepared, allSeenKeys, nextGen, (clips.ready ? clips.gen : 0), !seeded, page.platform != "web")')
+  expect(contract).toContain('page.platform != "web" ? prependLocalWelcome(greetingPhrase, baseTracks) : baseTracks')
 })
