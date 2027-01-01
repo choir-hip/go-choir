@@ -82,6 +82,13 @@ private func observeNotification(
   }
 }
 
+private final class DemandCancelBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+  func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+  var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+}
+
 private struct ReadyMedia {
   let id: String
   let kind: String
@@ -114,12 +121,21 @@ private final class DeckController {
   private var sessionObservers: [NSObjectProtocol] = []
 
   private var player: AVPlayer?
-  private var queuePlayer: AVQueuePlayer?
   private var itemObservers: [NSObjectProtocol] = []
   private var timeObserver: Any?
   private var statusObserver: NSKeyValueObservation?
   private var currentFile: URL?
   private var isStreamingSpeech = false
+  private var streamEngine: AVAudioEngine?
+  private var streamPlayerNode: AVAudioPlayerNode?
+  private var streamTimePitch: AVAudioUnitTimePitch?
+  private var streamConfigObserver: NSObjectProtocol?
+  private var streamTicker: Timer?
+  private var streamScheduleGen: UInt64 = 0
+  private var streamPlaybackOriginSec: Double = 0.0
+  private var streamNeedsRescheduleOnResume = false
+  private var streamSynthesisSleeping = false
+  private var streamDemandWaiter: (id: UUID, cont: CheckedContinuation<Bool, Never>)?
   private var streamFiles: [URL] = []
   private var chunkDurations: [Double] = []
   private var currentChunkIndex = 0
@@ -129,6 +145,7 @@ private final class DeckController {
   private var waitingForNextChunk = false
   private var streamFinishedWhilePaused = false
   private var pendingSeekTarget: Double? = nil
+  private var lastRemoteCommandState: (Bool, Bool, Bool)?
 
   private var activeWriter: SpeechWriter?
   private var activeSynthesizer: AVSpeechSynthesizer?
@@ -188,7 +205,7 @@ private final class DeckController {
     } else if (prefetchWriter != nil || prefetchTask != nil) && prefetchTargetId != firstId {
       discardPrefetch()
     }
-    if state == "playing" && (!isStreamingSpeech || synthesisComplete) {
+    if state == "playing" && (!isStreamingSpeech || (synthesisComplete && (duration - elapsed) <= 20.0)) {
       maybePrefetchNext()
     }
     updateRemoteCommands()
@@ -302,7 +319,13 @@ private final class DeckController {
           self?.handleRouteChange(rawReason: rawReason)
         }
       }
-      sessionObservers = [interrupt, route]
+      let reset = observeNotification(name: AVAudioSession.mediaServicesWereResetNotification) {
+        [weak self] _ in
+        Task { @MainActor in
+          self?.handleMediaServicesReset()
+        }
+      }
+      sessionObservers = [interrupt, route, reset]
     #endif
   }
 
@@ -316,7 +339,13 @@ private final class DeckController {
         stopSample()
         if state == "playing" || state == "starting" {
           interrupted = true
-          player?.pause()
+          if isStreamingSpeech {
+            streamPlayerNode?.pause()
+            streamEngine?.pause()
+            stopStreamTicker()
+          } else {
+            player?.pause()
+          }
           state = "paused"
           emit()
         }
@@ -324,7 +353,7 @@ private final class DeckController {
         let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
         let shouldResume = interrupted && !userPaused && options.contains(.shouldResume)
         interrupted = false
-        if shouldResume && player != nil {
+        if shouldResume && current != nil && state == "paused" {
           resumeByUser()
         }
       @unknown default:
@@ -340,6 +369,32 @@ private final class DeckController {
       stopSample()
       if state == "playing" || state == "starting" {
         pauseByUser()
+      }
+    }
+
+    private func handleMediaServicesReset() {
+      sessionConfigured = false
+      removeRemoteCommands()
+      teardownStreamEngine()
+      guard current != nil && state != "idle" && state != "finished" && state != "failed" else {
+        return
+      }
+      if userPaused || interrupted {
+        if isStreamingSpeech && !streamFiles.isEmpty {
+          streamNeedsRescheduleOnResume = true
+        }
+        installRemoteCommands()
+        emit()
+        return
+      }
+      ensureSession()
+      if isStreamingSpeech && !streamFiles.isEmpty {
+        seekIntoSynthesizedStream(target: elapsed, gen: generation)
+      } else if let player, state == "playing" {
+        player.rate = Float(rate)
+        emit()
+      } else {
+        emit()
       }
     }
   #endif
@@ -400,14 +455,19 @@ private final class DeckController {
 
   private func updateRemoteCommands() {
     guard commandsInstalled else { return }
-    let center = MPRemoteCommandCenter.shared()
     let active = current != nil && state != "idle"
+    let hasNext = active && !upcoming.isEmpty
+    let canSeek = active && duration > 0
+    let nextState = (active, hasNext, canSeek)
+    if let prev = lastRemoteCommandState, prev == nextState { return }
+    lastRemoteCommandState = nextState
+    let center = MPRemoteCommandCenter.shared()
     center.playCommand.isEnabled = active
     center.pauseCommand.isEnabled = active
     center.togglePlayPauseCommand.isEnabled = active
-    center.nextTrackCommand.isEnabled = active && !upcoming.isEmpty
+    center.nextTrackCommand.isEnabled = hasNext
     center.stopCommand.isEnabled = active
-    center.changePlaybackPositionCommand.isEnabled = active && duration > 0
+    center.changePlaybackPositionCommand.isEnabled = canSeek
   }
 
   private func removeRemoteCommands() {
@@ -418,25 +478,42 @@ private final class DeckController {
     }
     commandTargets.removeAll()
     commandsInstalled = false
+    lastRemoteCommandState = nil
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    #if os(iOS)
+      MPNowPlayingInfoCenter.default().playbackState = .stopped
+    #endif
   }
 
   private func updateNowPlaying() {
     guard let item = current, state != "idle" else {
       MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+      #if os(iOS)
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+      #endif
       return
     }
+    let activelyPlaying = state == "playing" || (state == "starting" && !userPaused && !interrupted)
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: item.title,
       MPMediaItemPropertyArtist: item.artist.isEmpty ? "Autoradio" : item.artist,
       MPMediaItemPropertyAlbumTitle: "Choir",
       MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
-      MPNowPlayingInfoPropertyPlaybackRate: state == "playing" ? rate : 0.0,
+      MPNowPlayingInfoPropertyPlaybackRate: activelyPlaying ? rate : 0.0,
     ]
     if duration > 0 {
       info[MPMediaItemPropertyPlaybackDuration] = duration
     }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    #if os(iOS)
+      if activelyPlaying {
+        MPNowPlayingInfoCenter.default().playbackState = .playing
+      } else if state == "paused" {
+        MPNowPlayingInfoCenter.default().playbackState = .paused
+      } else {
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+      }
+    #endif
   }
 
   private func startItem(_ item: DeckItem, preserveEnded: Bool) {
@@ -444,7 +521,8 @@ private final class DeckController {
     cancelInflightPrefetch()
     generation &+= 1
     let gen = generation
-    teardownPlayerOnly()
+    let keepEngine = item.kind == "speech" && MesmDeckSynthesizer.shared.isAvailable()
+    teardownPlayerOnly(keepStreamEngine: keepEngine)
     cancelActiveSynthesis()
     if !preserveEnded {
       endedIds = []
@@ -582,6 +660,237 @@ private final class DeckController {
     duration = known + max(0, estRemaining)
   }
 
+  private static let streamFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+  private static let bufferHighWaterSec = 24.0
+  private static let bufferLowWaterSec = 14.0
+  private static let minSegmentsAhead = 2
+
+  private func streamNeedsMoreAudio() -> Bool {
+    guard isStreamingSpeech else { return false }
+    let synthesized = chunkDurations.reduce(0, +)
+    let anchor = pendingSeekTarget ?? elapsed
+    let ahead = synthesized - anchor
+    let segmentsAhead = streamFiles.count - currentChunkIndex
+    if userPaused || interrupted {
+      if pendingSeekTarget != nil {
+        return ahead < 6.0
+      }
+      return streamFiles.isEmpty || segmentsAhead < 1 || ahead < 2.0
+    }
+    if waitingForNextChunk || pendingSeekTarget != nil {
+      streamSynthesisSleeping = false
+      return ahead < Self.bufferHighWaterSec || segmentsAhead < Self.minSegmentsAhead
+    }
+    if streamSynthesisSleeping {
+      if ahead < Self.bufferLowWaterSec || segmentsAhead < Self.minSegmentsAhead {
+        streamSynthesisSleeping = false
+        return true
+      }
+      return false
+    }
+    if ahead >= Self.bufferHighWaterSec && segmentsAhead >= Self.minSegmentsAhead {
+      streamSynthesisSleeping = true
+      return false
+    }
+    return true
+  }
+
+  private func wakeStreamDemand(matching waiterId: UUID? = nil, continueWork: Bool = true) {
+    guard let waiter = streamDemandWaiter else { return }
+    if let waiterId, waiter.id != waiterId { return }
+    if continueWork && !streamNeedsMoreAudio() { return }
+    streamDemandWaiter = nil
+    waiter.cont.resume(returning: continueWork)
+  }
+
+  private func waitForStreamDemand(gen: UInt64) async -> Bool {
+    while !Task.isCancelled {
+      let immediate: Bool? = await MainActor.run { [weak self] () -> Bool? in
+        guard let self, self.generation == gen, self.isStreamingSpeech else { return false }
+        if self.streamNeedsMoreAudio() { return true }
+        return nil
+      }
+      if let immediate { return immediate }
+      let waiterId = UUID()
+      let cancelBox = DemandCancelBox()
+      let proceed = await withTaskCancellationHandler(operation: {
+        await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+          Task { @MainActor [weak self] in
+            guard let self, self.generation == gen, self.isStreamingSpeech, !cancelBox.isCancelled else {
+              cont.resume(returning: false)
+              return
+            }
+            if self.streamNeedsMoreAudio() {
+              cont.resume(returning: true)
+              return
+            }
+            self.streamDemandWaiter?.cont.resume(returning: false)
+            self.streamDemandWaiter = (waiterId, cont)
+          }
+        }
+      }, onCancel: {
+        cancelBox.cancel()
+        Task { @MainActor [weak self] in
+          self?.wakeStreamDemand(matching: waiterId, continueWork: false)
+        }
+      })
+      if !proceed { return false }
+    }
+    return false
+  }
+
+  private func ensureStreamEngine(gen: UInt64) -> Bool {
+    ensureSession()
+    if let engine = streamEngine, streamPlayerNode != nil, let pitch = streamTimePitch {
+      pitch.rate = Float(rate)
+      if !engine.isRunning {
+        do {
+          engine.prepare()
+          try engine.start()
+        } catch {
+          teardownStreamEngine()
+        }
+      }
+      if let runningEngine = streamEngine, runningEngine.isRunning {
+        return true
+      }
+    }
+    teardownStreamEngine()
+    let engine = AVAudioEngine()
+    let node = AVAudioPlayerNode()
+    let pitch = AVAudioUnitTimePitch()
+    pitch.rate = Float(rate)
+    pitch.pitch = 0
+    engine.attach(node)
+    engine.attach(pitch)
+    engine.connect(node, to: pitch, format: Self.streamFormat)
+    engine.connect(pitch, to: engine.mainMixerNode, format: Self.streamFormat)
+    streamConfigObserver = observeNotification(name: .AVAudioEngineConfigurationChange, object: engine) {
+      [weak self] _ in
+      Task { @MainActor in
+        self?.handleStreamEngineConfigChange()
+      }
+    }
+    do {
+      engine.prepare()
+      try engine.start()
+      guard engine.isRunning else {
+        teardownStreamEngine()
+        return false
+      }
+      streamEngine = engine
+      streamPlayerNode = node
+      streamTimePitch = pitch
+      return true
+    } catch {
+      if let obs = streamConfigObserver {
+        NotificationCenter.default.removeObserver(obs)
+        streamConfigObserver = nil
+      }
+      return false
+    }
+  }
+
+  private func teardownStreamEngine() {
+    stopStreamTicker()
+    streamScheduleGen &+= 1
+    if let obs = streamConfigObserver {
+      NotificationCenter.default.removeObserver(obs)
+      streamConfigObserver = nil
+    }
+    streamPlayerNode?.stop()
+    if let engine = streamEngine {
+      if engine.isRunning { engine.stop() }
+    }
+    streamPlayerNode = nil
+    streamTimePitch = nil
+    streamEngine = nil
+    streamNeedsRescheduleOnResume = false
+  }
+
+  private func handleStreamEngineConfigChange() {
+    guard isStreamingSpeech else { return }
+    let gen = generation
+    let resumeAt = elapsed
+    teardownStreamEngine()
+    guard !streamFiles.isEmpty else { return }
+    if userPaused || interrupted {
+      streamNeedsRescheduleOnResume = true
+      return
+    }
+    seekIntoSynthesizedStream(target: resumeAt, gen: gen)
+  }
+
+  private func startStreamTicker(gen: UInt64) {
+    stopStreamTicker()
+    streamTicker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+      Task { @MainActor in
+        guard let self, self.generation == gen, self.isStreamingSpeech, self.state == "playing" else {
+          return
+        }
+        guard self.pendingSeekTarget == nil && !self.waitingForNextChunk else { return }
+        if let node = self.streamPlayerNode,
+          let nodeTime = node.lastRenderTime,
+          let playerTime = node.playerTime(forNodeTime: nodeTime),
+          playerTime.sampleRate > 0
+        {
+          let playedSec = max(0.0, Double(playerTime.sampleTime) / playerTime.sampleRate)
+          let synthesized = self.chunkDurations.reduce(0, +)
+          let upper = max(self.duration, synthesized)
+          self.elapsed = min(upper, max(0.0, self.streamPlaybackOriginSec + playedSec))
+        }
+        self.wakeStreamDemand()
+        if self.synthesisComplete && (self.duration - self.elapsed) <= 20.0 {
+          self.maybePrefetchNext()
+        }
+        self.emit()
+      }
+    }
+  }
+
+  private func stopStreamTicker() {
+    streamTicker?.invalidate()
+    streamTicker = nil
+  }
+
+  @discardableResult
+  private func scheduleStreamSegment(
+    url: URL,
+    localIdx: Int,
+    startOffsetSec: Double,
+    gen: UInt64,
+    schedGen: UInt64
+  ) -> Bool {
+    guard let node = streamPlayerNode else { return false }
+    guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return false }
+    let completion: @Sendable (AVAudioPlayerNodeCompletionCallbackType) -> Void = { [weak self] _ in
+      Task { @MainActor in
+        self?.handleStreamChunkEnded(gen: gen, schedGen: schedGen, finishedIdx: localIdx)
+      }
+    }
+    if startOffsetSec > 0.001 {
+      let sr = file.processingFormat.sampleRate > 0 ? file.processingFormat.sampleRate : 24_000.0
+      let startFrame = AVAudioFramePosition(min(Double(file.length - 1), max(0.0, (startOffsetSec * sr).rounded())))
+      let remaining = AVAudioFrameCount(max(1, file.length - startFrame))
+      node.scheduleSegment(
+        file,
+        startingFrame: startFrame,
+        frameCount: remaining,
+        at: nil,
+        completionCallbackType: .dataPlayedBack,
+        completionHandler: completion
+      )
+    } else {
+      node.scheduleFile(
+        file,
+        at: nil,
+        completionCallbackType: .dataPlayedBack,
+        completionHandler: completion
+      )
+    }
+    return true
+  }
+
   private func startStreamingSpeech(
     itemId: String,
     spoken: String,
@@ -589,32 +898,41 @@ private final class DeckController {
     gen: UInt64,
     prefetchedChunk0: (url: URL, duration: Double, chunkCount: Int)?
   ) {
-    let chunks = MesmDeckSynthesizer.chunkSentences(spoken)
+    let sentences = MesmDeckSynthesizer.splitSentences(spoken)
     let estTotal = MesmDeckSynthesizer.estimateSpeechSeconds(spoken)
     isStreamingSpeech = true
     streamFiles = []
     chunkDurations = []
     currentChunkIndex = 0
-    totalChunksExpected = max(1, prefetchedChunk0?.chunkCount ?? chunks.count)
+    totalChunksExpected = max(1, prefetchedChunk0?.chunkCount ?? sentences.count)
     estimatedTotalDuration = estTotal
     duration = estTotal
     synthesisComplete = false
     waitingForNextChunk = false
     streamFinishedWhilePaused = false
     pendingSeekTarget = nil
+    streamNeedsRescheduleOnResume = false
+    streamSynthesisSleeping = false
+    streamPlaybackOriginSec = 0.0
 
-    let startChunk: Int
+    // Keep AVAudioEngine warm & running immediately when playback is wanted so iOS
+    // never drops background audio control during sentence 0 synthesis or story handoff.
+    if !userPaused && !interrupted {
+      _ = ensureStreamEngine(gen: gen)
+    }
+
+    let startSentence: Int
     if let pre = prefetchedChunk0 {
-      startChunk = 1
+      startSentence = 1
       handleStreamChunk(
         gen: gen,
         chunkIndex: 0,
-        totalChunks: max(pre.chunkCount, chunks.count),
+        totalChunks: max(pre.chunkCount, sentences.count),
         url: pre.url,
         chunkDuration: pre.duration
       )
     } else {
-      startChunk = 0
+      startSentence = 0
     }
 
     activeTask = Task { [weak self] in
@@ -625,7 +943,11 @@ private final class DeckController {
           text: spoken,
           voice: voice,
           rate: 1.0,
-          startChunk: startChunk
+          startSentence: startSentence,
+          waitForDemand: { [weak controller = weakSelf] in
+            guard let controller else { return false }
+            return await controller.waitForStreamDemand(gen: gen)
+          }
         ) { [weak controller = weakSelf] chunkIdx, total, file, seconds in
           Task { @MainActor in
             guard let controller else {
@@ -655,52 +977,8 @@ private final class DeckController {
     }
   }
 
-  private func makeStreamPlayerItem(url: URL, localIdx: Int, gen: UInt64) -> AVPlayerItem {
-    let item = AVPlayerItem(url: url)
-    item.audioTimePitchAlgorithm = .timeDomain
-    let endObs = observeNotification(name: .AVPlayerItemDidPlayToEndTime, object: item) {
-      [weak self] _ in
-      Task { @MainActor in self?.handleStreamChunkEnded(gen: gen, finishedIdx: localIdx) }
-    }
-    let failObs = observeNotification(name: .AVPlayerItemFailedToPlayToEndTime, object: item) {
-      [weak self] _ in
-      Task { @MainActor in self?.failCurrent(gen: gen, message: "Audio playback failed.") }
-    }
-    itemObservers.append(endObs)
-    itemObservers.append(failObs)
-    return item
-  }
-
-  private func ensureStreamQueuePlayer(firstItem: AVPlayerItem, gen: UInt64) -> AVQueuePlayer {
-    if let qp = queuePlayer {
-      qp.insert(firstItem, after: nil)
-      return qp
-    }
-    let qp = AVQueuePlayer(playerItem: firstItem)
-    qp.automaticallyWaitsToMinimizeStalling = false
-    qp.actionAtItemEnd = .advance
-    queuePlayer = qp
-    player = qp
-    timeObserver = makePeriodicTimeObserver(player: qp) { [weak self] in
-      Task { @MainActor in
-        guard let self, self.generation == gen, self.isStreamingSpeech, let p = self.queuePlayer else {
-          return
-        }
-        guard self.pendingSeekTarget == nil && !self.waitingForNextChunk else { return }
-        let sec = p.currentTime().seconds
-        if sec.isFinite && sec >= 0 {
-          self.elapsed = self.cumulativeStreamPrefix(self.currentChunkIndex) + sec
-        }
-        if self.state == "playing" {
-          self.emit()
-        }
-      }
-    }
-    return qp
-  }
-
   private func seekIntoSynthesizedStream(target clamped: Double, gen: UInt64) {
-    guard !chunkDurations.isEmpty else { return }
+    guard generation == gen, isStreamingSpeech, !chunkDurations.isEmpty else { return }
     var acc = 0.0
     var targetIdx = 0
     for (i, d) in chunkDurations.enumerated() {
@@ -710,42 +988,50 @@ private final class DeckController {
       }
       acc += d
     }
-    let offset = max(0, clamped - acc)
-    let targetTime = CMTime(seconds: offset, preferredTimescale: 600)
+    let offset = max(0.0, clamped - acc)
     elapsed = clamped
-    if let qp = queuePlayer, targetIdx == currentChunkIndex && !waitingForNextChunk && qp.currentItem != nil {
-      qp.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-        Task { @MainActor in self?.emit() }
-      }
-      return
-    }
-    for token in itemObservers {
-      NotificationCenter.default.removeObserver(token)
-    }
-    itemObservers.removeAll()
-    queuePlayer?.removeAllItems()
-    let firstItem = makeStreamPlayerItem(url: streamFiles[targetIdx], localIdx: targetIdx, gen: gen)
-    let qp = ensureStreamQueuePlayer(firstItem: firstItem, gen: gen)
-    for k in (targetIdx + 1)..<streamFiles.count {
-      let item = makeStreamPlayerItem(url: streamFiles[k], localIdx: k, gen: gen)
-      qp.insert(item, after: nil)
-    }
     currentChunkIndex = targetIdx
     waitingForNextChunk = false
-    qp.seek(to: targetTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-      Task { @MainActor in
-        guard let self, self.generation == gen else { return }
-        if !self.userPaused && !self.interrupted {
-          self.ensureSession()
-          qp.rate = Float(self.rate)
-          self.state = "playing"
-        } else {
-          qp.pause()
-          self.state = "paused"
-        }
-        self.emit()
+    streamNeedsRescheduleOnResume = false
+    streamPlaybackOriginSec = clamped
+
+    if userPaused || interrupted {
+      streamScheduleGen &+= 1
+      streamPlayerNode?.stop()
+      streamEngine?.pause()
+      stopStreamTicker()
+      streamNeedsRescheduleOnResume = true
+      state = "paused"
+      wakeStreamDemand()
+      emit()
+      return
+    }
+
+    guard ensureStreamEngine(gen: gen), let engine = streamEngine, engine.isRunning, let node = streamPlayerNode else {
+      failCurrent(gen: gen, message: "Audio playback failed.")
+      return
+    }
+    // Capture schedGen AFTER ensureStreamEngine so an engine rebuild inside
+    // ensureStreamEngine cannot leave scheduled callbacks with a stale generation.
+    streamScheduleGen &+= 1
+    let schedGen = streamScheduleGen
+    node.stop()
+    var scheduledAny = false
+    for k in targetIdx..<streamFiles.count {
+      let startOff = k == targetIdx ? offset : 0.0
+      if scheduleStreamSegment(url: streamFiles[k], localIdx: k, startOffsetSec: startOff, gen: gen, schedGen: schedGen) {
+        scheduledAny = true
       }
     }
+    guard scheduledAny else {
+      failCurrent(gen: gen, message: "Audio playback failed.")
+      return
+    }
+    node.play()
+    state = "playing"
+    startStreamTicker(gen: gen)
+    wakeStreamDemand()
+    emit()
   }
 
   private func handleStreamChunk(
@@ -770,75 +1056,98 @@ private final class DeckController {
       if synthesized <= target {
         waitingForNextChunk = true
         elapsed = target
+        wakeStreamDemand()
         emit()
         return
       }
       pendingSeekTarget = nil
       waitingForNextChunk = false
       seekIntoSynthesizedStream(target: target, gen: gen)
-      emit()
       return
     }
 
-    let playerItem = makeStreamPlayerItem(url: url, localIdx: localIdx, gen: gen)
-
-    if let qp = queuePlayer {
-      qp.insert(playerItem, after: nil)
-      if waitingForNextChunk {
-        waitingForNextChunk = false
-        if !userPaused && !interrupted {
-          ensureSession()
-          qp.rate = Float(rate)
-          state = "playing"
-        } else {
-          qp.pause()
-          state = "paused"
-        }
-      }
-      emit()
-      return
-    }
-
-    let qp = ensureStreamQueuePlayer(firstItem: playerItem, gen: gen)
     if userPaused || interrupted {
-      qp.pause()
+      streamNeedsRescheduleOnResume = true
       state = "paused"
       emit()
-    } else {
-      ensureSession()
-      qp.rate = Float(rate)
-      state = "playing"
-      emit()
+      return
     }
+
+    if waitingForNextChunk || !(streamPlayerNode?.isPlaying ?? false) || !(streamEngine?.isRunning ?? false) || streamNeedsRescheduleOnResume {
+      waitingForNextChunk = false
+      streamNeedsRescheduleOnResume = false
+      streamPlaybackOriginSec = cumulativeStreamPrefix(currentChunkIndex)
+      guard ensureStreamEngine(gen: gen), let engine = streamEngine, engine.isRunning, let node = streamPlayerNode else {
+        failCurrent(gen: gen, message: "Audio playback failed.")
+        return
+      }
+      streamScheduleGen &+= 1
+      let schedGen = streamScheduleGen
+      node.stop()
+      var scheduledAny = false
+      for k in currentChunkIndex..<streamFiles.count {
+        if scheduleStreamSegment(url: streamFiles[k], localIdx: k, startOffsetSec: 0.0, gen: gen, schedGen: schedGen) {
+          scheduledAny = true
+        }
+      }
+      guard scheduledAny else {
+        failCurrent(gen: gen, message: "Audio playback failed.")
+        return
+      }
+      node.play()
+      state = "playing"
+      startStreamTicker(gen: gen)
+      emit()
+      return
+    }
+
+    // Engine and node are already playing seamlessly: append this sentence directly
+    // onto AVAudioPlayerNode's sample-accurate hardware queue (0.0 ms gap).
+    let schedGen = streamScheduleGen
+    if !scheduleStreamSegment(url: url, localIdx: localIdx, startOffsetSec: 0.0, gen: gen, schedGen: schedGen) {
+      streamFiles.removeLast()
+      chunkDurations.removeLast()
+      try? FileManager.default.removeItem(at: url)
+      updateStreamingDuration()
+    }
+    emit()
   }
 
-  private func handleStreamChunkEnded(gen: UInt64, finishedIdx: Int) {
-    guard generation == gen, isStreamingSpeech else { return }
-    guard finishedIdx == currentChunkIndex else { return }
-    let nextIdx = currentChunkIndex + 1
+  private func handleStreamChunkEnded(gen: UInt64, schedGen: UInt64, finishedIdx: Int) {
+    guard generation == gen, streamScheduleGen == schedGen, isStreamingSpeech else { return }
+    guard finishedIdx >= currentChunkIndex else { return }
+    let nextIdx = finishedIdx + 1
     if nextIdx < streamFiles.count {
       currentChunkIndex = nextIdx
-      elapsed = cumulativeStreamPrefix(currentChunkIndex)
-      if !userPaused && !interrupted, let qp = queuePlayer {
-        qp.rate = Float(rate)
+      wakeStreamDemand()
+      if synthesisComplete && (duration - elapsed) <= 20.0 {
+        maybePrefetchNext()
       }
       emit()
     } else if synthesisComplete {
-      if userPaused {
+      if userPaused || interrupted {
         streamFinishedWhilePaused = true
         elapsed = duration
         state = "paused"
+        stopStreamTicker()
         emit()
       } else {
         handleItemEnded(gen: gen)
       }
     } else {
+      // Keep streamEngine running (outputting digital silence) during a brief underrun
+      // so iOS never suspends background audio or drops Now Playing controls.
+      streamScheduleGen &+= 1
+      streamPlayerNode?.stop()
       currentChunkIndex = nextIdx
       waitingForNextChunk = true
-      elapsed = cumulativeStreamPrefix(currentChunkIndex)
+      streamPlaybackOriginSec = cumulativeStreamPrefix(currentChunkIndex)
+      elapsed = streamPlaybackOriginSec
+      stopStreamTicker()
       if !userPaused && !interrupted {
         state = "starting"
       }
+      wakeStreamDemand()
       emit()
     }
   }
@@ -851,10 +1160,11 @@ private final class DeckController {
     if pendingSeekTarget != nil || waitingForNextChunk || currentChunkIndex >= streamFiles.count {
       pendingSeekTarget = nil
       waitingForNextChunk = false
-      if userPaused {
+      if userPaused || interrupted {
         streamFinishedWhilePaused = true
         elapsed = duration
         state = "paused"
+        stopStreamTicker()
         emit()
       } else {
         handleItemEnded(gen: gen)
@@ -862,7 +1172,7 @@ private final class DeckController {
       return
     }
     emit()
-    if state == "playing" {
+    if state == "playing" && (duration - elapsed) <= 20.0 {
       maybePrefetchNext()
     }
   }
@@ -879,10 +1189,11 @@ private final class DeckController {
     if pendingSeekTarget != nil || waitingForNextChunk || currentChunkIndex >= streamFiles.count {
       pendingSeekTarget = nil
       waitingForNextChunk = false
-      if userPaused {
+      if userPaused || interrupted {
         streamFinishedWhilePaused = true
         elapsed = duration
         state = "paused"
+        stopStreamTicker()
         emit()
       } else {
         handleItemEnded(gen: gen)
@@ -975,7 +1286,7 @@ private final class DeckController {
   }
 
   private func handleItemEnded(gen: UInt64) {
-    guard generation == gen, !userPaused else { return }
+    guard generation == gen, !userPaused, !interrupted else { return }
     if let finished = current {
       appendEnded(finished.id)
     }
@@ -1039,7 +1350,13 @@ private final class DeckController {
   private func pauseByUser() {
     userPaused = true
     interrupted = false
-    player?.pause()
+    if isStreamingSpeech {
+      streamPlayerNode?.pause()
+      streamEngine?.pause()
+      stopStreamTicker()
+    } else {
+      player?.pause()
+    }
     if current != nil && state != "idle" && state != "finished" && state != "failed" {
       state = "paused"
       emit()
@@ -1056,18 +1373,54 @@ private final class DeckController {
       handleItemEnded(gen: generation)
       return
     }
-    if isStreamingSpeech && waitingForNextChunk {
-      ensureSession()
-      state = "starting"
-      emit()
-    } else if let player, state == "paused" {
+    if isStreamingSpeech {
+      if waitingForNextChunk {
+        _ = ensureStreamEngine(gen: generation)
+        state = "starting"
+        wakeStreamDemand()
+        emit()
+      } else if streamNeedsRescheduleOnResume && !streamFiles.isEmpty {
+        seekIntoSynthesizedStream(target: elapsed, gen: generation)
+      } else if let prevNode = streamPlayerNode, state == "paused" {
+        if ensureStreamEngine(gen: generation),
+          let engine = streamEngine,
+          engine.isRunning,
+          let node = streamPlayerNode,
+          node === prevNode
+        {
+          node.play()
+          state = "playing"
+          startStreamTicker(gen: generation)
+          wakeStreamDemand()
+          emit()
+          if synthesisComplete && (duration - elapsed) <= 20.0 {
+            maybePrefetchNext()
+          }
+        } else if !streamFiles.isEmpty {
+          seekIntoSynthesizedStream(target: elapsed, gen: generation)
+        } else {
+          state = "starting"
+          wakeStreamDemand()
+          emit()
+        }
+      } else if !streamFiles.isEmpty && state == "paused" {
+        seekIntoSynthesizedStream(target: elapsed, gen: generation)
+      } else if state == "finished" || state == "failed" || (streamFiles.isEmpty && activeTask == nil && activeWriter == nil) {
+        startItem(item, preserveEnded: true)
+      } else {
+        _ = ensureStreamEngine(gen: generation)
+        state = "starting"
+        wakeStreamDemand()
+        emit()
+      }
+      return
+    }
+    if let player, state == "paused" {
       ensureSession()
       player.rate = Float(rate)
       state = "playing"
       emit()
-      if !isStreamingSpeech || synthesisComplete {
-        maybePrefetchNext()
-      }
+      maybePrefetchNext()
     } else if state == "finished" || state == "failed" || (player == nil && activeTask == nil && activeWriter == nil) {
       startItem(item, preserveEnded: true)
     } else if player == nil {
@@ -1086,15 +1439,19 @@ private final class DeckController {
       streamFinishedWhilePaused = false
       if !synthesisComplete && clamped >= synthesized {
         pendingSeekTarget = clamped
-        for token in itemObservers {
-          NotificationCenter.default.removeObserver(token)
-        }
-        itemObservers.removeAll()
-        queuePlayer?.pause()
-        queuePlayer?.removeAllItems()
+        streamScheduleGen &+= 1
+        streamPlayerNode?.stop()
+        stopStreamTicker()
         waitingForNextChunk = true
         elapsed = clamped
-        state = (userPaused || interrupted) ? "paused" : "starting"
+        if userPaused || interrupted {
+          streamEngine?.pause()
+          state = "paused"
+        } else {
+          _ = ensureStreamEngine(gen: generation)
+          state = "starting"
+        }
+        wakeStreamDemand()
         emit()
         return
       }
@@ -1102,7 +1459,6 @@ private final class DeckController {
       guard !chunkDurations.isEmpty else { return }
       let availMax = synthesized > 0.5 ? synthesized - 0.25 : max(0, synthesized)
       seekIntoSynthesizedStream(target: min(clamped, availMax), gen: generation)
-      emit()
       return
     }
     guard let player else { return }
@@ -1118,7 +1474,9 @@ private final class DeckController {
 
   private func setRate(_ nextRate: Double) {
     rate = clampRate(nextRate)
-    if let player, state == "playing" {
+    if isStreamingSpeech {
+      streamTimePitch?.rate = Float(rate)
+    } else if let player, state == "playing" {
       player.rate = Float(rate)
     }
     emit()
@@ -1228,7 +1586,10 @@ private final class DeckController {
     emit()
   }
 
-  private func teardownPlayerOnly() {
+  private func teardownPlayerOnly(keepStreamEngine: Bool = false) {
+    wakeStreamDemand(continueWork: false)
+    stopStreamTicker()
+    streamScheduleGen &+= 1
     statusObserver?.invalidate()
     statusObserver = nil
     if let obs = timeObserver, let p = player {
@@ -1239,8 +1600,12 @@ private final class DeckController {
       NotificationCenter.default.removeObserver(token)
     }
     itemObservers.removeAll()
-    queuePlayer?.removeAllItems()
-    queuePlayer = nil
+    if keepStreamEngine {
+      streamPlayerNode?.stop()
+      streamNeedsRescheduleOnResume = false
+    } else {
+      teardownStreamEngine()
+    }
     player?.pause()
     player?.replaceCurrentItem(with: nil)
     player = nil
@@ -1261,9 +1626,12 @@ private final class DeckController {
     waitingForNextChunk = false
     streamFinishedWhilePaused = false
     pendingSeekTarget = nil
+    streamPlaybackOriginSec = 0.0
+    streamSynthesisSleeping = false
   }
 
   private func cancelActiveSynthesis() {
+    wakeStreamDemand(continueWork: false)
     activeTask?.cancel()
     activeTask = nil
     activeSynthesizer?.delegate = nil
@@ -1326,7 +1694,7 @@ private final class DeckController {
       }
       return
     }
-    if isStreamingSpeech && !synthesisComplete { return }
+    if isStreamingSpeech && (!synthesisComplete || (duration - elapsed) > 20.0) { return }
     let spoken = next.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !spoken.isEmpty else { return }
     if let ready = prefetched, ready.id == next.id, ready.kind == "speech", ready.key == spoken, ready.voice == next.voice {
@@ -1340,13 +1708,19 @@ private final class DeckController {
     prefetchGeneration &+= 1
     let pgen = prefetchGeneration
     if MesmDeckSynthesizer.shared.isAvailable() {
-      let chunks = MesmDeckSynthesizer.chunkSentences(spoken)
-      guard let firstChunk = chunks.first else { return }
-      let chunkCount = chunks.count
+      let sentences = MesmDeckSynthesizer.splitSentences(spoken)
+      guard let firstSentence = sentences.first else { return }
+      let sentenceCount = sentences.count
       prefetchTask = Task { [weak self] in
         do {
           let file = try await MesmDeckSynthesizer.shared.synthesizeToWav(
-            itemId: targetId, text: firstChunk, voice: targetVoice, rate: 1.0)
+            itemId: targetId,
+            text: firstSentence,
+            voice: targetVoice,
+            rate: 1.0,
+            sentenceIndex: 0,
+            totalSentences: sentenceCount
+          )
           guard !Task.isCancelled else {
             try? FileManager.default.removeItem(at: file)
             return
@@ -1362,7 +1736,7 @@ private final class DeckController {
             self.prefetchTargetId = nil
             guard self.upcoming.first?.id == targetId else {
               try? FileManager.default.removeItem(at: file)
-              if self.state == "playing" && (!self.isStreamingSpeech || self.synthesisComplete) {
+              if self.state == "playing" && (!self.isStreamingSpeech || (self.synthesisComplete && (self.duration - self.elapsed) <= 20.0)) {
                 self.maybePrefetchNext()
               }
               return
@@ -1373,7 +1747,7 @@ private final class DeckController {
               key: spoken,
               voice: targetVoice,
               url: file,
-              chunkCount: chunkCount,
+              chunkCount: sentenceCount,
               duration: chunk0Dur
             )
           }

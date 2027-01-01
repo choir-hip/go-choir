@@ -614,7 +614,7 @@ fn tPoseN(b: number) -> number[]:
   tpose(0, 0, 0, 0, b, 1, 1, 0, 0, tbl(0, 0, 1, 1, b), tbl(0, 0, 1, 1, b), tbl(0, 0, 1, 1, b))
 
 fn tTarget(m: string, ee: number, lv: number, ph: number[]) -> number[]:
-  m == "idle" || m == "working" || m == "playing" || m == "listening" ? tPhrase(ph) : (m == "pressed" ? tPressed(ee) : (m == "trayOpen" ? tTray(ee, true) : (m == "trayClose" ? tTray(ee, false) : (m == "tumbling" ? tTumbling(ee) : tRest()))))
+  m == "working" || m == "playing" || m == "listening" ? tPhrase(ph) : (m == "pressed" ? tPressed(ee) : (m == "trayOpen" ? tTray(ee, true) : (m == "trayClose" ? tTray(ee, false) : (m == "tumbling" ? tTumbling(ee) : tRest()))))
 fn tBlend(m: string) -> number:
   m == "idle" ? 0.5 : (m == "pressed" ? 0.1 : (m == "trayOpen" || m == "trayClose" ? 0.06 : (m == "working" ? 0.45 : (m == "playing" ? 0.55 : (m == "listening" ? 0.5 : (m == "tumbling" ? 0.5 : 0.8))))))
 // The pose on screen: from `from`, `ms` after the motion began (the blend's ease). A phrase's target is the drawing at ee = 0, so the blend meets it.
@@ -5236,10 +5236,16 @@ component SimplexMark(hero: bool, size: number, active: bool, tray: bool, closed
     previous = motion
     motion = desired
     since = now
-  // The last tray blade settles at 320 + 2 × 25 ms. enterMotion
-  // restarts the clock on close. Idle and playback cycle continuously.
-  task frames when (!calm && motion != "trayOpen") || tick - since < 400:
+    tick = now
+  // Keep frame-paced animation only for the transient launch splash. Playback
+  // runs at 20 Hz without locking iOS ProMotion at 120 Hz, short transitions
+  // settle at 30 Hz for 550 ms, and idle rests at 0 Hz.
+  task heroFrames when hero && !calm:
     every(frame, frameStep)
+  task playFrames when !hero && !calm && motion == "playing":
+    every(50, frameStep)
+  task settleFrames when !hero && (calm || motion != "playing") && tick - since < 550:
+    every(33, frameStep)
   task transitionMark when true key=desired:
     after(1, enterMotion)
   derive ms = max(0, tick - since)

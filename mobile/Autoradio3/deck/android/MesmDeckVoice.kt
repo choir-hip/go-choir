@@ -624,6 +624,7 @@ class MesmDeckSynthesizer(private val app: Context) {
     }
 
     companion object {
+        fun splitSentences(text: String): List<String> = MesmText.splitSentences(text)
         fun chunkSentences(text: String): List<String> = MesmText.chunkSentences(text)
         fun estimateSpeechSeconds(text: String): Double = MesmText.estimateSpeechSeconds(text)
     }
@@ -659,6 +660,7 @@ class MesmDeckSynthesizer(private val app: Context) {
         rate: Double = 1.0,
         startChunk: Int = 0,
         isCancelled: () -> Boolean,
+        waitForDemand: () -> Boolean = { true },
         onChunk: (Int, Int, File, Double) -> Unit,
     ) {
         if (!isAvailable()) throw IllegalStateException("Mesm assets missing")
@@ -667,19 +669,28 @@ class MesmDeckSynthesizer(private val app: Context) {
         val chunks = MesmText.chunkSentences(text)
         if (chunks.isEmpty()) throw IllegalStateException("Empty text")
         if (startChunk >= chunks.size) return
+        val chunkSentences = chunks.map { MesmText.splitSentences(it) }
+        val totalSentences = chunkSentences.sumOf { it.size }
         val hasWords = chunks.any { MesmText.hasWords(it) }
         val dir = File(app.cacheDir, "autoradio-deck").apply { mkdirs() }
 
         // Acquire synthLock per sentence (never across the whole article) so high-priority
         // voice previews preempt immediately after the current sentence (~300ms).
+        // Use global sentence indices in joinSentence so chunk seams never leave untrimmed
+        // trailing + leading silence, and honor waitForDemand backpressure to avoid heating.
         var anySounded = startChunk > 0
         var silentRun = 0
+        var globalSentenceIndex = 0
+        for (c in 0 until startChunk) globalSentenceIndex += chunkSentences[c].size
         for (chunkIdx in startChunk until chunks.size) {
             if (isCancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
-            val sentences = MesmText.splitSentences(chunks[chunkIdx])
+            if (chunkIdx > 0 && !waitForDemand()) throw InterruptedException("cancelled")
+            val sentences = chunkSentences[chunkIdx]
             val parts = ArrayList<FloatArray>(sentences.size)
             var totalSamples = 0
-            for ((sIdx, sentence) in sentences.withIndex()) {
+            for (sentence in sentences) {
+                val idx = globalSentenceIndex
+                globalSentenceIndex += 1
                 if (isCancelled() || Thread.currentThread().isInterrupted) throw InterruptedException("cancelled")
                 if (!MesmText.hasWords(sentence)) continue
                 val raw = synthSentenceWithPriority(sentence, voiceId, rate, isCancelled, highPriority = false)
@@ -691,7 +702,7 @@ class MesmDeckSynthesizer(private val app: Context) {
                 }
                 silentRun = 0
                 anySounded = true
-                val shaped = MesmText.joinSentence(raw, sIdx, sIdx == sentences.lastIndex, profile)
+                val shaped = MesmText.joinSentence(raw, idx, idx == totalSentences - 1, profile)
                 if (shaped.isNotEmpty()) {
                     parts.add(shaped)
                     totalSamples += shaped.size
@@ -724,12 +735,15 @@ class MesmDeckSynthesizer(private val app: Context) {
         voice: String,
         rate: Double = 1.0,
         highPriority: Boolean = false,
+        sentenceIndex: Int = 0,
+        totalSentences: Int? = null,
     ): File {
         if (!isAvailable()) throw IllegalStateException("Mesm assets missing")
         val voiceId = resolveVoice(itemId, voice)
         val profile = MesmProfiles.of(voiceId)
         val sentences = MesmText.splitSentences(text)
         if (sentences.isEmpty()) throw IllegalStateException("Empty text")
+        val effectiveTotal = max(totalSentences ?: (sentenceIndex + sentences.size), sentenceIndex + sentences.size)
         val hasWords = sentences.any { MesmText.hasWords(it) }
 
         if (highPriority) samplePending.incrementAndGet()
@@ -755,7 +769,8 @@ class MesmDeckSynthesizer(private val app: Context) {
                 }
                 silentRun = 0
                 sounded = true
-                val shaped = MesmText.joinSentence(raw, index, index == sentences.lastIndex, profile)
+                val globalIdx = sentenceIndex + index
+                val shaped = MesmText.joinSentence(raw, globalIdx, globalIdx == effectiveTotal - 1, profile)
                 if (shaped.isNotEmpty()) {
                     chunks.add(shaped)
                     total += shaped.size

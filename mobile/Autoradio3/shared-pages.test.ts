@@ -49,3 +49,56 @@ test('home route tracks latest home visit, keys all stack visits, and keeps comp
   const routeWin=contract.slice(contract.indexOf('  action routeWindow:'),contract.indexOf('  task routeChanged'))
   expect(routeWin).toContain('!desktop && (top(nav).name == "home" || top(nav).name == "paper" || top(nav).name == "reader" || top(nav).name == "shows")')
 })
+
+// Failure list for voice phrase pauses and iPhone thermal load:
+// 1. SimplexMark ran every(frame, frameStep) forever when idle or playing, locking ProMotion
+//    CADisplayLink at 120 Hz and burning CPU/GPU even while reading or paused.
+// 2. MesmDeckVoice.swift and MesmDeckVoice.kt passed chunk-local (sIdx, sIdx == last) to
+//    joinSentence, leaving untrimmed trailing + leading silence at every chunk boundary.
+// 3. Provider.swift streamed Mesm chunks through AVQueuePlayer (separate AVPlayerItem per
+//    2-3 sentence WAV), adding 150-400 ms inter-item silence gaps and multi-second batch stalls.
+// 4. Native streaming synthesis ran unthrottled to EOF at 100% CPU even when buffered minutes
+//    ahead or paused, heating the phone and triggering thermal throttling.
+test('SimplexMark sleeps at 0 Hz when idle and avoids 120 Hz CADisplayLink during playback',()=>{
+  const mark=contract.slice(contract.indexOf('component SimplexMark('),contract.indexOf('component DocumentFlow('))
+  // Only hero launch splash uses every(frame, frameStep)
+  expect(mark).toMatch(/task heroFrames when hero && !calm:\n +every\(frame, frameStep\)/)
+  // Non-hero playing uses throttled timer (no 120 Hz frame wake), and idle stops after settling
+  expect(mark).toContain('task playFrames when !hero && !calm && motion == "playing":')
+  expect(mark).toContain('every(50, frameStep)')
+  expect(mark).toContain('task settleFrames when !hero && (calm || motion != "playing") && tick - since < 550:')
+  expect(mark).toContain('every(33, frameStep)')
+  // Idle settles to rest instead of swaying indefinitely
+  expect(contract).toContain('m == "working" || m == "playing" || m == "listening" ? tPhrase(ph)')
+})
+
+test('iOS streaming voice uses gapless AVAudioEngine, sentence-level segments, global joins, and backpressure',()=>{
+  const provider=readFileSync(new URL('./deck/apple/Provider.swift',import.meta.url),'utf8')
+  const voiceSwift=readFileSync(new URL('./deck/apple/MesmDeckVoice.swift',import.meta.url),'utf8')
+  const voiceKt=readFileSync(new URL('./deck/android/MesmDeckVoice.kt',import.meta.url),'utf8')
+  const deckKt=readFileSync(new URL('./deck/android/Deck.kt',import.meta.url),'utf8')
+
+  // iOS gapless AVAudioEngine + AVAudioPlayerNode + AVAudioUnitTimePitch (no AVQueuePlayer for streaming speech)
+  expect(provider).toContain('AVAudioEngine')
+  expect(provider).toContain('AVAudioPlayerNode')
+  expect(provider).toContain('AVAudioUnitTimePitch')
+  expect(provider).not.toContain('AVQueuePlayer')
+  expect(provider).toContain('AVAudioEngineConfigurationChange')
+  expect(provider).toContain('mediaServicesWereResetNotification')
+  expect(provider).toContain('MPNowPlayingInfoCenter.default().playbackState')
+
+  // Global sentence boundaries in joinSentence (no double-silence at chunk seams)
+  expect(voiceSwift).toContain('sentenceIndex:')
+  expect(voiceSwift).toContain('totalSentences:')
+  expect(voiceKt).toContain('globalSentenceIndex')
+
+  // Sliding-window backpressure & pause gating on both iOS and Android
+  expect(voiceSwift).toContain('waitForDemand')
+  expect(provider).toContain('streamNeedsMoreAudio')
+  expect(voiceKt).toContain('waitForDemand')
+  expect(deckKt).toContain('waitForStreamDemand')
+
+  // Mesm pump checks completion before sleeping 5ms
+  const pump=voiceSwift.slice(voiceSwift.indexOf('private func pump('),voiceSwift.indexOf('private func synthSentenceOnThread('))
+  expect(pump.indexOf('__mesmBusy')).toBeLessThan(pump.indexOf('RunLoop.current.run'))
+})

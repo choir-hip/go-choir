@@ -157,7 +157,7 @@ private data class SynthJob(
 private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     val main = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
-    private var closed = false
+    @Volatile private var closed = false
 
     private var state = "idle"
     private var current: DeckItem? = null
@@ -170,7 +170,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     private val endedIds = ArrayDeque<String>()
     private var error = ""
 
-    private var generation = 0L
+    @Volatile private var generation = 0L
     private var userPaused = true
     private var interrupted = false
 
@@ -191,6 +191,15 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     private var nextPlayer: MediaPlayer? = null
     private var nextPlayerPrepared = false
     private var nextPlayerChunkIndex = -1
+    private val streamDemandLock = Object()
+    private var streamDemandSynthesizedSec = 0.0
+    private var streamDemandAnchorSec = 0.0
+    private var streamDemandReadyCount = 0
+    private var streamDemandCurrentIdx = 0
+    private var streamDemandPaused = false
+    private var streamDemandHasSeek = false
+    private var streamDemandWaiting = false
+    private var streamDemandSleeping = false
 
     private var session: MediaSession? = null
     private var focusRequest: AudioFocusRequest? = null
@@ -244,6 +253,10 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                     if (isStreamingSpeech) {
                         if (pos.isFinite() && pos >= 0) {
                             elapsed = cumulativeStreamPrefix(currentChunkIndex) + pos
+                        }
+                        syncStreamDemandState()
+                        if (synthesisComplete && (duration - elapsed) <= 20.0) {
+                            maybePrefetchNext()
                         }
                     } else {
                         val dur = p.duration / 1000.0
@@ -312,7 +325,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         ) {
             discardPrefetch()
         }
-        if (state == "playing" && (!isStreamingSpeech || synthesisComplete)) {
+        if (state == "playing" && (!isStreamingSpeech || (synthesisComplete && (duration - elapsed) <= 20.0))) {
             maybePrefetchNext()
         }
         publishSession(startService = false)
@@ -434,6 +447,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                 if (state == "playing" || state == "starting") {
                     interrupted = true
                     pausePlayerOnly()
+                    syncStreamDemandState()
                     state = "paused"
                     emit()
                 }
@@ -441,11 +455,13 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             AudioManager.AUDIOFOCUS_GAIN -> {
                 if (interrupted && !userPaused) {
                     interrupted = false
-                    if (player != null && prepared) {
+                    syncStreamDemandState()
+                    if (current != null) {
                         resumeByUser()
                     }
                 } else {
                     interrupted = false
+                    syncStreamDemandState()
                 }
             }
         }
@@ -737,6 +753,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         } else {
             startChunk = 0
         }
+        syncStreamDemandState()
 
         val t0 = System.currentTimeMillis()
         activeWorkJob = workExecutor.submit {
@@ -748,6 +765,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                     rate = 1.0,
                     startChunk = startChunk,
                     isCancelled = { closed || generation != gen || Thread.currentThread().isInterrupted },
+                    waitForDemand = { waitForStreamDemand(gen) },
                 ) { chunkIdx, total, file, seconds ->
                     if (chunkIdx == 0) {
                         Log.i("AutoradioDeck", "mesm stream chunk0 voice=$voice bytes=${file.length()} ms=${System.currentTimeMillis() - t0}")
@@ -763,6 +781,63 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                 Log.e("AutoradioDeck", "mesm stream failed voice=$voice", e)
                 main.post { onStreamSynthesisError(gen) }
             }
+        }
+    }
+
+    private fun syncStreamDemandState() {
+        val synthesized = readyChunks.sumOf { it.second }
+        val seekTarget = pendingSeekTarget
+        val anchor = seekTarget ?: elapsed
+        synchronized(streamDemandLock) {
+            streamDemandSynthesizedSec = synthesized
+            streamDemandAnchorSec = anchor
+            streamDemandReadyCount = readyChunks.size
+            streamDemandCurrentIdx = currentChunkIndex
+            streamDemandPaused = userPaused || interrupted
+            streamDemandHasSeek = seekTarget != null
+            streamDemandWaiting = waitingForNextChunk
+            streamDemandLock.notifyAll()
+        }
+    }
+
+    private fun waitForStreamDemand(gen: Long): Boolean {
+        synchronized(streamDemandLock) {
+            while (!closed && generation == gen && !Thread.currentThread().isInterrupted) {
+                val ahead = streamDemandSynthesizedSec - streamDemandAnchorSec
+                val chunksAhead = streamDemandReadyCount - streamDemandCurrentIdx
+                val needMore = when {
+                    streamDemandPaused -> if (streamDemandHasSeek) {
+                        ahead < 6.0
+                    } else {
+                        streamDemandReadyCount == 0 || chunksAhead < 1 || ahead < 2.0
+                    }
+                    streamDemandWaiting || streamDemandHasSeek -> {
+                        streamDemandSleeping = false
+                        ahead < 24.0 || chunksAhead < 2
+                    }
+                    streamDemandSleeping -> {
+                        if (ahead < 14.0 || chunksAhead < 2) {
+                            streamDemandSleeping = false
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    ahead >= 24.0 && chunksAhead >= 2 -> {
+                        streamDemandSleeping = true
+                        false
+                    }
+                    else -> true
+                }
+                if (needMore) return true
+                try {
+                    streamDemandLock.wait()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+            }
+            return false
         }
     }
 
@@ -797,6 +872,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         readyChunks.add(Pair(file, chunkDuration.coerceAtLeast(0.05)))
         totalChunksExpected = maxOf(totalChunksExpected, totalChunks)
         updateStreamingDuration()
+        syncStreamDemandState()
 
         val seekTarget = pendingSeekTarget
         if (seekTarget != null) {
@@ -810,6 +886,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             pendingSeekTarget = null
             waitingForNextChunk = false
             seekIntoSynthesizedStream(seekTarget, gen)
+            syncStreamDemandState()
             emit()
             return
         }
@@ -975,6 +1052,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                 startTicker()
             }
             elapsed = cumulativeStreamPrefix(currentChunkIndex)
+            syncStreamDemandState()
             emit()
             prepareNextStreamPlayer(gen)
             return
@@ -982,6 +1060,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
 
         if (nextIdx < readyChunks.size) {
             startStreamChunkPlayer(chunkIndex = nextIdx, offsetMs = 0, gen = gen)
+            syncStreamDemandState()
             return
         }
 
@@ -997,6 +1076,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         if (!userPaused && !interrupted) {
             state = "starting"
         }
+        syncStreamDemandState()
         emit()
     }
 
@@ -1019,7 +1099,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             return
         }
         emit()
-        if (state == "playing") {
+        if (state == "playing" && (duration - elapsed) <= 20.0) {
             maybePrefetchNext()
         }
     }
@@ -1208,6 +1288,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         userPaused = true
         interrupted = false
         pausePlayerOnly()
+        syncStreamDemandState()
         if (current != null && state != "idle" && state != "finished" && state != "failed") {
             state = "paused"
             emit()
@@ -1219,6 +1300,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         val item = current ?: return
         userPaused = false
         interrupted = false
+        syncStreamDemandState()
         if (isStreamingSpeech && streamFinishedWhilePaused) {
             streamFinishedWhilePaused = false
             handleItemEnded(generation)
@@ -1231,6 +1313,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                 return
             }
             state = "starting"
+            syncStreamDemandState()
             emit()
             publishSession(startService = true)
             return
@@ -1250,12 +1333,13 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                 return
             }
             state = "playing"
+            syncStreamDemandState()
             emit()
             publishSession(startService = true)
             startTicker()
             if (isStreamingSpeech) {
                 prepareNextStreamPlayer(generation)
-                if (synthesisComplete) maybePrefetchNext()
+                if (synthesisComplete && (duration - elapsed) <= 20.0) maybePrefetchNext()
             } else {
                 maybePrefetchNext()
             }
@@ -1263,6 +1347,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             startItem(item, preserveEnded = true)
         } else if (p == null) {
             state = "starting"
+            syncStreamDemandState()
             emit()
         }
     }
@@ -1281,6 +1366,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                 waitingForNextChunk = true
                 elapsed = clamped
                 state = if (userPaused || interrupted) "paused" else "starting"
+                syncStreamDemandState()
                 emit()
                 return
             }
@@ -1288,6 +1374,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             if (readyChunks.isEmpty()) return
             val availLimit = if (synthesized > 0.5) synthesized - 0.25 else synthesized.coerceAtLeast(0.0)
             seekIntoSynthesizedStream(clamped.coerceAtMost(availLimit), generation)
+            syncStreamDemandState()
             emit()
             return
         }
@@ -1469,6 +1556,10 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
         waitingForNextChunk = false
         streamFinishedWhilePaused = false
         pendingSeekTarget = null
+        synchronized(streamDemandLock) {
+            streamDemandSleeping = false
+            streamDemandLock.notifyAll()
+        }
     }
 
     private fun speechDir(): File? {
@@ -1604,6 +1695,9 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
     }
 
     private fun cancelActiveSynth() {
+        synchronized(streamDemandLock) {
+            streamDemandLock.notifyAll()
+        }
         activeWorkJob?.cancel(true)
         activeWorkJob = null
         val old = activeSynth
@@ -1680,7 +1774,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             }
             return
         }
-        if (isStreamingSpeech && !synthesisComplete) return
+        if (isStreamingSpeech && (!synthesisComplete || (duration - elapsed) > 20.0)) return
         val spoken = next.text.trim()
         if (spoken.isEmpty()) return
         val ready = prefetched
@@ -1692,6 +1786,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             val chunks = MesmDeckSynthesizer.chunkSentences(spoken)
             val firstChunk = chunks.firstOrNull() ?: return
             val chunkCount = chunks.size
+            val totalSentences = chunks.sumOf { MesmDeckSynthesizer.splitSentences(it).size }
             val targetId = next.id
             val targetVoice = next.voice
             prefetchTargetId = targetId
@@ -1699,7 +1794,14 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
             val pgen = prefetchGeneration
             prefetchWorkJob = workExecutor.submit {
                 val file = try {
-                    mesm.synthesizeToWav(targetId, firstChunk, targetVoice, 1.0)
+                    mesm.synthesizeToWav(
+                        itemId = targetId,
+                        text = firstChunk,
+                        voice = targetVoice,
+                        rate = 1.0,
+                        sentenceIndex = 0,
+                        totalSentences = totalSentences,
+                    )
                 } catch (_: InterruptedException) {
                     return@submit
                 } catch (_: Exception) {
@@ -1714,7 +1816,7 @@ private class DeckEngine : UtteranceProgressListener(), AutoCloseable {
                     prefetchTargetId = null
                     if (upcoming.firstOrNull()?.id != targetId || file == null || !file.isFile || file.length() <= 44) {
                         file?.delete()
-                        if (state == "playing" && (!isStreamingSpeech || synthesisComplete)) maybePrefetchNext()
+                        if (state == "playing" && (!isStreamingSpeech || (synthesisComplete && (duration - elapsed) <= 20.0))) maybePrefetchNext()
                         return@post
                     }
                     val chunk0Dur = ((file.length() - 44L).coerceAtLeast(0L).toDouble() / 48000.0).coerceAtLeast(0.05)
