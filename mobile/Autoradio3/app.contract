@@ -317,6 +317,7 @@ type Viewport = {
 }
 
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
+type ProgrammeResult = { state: string, owner: string, generation: number, anchorId: string, tracks: Track[] }
 type Writing = { address: string, owner: string, computer: string, doc: string, base: string, words: string, synced: string, problem: string, leave: string }
 type DesktopLayout = { owner: string, computer: string, visits: LibraryVisit[], order: string[], minimized: string[], maximized: string[], desk: bool, serial: number }
 type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
@@ -449,11 +450,37 @@ fn speechInput(view: Resolved) -> SpeechInput:
 fn voiceSampleText(id: string, label: string) -> string:
   id == "auto" ? "Autoradio rotates naturally across studio voices. This is how a briefing sounds." : `Hi, I'm ${label}. This is how Autoradio sounds with my voice.`
 
+fn isDeskTrack(track: Track) -> bool:
+  track.record.startsWith("desk:") || track.id.startsWith("d-")
+
+fn isBridgeTrack(track: Track) -> bool:
+  track.record.startsWith("desk:transition") || track.record.startsWith("desk:opening")
+
+fn pruneTransitions(rows: Track[], floorIdx: number) -> Track[]:
+  rows.filter((row, i) => i <= floorIdx || !row.record.startsWith("desk:transition|") || row.record == `desk:transition|${i > 0 ? trackAt(rows, i - 1).id : ""}|${i + 1 < rows.length ? trackAt(rows, i + 1).id : ""}`)
+
+fn mergeDeskStretch(rows: Track[], curIdx: number, incoming: Track[], anchorId: string) -> Track[]:
+  let played = rows.slice(0, curIdx + 1)
+  let future = rows.slice(curIdx + 1)
+  let existingIds = `|${rows.map(t => t.id).join("|")}|`
+  let currentRoute = trackAt(rows, curIdx).route
+  let fresh = incoming.filter(t => !existingIds.includes(`|${t.id}|`) && !(t.record == "desk:story" && currentRoute != "" && t.route == currentRoute))
+  if fresh.length == 0:
+    rows
+  else:
+    let coveredRoutes = `|${fresh.filter(t => t.route != "").map(t => t.route).join("|")}|`
+    let anchorPos = anchorId != "" ? future.map(t => t.id).indexOf(anchorId) : -1
+    let deskAhead = anchorPos >= 0 ? future.slice(0, anchorPos + 1) : future.filter(t => isDeskTrack(t))
+    let skipIds = `|${deskAhead.concat(fresh).map(t => t.id).join("|")}|`
+    let fallback = future.filter(t => !skipIds.includes(`|${t.id}|`) && (t.route == "" || !coveredRoutes.includes(`|${t.route}|`)))
+    pruneTransitions(played.concat(deskAhead).concat(fresh).concat(fallback), curIdx)
+
 fn deckItemOf(track: Track, voice: string, startOverride: number, spokenOverride: string) -> DeckItem:
   let isEp = track.record.startsWith("episode:")
   let isClip = !isEp && track.record.startsWith("{")
+  let isDesk = track.record.startsWith("desk:")
   let mediaUrl = track.record.startsWith("episode:https://") ? track.record.slice(8) : ""
-  let fallbackSpoken = track.dek != "" ? `${track.title}. ${track.dek}` : track.title
+  let fallbackSpoken = isDesk ? (track.quote != "" ? track.quote : track.dek) : (track.dek != "" ? `${track.title}. ${track.dek}` : track.title)
   let spoken = spokenOverride != "" ? spokenOverride : fallbackSpoken
   DeckItem(id=track.id, kind=(isEp ? "audio" : (isClip ? "clip" : "speech")), title=(track.title != "" ? track.title : (isEp ? "Episode" : "Autoradio")), artist=(track.show != "" ? track.show : (isEp ? "Shows" : "Autoradio")), text=(isEp ? "" : spoken.trim()), url=mediaUrl, clipRecord=(isClip ? track.record : ""), start=(isEp ? (startOverride > 0 ? startOverride : max(0, track.start)) : 0), end=(isEp ? max(0, track.end) : 0), voice=(isEp || isClip ? "" : (voice != "" ? voice : "auto")))
 
@@ -1387,6 +1414,13 @@ component App:
   state playSeq = 0
   state error = ""
   state seeded = false
+  state autoPlayedOnLaunch = false
+  mutation programmeReply as shape ProgrammeResult
+  state programmeGen = 0
+  state programmeSettledGen = 0
+  state programmeRequestedKey = ""
+  state programmeFailedFor = ""
+  state programmeOwner = ""
   state noticeEnabled = true
   derive noticeOpen = noticeEnabled && !pending(account) && (account?.state ?? "") == "out"
   state fromPaper = false
@@ -2184,8 +2218,9 @@ component App:
           deckPlayedSeq = 0
           deckSyncedSig = ""
           send deckCmd = deckWipe()
-      index = min(before.length, max(0, remainingTracks.length - 1))
-      tracks = remainingTracks
+      let nextIdx = min(before.length, max(0, remainingTracks.length - 1))
+      index = nextIdx
+      tracks = pruneTransitions(remainingTracks, nextIdx)
       heard = heard.filter(t => !t.record.startsWith("youtube:"))
       videoOwner = ""
   task clearVideos when videoOwner != "" && !pending(account) && videoOwner != currentOwner:
@@ -2413,9 +2448,10 @@ component App:
         if now && !playing:
           togglePlay()
       else:
-        let next = tracks.slice(0, index + 1).concat([item]).concat(upcoming.filter(t => t.id != item.id))
+        let nextIndex = now ? (hasTrack ? index + 1 : 0) : index
+        let next = pruneTransitions(tracks.slice(0, index + 1).concat([item]).concat(upcoming.filter(t => t.id != item.id)), nextIndex)
         if now:
-          if sounded:
+          if sounded && !isBridgeTrack(current):
             heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
           elapsed = 0
           duration = 0
@@ -2426,7 +2462,7 @@ component App:
           speechChunk = 0
           pendingChunkSeek = 0
           playing = true
-          index = hasTrack ? index + 1 : 0
+          index = nextIndex
         tracks = next
         seeded = true
 
@@ -2438,7 +2474,7 @@ component App:
   state pendingChunkSeek = 0
   derive audioKey = `${current.id}|${playSeq}`
   derive titleSpace = !trayOpen && !asking && (hasTrack || (visitingPaper && radioLoading))
-  resource cut = verifiedCut(current.record, audioKey, current.title + ". " + current.dek, cutVoice, current.route, current.articleRevision, speechChunk, current.title, current.dek) when page.platform == "web" && hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
+  resource cut = verifiedCut(current.record.startsWith("desk:") ? "" : current.record, audioKey, current.record.startsWith("desk:") ? current.quote : current.title + ". " + current.dek, cutVoice, current.record.startsWith("desk:") ? "" : current.route, current.record.startsWith("desk:") ? 0 : current.articleRevision, speechChunk, current.title, current.dek) when page.platform == "web" && hasTrack && !isVideo && (playing || playSeq > 0) as shape VerifiedCut else empty()
   derive speechRoute = page.platform != "web" && hasTrack && current.record == "" && current.articleRevision > 0 && !isVideo ? `${current.route}/v${current.articleRevision}` : ""
   resource speechViewLive = resolveStory(speechRoute, 0) when !offlineEdition && (speechRoute != "") as shape Resolved else empty()
   resource speechViewSaved = savedStory(speechRoute) when offlineEdition && (speechRoute != "") as shape Resolved else empty()
@@ -2449,9 +2485,9 @@ component App:
   derive spokenReady = speechRoute == "" || (!speechViewPending && !pending(spokenArticle))
   derive spokenText = speechRoute != "" && spokenReady && !speechViewFailed && !failed(spokenArticle) ? (spokenArticle.at(0) ?? "") : ""
   derive nativeDeckReady = page.platform != "web" && hasTrack && !isVideo && playSeq > 0 && status != "Failed" && status != "Finished"
-  derive cutReady = page.platform == "web" ? (hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != "" && (current.record != "" || cut.chunkIndex == speechChunk)) : nativeDeckReady
+  derive cutReady = page.platform == "web" ? (hasTrack && !isVideo && !pending(cut) && !failed(cut) && cut.key == audioKey && cut.url != "" && (current.record != "" && !current.record.startsWith("desk:") || cut.chunkIndex == speechChunk)) : nativeDeckReady
   derive cutFailed = page.platform == "web" && hasTrack && !isVideo && playSeq > 0 && !pending(cut) && (failed(cut) || (cut.key == audioKey && cut.url == ""))
-  derive webChunked = page.platform == "web" && current.record == "" && !fullEpisode && cutReady && cut.chunkCount > 1
+  derive webChunked = page.platform == "web" && (current.record == "" || current.record.startsWith("desk:")) && !fullEpisode && cutReady && cut.chunkCount > 1
   derive clipLength = page.platform == "web" ? (fullEpisode && duration > 0 ? duration : cutReady && !fullEpisode ? (cut.totalSeconds > 0 ? cut.totalSeconds : cut.seconds) : max(0, current.end - current.start)) : (duration > 0 ? duration : max(0, current.end - current.start))
   mutation deckCmd as shape DeckSnapshot queue
   mutation deckQueueSync as shape DeckSnapshot
@@ -2563,11 +2599,90 @@ component App:
     if !seeded && sourceReady && prepared.length > 0:
       tracks = prepared
       index = 0
-      status = "Ready"
       seeded = true
+      let canAutoPlay = page.platform != "web" && !autoPlayedOnLaunch && !policyOpen && page.visibilityState != "hidden" && !trackAt(prepared, 0).record.startsWith("youtube:")
+      if canAutoPlay:
+        autoPlayedOnLaunch = true
+        error = ""
+        elapsed = 0
+        duration = 0
+        sounded = false
+        cutVoice = narratorId
+        playSeq = 1
+        speechChunk = 0
+        pendingChunkSeek = 0
+        playing = true
+        status = "Starting"
+      else:
+        status = "Ready"
 
   task seedQueue when !seeded && sourceReady && prepared.length > 0:
     after(1, seedNow)
+
+  derive deskAheadStories = upcoming.filter(t => isDeskTrack(t) && !isBridgeTrack(t))
+  derive deskAheadCount = deskAheadStories.length
+  derive needProgramme = seeded && hasTrack && !offlineEdition && !policyOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" && !pending(programmeReply) && deskAheadCount < 2 && (page.platform == "web" || !playing || deckPlayedSeq > 0)
+  derive programmeScopeKey = `${currentOwner}|${current.id}|${deskAheadCount}`
+
+  action requestProgramme:
+    if needProgramme && programmeScopeKey != programmeRequestedKey && programmeScopeKey != programmeFailedFor && prepared.length > 0:
+      let nextGen = programmeGen + 1
+      programmeGen = nextGen
+      programmeRequestedKey = programmeScopeKey
+      programmeOwner = currentOwner
+      send programmeReply = fetchProgramme(currentOwner, "extend", tracks, index, heard, prepared, removedRoutes, nextGen, (clips.ready ? clips.gen : 0))
+
+  task extendProgramme when needProgramme && programmeScopeKey != programmeRequestedKey && programmeScopeKey != programmeFailedFor key=programmeScopeKey:
+    after(1, requestProgramme)
+
+  action applyProgramme:
+    if programmeGen > programmeSettledGen && !pending(programmeReply):
+      programmeSettledGen = programmeGen
+      let incomingTracks = programmeReply?.tracks ?? []
+      if !failed(programmeReply) && (programmeReply?.state ?? "") == "ok" && (programmeReply?.owner ?? "") == currentOwner && incomingTracks.length > 0:
+        tracks = mergeDeskStretch(tracks, index, incomingTracks, programmeReply?.anchorId ?? "")
+        programmeFailedFor = ""
+      else:
+        programmeFailedFor = programmeRequestedKey
+
+  task settleProgramme when programmeGen > programmeSettledGen && !pending(programmeReply) key=programmeGen:
+    after(1, applyProgramme)
+
+  action clearProgrammeAccount:
+    if programmeOwner != "" && !pending(account) && currentOwner != programmeOwner:
+      programmeOwner = ""
+      programmeRequestedKey = ""
+      programmeFailedFor = ""
+      programmeSettledGen = programmeGen
+      let before = tracks.slice(0, index).filter(t => !isDeskTrack(t))
+      let keptTracks = tracks.filter(t => !isDeskTrack(t))
+      let deckOnDesk = page.platform != "web" && deckPlayedSeq > 0 && deck.itemId.startsWith("d-")
+      if isDeskTrack(current) || deckOnDesk:
+        playing = false
+        sounded = false
+        status = "Ready"
+        elapsed = 0
+        duration = 0
+        playSeq = 0
+        speechChunk = 0
+        pendingChunkSeek = 0
+        if page.platform != "web" && deckPlayedSeq > 0:
+          deckPlayedSeq = 0
+          deckSyncedSig = ""
+          send deckCmd = deckWipe()
+      heard = heard.filter(t => !isDeskTrack(t))
+      if keptTracks.length > 0:
+        index = min(before.length, keptTracks.length - 1)
+        tracks = keptTracks
+      elif prepared.length > 0:
+        index = 0
+        tracks = prepared
+      else:
+        index = 0
+        tracks = []
+
+  task forgetProgramme when programmeOwner != "" && !pending(account) && currentOwner != programmeOwner:
+    after(1, clearProgrammeAccount)
 
   derive additions = prepared.filter(candidate => removedRoutes.filter(route => route == candidate.route).length == 0 && tracks.filter(old => old.id == candidate.id || old.route == candidate.route).length == 0)
 
@@ -2822,6 +2937,7 @@ component App:
     after(1, stopTake)
   action togglePlay:
     stopSample()
+    autoPlayedOnLaunch = true
     if hasTrack:
       if playing:
         playing = false
@@ -2894,9 +3010,10 @@ component App:
       deckSeenSeq = deck.seq
       if deck.ticket == playSeq:
         let finishedRows = deck.endedIds.length > 0 ? tracksByIds(deck.endedIds, tracks) : []
+        let heardRows = finishedRows.filter(t => !isBridgeTrack(t))
         let nextListening0 = finishedRows.length > 0 ? listening.filter(place => deck.endedIds.indexOf(place.page) < 0) : listening
-        if finishedRows.length > 0:
-          heard = finishedRows.concat(heard.filter(old => deck.endedIds.indexOf(old.id) < 0)).slice(0, 8)
+        if heardRows.length > 0:
+          heard = heardRows.concat(heard.filter(old => deck.endedIds.indexOf(old.id) < 0)).slice(0, 8)
         let matchedPos = deck.itemId != "" && deck.itemId != current.id ? tracks.map(t => t.id).indexOf(deck.itemId) : -1
         let nextIndex = matchedPos >= 0 ? matchedPos : index
         let activeTrack = trackAt(tracks, nextIndex)
@@ -2959,7 +3076,7 @@ component App:
 
   action advance(autoplay: bool):
     if index + 1 < tracks.length:
-      if sounded:
+      if sounded && !isBridgeTrack(current):
         heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
       if tracks.length - index - 2 < 7 && !frontPending && !pending(clips):
         retrySources()
@@ -2979,7 +3096,7 @@ component App:
     elif tracks.length > 0:
       if !frontPending && !pending(clips):
         retrySources()
-      if sounded:
+      if sounded && !isBridgeTrack(current):
         heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
       playing = false
       sounded = false
@@ -2997,7 +3114,7 @@ component App:
     if seeded && hasTrack && story.route != "" && !listingBusy && !listingError && tracks.slice(0, index + 1).filter(old => old.route == story.route).length == 0:
       if matches.length == 1 || (matches.length == 0 && tracks.filter(old => old.id == story.id).length == 0):
         removedRoutes = removedRoutes.filter(route => route != story.route)
-        let reordered = tracks.slice(0, index + 1).concat(matches.length == 1 ? matches : [story]).concat(otherUpcoming)
+        let reordered = pruneTransitions(tracks.slice(0, index + 1).concat(matches.length == 1 ? matches : [story]).concat(otherUpcoming), index)
         if immediate:
           startAt(index + 1, otherUpcoming.length, story.id)
         tracks = reordered
@@ -3021,7 +3138,7 @@ component App:
 
   action removeUpcoming(at: number, story: Track):
     if at >= 0 && at < upcoming.length && trackAt(upcoming, at).id == story.id:
-      if !story.record.startsWith("episode:") && !story.record.startsWith("youtube:"):
+      if !story.record.startsWith("episode:") && !story.record.startsWith("youtube:") && story.route != "":
         removedRoutes = removedRoutes.concat([story.route])
       if upcoming.length == 1:
         browseFocus = true
@@ -3031,7 +3148,7 @@ component App:
         focus(`play-now-${trackAt(upcoming, at + 1).id}`)
       else:
         focus(`play-now-${trackAt(upcoming, at - 1).id}`)
-      tracks = tracks.slice(0, index + 1).concat(upcoming.filter(row => row.id != story.id))
+      tracks = pruneTransitions(tracks.slice(0, index + 1).concat(upcoming.filter(row => row.id != story.id)), index)
 
   task focusEmptyQueue when browseFocus:
     after(1, focusBrowse)
@@ -3067,11 +3184,11 @@ component App:
     let rest = shownRows.filter(song => song.id != item)
     let dest = match before { case some(nextId) => rest.map(song => song.id).indexOf(nextId), case none => rest.length }
     if source >= 0 && dest >= 0 && dest != source:
-      tracks = tracks.slice(0, index + 1).concat(rest.slice(0, dest)).concat([trackAt(shownRows, source)]).concat(rest.slice(dest)).concat(upcoming.slice(shownRows.length))
+      tracks = pruneTransitions(tracks.slice(0, index + 1).concat(rest.slice(0, dest)).concat([trackAt(shownRows, source)]).concat(rest.slice(dest)).concat(upcoming.slice(shownRows.length)), index)
 
   action startAt(to: number, left: number, entering: string):
     let history = heard.filter(old => old.id != entering)
-    heard = sounded ? [current].concat(history.filter(old => old.id != current.id)).slice(0, 8) : history
+    heard = sounded && !isBridgeTrack(current) ? [current].concat(history.filter(old => old.id != current.id)).slice(0, 8) : history
     if left < 7 && !frontPending && !pending(clips):
       retrySources()
     retryTrack()
@@ -3085,7 +3202,7 @@ component App:
       let past = tracks.slice(0, index + 1).filter(t => t.id != item.id)
       let future = upcoming.filter(t => t.id != item.id)
       startAt(past.length, future.length, item.id)
-      tracks = past.concat([item]).concat(future)
+      tracks = pruneTransitions(past.concat([item]).concat(future), past.length)
     selectQueue()
   action playNow(to: number):
     if to >= 0 && to < tracks.length && to != index:
@@ -3471,7 +3588,7 @@ component App:
       selectShow(story.route, story.show)
       episodeID = story.id
       launchShows()
-    else:
+    elif story.route != "":
       openReader(story.route, story.clipVersion)
 
   action readRadioRow(story: Track):
@@ -3556,11 +3673,11 @@ component App:
       if inQueue >= 0:
         if inQueue > index:
           let item = trackAt(tracks, inQueue)
-          tracks = tracks.slice(0, index + 1).concat([item]).concat(upcoming.filter(t => t.id != item.id))
+          tracks = pruneTransitions(tracks.slice(0, index + 1).concat([item]).concat(upcoming.filter(t => t.id != item.id)), index)
       else:
         let story = match listings.filter(row => row.route == bare).at(0) { case some(row) => row, case none => Track(imageUrl="", imageAlt="", imageCredit="", id=`summary:${bare}`, title=articleTitle, dek=readerNav.dek, route=bare, clipVersion=0, articleRevision=resolved.version.revision, show="Autopaper", episodeTitle=(readerNav.dek == "" ? "Headline" : "Story summary"), quote=readerNav.dek, record="", start=0, end=0, durationSeconds=0) }
         removedRoutes = removedRoutes.filter(r => r != bare)
-        tracks = hasTrack ? tracks.slice(0, index + 1).concat([story]).concat(upcoming.filter(t => t.route != bare)) : [story]
+        tracks = hasTrack ? pruneTransitions(tracks.slice(0, index + 1).concat([story]).concat(upcoming.filter(t => t.route != bare)), index) : [story]
         seeded = true
 
   action listenReaderStory:
@@ -3586,7 +3703,7 @@ component App:
       removedRoutes = removedRoutes.filter(r => r != bare)
       if hasTrack:
         let rest = upcoming.filter(t => t.route != bare)
-        let reordered = tracks.slice(0, index + 1).concat([story]).concat(rest)
+        let reordered = pruneTransitions(tracks.slice(0, index + 1).concat([story]).concat(rest), index + 1)
         startAt(index + 1, rest.length, story.id)
         tracks = reordered
       else:
@@ -3946,10 +4063,11 @@ component App:
                                     if watchLink != "":
                                       link "Watch on YouTube ↗" href=watchLink target="_blank" rel="noopener noreferrer" color=theme.accent
                                 else:
-                                  button press=details(current) testId="radio-onair-cta" id="read-story" aria-label=(fullEpisode ? `Episode: ${current.title}` : `Read story: ${current.title}`) appearance="none" width="100%" min-height=44:
+                                  button press=details(current) testId="radio-onair-cta" id="read-story" aria-label=(fullEpisode ? `Episode: ${current.title}` : current.route != "" ? `Read story: ${current.title}` : current.title) appearance="none" width="100%" min-height=44:
                                     row width="100%" gap=8 align-items="center" min-height=48:
                                       text current.title id=`track-${current.clipVersion}-${current.articleRevision}` class=theme.read font-size=(wide ? 30 : 22) font-weight=700 line-height=1.18 line-clamp=2 flex=1 min-width=0 color=theme.fg text-align="left" testId="radio-onair-title" role="heading" aria-level=2
-                                      text "›" font-size=22 color=theme.muted aria-hidden=true
+                                      if current.route != "" || fullEpisode:
+                                        text "›" font-size=22 color=theme.muted aria-hidden=true
                                   // Progress line and transport
                                   column width="100%" height=44 justify-content="center" gap=6 resize=measureScrub pan=dragPosition panrelease=dropPosition pancancel=cancelPosition touch-action="pan-y" testId="radio-scrub" aria-label="Playback position":
                                     box width="100%" height=3 background-color=theme.rule border-radius=2 overflow="hidden":
@@ -4068,14 +4186,15 @@ component App:
                                             text `${n + 1}` width=16 flex-shrink=0 font-variant-numeric="tabular-nums" font-family="system-ui" font-size="-exact-footnote" color=(n == 0 ? theme.accent : theme.muted) text-align="center"
                                             button press=playNow(index + 1 + n) id=`play-now-${item.id}` testId=`radio-next-play-${n}` aria-label=`Play ${item.title} now` appearance="none" padding=0 flex=1 min-height=44 text-align="left" min-width=0:
                                               column width="100%" gap=2 align-items="flex-start":
-                                                if item.record != "":
+                                                if item.record != "" && item.show != "":
                                                   text (item.end > item.start ? `${item.show} · ${clock(item.end - item.start)}` : item.show) font-family="system-ui" font-size="-exact-caption2" width="100%" color=theme.muted line-clamp=1
-                                                  text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=1
+                                                  text (isBridgeTrack(item) && item.quote != "" ? item.quote : item.title) class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=1
                                                 else:
                                                   text item.title class=theme.read font-size="-exact-body" text-align="left" font-weight=600 line-height=1.2 color=theme.fg width="100%" line-clamp=2
                                             row flex-shrink=0 align-items="center":
-                                              button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("youtube:") ? `Open YouTube in Shows for ${item.title}` : item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
-                                                text "›" font-size=22 color=theme.muted aria-hidden=true
+                                              if item.route != "" || item.record.startsWith("episode:") || item.record.startsWith("youtube:"):
+                                                button press=readRadioRow(item) testId=`radio-next-read-${n}` id=`next-read-${item.id}` aria-label=(item.record.startsWith("youtube:") ? `Open YouTube in Shows for ${item.title}` : item.record.startsWith("episode:") ? `Episode: ${item.title}. ${item.show}` : item.record == "" || item.record.startsWith("desk:") ? `Read story: ${item.title}` : `Read story: ${item.title}. ${item.show} · ${clock(item.end - item.start)}`) appearance="none" width=44 height=44 padding=0:
+                                                  text "›" font-size=22 color=theme.muted aria-hidden=true
                                               button press=removeUpcoming(n, item) testId=`radio-next-remove-${n}` aria-label=`Remove ${item.title} from up next` appearance="none" width=44 height=44 padding=0:
                                                 row width=44 height=44 justify-content="center" align-items="center" pointer-events="none":
                                                   svg viewBox="0 0 24 24" width=20 height=20 aria-hidden=true fill=theme.muted:

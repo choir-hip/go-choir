@@ -580,6 +580,33 @@ export async function submitAsk(owner:string,slug:string,computer:string,thread:
   return ask({owner,slug,computer,thread,id,words,address,title,text},send)
 }
 
+import {programmeClient,selectProgrammeInputs,type ProgrammeResult} from './programme.ts'
+export async function fetchProgramme(owner:string,cause:string,tracks:Track[],index:number,heard:Track[],prepared:Track[],removedRoutes:string[],generation:number,clipsGen:number):Promise<ProgrammeResult>{
+  const {ahead,candidates}=selectProgrammeInputs(tracks,index,heard,prepared,removedRoutes)
+  const extraClips:Track[]=[]
+  for(const clip of getPublicClipsFeed(clipsGen).clips){
+    const raw=JSON.stringify(clip)
+    if(playableClip(raw)===null)continue
+    extraClips.push({
+      imageUrl:'',imageAlt:'',imageCredit:'',
+      id:clip.clip_id,
+      title:clip.story?.title||clip.episode_title||clip.show||'',
+      dek:'',
+      route:clip.story?.route||'',
+      clipVersion:clip.story?.version||0,
+      articleRevision:clip.story?.version||0,
+      show:clip.show||'',
+      episodeTitle:clip.episode_title||'',
+      quote:clip.quote||'',
+      record:raw,
+      start:clip.start||0,
+      end:clip.end||0,
+      durationSeconds:clip.duration_seconds||0,
+    })
+  }
+  return programmeClient(authFetch,browserOrigin())(owner,cause,ahead,candidates,generation,extraClips)
+}
+
 import {workspace,openCopy} from './workspace.ts'
 export async function extractFile(owner:string,computer:string,area:string,key:string):Promise<{id:string}>{
   return openCopy(authFetch,browserOrigin())(owner,computer,area,key)
