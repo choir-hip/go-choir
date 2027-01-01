@@ -62,24 +62,7 @@ func TestStoryRevisionProminenceCold(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt.store.ResetWorldMachineSnapshotCacheForTests()
-	entered, resume, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-	loader := pausedProminenceReader{wmKernelContext(t.Context()), sync.OnceFunc(func() { close(entered); <-resume })}
-	go func() {
-		_, release, err := wm.AcquireSharedSnapshot(loader)
-		release()
-		done <- err
-	}()
-	defer func() {
-		close(resume)
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	}()
-	select {
-	case <-entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("snapshot did not start")
-	}
+	defer pauseProminenceSnapshot(t, wm)()
 	for _, tc := range []struct {
 		id    string
 		score float64
@@ -100,5 +83,30 @@ func TestStoryRevisionProminenceCold(t *testing.T) {
 				t.Fatalf("wrong forecast: %+v", got)
 			}
 		})
+	}
+}
+
+func pauseProminenceSnapshot(t *testing.T, wm *worldmachine.Store) func() {
+	t.Helper()
+	entered, resume, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	loader := pausedProminenceReader{wmKernelContext(t.Context()), sync.OnceFunc(func() { close(entered); <-resume })}
+	go func() {
+		_, release, err := wm.AcquireSharedSnapshot(loader)
+		release()
+		done <- err
+	}()
+	finish := func() {
+		close(resume)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	select {
+	case <-entered:
+		return finish
+	case <-time.After(3 * time.Second):
+		close(resume)
+		t.Fatal("snapshot did not start")
+		return nil
 	}
 }

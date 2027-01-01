@@ -17,6 +17,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/lease"
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/outlet"
+	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -871,7 +872,7 @@ func wmBuildProminenceItems(specs []types.ProminenceForecastSpec, why string, bl
 
 // wmProminenceTopicalEntities resolves the story's topical entities for its
 // multi-horizon prominence forecasts: explicit write entities first, else the
-// world-machine mentions of the captures the committed revision cites.
+// recorded capture mentions, then names in the committed revision itself.
 func wmProminenceTopicalEntities(ctx context.Context, wm *worldmachine.Store, entities []string, committedRev *types.Revision) ([]string, error) {
 	topical := worldmachine.FilterTopicalEntities(entities)
 	if len(topical) > 0 || committedRev == nil {
@@ -879,7 +880,7 @@ func wmProminenceTopicalEntities(ctx context.Context, wm *worldmachine.Store, en
 	}
 	docs, err := texturewrite.CitedCaptures(*committedRev)
 	if err != nil || len(docs) == 0 {
-		return nil, nil
+		return wmRevisionTopicalEntities(committedRev), nil
 	}
 	snap, release, warm := wm.TryAcquireSharedSnapshot()
 	if warm {
@@ -905,7 +906,59 @@ func wmProminenceTopicalEntities(ctx context.Context, wm *worldmachine.Store, en
 			mentions = append(mentions, src.Mentions...)
 		}
 	}
-	return worldmachine.FilterTopicalEntities(mentions), nil
+	if topical := worldmachine.FilterTopicalEntities(mentions); len(topical) > 0 {
+		return topical, nil
+	}
+	return wmRevisionTopicalEntities(committedRev), nil
+}
+
+// Capture ingestion can lag publication. Use the capture extractor so later
+// arrivals can settle these forecasts against the same entity handles.
+func wmRevisionTopicalEntities(rev *types.Revision) []string {
+	const limit = 4096
+	var title string
+	var summary strings.Builder
+	appendText := func(text string) {
+		if summary.Len() >= limit || text == "" {
+			return
+		}
+		if summary.Len() > 0 {
+			summary.WriteByte('\n')
+		}
+		summary.WriteString(wmTruncateUTF8Bytes(text, limit-summary.Len()))
+	}
+	blocks := texturedoc.TextBlocks(rev.BodyDoc)
+	if len(blocks) == 0 {
+		appendText(rev.Content)
+	}
+	for i, b := range blocks {
+		if i == 0 && b.Type == "heading" {
+			title = wmTruncateUTF8Bytes(b.Text, 512)
+			continue
+		}
+		appendText(b.Text)
+		if summary.Len() >= limit {
+			break
+		}
+	}
+	if topical := worldmachine.FilterTopicalEntities(wmExtractCaptureMentions(title, summary.String())); len(topical) > 0 {
+		return topical
+	}
+	// Read display titles only, never snapshots or source metadata.
+	var sources []struct {
+		Display texturedoc.SourceDisplay `json:"display"`
+	}
+	if json.Unmarshal(rev.SourceEntities, &sources) != nil {
+		return nil
+	}
+	summary.Reset()
+	for _, src := range sources {
+		appendText(src.Display.Title)
+		if summary.Len() >= limit {
+			break
+		}
+	}
+	return worldmachine.FilterTopicalEntities(wmExtractCaptureMentions("", summary.String()))
 }
 
 // wmProminenceProvenanceLabels sanitizes the provenance labels carried by a

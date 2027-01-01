@@ -2,6 +2,7 @@ package platform
 
 import (
 	"github.com/yusefmosiah/go-choir/internal/types"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -210,5 +211,52 @@ func TestFrontProgramUnknown(t *testing.T) {
 	}
 	if !strings.Contains(string(b.Payload.Manifest), `"unknown_prominence"`) || !d.UnknownProminence[types.StoryPublicationID(owner, "doc-canal")] {
 		t.Fatal("missing evidence became measured zero")
+	}
+}
+
+func TestProgramManifestProminenceBeforeScorer(t *testing.T) {
+	f, _ := editionFixture(t)
+	const owner = "paper-owner"
+	ctx := t.Context()
+	_, err := f.svc.PublishTexture(ctx, PublishTextureRequest{
+		OwnerID: owner, SourceDocID: "fresh", SourceRevisionID: "fresh-rev", RevisionNumber: 1,
+		Title: "Fresh story", Content: "Fresh report.", RequestedBy: owner, PublishMode: PublishModeAuto, Prominence: testFloatPtr(.7),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Now().UTC().Truncate(time.Second)
+	setPublicationUpdatedAt(t, f.store, owner, "fresh", clock.Add(-time.Second))
+	rows, err := f.svc.programInputs(ctx, owner, clock.Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.PublicationID == types.StoryPublicationID(owner, "fresh") && r.Prominence == .7 && r.Entry.Prominence == .7 {
+			return
+		}
+	}
+	t.Fatalf("missing manifest prominence: %+v", rows)
+}
+
+func TestProgramProminenceSelection(t *testing.T) {
+	for _, tc := range []struct {
+		manifest, cached *float64
+		revision         int
+		want             float64
+	}{
+		{testFloatPtr(0), testFloatPtr(.8), 1, 0},
+		{testFloatPtr(1), nil, 0, 1},
+		{nil, testFloatPtr(.8), 2, -1},
+		{nil, nil, 0, -1},
+		{testFloatPtr(-.1), testFloatPtr(.8), 1, .8},
+		{testFloatPtr(1.1), testFloatPtr(.8), 1, .8},
+		{testFloatPtr(math.NaN()), testFloatPtr(.8), 1, .8},
+		{testFloatPtr(math.Inf(1)), testFloatPtr(math.NaN()), 1, -1},
+		{nil, testFloatPtr(1.1), 1, -1},
+	} {
+		if got := programProminence(tc.manifest, frontImportanceRow{Revision: tc.revision, Prominence: tc.cached}, 1); got != tc.want {
+			t.Errorf("got %v want %v", got, tc.want)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -118,12 +119,26 @@ func (s *Service) programInputs(ctx context.Context, owner string, clock int64) 
 			continue
 		}
 		e.RevisionID, e.VersionNumber = pin.vm.SourceRevisionID, pin.vm.Revision
-		strength := -1.0
-		if score := scores[e.PublicationID]; score.Revision == e.VersionNumber && score.Prominence != nil {
-			strength = *score.Prominence
+		strength := programProminence(pin.manifest.Prominence, scores[e.PublicationID], e.VersionNumber)
+		if strength >= 0 {
 			e.Prominence = strength
 		}
 		rows = append(rows, DeskRankingInput{PublicationID: e.PublicationID, RevisionID: e.RevisionID, BeatSlug: "observation", Prominence: strength, Entry: e})
 	}
 	return rows, nil
+}
+
+// An observation can reach Front before the scorer sees this version.
+// Zero is a measurement. Only absence or invalid input yields -1.
+func programProminence(manifest *float64, score frontImportanceRow, version int) float64 {
+	valid := func(p *float64) bool {
+		return p != nil && !math.IsNaN(*p) && !math.IsInf(*p, 0) && *p >= 0 && *p <= 1
+	}
+	if valid(manifest) {
+		return *manifest
+	}
+	if score.Revision == version && valid(score.Prominence) {
+		return *score.Prominence
+	}
+	return -1
 }
