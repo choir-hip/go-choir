@@ -54,6 +54,9 @@ func (rt *Runtime) resolveMethod(ctx context.Context, e toolregistry.ExecutionCo
 			return nil, nil
 		}
 	}
+	if strings.HasPrefix(ref, "method:") {
+		return rt.pinnedDeskMethod(ctx, e, q, r)
+	}
 	name, ok := deskmanifest.DocumentIDFromInbox(ref)
 	pin, method, pinned := strings.Cut(name, "#")
 	doc, rev, versioned := strings.Cut(pin, "@")

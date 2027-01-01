@@ -339,6 +339,8 @@ var verbDispatch = map[string]dispatch{
 	"Infer":            {"infer", false},
 	"Eval":             {"eval", false},
 	"Wake":             {"wake", false},
+	"SaveMethod":       {"save_method", false},
+	"ReadMethod":       {"read_method", false},
 	"Research":         {"research", false},
 	"SearchTexture":    {"texture_search", false},
 	"CheckWrite":       {"texture_check", false},

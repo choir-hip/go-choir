@@ -299,9 +299,6 @@ func validateSemanticActIntent(in yaegikernel.StagedIntent) error {
 		if in.Kind == yaegikernel.IntentReport && (deskmanifest.IsNewsroomHostInbox(to) || deskmanifest.IsCaptureHostInbox(to)) {
 			return nil
 		}
-		if desk == deskmanifest.ResearchHostInboxDesk && strings.TrimSpace(subject) != "" {
-			return nil
-		}
 		if desk == captureSourceDesk && strings.TrimSpace(subject) != "" {
 			// A source's inbox takes management's decline of its captures,
 			// and nothing else (Cut 2 2b).

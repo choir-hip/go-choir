@@ -22,9 +22,9 @@ import (
 // is written out here on purpose, independent of internal/deskmanifest: a
 // manifest edit that widens a desk changes this table too, in review.
 var pinnedFrameActions = map[string][]BrokerAction{
-	"management": {ActionCall, ActionInfer, ActionEval, ActionWake, ActionProductAPI, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionReadDeskCast},
-	"texture":    {ActionCall, ActionInfer, ActionEval, ActionWake, ActionReadCapture, ActionTextureCheck, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage, ActionReadDeskCast},
-	"research": {ActionCall, ActionInfer, ActionEval, ActionWake, ActionSearchStart, ActionRead, ActionSearchWireCorpus,
+	"management": {ActionCall, ActionInfer, ActionEval, ActionWake, ActionSaveMethod, ActionReadMethod, ActionProductAPI, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionReadDeskCast},
+	"texture":    {ActionCall, ActionInfer, ActionEval, ActionWake, ActionSaveMethod, ActionReadMethod, ActionReadCapture, ActionTextureCheck, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage, ActionReadDeskCast},
+	"research": {ActionCall, ActionInfer, ActionEval, ActionWake, ActionSaveMethod, ActionReadMethod, ActionSearchStart, ActionRead, ActionSearchWireCorpus,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry, ActionResearch,
 		ActionPollSource, ActionReadCapture, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionTextureSearch, ActionReadDeskCast,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory, ActionEntityVisual, ActionWikiQuery, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors},
@@ -41,7 +41,7 @@ var pinnedFrameActions = map[string][]BrokerAction{
 var allBrokerActions = []BrokerAction{
 	ActionExec, ActionReadFile, ActionWriteFile, ActionListDir,
 	ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionReadEvidence,
-	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionCall, ActionEval, ActionInfer, ActionWake, ActionResearch, ActionPollSource,
+	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionCall, ActionEval, ActionInfer, ActionWake, ActionSaveMethod, ActionReadMethod, ActionResearch, ActionPollSource,
 	ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
 	ActionTextureSearch, ActionTextureCheck, ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory,
 	ActionEntityVisual, ActionWikiQuery, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage,

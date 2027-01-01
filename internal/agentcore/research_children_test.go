@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/modelcatalog"
 	"github.com/yusefmosiah/go-choir/internal/modelpolicy"
 	"github.com/yusefmosiah/go-choir/internal/provideriface"
@@ -358,4 +359,8 @@ fmt.Println(string(b), err)`
 			t.Fatalf("tree line %q lacks %q", tree, want)
 		}
 	}
+}
+
+func (rt *Runtime) runResearchChild(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, spec yaegikernel.ResearchChild, fan researchFanOut) yaegikernel.ResearchChildResult {
+	return researchResult(spec, rt.invoke(ctx, parent, deskmanifest.ResearcherName(), lineage, researchMethod(spec), fan, time.Now(), nil))
 }

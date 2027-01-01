@@ -152,8 +152,8 @@ func TestOpenStoryFromSubbeatResearchRedirectsDuplicateEventToFeed(t *testing.T)
 			Action: types.ResearchSubbeatActionNew, Title: "Harbor fire update", MainPoint: "More reporting.",
 			Summary: "New reporting on the same harbor fire.",
 		})
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, deskmanifest.ResearchSubbeatHostInbox("transport/ports")); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)
+		if err := admitLatestForTest(ctx, rt, owner, computer, deskmanifest.AdmitterInbox(owner)); err != nil {
+			t.Fatalf("AdmitResearchReport: %v", err)
 		}
 		docs := storyDocs(t, rt, owner, computer)
 		if len(docs) != 1 || docs[0].DocID != existing {
@@ -203,8 +203,8 @@ func TestOpenStoryFromSubbeatResearchRedirectsDuplicateEventToFeed(t *testing.T)
 			Action: types.ResearchSubbeatActionNew, Title: "Harbor fire escalation", MainPoint: "Escalation confirmed.",
 			Summary: "Distinct incident detail confirmed.",
 		})
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, deskmanifest.ResearchSubbeatHostInbox("transport/ports")); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)
+		if err := admitLatestForTest(ctx, rt, owner, computer, deskmanifest.AdmitterInbox(owner)); err != nil {
+			t.Fatalf("AdmitResearchReport: %v", err)
 		}
 		if docs := storyDocs(t, rt, owner, computer); len(docs) != 2 {
 			t.Fatalf("docs=%d want private + new = 2", len(docs))
@@ -256,7 +256,7 @@ func commitSubbeatExistingReportRefused(t *testing.T, rt *Runtime, owner, comput
 	t.Helper()
 	ctx := context.Background()
 	desk := deskmanifest.ResearchSubbeatInbox(slug)
-	host := deskmanifest.ResearchSubbeatHostInbox(slug)
+	host := deskmanifest.AdmitterInbox(owner)
 	rec := types.ResearchSubbeatRecommendation{
 		SchemaVersion: types.ResearchSubbeatRecommendationSchemaV1,
 		AssignmentID:  assignmentID, Subbeat: slug,
@@ -319,8 +319,8 @@ func TestSubbeatResearchExistingAcceptsPublicationID(t *testing.T) {
 		t.Fatalf("normalized story_id = %q, want live doc_id %q", out.Recommendation.StoryID, existingDoc)
 	}
 	before := storyInboxHead(t, rt, owner, computer, existingDoc)
-	if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, deskmanifest.ResearchSubbeatHostInbox(slug)); err != nil {
-		t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)
+	if err := admitLatestForTest(ctx, rt, owner, computer, deskmanifest.AdmitterInbox(owner)); err != nil {
+		t.Fatalf("AdmitResearchReport: %v", err)
 	}
 	if after := storyInboxHead(t, rt, owner, computer, existingDoc); after != before+1 {
 		t.Fatalf("story inbox head = %d, want %d", after, before+1)
@@ -384,8 +384,8 @@ func TestSubbeatResearchExistingAcceptsRouteViaPublishedStoryReader(t *testing.T
 		t.Fatalf("normalized story_id = %q, want live doc_id %q", out.Recommendation.StoryID, existingDoc)
 	}
 	before := storyInboxHead(t, rt, owner, computer, existingDoc)
-	if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, deskmanifest.ResearchSubbeatHostInbox(slug)); err != nil {
-		t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)
+	if err := admitLatestForTest(ctx, rt, owner, computer, deskmanifest.AdmitterInbox(owner)); err != nil {
+		t.Fatalf("AdmitResearchReport: %v", err)
 	}
 	if after := storyInboxHead(t, rt, owner, computer, existingDoc); after != before+1 {
 		t.Fatalf("story inbox head = %d, want %d", after, before+1)

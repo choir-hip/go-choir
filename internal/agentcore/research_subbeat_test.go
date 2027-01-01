@@ -78,9 +78,6 @@ func TestSubbeatResearchIdentityIsDistinctAndPreservesStoryResearch(t *testing.T
 	if host := deskmanifest.ResearchSubbeatHostInbox("sports"); host != "research-host:sports" {
 		t.Fatalf("host inbox = %q", host)
 	}
-	if slug, ok := deskmanifest.ResearchSubbeatOfHostInbox("research-host:sports"); !ok || slug != "sports" {
-		t.Fatalf("host slug = %q %v", slug, ok)
-	}
 	// Legacy first-turn prompt is unchanged for the story research desk.
 	legacy, _ := recordsInboxPromptFor(agentprofile.Research)
 	if !strings.Contains(legacy, "from Texture") || !strings.Contains(legacy, `ReportPacket("texture"`) {
@@ -102,7 +99,7 @@ func TestSubbeatAssignmentWakesPersistentResearchWithoutStory(t *testing.T) {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 	desk := deskmanifest.ResearchSubbeatInbox("sports")
-	if receipt.Inbox != desk || receipt.HostInbox != deskmanifest.ResearchSubbeatHostInbox("sports") {
+	if receipt.Inbox != desk || receipt.RequesterInbox != deskmanifest.AdmitterInbox(owner) {
 		t.Fatalf("receipt inboxes = %+v", receipt)
 	}
 	agent, err := s.GetAgentByScope(ctx, owner, computer, desk)
@@ -124,7 +121,7 @@ func TestSubbeatAssignmentWakesPersistentResearchWithoutStory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if brief, _ := researchSubbeatAssignmentBrief([]types.CommitmentRecord{*record}); !strings.Contains(brief, "subbeat: sports\nreply_to: research-host:sports\n") {
+	if brief, _ := researchSubbeatAssignmentBrief([]types.CommitmentRecord{*record}); !strings.Contains(brief, "subbeat: sports\nreply_to: "+deskmanifest.AdmitterInbox(owner)+"\n") {
 		t.Errorf("missing reply address: %s", brief)
 	}
 	prompt := run.Prompt
@@ -140,8 +137,8 @@ func TestSubbeatAssignmentWakesPersistentResearchWithoutStory(t *testing.T) {
 		SchemaVersion: types.ResearchSubbeatAssignmentSchemaV1,
 		AssignmentID:  "assign-2", Subbeat: "sports", Question: "Second question?",
 		CaptureIDs: []string{"cap-3"},
-	}); !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
-		t.Fatalf("second assignment while open = %v, want ErrSubbeatResearchAssignmentOpen", err)
+	}); err != nil {
+		t.Fatalf("second assignment while open = %v", err)
 	}
 }
 
@@ -225,7 +222,7 @@ func TestSubbeatFinalReplyRequiresSourcedRecommendation(t *testing.T) {
 	ctx := context.Background()
 	owner, computer := "owner-subbeat-source", rt.cfg.ComputerID
 	desk := deskmanifest.ResearchSubbeatInbox("sports")
-	host := deskmanifest.ResearchSubbeatHostInbox("sports")
+	host := deskmanifest.AdmitterInbox(owner)
 	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
 	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, subbeatAssignmentForTest()); err != nil {
 		t.Fatal(err)
@@ -263,7 +260,7 @@ func TestSubbeatFinalReplyRequiresSourcedRecommendation(t *testing.T) {
 		t.Fatalf("sourceless final reply not refused: out=%q err=%v", out, err)
 	}
 	// A reply to any other inbox is refused by scoped routing before commit.
-	if out, err := cell("import \"choir\"\nchoir.ReportPacket(\"texture:doc-1\", `" + subbeatReportPacket(recommendation) + "`, \"\")"); !strings.Contains(out+errorText(err), "scoped host inbox") {
+	if out, err := cell("import \"choir\"\nchoir.ReportPacket(\"texture:doc-1\", `" + subbeatReportPacket(recommendation) + "`, \"\")"); !strings.Contains(out+errorText(err), "requester") {
 		t.Fatalf("wrong-inbox reply not refused: out=%q err=%v", out, err)
 	}
 	if got, _ := s.ListInboxRecords(ctx, owner, computer, host, 0, 10); len(got) != 0 {
@@ -277,7 +274,7 @@ func TestSubbeatResearchReplyIsScopedTypedSourcedAndMatched(t *testing.T) {
 	ctx := context.Background()
 	owner, computer := "owner-subbeat-reply", rt.cfg.ComputerID
 	desk := deskmanifest.ResearchSubbeatInbox("sports")
-	host := deskmanifest.ResearchSubbeatHostInbox("sports")
+	host := deskmanifest.AdmitterInbox(owner)
 	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
 	receipt, err := rt.AssignSubbeatResearch(ctx, owner, computer, subbeatAssignmentForTest())
 	if err != nil {
@@ -285,7 +282,7 @@ func TestSubbeatResearchReplyIsScopedTypedSourcedAndMatched(t *testing.T) {
 	}
 
 	// Scoped routing: the subbeat desk reaches its own host inbox or a distinct peer subbeat desk.
-	for _, to := range []string{"texture:doc-1", "management", "research-host:world", "research:subbeat:sports", "research:doc-1"} {
+	for _, to := range []string{"texture:doc-1", "management", "research-host:world", "research-host:sports", "research:subbeat:sports", "research:doc-1"} {
 		if _, err := ResolveAddress(desk, owner, to); err == nil {
 			t.Errorf("subbeat desk addressed %q; want scoped refusal", to)
 		}
@@ -296,7 +293,7 @@ func TestSubbeatResearchReplyIsScopedTypedSourcedAndMatched(t *testing.T) {
 	if route, err := ResolveAddress(desk, owner, host); err != nil || !route.OnRoute || route.Inbox != host {
 		t.Fatalf("subbeat host route = %+v, %v", route, err)
 	}
-	if _, err := ResolveAddress("research:doc-1", owner, host); err == nil {
+	if _, err := ResolveAddress("research:doc-1", owner, "research-host:sports"); err == nil {
 		t.Fatal("legacy story research addressed a subbeat host inbox")
 	}
 

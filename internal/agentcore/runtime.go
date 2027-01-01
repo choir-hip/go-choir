@@ -1473,6 +1473,7 @@ func (rt *Runtime) Start(ctx context.Context) {
 	// (marker consumed before Start) parks them for its one resume.
 	if rt.bootResumesWork() {
 		bootPhase("passivate_interrupted_activations", func() { rt.passivateInterruptedActivations(ctx) })
+		bootPhase("close_legacy_research_host_rounds", func() { rt.closeLegacyResearchHostRoundsAtBoot(ctx) })
 	} else {
 		bootPhase("close_open_obligations_after_crash", func() { rt.closeOpenObligationsAtBoot(ctx) })
 	}
@@ -1731,6 +1732,9 @@ func (rt *Runtime) createRunWithMetadata(ctx context.Context, prompt, ownerID st
 		CreatedAt:        now,
 		UpdatedAt:        now,
 		Metadata:         metadata,
+	}
+	if labels, ok := ctx.Value(investigationLabelsKey{}).([]string); ok && deskmanifest.IsResearchSubbeatInbox(rec.AgentID) {
+		rec.Labels = types.NewLabelSet(labels...).Strings()
 	}
 	rec.TrajectoryID = trajectoryIDForRun(rec)
 	existingAgent, existingAgentErr := rt.store.GetAgentByScope(ctx, ownerID, rt.cfg.ComputerID, rec.AgentID)

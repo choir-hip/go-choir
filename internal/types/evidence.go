@@ -58,6 +58,7 @@ func writeTerminalRunOutcomeDigestField(digest hash.Hash, value string) {
 // payload, while Texture may cite only Sources and Management may execute only
 // execution_request Actions.
 type SourcePacket struct {
+	ReplyTo       string                `json:"reply_to,omitempty"` // Exact peer Cast record ID when several questions share a round.
 	SchemaVersion string                `json:"schema_version"`
 	Kind          string                `json:"kind"`
 	Summary       string                `json:"summary,omitempty"`

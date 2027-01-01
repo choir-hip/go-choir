@@ -78,7 +78,7 @@ var capsuleMutateVerbs = []string{"exec", "read_file", "write_file", "list_dir",
 // grant, so a verb set and a grant set determine each other (VerbGrant).
 var catalogue = map[string]grantSpec{
 	// The semantic-act tier (the app set).
-	"act.cast":          {Verbs: []string{"Cast", "Call", "CallMethods", "Eval", "Infer", "Wake"}},
+	"act.cast":          {Verbs: []string{"Cast", "Call", "CallMethods", "Eval", "Infer", "Wake", "SaveMethod", "ReadMethod"}},
 	"act.ask":           {Verbs: []string{"Ask"}},
 	"act.reply":         {Verbs: []string{"Reply"}},
 	"act.cancel":        {Verbs: []string{"CancelAct"}},

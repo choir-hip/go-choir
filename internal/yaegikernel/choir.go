@@ -380,7 +380,7 @@ func (s *ChoirScope) call(action BrokerAction, payload any, result any) error {
 	}
 	if result != nil {
 		if err := json.Unmarshal(resp.Result, result); err != nil {
-			if action == ActionCall || action == ActionEval || action == ActionInfer || action == ActionWake {
+			if action == ActionCall || action == ActionEval || action == ActionInfer || action == ActionWake || action == ActionSaveMethod || action == ActionReadMethod {
 				return fmt.Errorf("choir.%s: invalid reply: %w", action, err)
 			}
 		}
@@ -495,6 +495,8 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"CallMethods":      func() reflect.Value { return reflect.ValueOf(s.CallMethods) },
 		"Infer":            func() reflect.Value { return reflect.ValueOf(s.Infer) },
 		"Eval":             func() reflect.Value { return reflect.ValueOf(s.Eval) },
+		"SaveMethod":       func() reflect.Value { return reflect.ValueOf(s.SaveMethod) },
+		"ReadMethod":       func() reflect.Value { return reflect.ValueOf(s.ReadMethod) },
 		"Wake":             func() reflect.Value { return reflect.ValueOf(s.Wake) },
 		"Research":         func() reflect.Value { return reflect.ValueOf(s.Research) },
 		"Read":             func() reflect.Value { return reflect.ValueOf(s.Read) },

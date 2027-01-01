@@ -53,7 +53,7 @@ func frameBytes(stream byte, payload []byte) []byte {
 
 var allActions = []BrokerAction{
 	ActionExec, ActionReadFile, ActionWriteFile, ActionListDir, ActionSearchStart, ActionRead, ActionPollSource,
-	ActionSourceAPI, ActionReadCapture, ActionSearchWireCorpus, ActionCall, ActionInfer, ActionEval, ActionWake, ActionResearch, ActionReadEvidence,
+	ActionSourceAPI, ActionReadCapture, ActionSearchWireCorpus, ActionCall, ActionInfer, ActionEval, ActionWake, ActionSaveMethod, ActionReadMethod, ActionResearch, ActionReadEvidence,
 	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories,
 	ActionRelate, ActionRequestLease, ActionTextureSearch, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
 	ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory, ActionTextureCheck,

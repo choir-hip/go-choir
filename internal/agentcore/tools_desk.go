@@ -1630,7 +1630,7 @@ func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellE
 		return nil, fmt.Errorf("newsroom desks read only published assignments and casts")
 	}
 	switch action {
-	case yaegikernel.ActionCall, yaegikernel.ActionInfer, yaegikernel.ActionEval, yaegikernel.ActionWake:
+	case yaegikernel.ActionCall, yaegikernel.ActionInfer, yaegikernel.ActionEval, yaegikernel.ActionWake, yaegikernel.ActionReadMethod, yaegikernel.ActionSaveMethod:
 		return rt.methodEgress(egrCtx, deskRole, cellExec, action, payload)
 	}
 	if action == yaegikernel.ActionSystem1 {

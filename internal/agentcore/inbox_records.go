@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -806,8 +807,8 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 		}
 		toInbox, onRoute := route.Inbox, route.OnRoute
 		if deskmanifest.IsResearchSubbeatInbox(r.scope.DeskAgentID) && recordsIntent(in) {
-			if deskmanifest.IsResearchHostInbox(toInbox) && in.Kind != yaegikernel.IntentReport {
-				return nil, fmt.Errorf("reduce: %s: a subbeat research desk returns only Report to its scoped host inbox, not %s", in.LocalID, in.Kind)
+			if deskmanifest.IsAdmitterInbox(toInbox) && in.Kind != yaegikernel.IntentReport {
+				return nil, fmt.Errorf("reduce: %s: a subbeat research desk returns only Report to the requester, not %s", in.LocalID, in.Kind)
 			}
 		}
 		if recordsIntent(in) && strings.TrimSpace(in.ToDesk) != "" && !onRoute {
@@ -840,7 +841,7 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			heads[conversation] = head
 		}
 		open := head.Open && head.RecipientInbox == sender
-		if !open && accountableInbox(sender) && in.Kind == yaegikernel.IntentReport {
+		if accountableInbox(sender) && in.Kind == yaegikernel.IntentReport && (!open || deskmanifest.IsResearchSubbeatInbox(sender)) {
 			// A replay sees the head *after* its own final. Recover only
 			// this run's original binding. The command digest still has
 			// to match the complete re-derived request at commit.
@@ -851,8 +852,19 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 			}
 			if prior != nil && prior.Final && prior.Provenance.RunID == r.scope.RunID && r.scope.RunID != "" &&
 				prior.SenderInbox == sender && prior.Inbox == toInbox {
-				head = types.ConversationHead{ConversationID: conversation, Open: true, Round: prior.Round, RecipientInbox: sender, CasterInbox: toInbox}
-				open = true
+				if open && head.Round == prior.Round {
+					pending := maps.Clone(head.PendingCasts)
+					if pending == nil {
+						pending = map[string]int64{}
+					}
+					if _, exists := pending[prior.ParentID]; !exists && prior.ParentID != "" {
+						pending[prior.ParentID] = 1
+					}
+					head.PendingCasts = pending
+				} else {
+					head = types.ConversationHead{ConversationID: conversation, Open: true, Round: prior.Round, RecipientInbox: sender, CasterInbox: toInbox, PendingCasts: map[string]int64{prior.ParentID: 1}}
+					open = true
+				}
 			}
 		}
 		rec, err := inboxRecordForIntent(r.scope, in, toInbox, open)
@@ -910,7 +922,13 @@ func (r *rlmCallReduction) commitRecordsRoute(ctx context.Context, intents []yae
 				return nil, fmt.Errorf("reduce: %s: %w", in.LocalID, err)
 			}
 		}
-		if rec.Final && !deskmanifest.IsCaptureInbox(sender) {
+		if rec.Final && deskmanifest.IsResearchSubbeatInbox(sender) {
+			pending := maps.Clone(head.PendingCasts)
+			delete(pending, rec.ParentID)
+			head.PendingCasts = pending
+			head.Open = len(head.PendingCasts) > 0
+			heads[conversation] = head
+		} else if rec.Final && !deskmanifest.IsCaptureInbox(sender) {
 			head.Open = false
 			heads[conversation] = head
 		}
@@ -1388,6 +1406,15 @@ func (rt *Runtime) WakeRecordsInbox(ctx context.Context, ownerID, computerID, de
 	if deskmanifest.SpawnsResearch(profile) {
 		if subbeat, ok := deskmanifest.ResearchSubbeatOfInbox(deskAgentID); ok {
 			metadata[runMetadataResearchSubbeat] = subbeat
+			m, err := rt.investigationMethod(ctx, ownerID, computerID, deskAgentID)
+			if err != nil {
+				return nil, fmt.Errorf("pin investigation: %w", err)
+			}
+			prompt = m.Prompt
+			metadata["method_digest"] = m.Digest
+			metadata["method_ref"] = m.Ref()
+			metadata["method_grants"] = string(mustCanonicalJSON(m.Grants))
+			ctx = context.WithValue(ctx, investigationLabelsKey{}, m.Labels)
 		} else {
 			// Wake routing, platform bookkeeping: the host reads the document only
 			// for its trajectory id, as the kernel, not as the research desk.
@@ -1668,6 +1695,47 @@ func (rt *Runtime) closeOpenRoundsAfterCrash(ctx context.Context) {
 	log.Printf("runtime: crash boot round closure: closed %d of %d open rounds in %d commits dur=%s", closed, len(open), commits, time.Since(started).Round(time.Millisecond))
 }
 
+// closeLegacyResearchHostRoundsAtBoot closes pre-cutover open rounds addressed
+// from retired research-host:<slug> inboxes on planned-restart boots (crash
+// boots already close every open round via closeOpenRoundsAfterCrash). New
+// replies cannot target research-host:* after R1b, so closing retired open
+// rounds prevents them from staying stranded across live upgrades.
+func (rt *Runtime) closeLegacyResearchHostRoundsAtBoot(ctx context.Context) {
+	ownerID := strings.TrimSpace(rt.selfdevRouteOwnerID)
+	if ownerID == "" {
+		ownerID = strings.TrimSpace(os.Getenv("CHOIR_OWNER_ID"))
+	}
+	computerID := strings.TrimSpace(rt.TextureComputerID())
+	if ownerID == "" || computerID == "" {
+		return
+	}
+	open, err := rt.store.OpenConversationHeads(ctx, ownerID, computerID)
+	if err != nil {
+		log.Printf("runtime: legacy research-host round closure: open rounds: %v", err)
+		return
+	}
+	var legacy []types.ConversationHead
+	for _, h := range open {
+		if deskmanifest.IsLegacyResearchHostInbox(h.CasterInbox) {
+			legacy = append(legacy, h)
+		}
+	}
+	if len(legacy) == 0 {
+		return
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	closed, commits := 0, 0
+	for start := 0; start < len(legacy); start += bootRoundClosureBatch {
+		end := start + bootRoundClosureBatch
+		if end > len(legacy) {
+			end = len(legacy)
+		}
+		n, c := rt.closeRoundsChunkAfterCrash(ctx, ownerID, computerID, legacy[start:end], now)
+		closed, commits = closed+n, commits+c
+	}
+	log.Printf("runtime: legacy research-host round closure: closed %d of %d retired open rounds in %d commits", closed, len(legacy), commits)
+}
+
 // bootRoundClosureBatch is how many rounds one crash-boot commit closes. The
 // closures of one commit share one transaction, one plan held in memory and
 // one tape event on the projection path, so the bound is the size of that
@@ -1879,7 +1947,7 @@ func (rt *Runtime) closeRoundsOfEndedRun(ctx context.Context, rec *types.RunReco
 			log.Printf("runtime: round %d of %s stays open after %s: its Cast arrived after that run began and is unread", round.Round, round.ConversationID, rec.RunID)
 			continue
 		}
-		if subbeat && deskmanifest.IsResearchHostInbox(round.CasterInbox) {
+		if subbeat && round.CasterInbox == deskmanifest.AdmitterInbox(rec.OwnerID) {
 			wait, err := rt.subbeatWaitingForPeer(ctx, rec, round)
 			if err != nil {
 				log.Printf("runtime: peer check after %s: %v", rec.RunID, err)

@@ -49,7 +49,7 @@ func TestSubbeatResearchLiveClaims(t *testing.T) {
 	if brief() != "" {
 		t.Fatal("empty brief")
 	}
-	host := deskmanifest.ResearchSubbeatHostInbox("health")
+	host := deskmanifest.AdmitterInbox(o)
 	send := func(id string, extra types.SubbeatResearchReport) {
 		t.Helper()
 		if _, err := rt.AssignSubbeatResearch(ctx, o, c, types.ResearchSubbeatAssignment{AssignmentID: id, Subbeat: "health", Question: "Harbor fire?", CaptureIDs: []string{"d1"}}); err != nil {
@@ -63,11 +63,11 @@ func TestSubbeatResearchLiveClaims(t *testing.T) {
 		}
 		rt.taintRun("run-subbeat-"+id, captureReadLabels)
 		commitSubbeatFinalReportForTest(t, rt, o, c, "health", id, rec, extra)
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, o, c, host); err != nil {
+		if err := admitLatestForTest(ctx, rt, o, c, host); err != nil {
 			t.Fatal(err)
 		}
 		head, _ := rt.store.InboxHead(ctx, o, c, host)
-		if cur, err := rt.store.ReaderCursor(ctx, o, c, host, host); err != nil || cur != head || head == 0 {
+		if cur, err := rt.store.ReaderCursor(ctx, o, c, host, host); err != nil || cur != 0 || head == 0 {
 			t.Fatal(cur, head, err)
 		}
 	}

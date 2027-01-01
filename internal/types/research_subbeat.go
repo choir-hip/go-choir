@@ -14,9 +14,6 @@ import (
 const (
 	ResearchSubbeatAssignmentSchemaV1     = "choir.research_subbeat_assignment.v1"
 	ResearchSubbeatRecommendationSchemaV1 = "choir.research_subbeat_recommendation.v1"
-	// ResearchSubbeatHostAgentID is the provenance agent of a host-authored
-	// subbeat assignment record. It is not a desk and holds no authority.
-	ResearchSubbeatHostAgentID = "host:research-subbeat"
 	// ResearchSubbeatWeightZero explains why the host Cast states no probability.
 	ResearchSubbeatWeightZero = "host-originated subbeat research Cast: no deciding model stated a probability"
 )

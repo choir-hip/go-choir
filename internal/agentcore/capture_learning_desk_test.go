@@ -244,7 +244,7 @@ func TestCaptureLearningResearchOutcomes(t *testing.T) {
 	}
 	commitSubbeatFinalReportForTest(t, rt, o, c, a.Subbeat, a.AssignmentID, types.ResearchSubbeatRecommendation{AssignmentID: a.AssignmentID, Subbeat: a.Subbeat, Action: types.ResearchSubbeatActionNew, Title: "Harbor fire", MainPoint: "Fire confirmed by two outlets.", Summary: "Two reports."})
 	for range 2 {
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, o, c, deskmanifest.ResearchSubbeatHostInbox(a.Subbeat)); err != nil {
+		if err := admitLatestForTest(ctx, rt, o, c, deskmanifest.AdmitterInbox(o)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -254,6 +254,27 @@ func TestCaptureLearningResearchOutcomes(t *testing.T) {
 	}
 	b, err := captureInput(rows[0])
 	if err != nil || b.Metrics.Samples != 2 || b.Metrics.FalseMerges != 1 || b.Metrics.JevBrier != .3125 || strings.Contains(string(mustCanonicalJSON(rows)), "raw-capture-sentinel") {
+		t.Fatal(b, err)
+	}
+
+	// A second proposed open on the same event feeds the survivor. The
+	// observation follows the committed action, even on redelivery.
+	a.AssignmentID = "redirect"
+	if _, err := rt.AssignSubbeatResearch(ctx, o, c, a); err != nil {
+		t.Fatal(err)
+	}
+	commitSubbeatFinalReportForTest(t, rt, o, c, a.Subbeat, a.AssignmentID, types.ResearchSubbeatRecommendation{AssignmentID: a.AssignmentID, Subbeat: a.Subbeat, Action: types.ResearchSubbeatActionNew, Title: "More on harbor fire", MainPoint: "More reporting.", Summary: "Latest reports."})
+	for range 2 {
+		if err := admitLatestForTest(ctx, rt, o, c, deskmanifest.AdmitterInbox(o)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err = rt.store.ListInboxRecords(ctx, o, c, deskmanifest.CaptureInbox, 0, 0)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(len(rows), err)
+	}
+	b, err = captureInput(rows[1])
+	if err != nil || b.Metrics.Samples != 2 || b.Metrics.FalseSplits != 1 || b.Metrics.FalseMerges != 0 {
 		t.Fatal(b, err)
 	}
 }

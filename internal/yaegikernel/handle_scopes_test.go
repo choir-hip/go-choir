@@ -29,8 +29,8 @@ func newTestBroker(t *testing.T) (*Broker, *HandleIssuer) {
 // Written independently of internal/deskmanifest: this table is the authority
 // the batch must not widen, and it is the narrowing it applies.
 var pinnedHandleScopes = map[string][]BrokerAction{
-	"management":               {ActionCall, ActionInfer, ActionEval, ActionWake, ActionReadFile, ActionListDir, ActionProductAPI, ActionReadCapture, ActionReadDeskCast, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket},
-	"texture":                  {ActionCall, ActionInfer, ActionEval, ActionWake, ActionReadFile, ActionListDir, ActionReadCapture, ActionReadDeskCast, ActionTextureCheck, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage},
+	"management":               {ActionCall, ActionInfer, ActionEval, ActionWake, ActionSaveMethod, ActionReadMethod, ActionReadFile, ActionListDir, ActionProductAPI, ActionReadCapture, ActionReadDeskCast, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket},
+	"texture":                  {ActionCall, ActionInfer, ActionEval, ActionWake, ActionSaveMethod, ActionReadMethod, ActionReadFile, ActionListDir, ActionReadCapture, ActionReadDeskCast, ActionTextureCheck, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage},
 	"research":                 append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions["research"]...),
 	SessionRoleResearchWeb:     append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions[SessionRoleResearchWeb]...),
 	SessionRoleResearchTexture: append([]BrokerAction{ActionReadFile, ActionListDir}, pinnedFrameActions[SessionRoleResearchTexture]...),
@@ -82,7 +82,7 @@ var verbDispatch = map[string]BrokerAction{
 	"SearchStart": ActionSearchStart, "Read": ActionRead, "PollSource": ActionPollSource, "SourceAPI": ActionSourceAPI,
 	"ReadCapture": ActionReadCapture, "ReadDeskCast": ActionReadDeskCast, "FrontNominations": ActionReadDeskCast, "SpeakerDependability": ActionReadDeskCast, "SearchWireCorpus": ActionSearchWireCorpus,
 	"ReadEvidence": ActionReadEvidence, "ListEvidence": ActionListEvidence, "RunMemoryEntry": ActionGetRunMemoryEntry,
-	"Call": ActionCall, "CallMethods": ActionCall, "Infer": ActionInfer, "Eval": ActionEval, "Wake": ActionWake, "ProductAPI": ActionProductAPI, "Stories": ActionStories, "ShotStart": ActionShotStart, "ShotWait": ActionShotWait, "Screens": ActionScreens, "InstallPacket": ActionInstallPacket, "Research": ActionResearch, "System1": ActionSystem1,
+	"Call": ActionCall, "CallMethods": ActionCall, "Infer": ActionInfer, "Eval": ActionEval, "Wake": ActionWake, "SaveMethod": ActionSaveMethod, "ReadMethod": ActionReadMethod, "ProductAPI": ActionProductAPI, "Stories": ActionStories, "ShotStart": ActionShotStart, "ShotWait": ActionShotWait, "Screens": ActionScreens, "InstallPacket": ActionInstallPacket, "Research": ActionResearch, "System1": ActionSystem1,
 	"RelateStories":  ActionRelateStories,
 	"Relate":         ActionRelate,
 	"SearchTexture":  ActionTextureSearch,

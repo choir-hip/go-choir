@@ -44,7 +44,7 @@ func TestReadDeskCast_SingleFactorCrossDeskAndIFC(t *testing.T) {
 			Forecast:        []types.ThreeCastForecastClaim{{ClaimID: "f1", Claim: "Circular issued within 24h", HorizonHours: 24, Probability: 0.72}},
 		},
 	})
-	if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, deskmanifest.ResearchSubbeatHostInbox("india")); err != nil {
+	if err := admitLatestForTest(ctx, rt, owner, computer, deskmanifest.AdmitterInbox(owner)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
@@ -66,7 +66,7 @@ func TestReadDeskCast_SingleFactorCrossDeskAndIFC(t *testing.T) {
 			Forecast:        []types.ThreeCastForecastClaim{{ClaimID: "f2", Claim: "Emergency wards stay open", HorizonHours: 48, Probability: 0.85}},
 		},
 	})
-	if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, deskmanifest.ResearchSubbeatHostInbox("india")); err != nil {
+	if err := admitLatestForTest(ctx, rt, owner, computer, deskmanifest.AdmitterInbox(owner)); err != nil {
 		t.Fatal(err)
 	}
 

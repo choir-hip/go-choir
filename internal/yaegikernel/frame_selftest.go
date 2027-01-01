@@ -31,7 +31,7 @@ var FrameBoundaryRoles = append(deskmanifest.CellDeskNames(), deskmanifest.CellR
 var FrameBoundaryActions = []BrokerAction{
 	ActionExec, ActionReadFile, ActionWriteFile, ActionListDir,
 	ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionReadEvidence,
-	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionCall, ActionEval, ActionInfer, ActionWake, ActionResearch, ActionPollSource,
+	ActionListEvidence, ActionGetRunMemoryEntry, ActionProductAPI, ActionCall, ActionEval, ActionInfer, ActionWake, ActionSaveMethod, ActionReadMethod, ActionResearch, ActionPollSource,
 	ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast, ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory,
 	ActionTextureSearch, ActionTextureCheck, ActionEntityVisual, ActionWikiQuery,
 	ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage,

@@ -3,6 +3,7 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -742,19 +743,14 @@ func TestOwnerCapturesFlowBetweenTextureAndResearchWithoutAnAsk(t *testing.T) {
 	}
 }
 
-// Failures (2026-12-30 P0):
-//  1. research:subbeat:<slug> carrying owner_private:capture (the capture-store
-//     floor on public web captures) gets disclosure_refused on ReportPacket to
-//     its own matching research-host:<slug>.
-//  2. Mismatched slug (research:subbeat:alpha -> research-host:beta) bypasses Ask.
-//  3. Non-ownerFlowAtom label (owner_private:mail or secret) bypasses Ask/Deny.
-//  4. Non-research role (e.g. engineering) to research-host:<slug> bypasses Ask.
-func TestSubbeatResearchHostInboxOwnerFlow(t *testing.T) {
+// Capture evidence can reach the scoped admitter. Retired targets and
+// private data outside that flow still pass through disclosure review.
+func TestSubbeatResearchAdmitterOwnerFlow(t *testing.T) {
 	f := newDisclosureFixture(t, "subbeathost", 62841)
 	f.escalating()
 	capture, evidence := types.OwnerPrivateLabel("capture"), types.OwnerPrivateLabel("evidence")
 	subbeatAgent := "research:subbeat:america"
-	hostInbox := "research-host:america"
+	hostInbox := deskmanifest.AdmitterInbox(f.owner)
 
 	res := f.run(t, "run-subbeat-ok", agentprofile.Research, "x", capture, evidence)
 	res.AgentID = subbeatAgent
@@ -799,7 +795,7 @@ func TestSubbeatResearchHostInboxOwnerFlow(t *testing.T) {
 	// Non-research role must still Ask and be refused even with spoofed AgentID.
 	engRun := f.run(t, "run-subbeat-eng", agentprofile.Engineering, "x", capture)
 	engRun.AgentID = subbeatAgent
-	if err := gateWithAgent(engRun, agentprofile.Engineering, hostInbox); err == nil {
+	if err := gateWithAgent(engRun, agentprofile.Engineering, "research-host:america"); err == nil {
 		t.Error("non-research role to research-host did not ask")
 	}
 }

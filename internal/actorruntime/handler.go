@@ -609,6 +609,22 @@ func (h *actorHandler) handleInboxRecord(ctx context.Context, u actor.Update, me
 				}
 			}
 		}
+	case agentID == deskmanifest.AdmitterInbox(ownerID) && deskmanifest.IsResearchSubbeatInbox(u.FromAgentID):
+		// A record wake is committed atomically with the reply. Only its
+		// immutable report ID crosses into the custodian. No cursor drain.
+		var wake struct {
+			RecordID string `json:"record_id"`
+		}
+		if json.Unmarshal([]byte(u.Content), &wake) != nil || wake.RecordID == "" {
+			return nil, fmt.Errorf("%w: missing admission report", actor.ErrDurableInvalid)
+		}
+		if err := h.rt.AdmitResearchReport(ctx, ownerID, computerID, wake.RecordID); err != nil {
+			return nil, fmt.Errorf("%w: research admission: %v", actor.ErrDeferUnprocessed, err)
+		}
+	case deskmanifest.IsLegacyResearchHostInbox(agentID):
+		if err := h.rt.DrainLegacyResearchHostInbox(ctx, ownerID, computerID, agentID); err != nil {
+			return nil, fmt.Errorf("%w: legacy research host drain: %v", actor.ErrDeferUnprocessed, err)
+		}
 	case deskmanifest.IsNewsroomHostInbox(agentID):
 		if err := h.rt.HandleNewsroomHostInbox(ctx, ownerID, computerID, agentID); err != nil {
 			return nil, fmt.Errorf("%w: newsroom: %v", actor.ErrDeferUnprocessed, err)
@@ -623,10 +639,7 @@ func (h *actorHandler) handleInboxRecord(ctx context.Context, u actor.Update, me
 		if _, err := h.rt.WakeRecordsInbox(ctx, ownerID, computerID, agentID); err != nil {
 			return nil, fmt.Errorf("%w: actorruntime: inbox wake for %s: %v", actor.ErrDeferUnprocessed, agentID, err)
 		}
-	case deskmanifest.IsResearchHostInbox(agentID):
-		if err := h.rt.HandleSubbeatResearchHostInbox(ctx, ownerID, computerID, agentID); err != nil {
-			return nil, fmt.Errorf("%w: actorruntime: subbeat research host inbox %s: %v", actor.ErrDeferUnprocessed, agentID, err)
-		}
+
 	}
 	return nil, nil
 }

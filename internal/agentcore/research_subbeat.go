@@ -20,26 +20,15 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
 
-// K27 pre-story subbeat Research (worker side). Capture supplies verified
-// evidence to persistent Research desks keyed by subbeat before any Texture
-// story exists. The host commits an explicit typed assignment Cast into the
-// persistent subbeat desk; the desk wakes without a story document, receives a
-// corpus brief for the assigned question and evidence, investigates with the
-// existing read-only research authority, and returns one sourced typed final
-// recommendation to the scoped host inbox. The guest gains no story-write or
-// management authority; legacy research:<doc> story research is unchanged.
-
+// A persistent subbeat desk owns its methods and research reports. Story
+// creation and updates remain on the admitter side of the records boundary.
 const (
 	runMetadataResearchSubbeat      = "research_subbeat"
 	maxPeerSubbeatCastsPerHostRound = 3
 	researchSubbeatRelatedMax       = 10
 
-	subbeatResearchInboxPrompt = "Your inbox has a host or peer research assignment for your persistent subbeat Research desk: read it with choir.Records() (each record has seq, kind, from, objective and body; a host subbeat assignment Cast carries assignment_id, subbeat, question, optional candidate_story_id and verified evidence capture_ids; a peer subbeat Cast from research:subbeat:<peer> asks for cross-subbeat context through the four-stroke protocol). The first message normally opens with your continuing beat 3-cast (pastcast/nowcast/forecast) and a corpus brief for the assigned question and evidence, or a sentence saying why there is none; if neither is there, search the corpus yourself first. The brief also carries a [Related stories (BM25 + graph + vector)] list of published stories found by BM25 keywords, object-graph clustering and the vector database: inspect any story's full content with choir.ReadStory(ref, maxChars) (publication_id, doc_id or /pub/texture/... route) and run choir.RelatedStories(query, seedRefs, limit) for more. Start from what the brief holds, read every assigned and cited capture with choir.ReadCapture(capture_id), read individual factors of peer or story 3-casts when helpful with choir.ReadDeskCast(desk_id, \"pastcast\"|\"nowcast\"|\"forecast\"), search this computer's corpus (including published Textures at exact revisions) with choir.SearchWireCorpus and choir.Read(read_url) for what the brief lacks, then search the web with choir.SearchAll only for what the corpus lacks, and read every page before citing it. Read a match with choir.ReadStory first. For the same incident, action \"existing\" requires a live updatable story_id: use live_story_id from [Related stories] or non-empty story.DocID from choir.ReadStory. If live_story_id: none and the match is read-only or archived, use action \"hold\" if already covered. Use action \"new\" only for a genuinely distinct development. Cite relevant prior stories for transclusion when writing. When a development spans another subbeat and you need context from that beat, you may coordinate with peer subbeat Research desks (research:subbeat:<other_slug>) through the four-stroke protocol using choir.Cast with an explicit forecast probability and question, and reply to peer Casts with a sourced choir.ReportPacket(r.From, packet, \"\"). There is no direct story write here: this run happens before any open or feed, so investigate and recommend only. You must never open or feed a story, and never edit, draft or manage a story or document, and do not try to; you have no such authority. For a host assignment, return a sourced final recommendation to the host assignment's own inbox in r.From (research-host:<subbeat>). Build the SourcePacket as a Go map[string]any, encode with data, err := json.Marshal(packet), check err, then send choir.ReportPacket(r.From, string(data), \"\"). Avoid raw backtick literals for JSON. Include top-level \"claims\": [{\"text\": ..., \"source_ids\": [\"s1\"]}], \"sources\": [{\"source_id\": \"s1\", \"kind\": \"web_capture\", \"target\": {\"capture_id\": ..., \"uri\": ...}}], \"work_disposition\": \"completed\" on the final packet and carry \"recommendation\": {\"schema_version\": \"choir.research_subbeat_recommendation.v1\", \"assignment_id\": ..., \"subbeat\": ..., \"action\": \"new\" (with \"title\" and \"main_point\") | \"existing\" (with \"story_id\") | \"hold\" (with \"reason\"), \"summary\": ..., \"three_cast\": {\"schema_version\": \"choir.three_cast.v1\", \"pastcast\": {\"summary\": ...}, \"nowcast\": {\"summary\": ...}, \"forecast_summary\": ..., \"forecast\": [{\"claim_id\": \"f1\", \"claim\": ..., \"horizon_hours\": 24, \"probability\": 0.7}]}}. Every claim must name its source_ids and sources must carry the capture_id or URI you actually read. Optionally include up to 16 attributed_claims (speaker_entity_id, subject_entity_ids, source_capture_ids, statement, domain_tag, RFC3339 stated_at and optional horizon) and 16 claim_settlements (claim_id from choir.SpeakerDependability(entityID), outcome confirmed/contradicted/unresolved, RFC3339 observed_at, evidence_capture_ids, rationale). Use only public evidence and existing entity IDs. Interim packets before the final packet may carry findings, but no recommendation is complete until the final packet with top-level work_disposition \"completed\"."
+	subbeatResearchInboxPrompt = "Your inbox has one or more independent admitter or peer assignments for your persistent subbeat Research desk: read it with choir.Records() (each record has seq, kind, from, objective and body; a host subbeat assignment Cast carries assignment_id, subbeat, question, optional candidate_story_id and verified evidence capture_ids; a peer subbeat Cast from research:subbeat:<peer> asks for cross-subbeat context through the four-stroke protocol). The first message normally opens with your continuing beat 3-cast (pastcast/nowcast/forecast) and a corpus brief for the assigned question and evidence, or a sentence saying why there is none; if neither is there, search the corpus yourself first. The brief also carries a [Related stories (BM25 + graph + vector)] list of published stories found by BM25 keywords, object-graph clustering and the vector database: inspect any story's full content with choir.ReadStory(ref, maxChars) (publication_id, doc_id or /pub/texture/... route) and run choir.RelatedStories(query, seedRefs, limit) for more. Start from what the brief holds, read every assigned and cited capture with choir.ReadCapture(capture_id), read individual factors of peer or story 3-casts when helpful with choir.ReadDeskCast(desk_id, \"pastcast\"|\"nowcast\"|\"forecast\"), search this computer's corpus (including published Textures at exact revisions) with choir.SearchWireCorpus and choir.Read(read_url) for what the brief lacks, then search the web with choir.SearchAll only for what the corpus lacks, and read every page before citing it. Read a match with choir.ReadStory first. For the same incident, action \"existing\" requires a live updatable story_id: use live_story_id from [Related stories] or non-empty story.DocID from choir.ReadStory. If live_story_id: none and the match is read-only or archived, use action \"hold\" if already covered. Use action \"new\" only for a genuinely distinct development. Cite relevant prior stories for transclusion when writing. When a development spans another subbeat and you need context from that beat, you may coordinate with peer subbeat Research desks (research:subbeat:<other_slug>) through the four-stroke protocol using choir.Cast with an explicit forecast probability and question, and reply to peer Casts with a sourced choir.ReportPacket(r.From, packet, \"\"). There is no direct story write here: this run happens before any open or feed, so investigate and recommend only. You must never open or feed a story, and never edit, draft or manage a story or document, and do not try to; you have no such authority. For a host assignment, return a sourced final recommendation to the requester in r.From. Build the SourcePacket as a Go map[string]any, encode with data, err := json.Marshal(packet), check err, then send choir.ReportPacket(r.From, string(data), \"\"). Avoid raw backtick literals for JSON. Include top-level \"claims\": [{\"text\": ..., \"source_ids\": [\"s1\"]}], \"sources\": [{\"source_id\": \"s1\", \"kind\": \"web_capture\", \"target\": {\"capture_id\": ..., \"uri\": ...}}], \"work_disposition\": \"completed\" on the final packet and carry \"recommendation\": {\"schema_version\": \"choir.research_subbeat_recommendation.v1\", \"assignment_id\": ..., \"subbeat\": ..., \"action\": \"new\" (with \"title\" and \"main_point\") | \"existing\" (with \"story_id\") | \"hold\" (with \"reason\"), \"summary\": ..., \"three_cast\": {\"schema_version\": \"choir.three_cast.v1\", \"pastcast\": {\"summary\": ...}, \"nowcast\": {\"summary\": ...}, \"forecast_summary\": ..., \"forecast\": [{\"claim_id\": \"f1\", \"claim\": ..., \"horizon_hours\": 24, \"probability\": 0.7}]}}. Every claim must name its source_ids and sources must carry the capture_id or URI you actually read. Optionally include up to 16 attributed_claims (speaker_entity_id, subject_entity_ids, source_capture_ids, statement, domain_tag, RFC3339 stated_at and optional horizon) and 16 claim_settlements (claim_id from choir.SpeakerDependability(entityID), outcome confirmed/contradicted/unresolved, RFC3339 observed_at, evidence_capture_ids, rationale). Use only public evidence and existing entity IDs. Answer each pending Cast independently, in any order. Include reply_to with r.RecordID for peer replies. Compose pinned methods with choir.Call, including concurrent calls and recursive calls with new evidence. Use choir.Eval for registered pure Exact pins, choir.System1 for batched closed questions, choir.Infer for model judgments and choir.Wake with a changed basis to continue later. Read your current method with choir.ReadMethod(\"investigate\"). Revise it with choir.SaveMethod(\"investigate\", map[string]any{\"previous\": m.Digest, \"prompt\": revised, \"grants\": m.Grants}) for the next activation. Interim packets before the final packet may carry findings, but no recommendation is complete until the final packet with top-level work_disposition \"completed\"."
 )
-
-// ErrSubbeatResearchAssignmentOpen refuses a second host assignment for one
-// subbeat while its current host conversation round is open.
-var ErrSubbeatResearchAssignmentOpen = errors.New("subbeat research: an assignment round is already open")
 
 // ErrSubbeatResearchAssignmentConflict refuses reusing an assignment id with
 // different content.
@@ -47,15 +36,15 @@ var ErrSubbeatResearchAssignmentConflict = errors.New("subbeat research: assignm
 
 // SubbeatResearchReceipt names the committed host assignment record.
 type SubbeatResearchReceipt struct {
-	RecordID    string `json:"record_id"`
-	Inbox       string `json:"inbox"`
-	HostInbox   string `json:"host_inbox"`
-	Assignment  string `json:"assignment_id"`
-	Subbeat     string `json:"subbeat"`
-	Round       int    `json:"round"`
-	WakeID      string `json:"wake_id,omitempty"`
-	CommittedAt string `json:"committed_at,omitempty"`
-	Replay      bool   `json:"replay"`
+	RecordID       string `json:"record_id"`
+	Inbox          string `json:"inbox"`
+	RequesterInbox string `json:"requester_inbox"`
+	Assignment     string `json:"assignment_id"`
+	Subbeat        string `json:"subbeat"`
+	Round          int    `json:"round"`
+	WakeID         string `json:"wake_id,omitempty"`
+	CommittedAt    string `json:"committed_at,omitempty"`
+	Replay         bool   `json:"replay"`
 }
 
 // SubbeatResearchOutcome is the sourced final recommendation returned to the
@@ -145,10 +134,8 @@ func (rt *Runtime) ensureResearchSubbeatDeskAgent(ctx context.Context, ownerID, 
 	return agent, nil
 }
 
-// AssignSubbeatResearch commits one explicit typed host assignment to the
-// persistent Research desk keyed by assignment.Subbeat. The host assignment is
-// host-authored (no model probability), addressed from the subbeat's scoped
-// host inbox, and wakes the desk without creating any story document.
+// AssignSubbeatResearch records the admitter's typed pre-story Cast.
+// Each assignment has its own idempotence key and pending obligation.
 func (rt *Runtime) AssignSubbeatResearch(ctx context.Context, ownerID, computerID string, assignment types.ResearchSubbeatAssignment) (SubbeatResearchReceipt, error) {
 	return rt.assignSubbeatResearchWithEvidence(ctx, ownerID, computerID, assignment, nil, nil)
 }
@@ -171,9 +158,9 @@ func (rt *Runtime) assignSubbeatResearchWithEvidence(ctx context.Context, ownerI
 		return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research assignment: %w", err)
 	}
 	deskID := deskmanifest.ResearchSubbeatInbox(slug)
-	hostInbox := deskmanifest.ResearchSubbeatHostInbox(slug)
+	requester := deskmanifest.AdmitterInbox(ownerID)
 	recordID := types.SubbeatResearchAssignmentRecordID(slug, assignment.AssignmentID)
-	receipt := SubbeatResearchReceipt{RecordID: recordID, Inbox: deskID, HostInbox: hostInbox, Assignment: assignment.AssignmentID, Subbeat: slug}
+	receipt := SubbeatResearchReceipt{RecordID: recordID, Inbox: deskID, RequesterInbox: requester, Assignment: assignment.AssignmentID, Subbeat: slug}
 
 	if _, err := rt.ensureResearchSubbeatDeskAgent(ctx, ownerID, computerID, deskID); err != nil {
 		return SubbeatResearchReceipt{}, err
@@ -183,74 +170,12 @@ func (rt *Runtime) assignSubbeatResearchWithEvidence(ctx context.Context, ownerI
 		if !ok || !sameSubbeatAssignment(stored, assignment) {
 			return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s", ErrSubbeatResearchAssignmentConflict, assignment.AssignmentID)
 		}
-		// Crash-recovery determinism: if the subbeat desk already committed a
-		// final report to its scoped host inbox before a crash interrupted the
-		// inbox_record wake, drain any unread host-inbox records now (without
-		// re-entering routeTouchedEvents, because Capture Router may already
-		// hold routerGuardFor on this goroutine) and propagate drain/read
-		// errors so the caller retries cleanly instead of stranding the report.
-		head, hErr := rt.store.InboxHead(withKernelReader(ctx), ownerID, computerID, hostInbox)
-		if hErr != nil {
-			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: replay check head %s: %w", hostInbox, hErr)
-		}
-		cur, cErr := rt.store.ReaderCursor(withKernelReader(ctx), ownerID, computerID, hostInbox, hostInbox)
-		if cErr != nil {
-			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: replay check cursor %s: %w", hostInbox, cErr)
-		}
-		if head > cur {
-			if drainErr := rt.handleSubbeatResearchHostInbox(ctx, ownerID, computerID, hostInbox, false); drainErr != nil {
-				return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: replay drain %s: %w", hostInbox, drainErr)
-			}
-		}
 		receipt.Replay = true
 		receipt.Round = existing.Round
 		receipt.CommittedAt = existing.Provenance.CommittedAt
 		return receipt, nil
 	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: read assignment %s: %w", recordID, err)
-	}
-
-	conversation := types.InboxConversationID(hostInbox, deskID)
-	state, err := rt.store.ConversationState(ctx, ownerID, computerID, conversation)
-	if err != nil {
-		return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: conversation %s: %w", conversation, err)
-	}
-	if state.Open {
-		// A read host request can still be outstanding after a peer reply.
-		// An empty mailbox does not authorize a terminal disposition.
-		kctx := withKernelReader(ctx)
-		if _, activeErr := rt.latestActiveRunByAgent(kctx, ownerID, deskID); activeErr == nil {
-			return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
-		} else if !errors.Is(activeErr, store.ErrNotFound) {
-			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: active run check %s: %w", deskID, activeErr)
-		}
-		head, hErr := rt.store.InboxHead(kctx, ownerID, computerID, deskID)
-		if hErr != nil {
-			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: open-round head %s: %w", deskID, hErr)
-		}
-		cur, cErr := rt.store.ReaderCursor(kctx, ownerID, computerID, deskID, deskID)
-		if cErr != nil {
-			return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: open-round cursor %s: %w", deskID, cErr)
-		}
-		if head <= cur {
-			if pending, err := rt.subbeatHasPendingResumeWake(kctx, ownerID, computerID, deskID); err != nil {
-				return SubbeatResearchReceipt{}, err
-			} else if pending {
-				return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
-			}
-		}
-		if rt.DispatchActorActive() {
-			content, _ := json.Marshal(map[string]any{
-				"inbox":   deskID,
-				"re_wake": conversation,
-				"round":   state.Round,
-				"head":    head,
-			})
-			if dErr := rt.DispatchActor(ctx, ownerID, computerID, deskID, "inbox_record", string(content), "", ""); dErr != nil {
-				log.Printf("subbeat research: re-wake dispatch %s round %d head %d: %v", deskID, state.Round, head, dErr)
-			}
-		}
-		return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s round %d", ErrSubbeatResearchAssignmentOpen, deskID, state.Round)
 	}
 
 	raw, err := json.Marshal(assignment)
@@ -271,9 +196,9 @@ func (rt *Runtime) assignSubbeatResearchWithEvidence(ctx context.Context, ownerI
 		Cast:        &types.CommitmentCast{Captures: append([]string(nil), assignment.CaptureIDs...), EvidencePacket: packet, ResearchSubbeat: &assignment},
 		Prediction:  types.CommitmentPrediction{Hypothesis: assignment.Question},
 		WeightZero:  types.ResearchSubbeatWeightZero,
-		Provenance:  types.CommitmentProvenance{AgentID: types.ResearchSubbeatHostAgentID, Origin: types.OriginSystem, Labels: labels.Strings()},
+		Provenance:  types.CommitmentProvenance{AgentID: requester, Origin: types.OriginSystem, Labels: labels.Strings()},
 		EmitterKind: types.CommitmentEmitterAgent, ComputerID: computerID,
-		Inbox: deskID, SenderInbox: hostInbox, Addressee: deskID,
+		Inbox: deskID, SenderInbox: requester, Addressee: deskID,
 		SubjectRefs: subjectRefs,
 	}
 	req := types.CommitInboxRecordsRequest{OwnerID: ownerID, ComputerID: computerID, CommandID: "subbeat-research-assignment:" + recordID, Records: []types.CommitmentRecord{rec}}
@@ -283,6 +208,10 @@ func (rt *Runtime) assignSubbeatResearchWithEvidence(ctx context.Context, ownerI
 	}
 	req.CommandDigest = digest
 	committed, err := rt.store.CommitInboxRecords(ctx, req)
+	if errors.Is(err, store.ErrLifecycleCommandConflict) {
+		return SubbeatResearchReceipt{}, fmt.Errorf("%w: %s", ErrSubbeatResearchAssignmentConflict, assignment.AssignmentID)
+	}
+	receipt.Replay = committed.Replay
 	if err != nil {
 		return SubbeatResearchReceipt{}, fmt.Errorf("subbeat research: commit assignment: %w", err)
 	}
@@ -346,13 +275,13 @@ func researchSubbeatAssignmentBrief(recs []types.CommitmentRecord) (string, type
 		if !rec.IsCast() {
 			continue
 		}
-		subbeat, subOK := deskmanifest.ResearchSubbeatOfInbox(rec.Inbox)
+		_, subOK := deskmanifest.ResearchSubbeatOfInbox(rec.Inbox)
 		if !subOK {
 			continue
 		}
-		if rec.SenderInbox != deskmanifest.ResearchSubbeatHostInbox(subbeat) ||
+		if !deskmanifest.IsAdmitterInbox(rec.SenderInbox) ||
 			rec.Provenance.Origin != types.OriginSystem ||
-			rec.Provenance.AgentID != types.ResearchSubbeatHostAgentID {
+			rec.Provenance.AgentID != rec.SenderInbox {
 			continue
 		}
 		assignment, ok := researchSubbeatAssignmentOfRecord(rec)
@@ -389,20 +318,20 @@ func researchSubbeatAssignmentBrief(recs []types.CommitmentRecord) (string, type
 }
 
 func researchSubbeatConversationID(rec *types.RunRecord, inbox string, recs []types.CommitmentRecord) string {
-	if subbeat, ok := deskmanifest.ResearchSubbeatOfInbox(inbox); ok {
+	if deskmanifest.IsResearchSubbeatInbox(inbox) {
 		for _, r := range recs {
 			if r.IsCast() && strings.TrimSpace(r.ConversationID) != "" {
 				return strings.TrimSpace(r.ConversationID)
 			}
 		}
-		return types.InboxConversationID(deskmanifest.ResearchSubbeatHostInbox(subbeat), inbox)
+		return types.InboxConversationID(deskmanifest.AdmitterInbox(rec.OwnerID), inbox)
 	}
 	return types.InboxConversationID(deskmanifest.DocumentInbox(channelIDForRun(rec)), inbox)
 }
 
 // researchSubbeatHistoryBrief loads this subbeat Research desk's continuing
 // 3-cast (latest Pastcast / Nowcast / Forecast) and recent completed decisions
-// from its scoped host reply inbox so the desk retains its trajectory even
+// from its own committed reports so the desk retains its trajectory even
 // after its own inbox cursor advances or the computer restarts. Owner-private
 // records are skipped so private content never enters a subsequent public run.
 func (rt *Runtime) researchSubbeatHistoryBrief(ctx context.Context, ownerID, computerID, subbeat string) (string, types.LabelSet) {
@@ -413,9 +342,8 @@ func (rt *Runtime) researchSubbeatHistoryBrief(ctx context.Context, ownerID, com
 	if err != nil {
 		return "", nil
 	}
-	hostInbox := deskmanifest.ResearchSubbeatHostInbox(slug)
 	deskID := deskmanifest.ResearchSubbeatInbox(slug)
-	recs, _, err := rt.newestInboxRecords(withKernelReader(ctx), strings.TrimSpace(ownerID), strings.TrimSpace(computerID), hostInbox, 50)
+	recs, err := rt.subbeatReports(ctx, ownerID, computerID, slug)
 	if err != nil {
 		recs = nil
 	}
@@ -497,6 +425,17 @@ func (rt *Runtime) researchSubbeatHistoryBrief(ctx context.Context, ownerID, com
 	return strings.TrimSpace(b.String()), histLabels
 }
 
+func firstPendingAssignment(h types.ConversationHead) string {
+	var first string
+	var earliest int64
+	for id, seq := range h.PendingCasts {
+		if earliest == 0 || seq < earliest {
+			first, earliest = id, seq
+		}
+	}
+	return first
+}
+
 // researchSubbeatRelatedStoriesBrief runs the tri-modal published-story
 // retriever for the subbeat desk's current assignment (its question, event_id
 // and verified evidence packet) and renders the [Related stories (BM25 + graph
@@ -508,31 +447,25 @@ func (rt *Runtime) researchSubbeatRelatedStoriesBrief(ctx context.Context, owner
 	}
 	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
 	deskID := deskmanifest.ResearchSubbeatInbox(slug)
-	hostInbox := deskmanifest.ResearchSubbeatHostInbox(slug)
-	recs, _, err := rt.newestInboxRecords(withKernelReader(ctx), ownerID, computerID, deskID, 20)
-	if err != nil || len(recs) == 0 {
+	requester := deskmanifest.AdmitterInbox(ownerID)
+	ctx = withKernelReader(ctx)
+	head, err := rt.store.OpenRoundBetween(ctx, ownerID, computerID, requester, deskID)
+	if err != nil || head == nil {
 		return "", nil
 	}
-	var assignment *types.ResearchSubbeatAssignment
-	var opening *types.EvidencePacket
-	for i := len(recs) - 1; i >= 0; i-- {
-		rec := recs[i]
-		if !rec.IsCast() || rec.SenderInbox != hostInbox {
-			continue
-		}
-		a, ok := researchSubbeatAssignmentOfRecord(rec)
-		if !ok {
-			continue
-		}
-		assignment = &a
-		if rec.Cast != nil {
-			opening = rec.Cast.EvidencePacket
-		}
-		break
-	}
-	if assignment == nil {
+	id := firstPendingAssignment(*head)
+	if id == "" {
 		return "", nil
 	}
+	rec, err := rt.store.GetCommitmentRecord(ctx, ownerID, computerID, id)
+	if err != nil || rec == nil || !rec.IsCast() || rec.SenderInbox != requester || rec.Inbox != deskID || rec.Cast == nil {
+		return "", nil
+	}
+	a, ok := researchSubbeatAssignmentOfRecord(*rec)
+	if !ok {
+		return "", nil
+	}
+	assignment, opening := &a, rec.Cast.EvidencePacket
 	q := relatedStoryQuery{Limit: researchSubbeatRelatedMax}
 	var parts []string
 	seen := map[string]bool{}
@@ -621,6 +554,9 @@ func validateSubbeatPacketCitations(packet types.SourcePacket) error {
 		if strings.TrimSpace(src.Target.CaptureID) == "" && strings.TrimSpace(src.Target.URI) == "" {
 			return fmt.Errorf("source %q must name target.capture_id or target.uri", sid)
 		}
+		if sourceIDs[sid] {
+			return fmt.Errorf("duplicate source_id %q", sid)
+		}
 		sourceIDs[sid] = true
 	}
 	for i, claim := range packet.Claims {
@@ -638,7 +574,7 @@ func validateSubbeatPacketCitations(packet types.SourcePacket) error {
 
 // errSubbeatNoPublicCaptures marks a permanent fail-closed refusal when every
 // candidate capture for a subbeat Research recommendation is verified private,
-// revoked, or missing (never retries as a poison pill on the host inbox).
+// revoked, or missing (never retries as a poison pill on the admitter).
 var errSubbeatNoPublicCaptures = errors.New("no verified public captures available")
 
 // errSubbeatInvalidStoryTarget marks a permanent refusal when action "existing"
@@ -716,7 +652,10 @@ func (rt *Runtime) resolveLiveStoryTarget(ctx context.Context, ownerID, computer
 }
 
 func storyTargetError(err error) error {
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, errSubbeatInvalidStoryTarget) {
+	if errors.Is(err, store.ErrNotFound) && !errors.Is(err, errSubbeatInvalidStoryTarget) {
+		return fmt.Errorf(`%w: %w; use action "hold" if already covered, or "new" only for a genuinely distinct development`, errSubbeatInvalidStoryTarget, err)
+	}
+	if errors.Is(err, errSubbeatInvalidStoryTarget) {
 		return fmt.Errorf(`%w; use action "hold" if already covered, or "new" only for a genuinely distinct development`, err)
 	}
 	return err
@@ -785,39 +724,24 @@ func (r *rlmCallReduction) validatePeerSubbeatCast(ctx context.Context, rec *typ
 		return fmt.Errorf("peer subbeat Cast target %q must be a distinct research:subbeat:<slug>", toInbox)
 	}
 	ownerID, computerID := strings.TrimSpace(r.scope.OwnerID), strings.TrimSpace(r.scope.ComputerID)
-	hostInbox := deskmanifest.ResearchSubbeatHostInbox(fromSubbeat)
-	hostConv := types.InboxConversationID(hostInbox, deskID)
-	hostHead, err := rt.store.ConversationState(withKernelReader(ctx), ownerID, computerID, hostConv)
+	// Bind peer work to a pending assignment. Never let incoming peer work
+	// forward a request to a third desk, even when host work is also pending.
+	incomingOpen, err := rt.store.PendingRounds(withKernelReader(ctx), ownerID, computerID, deskID, false)
 	if err != nil {
-		return fmt.Errorf("peer subbeat Cast: load host round %s: %w", hostConv, err)
+		return fmt.Errorf("peer subbeat Cast: pending assignments: %w", err)
 	}
-	if !hostHead.Open || hostHead.RecipientInbox != deskID || hostHead.CasterInbox != hostInbox {
-		return fmt.Errorf("peer subbeat Cast refused: %s has no open host assignment round (hop depth is bounded to 1)", deskID)
-	}
-	hostRecs, err := rt.store.ConversationRecords(withKernelReader(ctx), ownerID, computerID, hostConv)
-	if err != nil {
-		return fmt.Errorf("peer subbeat Cast: load host assignment records %s: %w", hostConv, err)
-	}
-	hostAssignRecID := ""
-	for i := len(hostRecs) - 1; i >= 0; i-- {
-		if hostRecs[i].IsCast() && hostRecs[i].Round == hostHead.Round && hostRecs[i].SenderInbox == hostInbox {
-			hostAssignRecID = strings.TrimSpace(hostRecs[i].RecordID)
-			break
+	var hostAssignRecID string
+	for _, h := range incomingOpen {
+		if deskmanifest.IsResearchSubbeatInbox(h.CasterInbox) {
+			return fmt.Errorf("peer subbeat Cast refused: %s is answering an open peer round from %s (max hop depth 1)", deskID, h.CasterInbox)
 		}
+		if h.CasterInbox != deskmanifest.AdmitterInbox(ownerID) {
+			continue
+		}
+		hostAssignRecID = firstPendingAssignment(h)
 	}
 	if hostAssignRecID == "" {
-		return fmt.Errorf("peer subbeat Cast refused: %s open host round %d has no host assignment record", deskID, hostHead.Round)
-	}
-	// Block cycles authoritatively across all open conversations (no window):
-	// fail closed on store errors.
-	incomingOpen, err := rt.store.OpenRoundsAddressedTo(withKernelReader(ctx), ownerID, computerID, deskID)
-	if err != nil {
-		return fmt.Errorf("peer subbeat Cast: check open incoming rounds for %s: %w", deskID, err)
-	}
-	for _, head := range incomingOpen {
-		if head.Open && head.RecipientInbox == deskID && deskmanifest.IsResearchSubbeatInbox(head.CasterInbox) {
-			return fmt.Errorf("peer subbeat Cast refused: %s is answering an open peer round from %s (max hop depth 1)", deskID, head.CasterInbox)
-		}
+		return fmt.Errorf("peer subbeat Cast refused: %s has no open host assignment round (hop depth is bounded to 1)", deskID)
 	}
 	// Enforce per-host-round budget across all cells and runs via ParentID.
 	committedInRound, err := rt.store.CountSentCastsByParent(withKernelReader(ctx), ownerID, computerID, deskID, hostAssignRecID)
@@ -834,7 +758,7 @@ func (r *rlmCallReduction) validatePeerSubbeatCast(ctx context.Context, rec *typ
 }
 
 // bindResearchSubbeatReply validates and links a subbeat Research desk's reply
-// before it commits. A reply to its own host inbox must carry a sourced final
+// before it commits. A reply to the admitter must carry a sourced final
 // recommendation matched to the open host assignment. A reply to a peer
 // subbeat desk must be a sourced ReportPacket closing an open peer Cast round.
 func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *types.CommitmentRecord, toInbox string, in yaegikernel.StagedIntent, head types.ConversationHead) error {
@@ -847,12 +771,12 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 	if !ok {
 		return nil
 	}
-	hostInbox := deskmanifest.ResearchSubbeatHostInbox(subbeat)
+	requester := deskmanifest.AdmitterInbox(r.scope.OwnerID)
 	toInbox = strings.TrimSpace(toInbox)
-	if toInbox != hostInbox {
+	if toInbox != requester {
 		peerSubbeat, peerOK := deskmanifest.ResearchSubbeatOfInbox(toInbox)
 		if !peerOK || peerSubbeat == subbeat {
-			return fmt.Errorf("subbeat research reply must return to its scoped host inbox %s or a peer subbeat desk, not %s", hostInbox, toInbox)
+			return fmt.Errorf("subbeat research reply must return to its requester %s or a peer subbeat desk, not %s", requester, toInbox)
 		}
 		if rec.Report == nil {
 			return nil
@@ -873,6 +797,20 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 		conversation := types.InboxConversationID(deskID, toInbox)
 		if !head.Open || head.RecipientInbox != deskID || head.CasterInbox != toInbox {
 			return fmt.Errorf("peer subbeat research reply has no open peer round in %s", conversation)
+		}
+		if packet.Recommendation != nil {
+			return fmt.Errorf("peer replies cannot recommend story admission")
+		}
+		if rec.Final {
+			rec.ParentID = packet.ReplyTo
+			if rec.ParentID == "" && len(head.PendingCasts) == 1 {
+				for id := range head.PendingCasts {
+					rec.ParentID = id
+				}
+			}
+			if rec.ParentID == "" {
+				return fmt.Errorf("peer reply needs reply_to naming the Cast record")
+			}
 		}
 		rec.Round = head.Round
 		if len(rec.Report.Sources) == 0 {
@@ -924,16 +862,16 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 	if err != nil || assignmentRec == nil {
 		return fmt.Errorf("final subbeat research reply assignment %q does not match an existing host assignment", recommendation.AssignmentID)
 	}
-	if !assignmentRec.IsCast() || assignmentRec.Inbox != deskID || assignmentRec.SenderInbox != hostInbox ||
-		assignmentRec.Provenance.Origin != types.OriginSystem || assignmentRec.Provenance.AgentID != types.ResearchSubbeatHostAgentID {
+	if !assignmentRec.IsCast() || assignmentRec.Inbox != deskID || assignmentRec.SenderInbox != requester ||
+		assignmentRec.Provenance.Origin != types.OriginSystem || assignmentRec.Provenance.AgentID != requester {
 		return fmt.Errorf("final subbeat research reply assignment %q is not this desk's host assignment", recommendation.AssignmentID)
 	}
 	assignment, ok := researchSubbeatAssignmentOfRecord(*assignmentRec)
 	if !ok || assignment.AssignmentID != recommendation.AssignmentID || assignment.Subbeat != subbeat {
 		return fmt.Errorf("final subbeat research reply recommendation does not match assignment %q", recommendation.AssignmentID)
 	}
-	conversation := types.InboxConversationID(deskID, hostInbox)
-	if !head.Open || head.RecipientInbox != deskID || head.CasterInbox != hostInbox {
+	conversation := types.InboxConversationID(deskID, requester)
+	if !head.Open || head.RecipientInbox != deskID || head.CasterInbox != requester {
 		return fmt.Errorf("final subbeat research reply has no open subbeat assignment round in %s", conversation)
 	}
 	if assignmentRec.ConversationID != conversation || assignmentRec.Round == 0 || assignmentRec.Round != head.Round {
@@ -950,7 +888,7 @@ func (r *rlmCallReduction) bindResearchSubbeatReply(ctx context.Context, rec *ty
 }
 
 // ResearchSubbeatOutcome returns the newest sourced final recommendation
-// returned to the host for one subbeat assignment.
+// returned to the requester for one subbeat assignment.
 func (rt *Runtime) ResearchSubbeatOutcome(ctx context.Context, ownerID, computerID, subbeat, assignmentID string) (*SubbeatResearchOutcome, bool, error) {
 	if rt == nil || rt.store == nil {
 		return nil, false, fmt.Errorf("subbeat research: runtime store unavailable")
@@ -964,8 +902,16 @@ func (rt *Runtime) ResearchSubbeatOutcome(ctx context.Context, ownerID, computer
 		return nil, false, fmt.Errorf("subbeat research: assignment_id is required")
 	}
 	deskID := deskmanifest.ResearchSubbeatInbox(slug)
-	hostInbox := deskmanifest.ResearchSubbeatHostInbox(slug)
-	conversation := types.InboxConversationID(hostInbox, deskID)
+	requester := deskmanifest.AdmitterInbox(ownerID)
+	// Pre-cutover assignments retain their original conversation on tape.
+	assignment, err := rt.store.GetCommitmentRecord(ctx, ownerID, computerID, types.SubbeatResearchAssignmentRecordID(slug, assignmentID))
+	if err != nil {
+		return nil, false, err
+	}
+	if assignment != nil && assignment.SenderInbox == deskmanifest.ResearchSubbeatHostInbox(slug) {
+		requester = assignment.SenderInbox
+	}
+	conversation := types.InboxConversationID(requester, deskID)
 	records, err := rt.store.ConversationRecords(ctx, strings.TrimSpace(ownerID), strings.TrimSpace(computerID), conversation)
 	if err != nil {
 		return nil, false, fmt.Errorf("subbeat research: read conversation %s: %w", conversation, err)
@@ -973,7 +919,7 @@ func (rt *Runtime) ResearchSubbeatOutcome(ctx context.Context, ownerID, computer
 	var chosen *types.CommitmentRecord
 	for i := range records {
 		rec := records[i]
-		if !rec.Final || rec.SenderInbox != deskID || rec.Inbox != hostInbox || rec.Report == nil || rec.Report.Recommendation == nil {
+		if !rec.Final || rec.SenderInbox != deskID || rec.Inbox != requester || rec.Report == nil || rec.Report.Recommendation == nil {
 			continue
 		}
 		recommendation := types.NormalizeResearchSubbeatRecommendation(*rec.Report.Recommendation)
@@ -1062,162 +1008,10 @@ func isSubbeatRouterBoilerplateObjective(obj string) bool {
 	return trimmed == subbeatRouterInvestigateQuestion || strings.HasPrefix(trimmed, subbeatRouterUpdateQuestionPrefix)
 }
 
-// HandleSubbeatResearchHostInbox processes unread final sourced reports
-// committed to research-host:<slug>. Only a validated recommendation matched
-// to an existing host assignment may open or feed a Texture story.
-func (rt *Runtime) HandleSubbeatResearchHostInbox(ctx context.Context, ownerID, computerID, hostInbox string) error {
-	return rt.handleSubbeatResearchHostInbox(ctx, ownerID, computerID, hostInbox, true)
-}
-
-func (rt *Runtime) handleSubbeatResearchHostInbox(ctx context.Context, ownerID, computerID, hostInbox string, drainRetries bool) error {
-	if rt == nil || rt.store == nil {
-		return fmt.Errorf("subbeat research host inbox: runtime store unavailable")
-	}
-	ownerID, computerID = strings.TrimSpace(ownerID), strings.TrimSpace(computerID)
-	hostInbox = strings.TrimSpace(hostInbox)
-	slug, ok := deskmanifest.ResearchSubbeatOfHostInbox(hostInbox)
-	if !ok {
-		return fmt.Errorf("subbeat research host inbox: %q is not a scoped host inbox", hostInbox)
-	}
-	deskID := deskmanifest.ResearchSubbeatInbox(slug)
-	after, err := rt.store.ReaderCursor(withKernelReader(ctx), ownerID, computerID, hostInbox, hostInbox)
-	if err != nil {
-		return fmt.Errorf("subbeat research host inbox: read cursor %s: %w", hostInbox, err)
-	}
-	head, err := rt.store.InboxHead(withKernelReader(ctx), ownerID, computerID, hostInbox)
-	if err != nil {
-		return fmt.Errorf("subbeat research host inbox: read head %s: %w", hostInbox, err)
-	}
-	if head <= after {
-		return nil
-	}
-	const hostInboxBatch = 64
-	const hostInboxMaxBatches = 16
-	advancedAny := false
-	for batch := 0; batch < hostInboxMaxBatches && after < head; batch++ {
-		through := after + hostInboxBatch
-		if through > head {
-			through = head
-		}
-		recs, err := rt.store.ListInboxRecords(withKernelReader(ctx), ownerID, computerID, hostInbox, after, through)
-		if err != nil {
-			return fmt.Errorf("subbeat research host inbox: list %s: %w", hostInbox, err)
-		}
-		var observations captureOutcomes
-		lastSeq := through
-		for _, rec := range recs {
-			if rec.InboxSeq > lastSeq {
-				lastSeq = rec.InboxSeq
-			}
-			if !rec.Final || rec.SenderInbox != deskID || rec.Report == nil || rec.Report.Recommendation == nil {
-				continue
-			}
-			recommendation := types.NormalizeResearchSubbeatRecommendation(*rec.Report.Recommendation)
-			if recommendation.Subbeat != slug {
-				continue
-			}
-			if err := types.ValidateResearchSubbeatRecommendation(recommendation); err != nil {
-				log.Printf("subbeat research host: ignoring invalid recommendation in %s: %v", rec.RecordID, err)
-				continue
-			}
-			assignmentRecID := types.SubbeatResearchAssignmentRecordID(slug, recommendation.AssignmentID)
-			assignmentRec, err := rt.store.GetCommitmentRecord(withKernelReader(ctx), ownerID, computerID, assignmentRecID)
-			if err != nil {
-				if errors.Is(err, store.ErrNotFound) {
-					log.Printf("subbeat research host: ignoring unmatched recommendation %s (%v)", recommendation.AssignmentID, err)
-					continue
-				}
-				return fmt.Errorf("subbeat research host: load assignment %s: %w", assignmentRecID, err)
-			}
-			if assignmentRec == nil || !assignmentRec.IsCast() || assignmentRec.Inbox != deskID || assignmentRec.SenderInbox != hostInbox ||
-				assignmentRec.Provenance.Origin != types.OriginSystem || assignmentRec.Provenance.AgentID != types.ResearchSubbeatHostAgentID {
-				log.Printf("subbeat research host: ignoring mismatched assignment record %s", recommendation.AssignmentID)
-				continue
-			}
-			assignment, aok := researchSubbeatAssignmentOfRecord(*assignmentRec)
-			if !aok || assignment.AssignmentID != recommendation.AssignmentID || assignment.Subbeat != slug {
-				continue
-			}
-			if err := rt.commitSubbeatClaims(ctx, ownerID, computerID, &rec); err != nil {
-				return fmt.Errorf("subbeat host attribution: %w", err)
-			}
-			if err := rt.applySubbeatResearchRecommendation(ctx, ownerID, computerID, slug, *assignmentRec, assignment, rec, recommendation); err != nil {
-				return fmt.Errorf("subbeat research host: apply %s (%s): %w", recommendation.AssignmentID, recommendation.Action, err)
-			}
-			if err := rt.observeCaptureAction(ctx, ownerID, computerID, assignment, rec, recommendation, &observations); err != nil {
-				return fmt.Errorf("capture outcome: %w", err)
-			}
-		}
-		if lastSeq > after {
-			curReq := types.CommitInboxRecordsRequest{
-				OwnerID:    ownerID,
-				ComputerID: computerID,
-				CommandID:  fmt.Sprintf("subbeat-host-cursor:%s:%d", slug, lastSeq),
-				Cursor:     &types.InboxCursorAdvance{ReaderAgentID: hostInbox, Inbox: hostInbox, ExpectedSeq: after, Seq: lastSeq},
-			}
-			// Commit the entire measured batch with the Research cursor. A replay
-			// cannot double count outcomes or lose the Capture wake.
-			if m := observations.metrics; m.Samples > 0 {
-				m.JevBrier /= float64(m.Samples)
-				if _, err := rt.ensureNewsDesk(ctx, ownerID, computerID, deskmanifest.CaptureInbox); err != nil {
-					return err
-				}
-				curReq.Records = []types.CommitmentRecord{captureAssignment(computerID, m, observations.cutoff)}
-			}
-			digest, err := store.ComputeCommitInboxRecordsDigest(curReq)
-			if err != nil {
-				return fmt.Errorf("subbeat research host inbox: digest cursor %s: %w", hostInbox, err)
-			}
-			curReq.CommandDigest = digest
-			if _, err := rt.store.CommitInboxRecords(objectgraph.WithWriter(ctx, objectgraph.WriterKernel), curReq); err != nil {
-				return fmt.Errorf("subbeat research host inbox: advance cursor %s: %w", hostInbox, err)
-			}
-			after = lastSeq
-			advancedAny = true
-		} else {
-			break
-		}
-	}
-	if drainRetries && advancedAny && rt.hasCaptureRouteRetries(ownerID, computerID) {
-		rt.routeTouchedEvents(ctx, ownerID, computerID, nil)
-	}
-	if after < head {
-		return fmt.Errorf("subbeat research host inbox %s: partial drain %d/%d (requeue remaining)", hostInbox, after, head)
-	}
-	return nil
-}
-
-func (rt *Runtime) applySubbeatResearchRecommendation(ctx context.Context, ownerID, computerID, slug string, assignmentRec types.CommitmentRecord, assignment types.ResearchSubbeatAssignment, reportRec types.CommitmentRecord, rec types.ResearchSubbeatRecommendation) error {
-	switch rec.Action {
-	case types.ResearchSubbeatActionHold:
-		log.Printf("subbeat research host: hold subbeat=%s assignment=%s reason=%q", slug, rec.AssignmentID, clipRunes(rec.Reason, 160))
-		return nil
-	case types.ResearchSubbeatActionNew:
-		_, _, err := rt.openStoryFromSubbeatResearch(ctx, ownerID, computerID, slug, assignmentRec, assignment, reportRec, rec)
-		if errors.Is(err, errSubbeatNoPublicCaptures) {
-			// Permanent fail-closed refusal (revoked/private/missing captures):
-			// never open the story and never wedge the host inbox.
-			log.Printf("subbeat research host: skipping story open for assignment %s: %v", rec.AssignmentID, err)
-			return nil
-		}
-		return err
-	case types.ResearchSubbeatActionExisting:
-		_, err := rt.feedStoryFromSubbeatResearch(ctx, ownerID, computerID, slug, assignmentRec, assignment, reportRec, rec)
-		if errors.Is(err, store.ErrNotFound) || errors.Is(err, errSubbeatInvalidStoryTarget) || errors.Is(err, errSubbeatNoPublicCaptures) {
-			// Do not wedge the host inbox on a deleted/archived/non-story document or revoked/private captures.
-			log.Printf("subbeat research host: skipping existing story %s for assignment %s: %v", rec.StoryID, rec.AssignmentID, err)
-			return nil
-		}
-		return err
-	default:
-		return fmt.Errorf("unknown recommendation action %q", rec.Action)
-	}
-}
-
 // isPermanentCaptureShapeError reports whether a ReadCapture / lead-read error
 // reflects deterministic stored-record invalidity (missing, empty, truncated,
 // malformed, or stalled pagination) that will never heal on retry and must
-// fail closed without wedging the host inbox cursor.
+// fail closed without wedging the admission wake.
 func isPermanentCaptureShapeError(err error) bool {
 	if err == nil {
 		return false
@@ -1247,7 +1041,7 @@ func isPermanentCaptureShapeError(err error) bool {
 // record, unverified labels, owner-private) from transient read/timeout errors
 // so a temporary corpusd blip retries instead of permanently dropping a
 // researched story recommendation, while a permanently bad capture never
-// wedges the host inbox cursor.
+// wedges the admission wake.
 func (rt *Runtime) verifySubbeatPublicCapture(ctx context.Context, captureID string) (meta routerCaptureMeta, permanentRefusal bool, transientErr error) {
 	id := strings.TrimSpace(captureID)
 	if id == "" {
@@ -1326,7 +1120,7 @@ func (rt *Runtime) subbeatResearchEvidenceCaptures(ctx context.Context, assignme
 		meta, permRefusal, transientErr := rt.verifySubbeatPublicCapture(ctx, id)
 		if transientErr != nil {
 			// Retryable capture-store failure: abort apply without advancing
-			// the host inbox cursor so the recommendation is never dropped.
+			// the admission wake so the recommendation is never dropped.
 			return nil, nil, nil, transientErr
 		}
 		if permRefusal || !meta.Verified || !meta.Public {
@@ -1339,6 +1133,31 @@ func (rt *Runtime) subbeatResearchEvidenceCaptures(ctx context.Context, assignme
 	}
 	if len(verified) == 0 {
 		return nil, nil, nil, fmt.Errorf("%w (fail closed)", errSubbeatNoPublicCaptures)
+	}
+	// A public capture elsewhere in the assignment cannot vouch for
+	// a cited source that has since been revoked.
+	if reportRec.Report != nil {
+		verifiedSources := map[string]bool{}
+		for _, src := range reportRec.Report.Sources {
+			id := strings.TrimSpace(src.Target.CaptureID)
+			_, ok := verifiedMeta[id]
+			if id == "" {
+				for _, meta := range verifiedMeta {
+					if meta.URL != "" && meta.URL == strings.TrimSpace(src.Target.URI) {
+						ok = true
+						break
+					}
+				}
+			}
+			verifiedSources[strings.TrimSpace(src.SourceID)] = ok
+		}
+		for _, claim := range reportRec.Report.Claims {
+			for _, sid := range claim.Sources {
+				if !verifiedSources[strings.TrimSpace(sid)] {
+					return nil, nil, nil, fmt.Errorf("%w (unverified citation)", errSubbeatNoPublicCaptures)
+				}
+			}
+		}
 	}
 	return verified, verifiedMeta, labels, nil
 }
@@ -1418,16 +1237,27 @@ func filterVerifiedEvidencePacket(existing *types.EvidencePacket, assignment typ
 
 func (rt *Runtime) openStoryFromSubbeatResearch(ctx context.Context, ownerID, computerID, slug string, assignmentRec types.CommitmentRecord, assignment types.ResearchSubbeatAssignment, reportRec types.CommitmentRecord, rec types.ResearchSubbeatRecommendation) (string, bool, error) {
 	recordID := researchSubbeatOpenRecordPrefix + slug + ":" + assignment.AssignmentID
-	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
-		return "", false, nil
+	// Assignment and worker dispatch never take this lock. Serialize
+	// the live-event check and story commit with other router writers.
+	guard := rt.routerGuardFor(ownerID, computerID)
+	guard.Lock()
+	defer guard.Unlock()
+	for _, id := range []string{recordID, researchSubbeatFeedRecordPrefix + slug + ":" + assignment.AssignmentID} {
+		if exists, err := rt.store.CommitmentRecordExists(ctx, ownerID, computerID, id); err != nil || exists {
+			return "", false, err
+		}
 	}
 	// Host-side duplicate-open guard: if a live offerable story already exists
 	// for this assignment's event_id (opened by an earlier or sibling
 	// assignment, or by the Capture Router), feed that story instead of opening
 	// a duplicate.
 	if eventID := strings.TrimSpace(assignment.EventID); eventID != "" {
-		if existingDoc, ok := rt.liveOfferableStoryForEvent(ctx, ownerID, computerID, eventID); ok && existingDoc != "" {
-			log.Printf("subbeat research host: event %s already has live story %s; redirecting new recommendation for assignment %s to feed", eventID, existingDoc, assignment.AssignmentID)
+		existingDoc, err := rt.liveOfferableStoryForEvent(ctx, ownerID, computerID, eventID)
+		if err != nil {
+			return "", false, err
+		}
+		if existingDoc != "" {
+			log.Printf("subbeat admission: event %s already has live story %s; redirecting new recommendation for assignment %s to feed", eventID, existingDoc, assignment.AssignmentID)
 			redirected := rec
 			redirected.Action = types.ResearchSubbeatActionExisting
 			redirected.StoryID = existingDoc
@@ -1497,16 +1327,21 @@ func (rt *Runtime) openStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 // admitter-opened, no non-publish-auto private label) story opened for eventID
 // on this owner and computer. It scans the widened 168h local story horizon by
 // each story's opening Cast event_id, newest first.
-func (rt *Runtime) liveOfferableStoryForEvent(ctx context.Context, ownerID, computerID, eventID string) (string, bool) {
+func (rt *Runtime) liveOfferableStoryForEvent(ctx context.Context, ownerID, computerID, eventID string) (string, error) {
 	eventID = strings.TrimSpace(eventID)
 	if eventID == "" || rt == nil || rt.store == nil {
-		return "", false
+		return "", nil
 	}
 	ctx = withKernelReader(ctx)
 	found := ""
-	_ = rt.store.VisitRecentStoryDocuments(ctx, ownerID, computerID, time.Now().UTC().Add(-localStoryIndexHorizon), localStoryIndexPage, localStoryIndexLimit, func(story store.StoryDocument) bool {
+	var readErr error
+	scanErr := rt.store.VisitRecentStoryDocuments(ctx, ownerID, computerID, time.Now().UTC().Add(-localStoryIndexHorizon), localStoryIndexPage, localStoryIndexLimit, func(story store.StoryDocument) bool {
 		opening, ok, err := rt.storyOpeningIfOfferable(ctx, ownerID, computerID, story)
-		if err != nil || !ok {
+		if err != nil {
+			readErr = err
+			return false
+		}
+		if !ok {
 			return true
 		}
 		if strings.TrimSpace(opening.SubjectRefs["event_id"]) == eventID {
@@ -1515,7 +1350,7 @@ func (rt *Runtime) liveOfferableStoryForEvent(ctx context.Context, ownerID, comp
 		}
 		return true
 	})
-	return found, found != ""
+	return found, errors.Join(scanErr, readErr)
 }
 
 func (rt *Runtime) feedStoryFromSubbeatResearch(ctx context.Context, ownerID, computerID, slug string, assignmentRec types.CommitmentRecord, assignment types.ResearchSubbeatAssignment, reportRec types.CommitmentRecord, rec types.ResearchSubbeatRecommendation) (bool, error) {
@@ -1528,8 +1363,8 @@ func (rt *Runtime) feedStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 		return false, fmt.Errorf("verify existing story %s: %w", rawStoryID, err)
 	}
 	recordID := researchSubbeatFeedRecordPrefix + slug + ":" + assignment.AssignmentID
-	if rt.storyOpenRecordExists(ctx, ownerID, computerID, recordID) {
-		return false, nil
+	if exists, err := rt.store.CommitmentRecordExists(ctx, ownerID, computerID, recordID); err != nil || exists {
+		return false, err
 	}
 	captures, verifiedMeta, labels, err := rt.subbeatResearchEvidenceCaptures(ctx, assignment, reportRec)
 	if err != nil {

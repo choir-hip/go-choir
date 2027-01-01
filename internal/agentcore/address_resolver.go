@@ -163,10 +163,7 @@ func init() {
 		AdmitterSends: true, Senders: []string{types.TaskInboxDesk}})
 	// A job's inbox is the sender of its end record; no desk writes to it.
 	RegisterInboxClass(InboxClass{Name: jobInboxClass, Addressable: false})
-	// A subbeat Research desk returns its typed final recommendation to the
-	// scoped host inbox research-host:<subbeat>. Only that matching subbeat
-	// desk may address it; ResolveAddress enforces the exact subject match.
-	RegisterInboxClass(InboxClass{Name: deskmanifest.ResearchHostInboxDesk, Addressable: true, Senders: []string{deskmanifest.ResearcherName()}})
+
 }
 
 // assignmentHolder is the desk that holds the admission ledger (the
@@ -219,27 +216,19 @@ func ResolveAddress(fromAgentID, ownerID, toDesk string) (Route, error) {
 	if toName == deskmanifest.Beat || toName == deskmanifest.Front || deskmanifest.IsNewsroomHostInbox(to) {
 		return Route{}, fmt.Errorf("reserved newsroom inbox %s", to)
 	}
-	// Scoped subbeat Research routing: a subbeat Research desk may address
-	// its own host inbox research-host:<subbeat> OR a distinct peer subbeat
-	// Research desk research:subbeat:<peer> for four-stroke cross-subbeat
-	// coordination. It cannot address Texture, management, story research
-	// desks, itself, or another subbeat's host inbox.
-	if fromSubbeat, ok := deskmanifest.ResearchSubbeatOfInbox(strings.TrimSpace(fromAgentID)); ok {
-		host := deskmanifest.ResearchSubbeatHostInbox(fromSubbeat)
-		if to == host {
-			return Route{Inbox: host, OnRoute: true}, nil
+	// Research can reply to the scoped requester or coordinate with peers.
+	// The reducer binds each report to its exact pending Cast.
+	if fromSubbeat, ok := deskmanifest.ResearchSubbeatOfInbox(fromAgentID); ok {
+		if owner != "" && to == deskmanifest.AdmitterInbox(owner) {
+			return Route{Inbox: to, OnRoute: true}, nil
 		}
 		if toSubbeat, peerOK := deskmanifest.ResearchSubbeatOfInbox(to); peerOK {
 			if normPeer, err := normalizeResearchSubbeat(toSubbeat); err == nil && normPeer == toSubbeat && normPeer != fromSubbeat {
 				return Route{Inbox: deskmanifest.ResearchSubbeatInbox(normPeer), OnRoute: true}, nil
 			}
 		}
-		return Route{}, fmt.Errorf("%s is a subbeat research desk and may send only to its scoped host inbox %s or a peer research:subbeat:<slug>, not %q", fromAgentID, host, to)
+		return Route{}, fmt.Errorf("%s can only answer its requester or a distinct peer research:subbeat:<slug>", fromAgentID)
 	}
-	if toName == deskmanifest.ResearchHostInboxDesk {
-		return Route{}, fmt.Errorf("%q is a scoped subbeat host inbox; only its matching subbeat research desk may address it", to)
-	}
-
 	// Registered inbox classes (non-desk inboxes).
 	if class, ok := inboxClassOf(to, toName); ok {
 		if !class.Addressable {

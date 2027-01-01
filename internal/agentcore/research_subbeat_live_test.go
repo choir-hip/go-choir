@@ -105,10 +105,14 @@ func commitSubbeatFinalReportForTest(t *testing.T, rt *Runtime, owner, computer,
 	t.Helper()
 	ctx := context.Background()
 	desk := deskmanifest.ResearchSubbeatInbox(slug)
-	host := deskmanifest.ResearchSubbeatHostInbox(slug)
+	host := deskmanifest.AdmitterInbox(owner)
 	var extra types.SubbeatResearchReport
 	if len(proposals) > 0 {
 		extra = proposals[0]
+	}
+	citation := "d1"
+	if question, err := rt.store.GetCommitmentRecord(ctx, owner, computer, types.SubbeatResearchAssignmentRecordID(slug, assignmentID)); err == nil && question != nil && question.Cast != nil && len(question.Cast.Captures) > 0 {
+		citation = question.Cast.Captures[0]
 	}
 	packet, err := json.Marshal(map[string]any{
 		"attributed_claims": extra.AttributedClaims, "claim_settlements": extra.ClaimSettlements,
@@ -117,7 +121,7 @@ func commitSubbeatFinalReportForTest(t *testing.T, rt *Runtime, owner, computer,
 		"summary":          rec.Summary,
 		"recommendation":   rec,
 		"claims":           []map[string]any{{"claim_id": "c1", "text": "Independent sources confirm the development.", "source_ids": []string{"s1"}}},
-		"sources":          []map[string]any{{"source_id": "s1", "kind": "capture", "target": map[string]any{"capture_id": "d1", "title": "First report", "uri": "https://www.bbc.co.uk/news/1"}}},
+		"sources":          []map[string]any{{"source_id": "s1", "kind": "capture", "target": map[string]any{"capture_id": citation, "title": "First report", "uri": "https://www.bbc.co.uk/news/1"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +155,7 @@ func commitSubbeatFinalReportForTest(t *testing.T, rt *Runtime, owner, computer,
 	}
 }
 
-func TestSubbeatResearch_HostInboxAppliesVerifiedRecommendations(t *testing.T) {
+func TestSubbeatResearch_AdmitterAppliesVerifiedRecommendations(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("new opens story once and satisfies auto-publish source resolution", func(t *testing.T) {
@@ -186,13 +190,13 @@ func TestSubbeatResearch_HostInboxAppliesVerifiedRecommendations(t *testing.T) {
 				ForecastSummary: "Port authority casualty and closure figures expected within 6 hours.",
 			},
 		})
-		host := deskmanifest.ResearchSubbeatHostInbox("offbeats")
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)
+		host := deskmanifest.AdmitterInbox(owner)
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+			t.Fatalf("AdmitResearchReport: %v", err)
 		}
 		// Second call must be idempotent.
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox replay: %v", err)
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+			t.Fatalf("AdmitResearchReport replay: %v", err)
 		}
 		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
 		if err != nil {
@@ -247,9 +251,9 @@ func TestSubbeatResearch_HostInboxAppliesVerifiedRecommendations(t *testing.T) {
 		}, types.SubbeatResearchReport{AttributedClaims: []types.SubbeatAttributedClaim{{
 			SpeakerEntityID: "absent", SubjectEntityIDs: []string{"subject"}, SourceCaptureIDs: []string{"d1"}, Statement: "No matching speaker", DomainTag: "ports", StatedAt: time.Now().UTC(),
 		}}})
-		host := deskmanifest.ResearchSubbeatHostInbox("transport/ports")
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)
+		host := deskmanifest.AdmitterInbox(owner)
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+			t.Fatalf("AdmitResearchReport: %v", err)
 		}
 		after, err := rt.store.InboxHead(ctx, owner, computer, storyInbox)
 		if err != nil {
@@ -259,8 +263,8 @@ func TestSubbeatResearch_HostInboxAppliesVerifiedRecommendations(t *testing.T) {
 			t.Fatalf("story inbox head = %d, want %d", after, before+1)
 		}
 		// Replay does not double-feed.
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-			t.Fatalf("replay HandleSubbeatResearchHostInbox: %v", err)
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+			t.Fatalf("replay AdmitResearchReport: %v", err)
 		}
 		afterReplay, _ := rt.store.InboxHead(ctx, owner, computer, storyInbox)
 		if afterReplay != after {
@@ -285,9 +289,9 @@ func TestSubbeatResearch_HostInboxAppliesVerifiedRecommendations(t *testing.T) {
 			Reason:       "Routine punditry with no material development.",
 			Summary:      "Retained as background only.",
 		})
-		host := deskmanifest.ResearchSubbeatHostInbox("sports")
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)
+		host := deskmanifest.AdmitterInbox(owner)
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+			t.Fatalf("AdmitResearchReport: %v", err)
 		}
 		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
 		if err != nil {
@@ -359,7 +363,7 @@ func TestSubbeatResearch_PeerCrossSubbeatFourStrokeCoordination(t *testing.T) {
 	}
 
 	// Health cannot address Texture, management, itself, or India's host inbox.
-	for _, forbidden := range []string{"texture:doc-1", "management:" + owner, healthDesk, deskmanifest.ResearchSubbeatHostInbox("india")} {
+	for _, forbidden := range []string{"texture:doc-1", deskmanifest.AdmitterInbox("other"), healthDesk, "research-host:india"} {
 		if _, err := ResolveAddress(healthDesk, owner, forbidden); err == nil {
 			t.Fatalf("ResolveAddress(%s -> %s) succeeded, want refusal", healthDesk, forbidden)
 		}
@@ -530,7 +534,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		desk := deskmanifest.ResearchSubbeatInbox("health")
-		host := deskmanifest.ResearchSubbeatHostInbox("health")
+		host := deskmanifest.AdmitterInbox(owner)
 		rec := types.ResearchSubbeatRecommendation{
 			SchemaVersion: types.ResearchSubbeatRecommendationSchemaV1,
 			AssignmentID:  "asgn-bad-story",
@@ -564,9 +568,9 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 		}
 	})
 
-	t.Run("host inbox advances past seq 64 and history brief updates past seq 50", func(t *testing.T) {
+	t.Run("admitter receives over 64 records and the desk history includes the latest answer", func(t *testing.T) {
 		rt, owner, computer := eventRuntime(t, &eventJudge{})
-		host := deskmanifest.ResearchSubbeatHostInbox("health")
+		host := deskmanifest.AdmitterInbox(owner)
 		for i := 1; i <= 68; i++ {
 			id := fmt.Sprintf("asgn-seq-%02d", i)
 			if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
@@ -587,13 +591,13 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 					Nowcast: &types.CastFactor{Summary: "Latest nowcast marker " + id},
 				},
 			})
-			if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-				t.Fatalf("HandleSubbeatResearchHostInbox(%d): %v", i, err)
+			if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+				t.Fatalf("AdmitResearchReport(%d): %v", i, err)
 			}
 		}
-		cur, err := rt.store.ReaderCursor(ctx, owner, computer, host, host)
+		cur, err := rt.store.InboxHead(ctx, owner, computer, host)
 		if err != nil || cur != 68 {
-			t.Fatalf("host inbox cursor = %d (%v), want 68 (must advance past seq 64)", cur, err)
+			t.Fatalf("admitter inbox head = %d (%v), want 68 (must advance past seq 64)", cur, err)
 		}
 		history, _ := rt.researchSubbeatHistoryBrief(ctx, owner, computer, "health")
 		if !strings.Contains(history, "Latest nowcast marker asgn-seq-68") {
@@ -605,7 +609,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 		rt, owner, computer := eventRuntime(t, &eventJudge{})
 		sink := newRouterCaptureSink()
 		rt.researchDeps = &researchtools.Dependencies{Captures: sink}
-		host := deskmanifest.ResearchSubbeatHostInbox("health")
+		host := deskmanifest.AdmitterInbox(owner)
 		if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
 			AssignmentID: "asgn-a6",
 			Subbeat:      "health",
@@ -622,7 +626,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			MainPoint:    "UNTRUSTED_GUEST_MAINPOINT_MARKER",
 			Summary:      "UNTRUSTED_GUEST_SUMMARY_MARKER",
 		})
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
 			t.Fatal(err)
 		}
 		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
@@ -723,13 +727,13 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 		}
 	})
 
-	t.Run("revoked owner-private capture skips story open without wedging host inbox cursor", func(t *testing.T) {
+	t.Run("revoked owner-private capture skips story open without touching the requester cursor", func(t *testing.T) {
 		rt, owner, computer := eventRuntime(t, &eventJudge{})
 		sink := newRouterCaptureSink()
 		sink.labels["priv-only"] = []string{types.OwnerPrivateLabel("capture")}
 		sink.labels["d1"] = []string{types.OwnerPrivateLabel("capture")}
 		rt.researchDeps = &researchtools.Dependencies{Captures: sink}
-		host := deskmanifest.ResearchSubbeatHostInbox("health")
+		host := deskmanifest.AdmitterInbox(owner)
 		if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
 			AssignmentID: "asgn-priv-cursor", EventID: "event-private", Subbeat: "health", Question: "Private check", CaptureIDs: []string{"priv-only"},
 		}); err != nil {
@@ -739,23 +743,23 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			AssignmentID: "asgn-priv-cursor", Subbeat: "health", Action: types.ResearchSubbeatActionNew,
 			Title: "Private doc", MainPoint: "Should not open.",
 		})
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox wedged on private capture: %v", err)
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+			t.Fatalf("AdmitResearchReport wedged on private capture: %v", err)
 		}
 		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
 		if err != nil || len(docs) != 0 {
 			t.Fatalf("private capture opened %d stories (%v), want 0", len(docs), err)
 		}
 		cur, err := rt.store.ReaderCursor(ctx, owner, computer, host, host)
-		if err != nil || cur != 1 {
-			t.Fatalf("host cursor = %d (%v), want 1 (must advance past permanently private capture)", cur, err)
+		if err != nil || cur != 0 {
+			t.Fatalf("admission moved requester cursor %d (%v)", cur, err)
 		}
 		if head, err := rt.store.InboxHead(ctx, owner, computer, deskmanifest.CaptureInbox); err != nil || head != 0 {
 			t.Fatalf("skipped open produced Capture head %d, want 0 (err %v)", head, err)
 		}
 	})
 
-	t.Run("idempotent assignment replay drains unapplied host report after crash", func(t *testing.T) {
+	t.Run("admitter wake independently recovers a committed report", func(t *testing.T) {
 		rt, owner, computer := eventRuntime(t, &eventJudge{})
 		sink := newRouterCaptureSink()
 		rt.researchDeps = &researchtools.Dependencies{Captures: sink}
@@ -769,18 +773,21 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			AssignmentID: "asgn-crash-drain", Subbeat: "health", Action: types.ResearchSubbeatActionNew,
 			Title: "Post-crash researched story", MainPoint: "Confirmed reporting.",
 		})
-		// Simulate crash before HandleSubbeatResearchHostInbox ran: replay same assignment.
+		// Replay the assignment before the report wake reaches the admitter.
 		rec, err := rt.AssignSubbeatResearch(ctx, owner, computer, asgn)
 		if err != nil || !rec.Replay {
 			t.Fatalf("replay AssignSubbeatResearch = %+v, %v", rec, err)
 		}
+		if err := admitLatestForTest(ctx, rt, owner, computer, rec.RequesterInbox); err != nil {
+			t.Fatal(err)
+		}
 		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
 		if err != nil || len(docs) != 1 {
-			t.Fatalf("docs after replay drain = %d (%v), want 1", len(docs), err)
+			t.Fatalf("docs after admission = %d (%v), want 1", len(docs), err)
 		}
 	})
 
-	t.Run("replay drain under routerGuard with queued retries does not self-deadlock", func(t *testing.T) {
+	t.Run("assignment replay never runs admission under routerGuard", func(t *testing.T) {
 		rt, owner, computer := eventRuntime(t, &eventJudge{})
 		sink := newRouterCaptureSink()
 		rt.researchDeps = &researchtools.Dependencies{Captures: sink}
@@ -794,20 +801,8 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			AssignmentID: "asgn-no-deadlock", Subbeat: "health", Action: types.ResearchSubbeatActionNew,
 			Title: "Deadlock regression story", MainPoint: "Confirmed.",
 		})
-		// Queue a capture-route retry AND hold routerGuardFor on this goroutine
-		// (the exact call stack when routeTouchedEvents replays an assignment).
+		// A retry can arrive while the router holds its own guard.
 		rt.queueCaptureRouteRetry(owner, computer, eventShadowView{EventID: "ev-queued-retry"})
-		guard := rt.routerGuardFor(owner, computer)
-		guard.Lock()
-		done := make(chan error, 1)
-		go func() {
-			// Run replay inside a separate goroutine ONLY to enforce a timeout if broken;
-			// to reproduce same-goroutine deadlock, lock inside the goroutine instead.
-			done <- nil
-		}()
-		<-done
-		guard.Unlock()
-
 		replayed := make(chan error, 1)
 		go func() {
 			g := rt.routerGuardFor(owner, computer)
@@ -822,7 +817,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 				t.Fatalf("replay under routerGuard failed: %v", err)
 			}
 		case <-time.After(3 * time.Second):
-			t.Fatal("self-deadlock on routerGuardFor during replay drain")
+			t.Fatal("self-deadlock on routerGuardFor during assignment replay")
 		}
 	})
 
@@ -854,7 +849,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 		}
 		if _, err := rt.assignSubbeatResearchWithEvidence(ctx, owner, computer, types.ResearchSubbeatAssignment{
 			AssignmentID: "asgn-leak-check", Subbeat: "health", Question: "Check packet filtering",
-			EventID: "ev-leak-check", CaptureIDs: []string{"cap-revoked", "cap-pub"},
+			EventID: "ev-leak-check", CaptureIDs: []string{"cap-pub", "cap-revoked"},
 		}, stalePacket, types.NewLabelSet(types.LabelWorldUntrusted, types.OwnerPrivateLabel("capture"))); err != nil {
 			t.Fatal(err)
 		}
@@ -864,9 +859,9 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			AssignmentID: "asgn-leak-check", Subbeat: "health", Action: types.ResearchSubbeatActionNew,
 			Title: "Public harbor story", MainPoint: "Confirmed from public capture.",
 		})
-		host := deskmanifest.ResearchSubbeatHostInbox("health")
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox: %v", err)
+		host := deskmanifest.AdmitterInbox(owner)
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+			t.Fatalf("AdmitResearchReport: %v", err)
 		}
 		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
 		if err != nil || len(docs) != 1 {
@@ -917,7 +912,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 			desk := deskmanifest.ResearchSubbeatInbox("health")
-			host := deskmanifest.ResearchSubbeatHostInbox("health")
+			host := deskmanifest.AdmitterInbox(owner)
 			rec := types.ResearchSubbeatRecommendation{
 				SchemaVersion: types.ResearchSubbeatRecommendationSchemaV1,
 				AssignmentID:  asgnID, Subbeat: "health",
@@ -945,18 +940,18 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			commitSubbeatFinalReportForTest(t, rt, owner, computer, "health", asgnID, types.ResearchSubbeatRecommendation{
 				AssignmentID: asgnID, Subbeat: "health", Action: types.ResearchSubbeatActionHold, Reason: "Not a live story.",
 			})
-			if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
+			if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
 				t.Fatal(err)
 			}
 		}
 	})
 
-	t.Run("transient ReadCapture timeout retries without advancing host cursor or dropping story", func(t *testing.T) {
+	t.Run("transient ReadCapture timeout retries without advancing the requester cursor or dropping the story", func(t *testing.T) {
 		rt, owner, computer := eventRuntime(t, &eventJudge{})
 		baseSink := newRouterCaptureSink()
 		flaky := &transientFailCaptureSink{CaptureSink: baseSink, failID: "d1", err: context.DeadlineExceeded}
 		rt.researchDeps = &researchtools.Dependencies{Captures: flaky}
-		host := deskmanifest.ResearchSubbeatHostInbox("health")
+		host := deskmanifest.AdmitterInbox(owner)
 		if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
 			AssignmentID: "asgn-transient-1", Subbeat: "health", Question: "Transient timeout check", CaptureIDs: []string{"d1"},
 		}); err != nil {
@@ -967,7 +962,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			Title: "Story survives transient capture timeout", MainPoint: "Confirmed.",
 		})
 		// First host-inbox drain hits transient DeadlineExceeded -> must return error AND leave cursor at 0!
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err == nil {
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err == nil {
 			t.Fatal("expected retryable error on transient ReadCapture timeout, got nil")
 		}
 		cur, err := rt.store.ReaderCursor(ctx, owner, computer, host, host)
@@ -976,12 +971,12 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 		}
 		// Recover capture store -> second drain succeeds and opens the story!
 		flaky.err = nil
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-			t.Fatalf("HandleSubbeatResearchHostInbox after recovery: %v", err)
+		if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+			t.Fatalf("AdmitResearchReport after recovery: %v", err)
 		}
 		cur, _ = rt.store.ReaderCursor(ctx, owner, computer, host, host)
-		if cur != 1 {
-			t.Fatalf("cursor after recovery = %d, want 1", cur)
+		if cur != 0 {
+			t.Fatalf("admission moved requester cursor to %d", cur)
 		}
 		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
 		if err != nil || len(docs) != 1 {
@@ -1013,7 +1008,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 			AssignmentID: "asgn-redacted", Subbeat: "health", Action: types.ResearchSubbeatActionNew,
 			Title: "Story title", MainPoint: "Main point.",
 		})
-		if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, deskmanifest.ResearchSubbeatHostInbox("health")); err != nil {
+		if err := admitLatestForTest(ctx, rt, owner, computer, deskmanifest.AdmitterInbox(owner)); err != nil {
 			t.Fatal(err)
 		}
 		docs, err := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
@@ -1027,7 +1022,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 		}
 	})
 
-	t.Run("permanent malformed capture lead and invalid capture id fail closed without wedging host cursor", func(t *testing.T) {
+	t.Run("permanent malformed capture lead and invalid capture id fail closed without retrying the admission wake", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			err  error
@@ -1042,7 +1037,7 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 				baseSink := newRouterCaptureSink()
 				bad := &transientFailCaptureSink{CaptureSink: baseSink, failID: "d1", err: tc.err}
 				rt.researchDeps = &researchtools.Dependencies{Captures: bad}
-				host := deskmanifest.ResearchSubbeatHostInbox("health")
+				host := deskmanifest.AdmitterInbox(owner)
 				if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
 					AssignmentID: "asgn-perm-" + tc.name, Subbeat: "health", Question: "Permanent error check", CaptureIDs: []string{"d1"},
 				}); err != nil {
@@ -1052,12 +1047,12 @@ func TestSubbeatResearch_ReviewHardeningRegressions(t *testing.T) {
 					AssignmentID: "asgn-perm-" + tc.name, Subbeat: "health", Action: types.ResearchSubbeatActionNew,
 					Title: "Bad source", MainPoint: "Should fail closed.",
 				})
-				if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
+				if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
 					t.Fatalf("%s wedged host inbox: %v", tc.name, err)
 				}
 				cur, _ := rt.store.ReaderCursor(ctx, owner, computer, host, host)
-				if cur != 1 {
-					t.Fatalf("%s host cursor = %d, want 1", tc.name, cur)
+				if cur != 0 {
+					t.Fatalf("%s admission moved requester cursor to %d", tc.name, cur)
 				}
 				docs, _ := rt.store.ListStoryDocuments(ctx, owner, computer, time.Time{}, "", 0)
 				if len(docs) != 0 {
@@ -1083,7 +1078,7 @@ func (s *transientFailCaptureSink) ReadCapture(ctx context.Context, captureID st
 
 // drainSubbeatResearchForTest simulates subbeat Research completing any open
 // host assignments (recommending "existing" when CandidateStoryID is set and
-// "new" otherwise) and runs HandleSubbeatResearchHostInbox until no open rounds
+// "new" otherwise) and runs AdmitResearchReport until no open rounds
 // or queued Capture Router retries remain. Used by downstream story-cluster and
 // corroboration tests that exercise the full Capture -> Research -> Texture loop.
 func drainSubbeatResearchForTest(t *testing.T, rt *Runtime, owner, computer string, slugs ...string) int {
@@ -1097,7 +1092,7 @@ func drainSubbeatResearchForTest(t *testing.T, rt *Runtime, owner, computer stri
 		progressed := false
 		for _, slug := range slugs {
 			desk := deskmanifest.ResearchSubbeatInbox(slug)
-			host := deskmanifest.ResearchSubbeatHostInbox(slug)
+			host := deskmanifest.AdmitterInbox(owner)
 			conv := types.InboxConversationID(host, desk)
 			state, err := rt.store.ConversationState(ctx, owner, computer, conv)
 			if err != nil || !state.Open || state.RecipientInbox != desk {
@@ -1110,7 +1105,7 @@ func drainSubbeatResearchForTest(t *testing.T, rt *Runtime, owner, computer stri
 			var openAssignment *types.ResearchSubbeatAssignment
 			var openPacket *types.EvidencePacket
 			for i := len(recs) - 1; i >= 0; i-- {
-				if recs[i].Round == state.Round && recs[i].IsCast() {
+				if state.PendingCasts[recs[i].RecordID] > 0 && recs[i].IsCast() {
 					if a, ok := researchSubbeatAssignmentOfRecord(recs[i]); ok {
 						openAssignment = &a
 						if recs[i].Cast != nil {
@@ -1166,8 +1161,8 @@ func drainSubbeatResearchForTest(t *testing.T, rt *Runtime, owner, computer stri
 				rec.MainPoint = "Verified independent reporting."
 			}
 			commitSubbeatFinalReportForTest(t, rt, owner, computer, slug, openAssignment.AssignmentID, rec)
-			if err := rt.HandleSubbeatResearchHostInbox(ctx, owner, computer, host); err != nil {
-				t.Fatalf("HandleSubbeatResearchHostInbox(%s): %v", slug, err)
+			if err := admitLatestForTest(ctx, rt, owner, computer, host); err != nil {
+				t.Fatalf("AdmitResearchReport(%s): %v", slug, err)
 			}
 			completed++
 			progressed = true
@@ -1177,4 +1172,92 @@ func drainSubbeatResearchForTest(t *testing.T, rt *Runtime, owner, computer stri
 		}
 	}
 	return completed
+}
+
+func admitLatestForTest(ctx context.Context, rt *Runtime, o, c, inbox string) error {
+	head, err := rt.store.InboxHead(ctx, o, c, inbox)
+	if err != nil {
+		return err
+	}
+	recs, err := rt.store.ListInboxRecords(ctx, o, c, inbox, head-1, head)
+	if err != nil || len(recs) != 1 {
+		return fmt.Errorf("no report: %v", err)
+	}
+	return rt.AdmitResearchReport(ctx, o, c, recs[0].RecordID)
+}
+
+func TestSubbeatLegacyThreeCastRead(t *testing.T) {
+	rt, o, c := eventRuntime(t, nil)
+	desk := deskmanifest.ResearchSubbeatInbox("sports")
+	legacy := deskmanifest.ResearchSubbeatHostInbox("sports")
+	cast := unreadCastRecord("legacy", legacy, desk, time.Now())
+	if _, err := commitUnreadCast(t, rt.store, o, c, "ask", nil, cast); err != nil {
+		t.Fatal(err)
+	}
+	rep := types.CommitmentRecord{SchemaID: types.CommitmentRecordSchemaV1, RecordID: "precutover", Kind: types.CommitmentKindReport, Final: true, ParentID: cast.RecordID, SenderInbox: desk, Inbox: legacy, EmitterKind: types.CommitmentEmitterAgent, Discrepancy: types.DiscrepancyUnresolved, Provenance: types.CommitmentProvenance{AgentID: desk}, Report: &types.CommitmentReport{StopReason: "completed", Recommendation: &types.ResearchSubbeatRecommendation{AssignmentID: "old", Subbeat: "sports", Action: "hold", Reason: "old", ThreeCast: &types.ThreeCast{Nowcast: &types.CastFactor{Summary: "legacy state"}}}}}
+	if _, err := commitUnreadCast(t, rt.store, o, c, "reply", &types.InboxCursorAdvance{ReaderAgentID: desk, Inbox: desk, Seq: 1}, rep); err != nil {
+		t.Fatal(err)
+	}
+	v, err := rt.readSubbeatResearchDeskCast(t.Context(), o, c, desk, "nowcast", "old", false)
+	if err != nil || !strings.Contains(string(mustCanonicalJSON(v)), "legacy state") {
+		t.Fatal(v, err)
+	}
+}
+
+func TestSubbeatCitationsRequireVerifiedEvidence(t *testing.T) {
+	rt, _, _ := eventRuntime(t, nil)
+	sink := newRouterCaptureSink()
+	sink.publicFallback = false
+	var pub sourcegraph.CaptureItem
+	pub.Title = "Public"
+	pub.URL = "https://news.example/a"
+	sink.items["public"] = pub
+	sink.labels["public"] = []string{types.LabelWorldUntrusted}
+	rt.researchDeps = &researchtools.Dependencies{Captures: sink}
+	report := types.CommitmentRecord{Report: &types.CommitmentReport{
+		Claims:  []types.ReportClaim{{Text: "claim", Sources: []string{"s"}}},
+		Sources: []types.CoagentPacketSource{{SourceID: "s", Target: types.CoagentPacketSourceTarget{CaptureID: "missing"}}},
+	}}
+	_, _, _, err := rt.subbeatResearchEvidenceCaptures(t.Context(), types.ResearchSubbeatAssignment{CaptureIDs: []string{"public"}}, report)
+	if !errors.Is(err, errSubbeatNoPublicCaptures) {
+		t.Fatal("a public bystander cannot verify a missing citation", err)
+	}
+}
+
+func TestSubbeatConcurrentAdmissionsOpenOnce(t *testing.T) {
+	rt, o, c := eventRuntime(t, &eventJudge{})
+	ctx := t.Context()
+	for _, id := range []string{"one", "two"} {
+		a := types.ResearchSubbeatAssignment{AssignmentID: id, EventID: "same-event", Subbeat: "transport/ports", Question: "Verify the harbor fire", CaptureIDs: []string{"d1"}}
+		if _, err := rt.AssignSubbeatResearch(ctx, o, c, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"two", "one"} {
+		commitSubbeatFinalReportForTest(t, rt, o, c, "transport/ports", id, types.ResearchSubbeatRecommendation{AssignmentID: id, Subbeat: "transport/ports", Action: types.ResearchSubbeatActionNew, Title: "Harbor fire", MainPoint: "Fire confirmed.", Summary: "Harbor fire confirmed."})
+	}
+	reports, err := rt.store.RecentResearchReports(ctx, o, c, deskmanifest.ResearchSubbeatInbox("transport/ports"))
+	if err != nil || len(reports) != 2 {
+		t.Fatal(len(reports), err)
+	}
+	done := make(chan error, 2)
+	for _, r := range reports {
+		go func() { done <- rt.AdmitResearchReport(ctx, o, c, r.RecordID) }()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if docs := storyDocs(t, rt, o, c); len(docs) != 1 {
+		t.Fatal("expected a single incident", len(docs))
+	}
+	for _, r := range reports {
+		if err := rt.AdmitResearchReport(ctx, o, c, r.RecordID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if issues, err := rt.store.VerifyInboxHeads(ctx, o, c); err != nil || len(issues) != 0 {
+		t.Fatal(issues, err)
+	}
 }

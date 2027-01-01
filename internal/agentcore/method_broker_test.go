@@ -23,10 +23,11 @@ import (
 // manifest, run label accumulator, durable store and actual boot sweep.
 type methodProvider struct {
 	provideriface.Provider
-	calls    atomic.Int32
-	both     chan struct{}
-	arrived  atomic.Int32
-	deadline time.Time
+	calls     atomic.Int32
+	helperRef string
+	both      chan struct{}
+	arrived   atomic.Int32
+	deadline  time.Time
 }
 
 func (p *methodProvider) CallWithTools(ctx context.Context, req provideriface.ToolLoopRequest) (*provideriface.ToolLoopResponse, error) {
@@ -42,6 +43,9 @@ func (p *methodProvider) CallWithTools(ctx context.Context, req provideriface.To
 	} else {
 		var source string
 		switch {
+		case strings.Contains(raw, "nested-pin-test"):
+			source = fmt.Sprintf(`r,e:=choir.Call(map[string]any{"method_ref":%q,"objective":"infer"})
+fmt.Println(r[0].Output,r[0].Error,e)`, p.helperRef)
 		case strings.Contains(raw, "slot-one"):
 			source = `r,e:=choir.Call(map[string]any{"objective":"slot-two"})
 fmt.Println(r,e)`
@@ -178,13 +182,13 @@ func TestMethodCallDecomposition(t *testing.T) {
 
 func TestMethodCallTaintAndRefusals(t *testing.T) {
 	f, ctx, p := methodFixture(t)
-	out := callTest(t, f, ctx, `[{"objective":"attempt-Wake"},{"objective":"attempt-Cast"},{"objective":"attempt-WriteV2"},{"objective":"bad","requested_grants":["unknown"]},{"objective":"bad","role":"admin"}]`)
-	for i, name := range []string{"Wake", "Cast", "WriteV2"} {
+	out := callTest(t, f, ctx, `[{"objective":"attempt-Wake"},{"objective":"attempt-Cast"},{"objective":"attempt-WriteV2"},{"objective":"attempt-SaveMethod"},{"objective":"bad","requested_grants":["unknown"]},{"objective":"bad","role":"admin"}]`)
+	for i, name := range []string{"Wake", "Cast", "WriteV2", "SaveMethod"} {
 		if !strings.Contains(out[i].Output, "choir has no "+name) {
 			t.Fatal(out[i])
 		}
 	}
-	if out[3].Error == "" || out[4].Error == "" {
+	if out[4].Error == "" || out[5].Error == "" {
 		t.Fatal(out)
 	}
 	nested := callTest(t, f, ctx, `[{"objective":"taint-test","role":"web"}]`)[0]

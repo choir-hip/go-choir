@@ -168,3 +168,41 @@ func (s *ChoirScope) bindMethod(grants []string) {
 	}
 	s.reissueHandle()
 }
+
+type SaveMethodRequest struct {
+	Name     string   `json:"name"`
+	Previous string   `json:"previous,omitempty"`
+	Prompt   string   `json:"prompt,omitempty"`
+	Exact    string   `json:"exact,omitempty"`
+	Grants   []string `json:"grants,omitempty"`
+}
+type ReadMethodRequest struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest,omitempty"`
+}
+
+func (s *ChoirScope) SaveMethod(name string, revision any) (types.DeskMethod, error) {
+	var p SaveMethodRequest
+	var out types.DeskMethod
+	if err := methodArg(revision, &p); err != nil {
+		return out, err
+	}
+	if p.Name != "" {
+		return out, fmt.Errorf("pass name separately")
+	}
+	p.Name = name
+	err := s.call(ActionSaveMethod, p, &out)
+	return out, err
+}
+func (s *ChoirScope) ReadMethod(name string, digest ...string) (types.DeskMethod, error) {
+	p := ReadMethodRequest{Name: name}
+	var out types.DeskMethod
+	if len(digest) > 1 {
+		return out, fmt.Errorf("expected at most one digest")
+	}
+	if len(digest) == 1 {
+		p.Digest = digest[0]
+	}
+	err := s.call(ActionReadMethod, p, &out)
+	return out, err
+}

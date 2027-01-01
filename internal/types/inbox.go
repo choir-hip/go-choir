@@ -131,7 +131,10 @@ type HypothesisState struct {
 // the latest round number (0 before the first Cast), Open whether it is
 // still open, and CasterInbox who opened it.
 type ConversationHead struct {
-	// PendingCasts maps outstanding newsroom requests to their original inbox
+	// RecentResearchReports indexes the newest recommendations in the
+	// desk's own conversation, independent of other admitter traffic.
+	RecentResearchReports []string `json:"recent_research_reports,omitempty"`
+	// PendingCasts maps outstanding accountable requests to their original inbox
 	// sequences. Reading advances a cursor, never this projection.
 	PendingCasts    map[string]int64           `json:"pending_casts,omitempty"`
 	ConversationID  string                     `json:"conversation_id"`

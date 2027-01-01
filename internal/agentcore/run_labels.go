@@ -232,6 +232,12 @@ func hasNonCaptureOwnerPrivate(labels []string) bool {
 // the labels a stored object already carries.
 func egressReadLabels(action yaegikernel.BrokerAction, payload, result json.RawMessage) (types.LabelSet, bool) {
 	switch action {
+	case yaegikernel.ActionSaveMethod, yaegikernel.ActionReadMethod:
+		var m types.DeskMethod
+		if json.Unmarshal(result, &m) != nil || m.Digest == "" {
+			return types.NewLabelSet(types.OwnerPrivateLabel("unknown"), types.LabelWorldUntrusted), true
+		}
+		return types.NewLabelSet(m.Labels...), true
 	case yaegikernel.ActionWake:
 		return nil, false // Only the ID of the caller's own continuation.
 	case yaegikernel.ActionCall, yaegikernel.ActionInfer, yaegikernel.ActionEval:

@@ -278,6 +278,11 @@ func (rt *Runtime) observeCaptureAction(ctx context.Context, o, c string, a type
 		return nil
 	}
 	action, err := rt.store.GetCommitmentRecord(newsKernelReader(ctx), o, c, prefix+a.Subbeat+":"+a.AssignmentID)
+	if recommendation.Action == types.ResearchSubbeatActionNew && (errors.Is(err, store.ErrNotFound) || err == nil && action == nil) {
+		// Duplicate prevention can turn a proposed open into a committed feed.
+		action, err = rt.store.GetCommitmentRecord(newsKernelReader(ctx), o, c, researchSubbeatFeedRecordPrefix+a.Subbeat+":"+a.AssignmentID)
+		y = 0
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		// A revoked capture or deleted story can leave no open or feed to score.
 		return nil

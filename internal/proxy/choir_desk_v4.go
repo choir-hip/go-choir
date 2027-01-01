@@ -681,7 +681,7 @@ func buildChoirDeskV4Textures(
 					Nodes: []texturedoc.GraphNode{
 						{ID: "capture", Label: "Capture & System 1 (Jev)", Group: "desk", Status: "neutral", Detail: "Scheduled sources feed EmbeddingGemma and FTS5. One Jev call clusters a batch of captures into events. The deterministic Capture Router can request corroboration."},
 						{ID: "corpus", Label: "Corpus (Store B)", Group: "store", Status: "neutral", Detail: "The deduplicated Autopaper object graph holds public captures, published story revisions and committed editions."},
-						{ID: "n_research", Label: "N Subbeat Research Desks", Group: "desk", Status: "neutral", Detail: "Persistent research:subbeat:{slug} desks start with corpus evidence, update their 3-cast and send recommendations to research-host:{slug} for verification."},
+						{ID: "n_research", Label: "N Subbeat Research Desks", Group: "desk", Status: "neutral", Detail: "Persistent research:subbeat:{slug} desks start with corpus evidence, update their 3-cast and return sourced recommendations to the admitter for verification."},
 						{ID: "n_texture", Label: "N Texture Desks", Group: "desk", Status: "neutral", Detail: "Texture alone writes story revisions. Cited V2 stories can carry a 3-cast and prominence forecasts."},
 						{ID: "n_beat", Label: "N Beat Desks", Group: "desk", Status: "neutral", Detail: "Each persistent beat:{slug} desk updates its 3-cast and orders up to 30 entries in a living V2 desk Texture that transcludes ranked stories and child desks."},
 						{ID: "n_front", Label: "Front Desk", Group: "desk", Status: "neutral", Detail: "The persistent front:front desk weighs Beat nominations, updates its 3-cast and orders up to 30 entries for the global Front."},

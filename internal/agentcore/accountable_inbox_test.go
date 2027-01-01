@@ -2,11 +2,14 @@ package agentcore
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
@@ -16,7 +19,7 @@ func TestAccountableInbox(t *testing.T) {
 		t.Run(first, func(t *testing.T) {
 			ctx := context.Background()
 			rt, o, c := eventRuntime(t, nil)
-			desk, host, peer := deskmanifest.ResearchSubbeatInbox("sports"), deskmanifest.ResearchSubbeatHostInbox("sports"), deskmanifest.ResearchSubbeatInbox("health")
+			desk, host, peer := deskmanifest.ResearchSubbeatInbox("sports"), deskmanifest.AdmitterInbox(o), deskmanifest.ResearchSubbeatInbox("health")
 			profile := deskmanifest.ResearcherName()
 			now := time.Now().UTC().Add(-time.Hour)
 			if first == "capture" {
@@ -231,7 +234,7 @@ func TestAccountableInboxNonreply(t *testing.T) {
 			rt.SetDispatchActor(func(_ context.Context, _, _, to, kind, _, _, _ string) error { wakes[to]++; return nil })
 			run := types.RunRecord{RunID: "ended", OwnerID: o, ComputerID: c, AgentID: r.Inbox, AgentProfile: deskmanifest.ResearcherName(), State: state, CreatedAt: time.Now()}
 			rt.recheckRecordsInbox(ctx, &run)
-			for _, caster := range []string{r.HostInbox, peer} {
+			for _, caster := range []string{r.RequesterInbox, peer} {
 				rows, err := rt.store.ListInboxRecords(ctx, o, c, caster, 0, 0)
 				if err != nil || len(rows) != 1 || !rows[0].Final || rows[0].EmitterKind != types.CommitmentEmitterSystem || rows[0].Report == nil || rows[0].Report.StopReason != "run_"+string(state) || wakes[caster] != 1 {
 					t.Fatalf("caster %s rows=%v wakes=%v err=%v", caster, rows, wakes, err)
@@ -296,8 +299,10 @@ func TestAccountableInboxLegacyClosedCast(t *testing.T) {
 	rt, o, c := eventRuntime(t, nil)
 	desk, peer := deskmanifest.ResearchSubbeatInbox("sports"), deskmanifest.ResearchSubbeatInbox("health")
 	at := time.Now().Add(-time.Minute)
+	closed := finalReportRecord("closed", desk, peer, at.Add(time.Second))
+	closed.ParentID = "stranded"
 	if _, err := commitUnreadCast(t, rt.store, o, c, "legacy", nil,
-		unreadCastRecord("stranded", peer, desk, at), finalReportRecord("closed", desk, peer, at.Add(time.Second))); err != nil {
+		unreadCastRecord("stranded", peer, desk, at), closed); err != nil {
 		t.Fatal(err)
 	}
 	var wakes []string
@@ -348,7 +353,7 @@ func TestAccountableInboxRestart(t *testing.T) {
 				// Remove the index from one real head to model a pre-N1a guest.
 				res, err := rt.store.DB().ExecContext(ctx, `UPDATE og_bodies SET body=CAST(json_remove(CAST(body AS TEXT),'$.pending_casts') AS BLOB)
 					WHERE obj_id IN (SELECT obj_id FROM og_objects WHERE object_kind='choir.conversation_head'
-					AND json_extract(metadata,'$.conversation_id')=?)`, types.InboxConversationID(r.HostInbox, r.Inbox))
+					AND json_extract(metadata,'$.conversation_id')=?)`, types.InboxConversationID(r.RequesterInbox, r.Inbox))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -368,7 +373,7 @@ func TestAccountableInboxRestart(t *testing.T) {
 				if heads, err := rt.store.OpenConversationHeads(ctx, o, c); err != nil || len(heads) != 0 {
 					t.Fatal(heads, err)
 				}
-				for _, host := range []string{r.HostInbox, deskmanifest.CaptureHostInbox} {
+				for _, host := range []string{r.RequesterInbox, deskmanifest.CaptureHostInbox} {
 					rows, err := rt.store.ListInboxRecords(ctx, o, c, host, 0, 0)
 					if err != nil || len(rows) != 1 || !rows[0].Final || rows[0].Report == nil || rows[0].Report.StopReason != types.ClosureReasonInterruptedByRestart {
 						t.Fatal(rows, err)
@@ -424,5 +429,169 @@ func TestAccountableInboxRestart(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSubbeatReplayPreservesSiblingPendingCastInSameBatch(t *testing.T) {
+	ctx := context.Background()
+	rt, o, c := eventRuntime(t, nil)
+	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	desk, host := deskmanifest.ResearchSubbeatInbox("sports"), deskmanifest.AdmitterInbox(o)
+	profile := deskmanifest.ResearcherName()
+	a1 := subbeatAssignmentForTest()
+	a2 := subbeatAssignmentForTest()
+	a2.AssignmentID = "assign-2"
+	a2.Question = "Verify stadium roof repairs"
+	if _, err := rt.assignSubbeatResearchWithEvidence(ctx, o, c, a1, nil, types.NewLabelSet(types.LabelWorldUntrusted)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.assignSubbeatResearchWithEvidence(ctx, o, c, a2, nil, types.NewLabelSet(types.LabelWorldUntrusted)); err != nil {
+		t.Fatal(err)
+	}
+	page, err := rt.loadCellRecords(ctx, o, c, desk, "r-batch")
+	if err != nil || len(page.view) != 2 {
+		t.Fatalf("page=%+v err=%v", page.view, err)
+	}
+	pkt := func(id, title string) string {
+		return subbeatReportPacket(map[string]any{
+			"schema_version": types.ResearchSubbeatRecommendationSchemaV1,
+			"assignment_id":  id,
+			"subbeat":        "sports",
+			"action":         "new",
+			"title":          title,
+			"main_point":     title + " confirmed by independent reports.",
+			"summary":        "Recommend opening a story for " + id,
+		})
+	}
+	scope := ReductionScope{OwnerID: o, ComputerID: c, FromAgentID: desk, DeskAgentID: desk, FromRole: profile, RunID: "r-batch", CellID: "cell-batch"}
+	runRec := &types.RunRecord{RunID: "r-batch", OwnerID: o, ComputerID: c, AgentID: desk, AgentProfile: profile}
+	interim := subbeatReportPacket(nil)
+	// Strip work_disposition completed so r2 is an interim report (non-final).
+	interim = `{"kind":"evidence_update","summary":"still checking stadium roof","claims":[{"text":"Preliminary check","source_ids":["s1"]}],"sources":[{"source_id":"s1","kind":"web_capture","target":{"capture_id":"cap-1"}}]}`
+	intents := []yaegikernel.StagedIntent{
+		{LocalID: "r1", Kind: yaegikernel.IntentReport, ToDesk: host, Packet: pkt("assign-1", "Harbor strike ends")},
+		{LocalID: "r2", Kind: yaegikernel.IntentReport, ToDesk: host, Packet: interim},
+	}
+	// Initial commit settles a1 while a2 remains pending and emits interim r2.
+	red1 := rlmCallReduction{mb: rt, ledger: rt.store, scope: scope, records: page, rec: runRec}
+	if _, err := red1.commitRecordsRoute(ctx, intents, &ReductionReceipt{}); err != nil {
+		t.Fatalf("initial commit [a1 final, interim]: %v", err)
+	}
+	// Replay the exact same staged batch with volatile state cleared:
+	// recovering a1's prior binding must preserve sibling a2 in PendingCasts so
+	// head.Open stays true for r2 in the same batch.
+	rt.recordsRunAnswered.Clear()
+	red2 := rlmCallReduction{mb: rt, ledger: rt.store, scope: scope, records: page, rec: runRec}
+	if _, err := red2.commitRecordsRoute(ctx, intents, &ReductionReceipt{}); err != nil {
+		t.Fatalf("replay [a1 final, interim] with sibling a2 pending failed: %v", err)
+	}
+	conv := types.InboxConversationID(host, desk)
+	st, err := rt.store.ConversationState(ctx, o, c, conv)
+	a2ID := types.SubbeatResearchAssignmentRecordID("sports", "assign-2")
+	if err != nil || !st.Open || len(st.PendingCasts) != 1 || st.PendingCasts[a2ID] == 0 {
+		t.Fatalf("expected only a2 pending after replay, got open=%v pending=%v err=%v", st.Open, st.PendingCasts, err)
+	}
+}
+
+func TestAdmitResearchReportMissingStoryIsPermanent(t *testing.T) {
+	err := storyTargetError(store.ErrNotFound)
+	if !errors.Is(err, errSubbeatInvalidStoryTarget) || !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("storyTargetError(ErrNotFound) = %v, want both errSubbeatInvalidStoryTarget and store.ErrNotFound", err)
+	}
+	ctx := context.Background()
+	rt, o, c := eventRuntime(t, nil)
+	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	desk, host := deskmanifest.ResearchSubbeatInbox("sports"), deskmanifest.AdmitterInbox(o)
+	if _, err := rt.AssignSubbeatResearch(ctx, o, c, subbeatAssignmentForTest()); err != nil {
+		t.Fatal(err)
+	}
+	rec := types.ResearchSubbeatRecommendation{
+		SchemaVersion: types.ResearchSubbeatRecommendationSchemaV1,
+		AssignmentID:  "assign-1",
+		Subbeat:       "sports",
+		Action:        types.ResearchSubbeatActionExisting,
+		StoryID:       "doc-deleted-before-admission",
+		Summary:       "Update deleted story",
+	}
+	repReq := types.CommitInboxRecordsRequest{
+		OwnerID: o, ComputerID: c, CommandID: "subbeat-missing-story-reply",
+		Cursor: &types.InboxCursorAdvance{ReaderAgentID: desk, Inbox: desk, ExpectedSeq: 0, Seq: 1},
+		Records: []types.CommitmentRecord{{
+			SchemaID: types.CommitmentRecordSchemaV1,
+			RecordID: "rep-missing-story", ParentID: types.SubbeatResearchAssignmentRecordID("sports", "assign-1"),
+			Kind: types.CommitmentKindReport, Discrepancy: types.DiscrepancyUnresolved,
+			Report: &types.CommitmentReport{
+				Summary: rec.Summary, StopReason: "completed", Recommendation: &rec,
+				Claims:  []types.ReportClaim{{Text: "Claim", Sources: []string{"s1"}}},
+				Sources: []types.CoagentPacketSource{{SourceID: "s1", Kind: "web_capture", Target: types.CoagentPacketSourceTarget{CaptureID: "cap-1"}}},
+			},
+			Provenance:  types.CommitmentProvenance{AgentID: desk, Desk: desk, Origin: types.OriginDeskRun},
+			EmitterKind: types.CommitmentEmitterAgent, ComputerID: c,
+			Inbox: host, SenderInbox: desk, Addressee: host, Final: true,
+		}},
+	}
+	var dErr error
+	if repReq.CommandDigest, dErr = store.ComputeCommitInboxRecordsDigest(repReq); dErr != nil {
+		t.Fatal(dErr)
+	}
+	if _, err := rt.store.CommitInboxRecords(ctx, repReq); err != nil {
+		t.Fatal(err)
+	}
+	// Missing target story must fail closed permanently (nil), never defer forever.
+	if err := rt.AdmitResearchReport(ctx, o, c, "rep-missing-story"); err != nil {
+		t.Fatalf("AdmitResearchReport(missing story) = %v, want nil (permanent refusal)", err)
+	}
+}
+
+func TestCloseLegacyResearchHostRoundsAtBootLeavesLiveRoundsOpen(t *testing.T) {
+	ctx := context.Background()
+	rt, o, c := eventRuntime(t, nil)
+	rt.selfdevRouteOwnerID = o
+	rt.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
+	desk := deskmanifest.ResearchSubbeatInbox("sports")
+	legacy := deskmanifest.ResearchSubbeatHostInbox("sports")
+	host := deskmanifest.AdmitterInbox(o)
+	// Seed one live management assignment and one retired pre-cutover research-host assignment.
+	if _, err := rt.AssignSubbeatResearch(ctx, o, c, subbeatAssignmentForTest()); err != nil {
+		t.Fatal(err)
+	}
+	legacyAssign := types.ResearchSubbeatAssignment{
+		SchemaVersion: types.ResearchSubbeatAssignmentSchemaV1,
+		AssignmentID:  "assign-legacy-open",
+		Subbeat:       "sports",
+		Question:      "Pre-cutover open assignment",
+		CaptureIDs:    []string{"cap-legacy"},
+	}
+	raw, _ := json.Marshal(legacyAssign)
+	req := types.CommitInboxRecordsRequest{
+		OwnerID: o, ComputerID: c, CommandID: "legacy-open-cast",
+		Records: []types.CommitmentRecord{{
+			SchemaID: types.CommitmentRecordSchemaV1,
+			RecordID: types.SubbeatResearchAssignmentRecordID("sports", legacyAssign.AssignmentID),
+			Kind:     types.CommitmentKindDirective, Discrepancy: types.DiscrepancyUnresolved,
+			Directive:   &types.CommitmentDirective{Subtype: types.CommitmentDirectiveCast, Objective: legacyAssign.Question, Body: string(raw)},
+			Cast:        &types.CommitmentCast{Captures: legacyAssign.CaptureIDs, ResearchSubbeat: &legacyAssign},
+			Prediction:  types.CommitmentPrediction{Hypothesis: legacyAssign.Question},
+			WeightZero:  types.ResearchSubbeatWeightZero,
+			Provenance:  types.CommitmentProvenance{AgentID: legacyResearchSubbeatHostAgentID, Origin: types.OriginSystem},
+			EmitterKind: types.CommitmentEmitterAgent, ComputerID: c,
+			Inbox: desk, SenderInbox: legacy, Addressee: desk,
+		}},
+	}
+	var err error
+	if req.CommandDigest, err = store.ComputeCommitInboxRecordsDigest(req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.store.CommitInboxRecords(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	rt.closeLegacyResearchHostRoundsAtBoot(ctx)
+	legacyHead, err := rt.store.ConversationState(ctx, o, c, types.InboxConversationID(legacy, desk))
+	if err != nil || legacyHead.Open {
+		t.Fatalf("legacy head after boot closure = open:%v err:%v, want closed", legacyHead.Open, err)
+	}
+	liveHead, err := rt.store.ConversationState(ctx, o, c, types.InboxConversationID(host, desk))
+	if err != nil || !liveHead.Open {
+		t.Fatalf("live management head after legacy closure = open:%v err:%v, want still open", liveHead.Open, err)
 	}
 }

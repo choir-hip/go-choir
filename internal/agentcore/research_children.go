@@ -27,8 +27,7 @@ import (
 // owner-private Texture text reaches the child that reads the web;
 // research_texture holds only SearchTexture, under the texture.search lease
 // the Texture custodian issues it for its call, and has no outbound channel.
-// The parent writes every objective from its own context before any child
-// runs, and receives only the children's Reports.
+// Each child may compose further calls within the inherited grant ceiling.
 
 // The two child roles, in the kernel's spelling.
 const (
@@ -156,10 +155,6 @@ func researchMethod(spec yaegikernel.ResearchChild) methodRequest {
 }
 func researchResult(spec yaegikernel.ResearchChild, r types.InvocationReceipt) yaegikernel.ResearchChildResult {
 	return yaegikernel.ResearchChildResult{Objective: spec.Objective, Model: r.ModelID, Role: r.Role, Findings: r.Output, Error: r.Error, DurationMs: r.ElapsedMs, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CachedInputTokens: r.CachedTokens, CastID: r.CastID, ReportID: r.ReportID, WeightZero: r.WeightZero}
-}
-
-func (rt *Runtime) runResearchChild(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, spec yaegikernel.ResearchChild, fan researchFanOut) yaegikernel.ResearchChildResult {
-	return researchResult(spec, rt.invoke(ctx, parent, deskmanifest.ResearcherName(), lineage, researchMethod(spec), fan, time.Now(), nil))
 }
 
 const methodPrompt = "Execute the caller's objective. Use the granted read and computation verbs in desk_go_eval as needed. Return your result directly. You cannot write, send, cast or wake. Delegated grants: "

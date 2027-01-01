@@ -25,14 +25,15 @@ import (
 type causalKey struct{ method, inputs, objective string }
 type invocationKey struct{}
 type invocation struct {
-	id      string
-	parent  *invocation
-	key     causalKey
-	grants  []string
-	leaseID string
-	legacy  bool
-	served  types.ModelServedUsage
-	cancel  context.CancelCauseFunc
+	activationDigest string
+	id               string
+	parent           *invocation
+	key              causalKey
+	grants           []string
+	leaseID          string
+	legacy           bool
+	served           types.ModelServedUsage
+	cancel           context.CancelCauseFunc
 }
 
 func caller(ctx context.Context) *invocation {
@@ -166,6 +167,8 @@ func (rt *Runtime) methodEgress(ctx context.Context, role string, e toolregistry
 	}
 	var reqs []methodRequest
 	switch action {
+	case y.ActionReadMethod, y.ActionSaveMethod:
+		return rt.deskMethodEgress(ctx, role, e, action, raw)
 	case y.ActionWake:
 		if caller(ctx) != nil {
 			return nil, fmt.Errorf("ephemeral invocation cannot wake")
@@ -312,6 +315,13 @@ func inheritedGrants(ctx context.Context, role string) []string {
 
 func (rt *Runtime) methodGrants(ctx context.Context, e toolregistry.ExecutionContext, role string, q methodRequest, r *types.InvocationReceipt, artifact *methodArtifact) error {
 	held := inheritedGrants(ctx, role)
+	if caller(ctx) == nil && e.RunRecord != nil && metadataStringValue(e.RunRecord.Metadata, "method_digest") != "" {
+		var ceiling []string
+		if err := json.Unmarshal([]byte(metadataStringValue(e.RunRecord.Metadata, "method_grants")), &ceiling); err != nil {
+			return fmt.Errorf("invalid activation grants")
+		}
+		held = slices.DeleteFunc(held, func(g string) bool { return !slices.Contains(ceiling, g) })
+	}
 	if q.kind == y.ActionSystem1 && slices.Contains(held, "system1.call") {
 		return nil
 	}
@@ -381,7 +391,11 @@ func (rt *Runtime) invoke(ctx context.Context, e toolregistry.ExecutionContext, 
 	parent := caller(ctx)
 	deadline, _ := ctx.Deadline()
 	r := types.InvocationReceipt{BatchID: fan.id, BatchIndex: fan.index, BatchSize: fan.size, DeadlineUnixMs: deadline.UnixMilli(), InvocationID: uuid.NewString(), ParentInvocationID: e.RunID, MethodRef: q.MethodRef, Kind: string(q.kind), ModelID: q.Model}
+	if e.RunRecord != nil {
+		r.ActivationMethodDigest = metadataStringValue(e.RunRecord.Metadata, "method_digest")
+	}
 	if parent != nil {
+		r.ActivationMethodDigest = parent.activationDigest
 		r.ParentInvocationID = parent.id
 	}
 	q.Role = strings.TrimSpace(q.Role)
@@ -457,7 +471,7 @@ func (rt *Runtime) invoke(ctx context.Context, e toolregistry.ExecutionContext, 
 	if err == nil && q.kind != y.ActionEval && q.ModelClass != "system1" && rt.provider == nil {
 		err = fmt.Errorf("no model provider")
 	}
-	scope := &invocation{legacy: q.legacy, id: r.InvocationID, key: key, parent: parent, grants: r.Grants}
+	scope := &invocation{activationDigest: r.ActivationMethodDigest, legacy: q.legacy, id: r.InvocationID, key: key, parent: parent, grants: r.Grants}
 	if err == nil && slices.Contains(r.Grants, "texture.search") {
 		var end func()
 		ctx, end, err = rt.methodTextureLease(ctx, e, lineage, scope)

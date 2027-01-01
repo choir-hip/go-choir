@@ -131,7 +131,7 @@ func (rt *Runtime) system1Egress(ctx context.Context, deskRole string, exec tool
 	if err != nil {
 		return nil, err
 	}
-	if caller(ctx) != nil {
+	if caller(ctx) != nil || exec.RunRecord != nil && metadataStringValue(exec.RunRecord.Metadata, "method_digest") != "" {
 		q := methodRequest{kind: yaegikernel.ActionSystem1, MethodSpec: yaegikernel.MethodSpec{Objective: questions[0].Text, ModelClass: "system1"}, infer: &yaegikernel.InferRequest{ModelClass: "system1", Questions: questions}}
 		r := rt.methodBatch(ctx, exec, deskRole, []methodRequest{q})[0]
 		if r.Error != "" {

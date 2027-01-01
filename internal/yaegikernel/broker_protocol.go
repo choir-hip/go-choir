@@ -66,6 +66,8 @@ const (
 	ActionInfer        BrokerAction = "infer"
 	ActionEval         BrokerAction = "eval"
 	ActionWake         BrokerAction = "wake"
+	ActionSaveMethod   BrokerAction = "save_method"
+	ActionReadMethod   BrokerAction = "read_method"
 	// ActionResearch runs child research activations on the host and
 	// returns their findings to the calling cell (RLM actor recursion).
 	ActionResearch          BrokerAction = "research"
@@ -563,7 +565,7 @@ func (r *BrokerRequest) Validate() error {
 	case ActionExec, ActionReadFile, ActionWriteFile, ActionListDir,
 		ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionTextureSearch,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
-		ActionProductAPI, ActionCall, ActionEval, ActionInfer, ActionWake, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
+		ActionProductAPI, ActionCall, ActionEval, ActionInfer, ActionWake, ActionSaveMethod, ActionReadMethod, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory, ActionTextureCheck,
 		ActionEntityVisual, ActionWikiQuery,
 		ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage:

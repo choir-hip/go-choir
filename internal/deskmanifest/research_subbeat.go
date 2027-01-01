@@ -4,14 +4,9 @@ import "strings"
 
 // K27 pre-story subbeat Research identities. A legacy story research desk is
 // research:<doc> (ResearchInbox). A persistent subbeat research desk lives in
-// a distinct namespace, research:subbeat:<slug>, and returns its typed final
-// recommendation through a scoped host inbox research-host:<slug>.
-const (
-	// ResearchSubbeatNamespace separates subbeat desk subjects from document ids.
-	ResearchSubbeatNamespace = "subbeat:"
-	// ResearchHostInboxDesk is the non-desk inbox class for subbeat host replies.
-	ResearchHostInboxDesk = "research-host"
-)
+// a distinct namespace, research:subbeat:<slug>, and replies to its requester.
+// ResearchSubbeatNamespace separates subbeat desk subjects from document ids.
+const ResearchSubbeatNamespace = "subbeat:"
 
 // ResearchSubbeatInbox is the persistent research desk/inbox for one subbeat.
 func ResearchSubbeatInbox(subbeat string) string {
@@ -36,16 +31,15 @@ func IsResearchSubbeatInbox(inbox string) bool {
 	return ok
 }
 
-// ResearchSubbeatHostInbox is the scoped host inbox for one subbeat. It is not
-// a desk and no guest may address another subbeat's host inbox.
+// ResearchSubbeatHostInbox addresses pre-cutover history and upgrade drain only.
 func ResearchSubbeatHostInbox(subbeat string) string {
-	return ResearchHostInboxDesk + ":" + strings.TrimSpace(subbeat)
+	return "research-host:" + strings.TrimSpace(subbeat)
 }
 
-// ResearchSubbeatOfHostInbox returns the subbeat slug of a scoped host inbox.
-func ResearchSubbeatOfHostInbox(inbox string) (string, bool) {
-	inbox = strings.TrimSpace(inbox)
-	slug, ok := strings.CutPrefix(inbox, ResearchHostInboxDesk+":")
+// LegacyResearchHostOfInbox returns the subbeat slug of a retired pre-cutover
+// research-host:<slug> inbox (upgrade drain and read-only history only).
+func LegacyResearchHostOfInbox(inbox string) (string, bool) {
+	slug, ok := strings.CutPrefix(strings.TrimSpace(inbox), "research-host:")
 	slug = strings.TrimSpace(slug)
 	if !ok || slug == "" {
 		return "", false
@@ -53,9 +47,10 @@ func ResearchSubbeatOfHostInbox(inbox string) (string, bool) {
 	return slug, true
 }
 
-// IsResearchHostInbox reports whether inbox is a scoped subbeat host inbox.
-func IsResearchHostInbox(inbox string) bool {
-	_, ok := ResearchSubbeatOfHostInbox(inbox)
+// IsLegacyResearchHostInbox reports whether inbox is a retired pre-cutover
+// research-host:<slug> inbox.
+func IsLegacyResearchHostInbox(inbox string) bool {
+	_, ok := LegacyResearchHostOfInbox(inbox)
 	return ok
 }
 

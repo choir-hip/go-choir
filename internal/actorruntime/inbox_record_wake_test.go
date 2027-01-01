@@ -3,6 +3,7 @@ package actorruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -219,7 +220,7 @@ func TestTextureRecordsWakeRetryRunsAStrandedReactivatedRun(t *testing.T) {
 	}
 }
 
-func TestSubbeatResearchHostInboxWakeAppliesRecommendation(t *testing.T) {
+func TestSubbeatResearchAdmitterAndLegacyWake(t *testing.T) {
 	env := newAdapterTestEnv(t)
 	owner, computer := "owner-subbeat-wake", "autoputer-test"
 	env.adapter.Runtime.SetDispatchActor(func(context.Context, string, string, string, string, string, string, string) error { return nil })
@@ -232,25 +233,28 @@ func TestSubbeatResearchHostInboxWakeAppliesRecommendation(t *testing.T) {
 		t.Fatalf("AssignSubbeatResearch: %v", err)
 	}
 	desk := deskmanifest.ResearchSubbeatInbox("sports")
-	host := deskmanifest.ResearchSubbeatHostInbox("sports")
+	host := deskmanifest.AdmitterInbox(owner)
 	rec := types.ResearchSubbeatRecommendation{
 		SchemaVersion: types.ResearchSubbeatRecommendationSchemaV1,
 		AssignmentID:  "asgn-wake-1",
 		Subbeat:       "sports",
-		Action:        types.ResearchSubbeatActionHold,
-		Reason:        "Single uncorroborated rumor.",
-		Summary:       "Hold for corroboration.",
+		Action:        types.ResearchSubbeatActionNew,
+		Title:         "Match suspended",
+		MainPoint:     "Officials suspended the match.",
+		Summary:       "The officials announced the suspension.",
 	}
 	repReq := types.CommitInboxRecordsRequest{
 		OwnerID: owner, ComputerID: computer, CommandID: "subbeat-wake-reply-1",
 		Cursor: &types.InboxCursorAdvance{ReaderAgentID: desk, Inbox: desk, ExpectedSeq: 0, Seq: 1},
 		Records: []types.CommitmentRecord{{
-			SchemaID:    types.CommitmentRecordSchemaV1,
-			RecordID:    "subbeat-wake-rep-1",
+			SchemaID: types.CommitmentRecordSchemaV1,
+			RecordID: "subbeat-wake-rep-1", ParentID: types.SubbeatResearchAssignmentRecordID("sports", "asgn-wake-1"),
 			Kind:        types.CommitmentKindReport,
 			Discrepancy: types.DiscrepancyUnresolved,
-			Report:      &types.CommitmentReport{Summary: rec.Summary, StopReason: "completed", Recommendation: &rec},
-			Provenance:  types.CommitmentProvenance{AgentID: desk, Desk: desk},
+			Report: &types.CommitmentReport{Summary: rec.Summary, StopReason: "completed", Recommendation: &rec,
+				Claims:  []types.ReportClaim{{Text: "Suspended", Sources: []string{"s"}}},
+				Sources: []types.CoagentPacketSource{{SourceID: "s", Kind: "capture", Target: types.CoagentPacketSourceTarget{CaptureID: "cap-1"}}}},
+			Provenance:  types.CommitmentProvenance{AgentID: desk, Desk: desk, Origin: types.OriginDeskRun},
 			EmitterKind: types.CommitmentEmitterAgent,
 			ComputerID:  computer,
 			Inbox:       host,
@@ -264,16 +268,86 @@ func TestSubbeatResearchHostInboxWakeAppliesRecommendation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.store.CommitInboxRecords(env.ctx, repReq); err != nil {
+	if result, err := env.store.CommitInboxRecords(env.ctx, repReq); err != nil || len(result.Records) != 1 || result.Records[0].WakeID == "" {
 		t.Fatalf("commit subbeat reply: %v", err)
 	}
 	handler := newActorHandler(env.adapter.Runtime, textureowner.NewHandler(env.adapter.Runtime))
 	toMailbox := scopedActorMailboxID(owner, computer, host)
-	if _, err := handler.HandleUpdate(env.ctx, host, actor.Update{UpdateID: "subbeat-wake-1", ToAgentID: toMailbox, FromAgentID: desk, Kind: "inbox_record"}, nil); err != nil {
+	// With no capture service configured, delivery must reach the
+	// custodian and defer the report. Silently dropping the wake loses it.
+	if _, err := handler.HandleUpdate(env.ctx, host, actor.Update{UpdateID: "subbeat-wake-1", ToAgentID: toMailbox, FromAgentID: desk, Kind: "inbox_record", Content: `{"record_id":"subbeat-wake-rep-1"}`}, nil); !errors.Is(err, actor.ErrDeferUnprocessed) || !strings.Contains(err.Error(), "research admission") {
 		t.Fatalf("handleInboxRecord(%s): %v", host, err)
 	}
+	legacy := deskmanifest.ResearchSubbeatHostInbox("sports")
+	// Empty/drained legacy research-host wake completes cleanly without error.
+	if _, err := handler.HandleUpdate(env.ctx, legacy, actor.Update{UpdateID: "legacy-empty", ToAgentID: scopedActorMailboxID(owner, computer, legacy), FromAgentID: desk, Kind: "inbox_record"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-cutover committed report waiting on retired research-host:<slug>
+	// must reach custodian admission on wake (never silently dropped).
+	legacyAssign := types.ResearchSubbeatAssignment{
+		SchemaVersion: types.ResearchSubbeatAssignmentSchemaV1,
+		AssignmentID:  "asgn-legacy-1",
+		Subbeat:       "sports",
+		Question:      "Verify pre-cutover match report",
+		CaptureIDs:    []string{"cap-legacy-1"},
+	}
+	legacyAssignRaw, _ := json.Marshal(legacyAssign)
+	legacyAssignID := types.SubbeatResearchAssignmentRecordID("sports", "asgn-legacy-1")
+	legacyCastReq := types.CommitInboxRecordsRequest{
+		OwnerID: owner, ComputerID: computer, CommandID: "legacy-assign-1",
+		Records: []types.CommitmentRecord{{
+			SchemaID: types.CommitmentRecordSchemaV1, RecordID: legacyAssignID,
+			Kind: types.CommitmentKindDirective, Discrepancy: types.DiscrepancyUnresolved,
+			Directive:   &types.CommitmentDirective{Subtype: types.CommitmentDirectiveCast, Objective: legacyAssign.Question, Body: string(legacyAssignRaw)},
+			Cast:        &types.CommitmentCast{Captures: legacyAssign.CaptureIDs, ResearchSubbeat: &legacyAssign},
+			Prediction:  types.CommitmentPrediction{Hypothesis: legacyAssign.Question},
+			WeightZero:  types.ResearchSubbeatWeightZero,
+			Provenance:  types.CommitmentProvenance{AgentID: "host:research-subbeat", Origin: types.OriginSystem},
+			EmitterKind: types.CommitmentEmitterAgent, ComputerID: computer,
+			Inbox: desk, SenderInbox: legacy, Addressee: desk,
+		}},
+	}
+	if legacyCastReq.CommandDigest, err = store.ComputeCommitInboxRecordsDigest(legacyCastReq); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.CommitInboxRecords(env.ctx, legacyCastReq); err != nil {
+		t.Fatalf("commit legacy assignment: %v", err)
+	}
+	legacyRec := types.ResearchSubbeatRecommendation{
+		SchemaVersion: types.ResearchSubbeatRecommendationSchemaV1,
+		AssignmentID:  "asgn-legacy-1",
+		Subbeat:       "sports",
+		Action:        types.ResearchSubbeatActionNew,
+		Title:         "Pre-cutover match report",
+		MainPoint:     "Match resumed after rain delay.",
+		Summary:       "Pre-cutover report awaiting admission.",
+	}
+	legacyRepReq := types.CommitInboxRecordsRequest{
+		OwnerID: owner, ComputerID: computer, CommandID: "legacy-reply-1",
+		Cursor: &types.InboxCursorAdvance{ReaderAgentID: desk, Inbox: desk, ExpectedSeq: 1, Seq: 2},
+		Records: []types.CommitmentRecord{{
+			SchemaID: types.CommitmentRecordSchemaV1, RecordID: "legacy-rep-1", ParentID: legacyAssignID,
+			Kind: types.CommitmentKindReport, Discrepancy: types.DiscrepancyUnresolved,
+			Report: &types.CommitmentReport{Summary: legacyRec.Summary, StopReason: "completed", Recommendation: &legacyRec,
+				Claims:  []types.ReportClaim{{Text: "Resumed", Sources: []string{"s"}}},
+				Sources: []types.CoagentPacketSource{{SourceID: "s", Kind: "capture", Target: types.CoagentPacketSourceTarget{CaptureID: "cap-legacy-1"}}}},
+			Provenance:  types.CommitmentProvenance{AgentID: desk, Desk: desk, Origin: types.OriginDeskRun},
+			EmitterKind: types.CommitmentEmitterAgent, ComputerID: computer,
+			Inbox: legacy, SenderInbox: desk, Addressee: legacy, Final: true,
+		}},
+	}
+	if legacyRepReq.CommandDigest, err = store.ComputeCommitInboxRecordsDigest(legacyRepReq); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.CommitInboxRecords(env.ctx, legacyRepReq); err != nil {
+		t.Fatalf("commit legacy report: %v", err)
+	}
+	if _, err := handler.HandleUpdate(env.ctx, legacy, actor.Update{UpdateID: "legacy-pending", ToAgentID: scopedActorMailboxID(owner, computer, legacy), FromAgentID: desk, Kind: "inbox_record"}, nil); !errors.Is(err, actor.ErrDeferUnprocessed) || !strings.Contains(err.Error(), "legacy research host drain") {
+		t.Fatalf("handleInboxRecord(%s) with unread pre-cutover report = %v, want deferred legacy drain", legacy, err)
+	}
 	cur, err := env.store.ReaderCursor(env.ctx, owner, computer, host, host)
-	if err != nil || cur != 1 {
-		t.Fatalf("host inbox cursor = %d (%v), want 1 after wake", cur, err)
+	if err != nil || cur != 0 {
+		t.Fatal(cur, err)
 	}
 }

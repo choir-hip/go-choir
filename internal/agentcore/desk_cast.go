@@ -161,8 +161,7 @@ func (rt *Runtime) readSubbeatResearchDeskCast(ctx context.Context, ownerID, com
 		return types.DeskCastView{}, err
 	}
 	deskID := deskmanifest.ResearchSubbeatInbox(slug)
-	hostInbox := deskmanifest.ResearchSubbeatHostInbox(slug)
-	recs, _, err := rt.newestInboxRecords(withKernelReader(ctx), ownerID, computerID, hostInbox, 100)
+	recs, err := rt.subbeatReports(ctx, ownerID, computerID, slug)
 	if err != nil {
 		return types.DeskCastView{}, fmt.Errorf("read %s history: %w", deskID, err)
 	}

@@ -2,11 +2,8 @@ package agentcore
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/store"
@@ -31,171 +28,37 @@ func advanceSubbeatCursor(t *testing.T, rt *Runtime, owner, computer, deskID str
 	}
 }
 
-func TestAssignSubbeatResearchKeepsReadRoundUntilDisposition(t *testing.T) {
-	rt, owner, computer := eventRuntime(t, nil)
-	ctx := context.Background()
-	deskID := deskmanifest.ResearchSubbeatInbox("news")
-	var dispatches []string
-	rt.SetDispatchActor(func(_ context.Context, _, _, to, kind, content, _, _ string) error {
-		if to == deskID && kind == "inbox_record" {
-			dispatches = append(dispatches, content)
+func TestAssignSubbeatResearchConcurrentAndReverse(t *testing.T) {
+	rt, o, c := eventRuntime(t, nil)
+	ctx := t.Context()
+	d := deskmanifest.ResearchSubbeatInbox("news")
+	results := make(chan error, 2)
+	for _, id := range []string{"a", "b"} {
+		go func() {
+			_, err := rt.AssignSubbeatResearch(ctx, o, c, types.ResearchSubbeatAssignment{AssignmentID: id, Subbeat: "news", Question: "verify " + id, CaptureIDs: []string{"d1"}})
+			results <- err
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
 		}
-		return nil
-	})
-
-	// Round 1 opens; inbox has unread record (head=1, cursor=0).
-	r1, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-orphan-1",
-		Subbeat:      "news",
-		Question:     "Investigate event one",
-		CaptureIDs:   []string{"cap-1"},
-	})
-	if err != nil {
-		t.Fatalf("first assignment: %v", err)
 	}
-	if r1.Round != 1 {
-		t.Fatalf("round = %d, want 1", r1.Round)
+	rows, err := rt.store.ListInboxRecords(ctx, o, c, d, 0, 0)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
 	}
-
-	// While unread (head=1 > cursor=0), a second assignment must STILL be refused
-	// and nudge with round+head so future rounds produce distinct wake IDs.
-	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-orphan-2",
-		Subbeat:      "news",
-		Question:     "Investigate event two",
-		CaptureIDs:   []string{"cap-2"},
-	}); !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
-		t.Fatalf("expected ErrSubbeatResearchAssignmentOpen while unread, got %v", err)
-	}
-	if len(dispatches) == 0 {
-		t.Fatal("expected re_wake dispatch while unread")
-	}
-	var wake1 map[string]any
-	if err := json.Unmarshal([]byte(dispatches[len(dispatches)-1]), &wake1); err != nil {
-		t.Fatalf("decode re_wake payload: %v", err)
-	}
-	if wake1["round"] != float64(1) || wake1["head"] != float64(1) {
-		t.Fatalf("re_wake payload = %+v, want round=1 head=1", wake1)
-	}
-
-	// Advance reader cursor to head=1 with NO active run.
-	advanceSubbeatCursor(t, rt, owner, computer, deskID, 0, 1, "test-advance-news-cursor-1")
-
-	second := types.ResearchSubbeatAssignment{AssignmentID: "asgn-orphan-2", Subbeat: "news", Question: "Investigate event two", CaptureIDs: []string{"cap-2"}}
-	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, second); !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
-		t.Fatalf("read alone released host round: %v", err)
-	}
-	host := deskmanifest.ResearchSubbeatHostInbox("news")
-	closure := types.NewRoundClosureRecord(host, deskID, 1, types.ClosureReasonInterruptedByRestart, "")
-	closure.ComputerID = computer
-	if _, err := commitUnreadCast(t, rt.store, owner, computer, "interrupt", nil, closure); err != nil {
-		t.Fatal(err)
-	}
-	if r2, err := rt.AssignSubbeatResearch(ctx, owner, computer, second); err != nil || r2.Round != 2 {
-		t.Fatal(r2, err)
-	}
-
-	// Round 2 unread nudge must carry round=2, head=2 (distinct from round 1).
-	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-orphan-3",
-		Subbeat:      "news",
-		Question:     "Investigate event three",
-		CaptureIDs:   []string{"cap-3"},
-	}); !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
-		t.Fatalf("expected ErrSubbeatResearchAssignmentOpen on round 2 unread, got %v", err)
-	}
-	var wake2 map[string]any
-	if err := json.Unmarshal([]byte(dispatches[len(dispatches)-1]), &wake2); err != nil {
-		t.Fatalf("decode round 2 re_wake payload: %v", err)
-	}
-	if wake2["round"] != float64(2) || wake2["head"] != float64(2) {
-		t.Fatalf("round 2 re_wake payload = %+v, want round=2 head=2", wake2)
-	}
-}
-
-func TestAssignSubbeatResearchPreservesBlockedAndRestartParkedRuns(t *testing.T) {
-	rt, owner, computer := eventRuntime(t, nil)
-	ctx := context.Background()
-	deskID := deskmanifest.ResearchSubbeatInbox("science")
-
-	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-keep-1",
-		Subbeat:      "science",
-		Question:     "Investigate science event",
-		CaptureIDs:   []string{"cap-1"},
-	}); err != nil {
-		t.Fatalf("assign round 1: %v", err)
-	}
-	advanceSubbeatCursor(t, rt, owner, computer, deskID, 0, 1, "test-advance-science-cursor-1")
-
-	now := time.Now().UTC()
-	blockedRun := types.RunRecord{
-		RunID:      "run-science-blocked",
-		OwnerID:    owner,
-		ComputerID: computer,
-		AgentID:    deskID,
-		State:      types.RunBlocked,
-		CreatedAt:  now,
-		UpdatedAt:  now,
-		Metadata:   map[string]any{"profile": "research"},
-	}
-	if err := rt.store.CreateRun(ctx, blockedRun); err != nil {
-		t.Fatalf("CreateRun blocked: %v", err)
-	}
-
-	// 1. RunBlocked must keep round 1 open (not reclaimed).
-	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-keep-2",
-		Subbeat:      "science",
-		Question:     "Should wait for blocked run",
-		CaptureIDs:   []string{"cap-2"},
-	}); !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
-		t.Fatalf("expected RunBlocked to preserve open round, got %v", err)
-	}
-
-	// 2. RunPassivated with passivated_reason="runtime_restarted" and NO mailbox
-	// reader bound must fail closed and keep round 1 open.
-	parkedRun := blockedRun
-	parkedRun.State = types.RunPassivated
-	parkedRun.UpdatedAt = now.Add(time.Second)
-	parkedRun.Metadata = map[string]any{"profile": "research", "passivated_reason": "runtime_restarted"}
-	if err := rt.store.UpdateRun(ctx, parkedRun); err != nil {
-		t.Fatalf("UpdateRun parked: %v", err)
-	}
-	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-keep-2",
-		Subbeat:      "science",
-		Question:     "Should wait without mailbox inspector",
-		CaptureIDs:   []string{"cap-2"},
-	}); !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
-		t.Fatalf("expected runtime_restarted without mailbox inspector to preserve open round, got %v", err)
-	}
-
-	// 3. With mailbox inspector wired and reporting pending=true, must STILL preserve open round.
-	rt.SetActorMailboxPendingReader(func(context.Context, string, string, string) (bool, error) {
-		return true, nil
-	})
-	if _, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-keep-2",
-		Subbeat:      "science",
-		Question:     "Should wait while initial_dispatch is pending",
-		CaptureIDs:   []string{"cap-2"},
-	}); !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
-		t.Fatalf("expected pending mailbox wake to preserve open round, got %v", err)
-	}
-
-	// 4. Consuming initial_dispatch is not a reply.
-	rt.SetActorMailboxPendingReader(func(context.Context, string, string, string) (bool, error) {
-		return false, nil
-	})
-	_, err := rt.AssignSubbeatResearch(ctx, owner, computer, types.ResearchSubbeatAssignment{
-		AssignmentID: "asgn-keep-2",
-		Subbeat:      "science",
-		Question:     "Wait for a disposition",
-		CaptureIDs:   []string{"cap-2"},
-	})
-	if !errors.Is(err, ErrSubbeatResearchAssignmentOpen) {
-		t.Fatalf("empty mailbox released assignment: %v", err)
+	advanceSubbeatCursor(t, rt, o, c, d, 0, 2, "read")
+	for i := 1; i >= 0; i-- {
+		a := rows[i].Cast.ResearchSubbeat
+		commitSubbeatFinalReportForTest(t, rt, o, c, "news", a.AssignmentID, types.ResearchSubbeatRecommendation{AssignmentID: a.AssignmentID, Subbeat: "news", Action: types.ResearchSubbeatActionHold, Reason: "Hold."})
+		page, err := rt.loadCellRecords(ctx, o, c, d, "next")
+		if err != nil || len(page.view) != i || i == 1 && page.view[0].RecordID != rows[0].RecordID {
+			t.Fatal(page.view, err)
+		}
+		if problems, err := rt.store.VerifyInboxHeads(ctx, o, c); err != nil || len(problems) != 0 {
+			t.Fatal(problems, err)
+		}
 	}
 }
 

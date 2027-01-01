@@ -304,6 +304,40 @@ func trackCast(head *types.ConversationHead, rec types.CommitmentRecord) {
 	head.PendingCasts[rec.RecordID] = rec.InboxSeq
 }
 
+// Match the historical 100-record desk-cast window. Only the report
+// IDs are cached. Labels and content always come from the original tape.
+func trackResearchReport(head *types.ConversationHead, r types.CommitmentRecord) {
+	if !r.Final || r.Report == nil || r.Report.Recommendation == nil || !deskmanifest.IsResearchSubbeatInbox(r.SenderInbox) || !deskmanifest.IsAdmitterInbox(r.Inbox) {
+		return
+	}
+	ids := append(head.RecentResearchReports, r.RecordID)
+	if len(ids) > 100 {
+		ids = ids[len(ids)-100:]
+	}
+	head.RecentResearchReports = ids
+}
+
+func (s *Store) RecentResearchReports(ctx context.Context, owner, computer, desk string) ([]types.CommitmentRecord, error) {
+	to := deskmanifest.AdmitterInbox(owner)
+	id := types.InboxConversationID(desk, to)
+	head, err := loadInboxCached[types.ConversationHead](ctx, s, ogKindConversationHead, owner, computer, id)
+	if err != nil {
+		return nil, err
+	}
+	var rows []types.CommitmentRecord
+	for _, key := range head.value.RecentResearchReports {
+		r, err := s.GetCommitmentRecord(ctx, owner, computer, key)
+		if err != nil {
+			return nil, err
+		}
+		if r == nil || r.ConversationID != id || r.SenderInbox != desk || r.Inbox != to {
+			return nil, fmt.Errorf("invalid research report index")
+		}
+		rows = append(rows, *r)
+	}
+	return rows, nil
+}
+
 // Pre-N1a open heads lack the index. Recover only that conversation, never
 // infer completion from a reader cursor or reopen an already closed head.
 func (s *Store) recoverPendingCasts(ctx context.Context, ownerID, computerID string, head *types.ConversationHead) error {
@@ -476,16 +510,19 @@ func stepConversation(head *types.ConversationHead, rec *types.CommitmentRecord)
 	if rec.IsCast() && tracksCasts(rec.Inbox) {
 		trackCast(head, *rec)
 	}
-	// A Capture final answers one measurement. Stamp the binding outside
+	// An accountable final answers one Cast. Stamp the binding outside
 	// the payload so a permanently invalid payload still folds after the
 	// host strips it for rejection. System closure terminates the whole round.
-	if closed && deskmanifest.IsCaptureInbox(sender) && rec.EmitterKind != types.CommitmentEmitterSystem {
-		if rec.Report == nil || rec.Report.CaptureLearningUpdate == nil {
-			return false, false, nil, inboxRefused("missing capture assignment")
+	if closed && tracksCasts(sender) && rec.EmitterKind != types.CommitmentEmitterSystem {
+		id := rec.ParentID
+		if deskmanifest.IsCaptureInbox(sender) {
+			if rec.Report == nil || rec.Report.CaptureLearningUpdate == nil {
+				return false, false, nil, inboxRefused("missing capture assignment")
+			}
+			id = rec.Report.CaptureLearningUpdate.ThreeCast.RevisionRef
 		}
-		id := rec.Report.CaptureLearningUpdate.ThreeCast.RevisionRef
 		if head.PendingCasts[id] == 0 || (rec.ParentID != "" && rec.ParentID != id) {
-			return false, false, nil, inboxRefused("capture assignment %s is not pending", id)
+			return false, false, nil, inboxRefused("assignment %s is not pending", id)
 		}
 		rec.ParentID = id
 		delete(head.PendingCasts, id)
@@ -496,6 +533,7 @@ func stepConversation(head *types.ConversationHead, rec *types.CommitmentRecord)
 		head.Open = false
 	}
 	rec.Round = round
+	trackResearchReport(head, *rec)
 	return opened, closed, ids, nil
 }
 
@@ -758,7 +796,7 @@ func (s *Store) refuseFinalOverUnreadCast(ctx context.Context, ownerID, computer
 	}
 	for _, other := range unread {
 		if other.IsCast() && other.ConversationID == rec.ConversationID && other.Round == conversation.Round {
-			if deskmanifest.IsCaptureInbox(recipient) && other.RecordID != rec.ParentID {
+			if tracksCasts(recipient) && other.RecordID != rec.ParentID {
 				continue
 			}
 			return inboxRefused("final report %s: round %d has an unread Cast (seq %d); read it with choir.Records() before your final Report", rec.RecordID, conversation.Round, other.InboxSeq)
@@ -1178,10 +1216,11 @@ func foldConversation(conversationID string, records []types.CommitmentRecord) t
 	type party struct{ caster, recipient string }
 	parties := map[int]party{}
 	for _, rec := range sorted {
+		trackResearchReport(&head, rec)
 		if rec.Round > head.Round {
 			head.Round = rec.Round
 		}
-		if rec.Final && !(deskmanifest.IsCaptureInbox(rec.SenderInbox) && rec.EmitterKind != types.CommitmentEmitterSystem && rec.ParentID != "") {
+		if rec.Final && !(tracksCasts(rec.SenderInbox) && rec.EmitterKind != types.CommitmentEmitterSystem && rec.ParentID != "") {
 			finals[rec.Round] = true
 		}
 		if !rec.IsCast() || rec.Round == 0 {
@@ -1243,16 +1282,14 @@ func foldConversation(conversationID string, records []types.CommitmentRecord) t
 					trackCast(&head, r)
 				}
 			}
-			if deskmanifest.IsCaptureInbox(head.RecipientInbox) {
-				for _, r := range sorted {
-					if r.Round == head.Round && r.Final {
-						delete(head.PendingCasts, r.ParentID)
-					}
+			for _, r := range sorted {
+				if r.Round == head.Round && r.Final {
+					delete(head.PendingCasts, r.ParentID)
 				}
-				head.Open = len(head.PendingCasts) > 0
-				if !head.Open {
-					head.PendingCasts = nil
-				}
+			}
+			head.Open = len(head.PendingCasts) > 0
+			if !head.Open {
+				head.PendingCasts = nil
 			}
 		}
 	}
