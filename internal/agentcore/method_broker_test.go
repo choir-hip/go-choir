@@ -382,3 +382,59 @@ func TestMethodEvalPinnedTexture(t *testing.T) {
 		}
 	}
 }
+
+type inferCacheRecorder struct {
+	provideriface.Provider
+	request provideriface.ToolLoopRequest
+}
+
+func (p *inferCacheRecorder) CallWithTools(_ context.Context, req provideriface.ToolLoopRequest) (*provideriface.ToolLoopResponse, error) {
+	p.request = req
+	return &provideriface.ToolLoopResponse{Text: "true", StopReason: "end_turn"}, nil
+}
+
+func TestMethodInferPromptCacheKey(t *testing.T) {
+	provider := &inferCacheRecorder{}
+	rt := &Runtime{provider: provider}
+	base := toolregistry.ExecutionContext{OwnerID: "private-owner", ComputerID: "private-computer", AgentID: "private-agent", RunRecord: &types.RunRecord{AgentID: "fallback-agent"}}
+	key := func(e toolregistry.ExecutionContext, invocation, schema string) string {
+		t.Helper()
+		req := y.InferRequest{Prompt: "question " + invocation, Schema: json.RawMessage(schema)}
+		if err := rt.inferMethod(context.Background(), e, provideriface.LLMSelection{}, req, &types.InvocationReceipt{InvocationID: invocation}); err != nil {
+			t.Fatal(err)
+		}
+		got := provider.request.CacheKey
+		agent := e.AgentID
+		if agent == "" {
+			agent = e.RunRecord.AgentID
+		}
+		want := toolregistry.PromptCacheKey("infer", strings.Join([]string{e.OwnerID, e.ComputerID, agent}, "\x00"), provider.request.System, nil)
+		if got != want || strings.Contains(got, e.OwnerID) || strings.Contains(got, e.ComputerID) || strings.Contains(got, agent) {
+			t.Fatalf("unexpected Infer cache key for %s", invocation)
+		}
+		return got
+	}
+	first := key(base, "one", "")
+	if first != key(base, "two", "") {
+		t.Error("invocation or user prompt changed the key")
+	}
+	for _, field := range []string{"owner", "computer", "agent", "fallback", "schema"} {
+		e := base
+		schema := ""
+		switch field {
+		case "owner":
+			e.OwnerID += "-other"
+		case "computer":
+			e.ComputerID += "-other"
+		case "agent":
+			e.AgentID += "-other"
+		case "fallback":
+			e.AgentID = ""
+		case "schema":
+			schema = `{"type":"boolean"}`
+		}
+		if first == key(e, "one", schema) {
+			t.Errorf("key failed to change with %s", field)
+		}
+	}
+}

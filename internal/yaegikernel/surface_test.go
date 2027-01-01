@@ -202,12 +202,12 @@ func TestHelpOnFunctionShowsSignatureAndReturnFields(t *testing.T) {
 
 func TestDeskSurfacePromptBlock(t *testing.T) {
 	block := DeskSurface("texture", "", false)
-	for _, want := range []string{"choir.Write(edits string, why string, opts ...any)", "choir.Done(why string, lesson ...any)", "choir.Wait(why string, lesson ...any)", "choir.ReadDoc()", "choir.Help()"} {
+	for _, want := range []string{"choir.SearchImages(query string, entities string, limit int)", "choir.ForecastImage(spec map[string]interface {})", "choir.Done(why string, lesson ...any)", "choir.Wait(why string, lesson ...any)", "choir.ReadDoc()", "choir.Help()"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("texture surface block missing %q:\n%s", want, block)
 		}
 	}
-	for _, cold := range []string{"Reject", "Updates", "Records"} {
+	for _, cold := range []string{"Write", "Reject", "Updates", "Records"} {
 		if !surfaceMentions(block, cold) {
 			t.Errorf("texture surface block names no %s, hot or cold:\n%s", cold, block)
 		}
@@ -340,7 +340,8 @@ func TestSearchSurfaceIsAsyncOnResearchOnly(t *testing.T) {
 			t.Errorf("%s exports SearchStart = %v, want %v", desk, has, want)
 		}
 	}
-	block := DeskSurface("research", "", true)
+	// The async API is on the cold line. Its full contract lives in Help.
+	block := (&ChoirScope{desk: "research", readOnly: true, searches: newSearchStore()}).Help("SearchStart", "Searches", "SearchWait")
 	for _, want := range []string{
 		"choir.SearchStart(query string, expect ...any) (SearchStub, error)",
 		"choir.Searches.Get(id string) (Search, error), choir.Searches.List() []Search",

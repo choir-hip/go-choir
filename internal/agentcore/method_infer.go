@@ -144,7 +144,21 @@ func (rt *Runtime) inferMethod(ctx context.Context, e toolregistry.ExecutionCont
 	if provider == nil {
 		return fmt.Errorf("model provider unavailable")
 	}
-	res, err := provider.CallWithTools(ctx, provideriface.ToolLoopRequest{ConversationID: "infer:" + r.InvocationID, Provider: sel.Provider, Model: sel.Model, ReasoningEffort: sel.ReasoningEffort, System: system, Messages: []json.RawMessage{raw}, MaxTokens: provideriface.MaxOutputTokensForSelection(sel)})
+	// Keep conversation identity per invocation, but reuse the desk's prefix.
+	var deskAgentID string
+	if e.RunRecord != nil {
+		deskAgentID = e.RunRecord.AgentID
+	}
+	var scope string
+	if agent := firstNonEmpty(e.AgentID, deskAgentID); agent != "" {
+		scope = e.OwnerID + "\x00" + e.ComputerID + "\x00" + agent
+	}
+	res, err := provider.CallWithTools(ctx, provideriface.ToolLoopRequest{
+		ConversationID: "infer:" + r.InvocationID,
+		CacheKey:       toolregistry.PromptCacheKey("infer", scope, system, nil),
+		Provider:       sel.Provider, Model: sel.Model, ReasoningEffort: sel.ReasoningEffort,
+		System: system, Messages: []json.RawMessage{raw}, MaxTokens: provideriface.MaxOutputTokensForSelection(sel),
+	})
 	if res == nil {
 		if err != nil {
 			return err

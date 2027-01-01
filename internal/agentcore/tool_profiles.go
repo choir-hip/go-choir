@@ -486,7 +486,7 @@ func (rt *Runtime) managementTaskSystemPrompt(_ *types.RunRecord) string {
 // computer's intake.labels setting is off).
 func deskSurfacePrompt(profile string, rec *types.RunRecord, hidden ...string) string {
 	switch profile {
-	case deskmanifest.DocumentCustodianName(), deskmanifest.AdmitterName():
+	case deskmanifest.DocumentCustodianName(), deskmanifest.AdmitterName(), deskmanifest.Beat, deskmanifest.Front, deskmanifest.Capture:
 		return yaegikernel.DeskSurface(profile, "", false, hidden...)
 	case deskmanifest.ResearcherName():
 		return yaegikernel.DeskSurface(profile, "", true)

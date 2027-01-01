@@ -85,6 +85,9 @@ type surfaceCase struct {
 func surfaceCases() []surfaceCase {
 	registerSurfaceProbeApp()
 	return []surfaceCase{
+		{"beat", deskmanifest.Beat, "", false, nil},
+		{"front", deskmanifest.Front, "", false, nil},
+		{"capture", deskmanifest.Capture, "", false, nil},
 		{"research", deskmanifest.ResearcherName(), "", true, nil},
 		{"management", deskmanifest.AdmitterName(), "", false, nil},
 		{"management-intake-off", deskmanifest.AdmitterName(), "", false, IntakeVerbs},
@@ -153,8 +156,11 @@ func TestDeskSurfaceNamesEveryVerbHotOrCold(t *testing.T) {
 
 func TestDeskSurfaceHotSetsAreTheDesksOwn(t *testing.T) {
 	want := map[string][]string{
-		"research":        {"StoryAnalysis", "Records", "SearchWireCorpus", "SearchStart", "Searches", "SearchWait", "Read", "ReadCapture", "Captures", "Relate", "ReportPacket"},
-		"texture":         {"Write", "ReadCapture", "Done", "Wait", "Cast", "ReadDoc"},
+		"research":        {"Records", "StoryAnalysis", "ReadCapture", "ReadStory", "RelatedStories", "SearchWireCorpus", "ReadDeskCast", "SearchAll", "Read", "CorpusCaptures", "CorpusNear", "CorpusTexts", "Relate", "ReportPacket", "Call", "Infer"},
+		"beat":            {"Records", "ReadDoc", "ReadDeskCast", "ReportPacket"},
+		"front":           {"Records", "ReadDoc", "FrontNominations", "ReadDeskCast", "ReportPacket"},
+		"capture":         {"Records", "ReportPacket"},
+		"texture":         {"ReadCapture", "Done", "Wait", "Cast", "ReadDoc", "SearchImages", "ForecastImage"},
 		"management-task": {"Done", "Records", "Stories", "ReadCapture", "Cast", "Feed", "Decline"},
 	}
 	for _, c := range surfaceCases() {

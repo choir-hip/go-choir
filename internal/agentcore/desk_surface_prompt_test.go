@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
+	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -18,6 +19,9 @@ func TestEveryDeskPromptCarriesItsSurface(t *testing.T) {
 		want    []string
 		absent  []string
 	}{
+		{deskmanifest.Beat, nil, []string{"choir.ReadDoc()", "choir.ReadDeskCast("}, []string{"choir.FrontNominations(", "choir.ReadStory("}},
+		{deskmanifest.Front, nil, []string{"choir.ReadDoc()", "choir.FrontNominations("}, []string{"choir.ReadStory("}},
+		{deskmanifest.Capture, nil, []string{"choir.Records()", "choir.ReportPacket("}, []string{"choir.ReadDoc(", "choir.Infer(", "choir.Call("}},
 		{agentprofile.Texture, nil, []string{"choir.ReadDoc()", "choir.Write(edits string, why string, opts ...any)", "choir.Done(why string, lesson ...any)", "choir.Wait(why string, lesson ...any)", "choir.Reject(record string, why string)", "choir.Cast("}, []string{"choir.Exec(", "choir.ApplyTexture(", "choir.Judge(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}},
 		{agentprofile.Management, nil, []string{"choir.Cast(", "choir.ProductAPI(", "choir.ReadCapture(", "choir.Verify("}, []string{"choir.Write(", "choir.Judge(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}},
 		{agentprofile.Research, nil, []string{"choir.SearchStart(", "choir.Searches.Get(", "choir.SearchWait(", "choir.Read(", "choir.ReadCapture(", "choir.SearchWireCorpus(", "choir.System1(", "choir.RelateStories(", "choir.Relate("}, []string{"choir.Exec(", "choir.WriteFile(", "choir.WebSearch(", "choir.Judge(", "choir.SaveEvidence("}},
@@ -25,8 +29,8 @@ func TestEveryDeskPromptCarriesItsSurface(t *testing.T) {
 	}
 	for _, tc := range cases {
 		block := deskSurfacePrompt(tc.profile, &types.RunRecord{Metadata: tc.meta})
-		if !strings.Contains(block, "choir.Help(") {
-			t.Errorf("%s surface does not say how to get more: %q", tc.profile, block)
+		if !strings.Contains(block, `println(choir.Help("Name"))`) || !strings.Contains(block, "one Go cell") {
+			t.Errorf("%s surface lacks Help or batching guidance", tc.profile)
 		}
 		for _, want := range tc.want {
 			if !blockNamesVerb(block, want) {

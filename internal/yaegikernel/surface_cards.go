@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -13,13 +14,13 @@ import (
 // Progressive disclosure of the verb surface
 // (docs/evidence/token-efficiency-2026-11-09/followup/progressive-disclosure.md).
 // A desk's prompt carries a hot card for the verbs that desk calls in most
-// runs (signature, result fields, one literal example) and one line naming
+// runs (signature, example and optional detail) and one line naming
 // the cold verbs; choir.Help("Name") returns the rest as an ordinary tool
 // result, so the cached prefix never changes mid-run. The block is a pure
 // function of (desk, slot, readOnly, hidden): the hot order is the list
 // below, the cold names are sorted, so the same bytes render every run.
 
-// deskHotVerbs names, per desk, the verbs shown as full cards, in card
+// deskHotVerbs names, per desk, the verbs shown as cards, in card
 // order. A verb the desk cannot call is skipped. The sets come from the
 // verb frequency of the paper's and d@e's traces (at least half the runs, or
 // a verb whose Help models already ask for). A desk with no entry (an app
@@ -27,13 +28,19 @@ import (
 func deskHotVerbs(desk string) []string {
 	switch desk {
 	case deskmanifest.ResearcherName():
-		return []string{"StoryAnalysis", "Records", "SearchWireCorpus", "SearchStart", "Searches", "SearchWait", "Read", "ReadCapture", "Captures", "Relate", "ReportPacket"}
+		return []string{"Records", "StoryAnalysis", "ReadCapture", "ReadStory", "RelatedStories", "SearchStories", "SearchWireCorpus", "ReadDeskCast", "SearchAll", "Read", "CorpusCaptures", "CorpusNear", "CorpusTexts", "Relate", "ReportPacket", "Call", "Infer"}
+	case deskmanifest.Beat:
+		return []string{"Records", "ReadDoc", "ReadDeskCast", "ReadStory", "ReportPacket", "Call", "Infer", "SaveMethod", "ReadMethod"}
+	case deskmanifest.Front:
+		return []string{"Records", "ReadDoc", "FrontNominations", "ReadDeskCast", "ReadStory", "ReportPacket", "Call", "Infer"}
+	case deskmanifest.Capture:
+		return []string{"Records", "ReadDeskCast", "ReportPacket", "Call", "Infer"}
 	case deskmanifest.AdmitterName():
 		return []string{"Records", "Pack", "Verify", "VerifyFindings", "Screens", "Ask", "Cast", "Updates", "ProductAPI", "ShotStart", "ReportPacket", "Context"}
 	case deskmanifest.PerformerName():
 		return []string{"Exec", "Start", "Poll", "ReadFile", "WriteFile", "ListDir", "Edit", "Freeze", "Complete", "Precommit", "Records", "Context", "InspectBundle"}
 	case deskmanifest.DocumentCustodianName():
-		return []string{"Write", "ReadCapture", "Done", "Wait", "Cast", "ReadDoc"}
+		return []string{"WriteV2", "ReadCapture", "Done", "Wait", "Cast", "ReadDoc", "ReadStory", "RelatedStories", "SearchImages", "ForecastImage"}
 	case deskmanifest.TaskRoleName():
 		return []string{"Done", "Records", "Stories", "ReadCapture", "Cast", "Feed", "Decline"}
 	}
@@ -129,7 +136,7 @@ func callShape(name string) string {
 const reqShort = `Required last argument req (the map described above).`
 
 // renderCard renders one hot verb: signature and summary, result fields, example.
-func renderCard(name string, shortReq bool) string {
+func renderCard(name string, shortReq, compact bool) string {
 	doc := choirFunctionDocs[name]
 	summary := doc.Summary
 	if shortReq {
@@ -137,14 +144,21 @@ func renderCard(name string, shortReq bool) string {
 	}
 	var b strings.Builder
 	b.WriteString("- " + choirSignature(name))
-	if summary != "" {
+	if !compact && summary != "" {
 		b.WriteString(" — " + summary)
 	}
 	b.WriteString("\n")
-	if f := resultFieldsFor(name); f != "" {
-		b.WriteString("  Result: " + strings.ReplaceAll(f, "\n", "\n  ") + "\n")
+	if !compact {
+		if f := resultFieldsFor(name); f != "" {
+			b.WriteString("  Result: " + strings.ReplaceAll(f, "\n", "\n  ") + "\n")
+		}
 	}
-	if ex := exampleFor(name); ex != "" {
+	ex := exampleFor(name)
+	if compact && name == "ReportPacket" {
+		// Newsroom assignments specify the sender as the return address.
+		ex = `id, err := choir.ReportPacket(r.From, packet, "")`
+	}
+	if ex != "" {
 		b.WriteString("  Example: " + strings.ReplaceAll(ex, "\n", "\n    ") + "\n")
 	}
 	return b.String()
@@ -152,7 +166,7 @@ func renderCard(name string, shortReq bool) string {
 
 // renderCards renders the hot cards, stating the shared req map once when a
 // card needs it.
-func renderCards(hot []string) string {
+func renderCards(desk string, hot []string) string {
 	needsReq := false
 	for _, n := range hot {
 		if strings.Contains(choirFunctionDocs[n].Summary, reqDoc) {
@@ -163,8 +177,12 @@ func renderCards(hot []string) string {
 	if needsReq {
 		b.WriteString("req, for the verbs that take it: " + reqDoc + "\n")
 	}
+	// These desks already receive detailed workflow instructions. Keep
+	// signatures and examples here and leave long field lists in Help.
+	compact := desk == deskmanifest.Beat || desk == deskmanifest.Front || desk == deskmanifest.Capture || desk == deskmanifest.ResearcherName()
 	for _, n := range hot {
-		b.WriteString(renderCard(n, needsReq))
+		image := n == "SearchImages" || n == "ForecastImage"
+		b.WriteString(renderCard(n, needsReq, compact || image))
 	}
 	return b.String()
 }
@@ -181,12 +199,17 @@ func DeskSurface(desk, slot string, readOnly bool, hidden ...string) string {
 	}
 	hot, cold := splitHotCold(desk, names)
 	var b strings.Builder
-	b.WriteString("Your REPL interaction surface. The package choir is predeclared; always call its functions with the choir. prefix. These are the only choir functions this desk can call. The verbs this desk uses most come first, each with its signature, result fields and an example.\n\n")
-	b.WriteString(renderCards(hot))
-	if len(cold) > 0 {
-		b.WriteString("\nAlso available, by name: " + strings.Join(cold, ", ") + `. Call choir.Help("Name") for one function's signature, result fields, an example and the usual mistake (several at once: choir.Help("Cast", "Feed")).` + "\n")
+	b.WriteString("Your REPL interaction surface. Only these functions are available. Always use the predeclared choir. prefix.\n")
+	b.WriteString(renderCards(desk, hot))
+	// WriteV2 is restricted to beat indexes. Story Texture still needs the
+	// edit grammar even when Write is on the cold line.
+	if desk == deskmanifest.DocumentCustodianName() && slices.Contains(cold, "Write") {
+		b.WriteString("Story edit grammar (Write): " + choirFunctionDocs["Write"].Summary + "\n")
 	}
-	b.WriteString(`Call choir.Help() for the list of names and signatures at any time.`)
+	if len(cold) > 0 {
+		b.WriteString("\nAlso available, by name: " + strings.Join(cold, ", ") + ". Call choir.Help() for all signatures.\n")
+	}
+	b.WriteString(`For details use println(choir.Help("Name")) (one string, no error), and batch independent reads and checks in one Go cell loop.`)
 	return b.String()
 }
 
