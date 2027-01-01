@@ -62,6 +62,35 @@ export type ProgrammeResult = {
   tracks: ProgrammeTrack[]
 }
 
+export type SheetResult = {
+  state: string
+  owner: string
+  generation: number
+  version: number
+  epoch: number
+  onAirId: string
+  activeTracks: ProgrammeTrack[]
+  heardTracks: ProgrammeTrack[]
+  heardKeys: string[]
+}
+
+export type SheetOpsResult = {
+  state: string
+  owner: string
+  version: number
+  epoch: number
+}
+
+export type SheetOpPayload = {
+  op_id: string
+  by: 'phone' | 'listener'
+  op: 'aired' | 'remove'
+  id: string
+  state?: 'on_air' | 'heard' | 'skipped'
+  ended?: { outcome: 'finished' | 'skipped' | 'failed'; at: string; last_block: number }
+  base_version: number
+}
+
 const ORIGIN = 'https://choir.news'
 const MAX_CANDIDATES = 40
 const MAX_AHEAD = 20
@@ -646,6 +675,7 @@ export function selectProgrammeInputs(
   heard: ProgrammeTrack[],
   prepared: ProgrammeTrack[],
   removedRoutes: string[],
+  seenKeys: string[] = [],
 ): { ahead: ProgrammeTrack[]; candidates: ProgrammeTrack[] } {
   const isBridge = (t: ProgrammeTrack) =>
     t.record.startsWith('desk:transition') || t.record.startsWith('desk:opening')
@@ -657,12 +687,499 @@ export function selectProgrammeInputs(
 
   const removedSet = new Set<string>(removedRoutes)
   const usedRoutes = new Set<string>(removedRoutes)
+  const seenKeySet = new Set<string>(seenKeys.filter(Boolean))
   for (const t of [...played, ...heard, ...deskAhead]) {
     if (t.route) usedRoutes.add(t.route)
   }
-  const filtered = prepared.filter(t => t.route !== '' && !usedRoutes.has(t.route))
+  const isSeen = (t: ProgrammeTrack): boolean => {
+    if (t.route && seenKeySet.has(t.route)) return true
+    const key = storySeenKey(t)
+    return key !== '' && seenKeySet.has(key)
+  }
+  const filtered = prepared.filter(t => t.route !== '' && !usedRoutes.has(t.route) && !isSeen(t))
   const unremoved = prepared.filter(t => t.route !== '' && !removedSet.has(t.route))
   return { ahead, candidates: filtered.length > 0 ? filtered : unremoved }
+}
+
+export function storySeenKey(track: ProgrammeTrack): string {
+  if (!track.route || track.record.startsWith('episode:') || track.record.startsWith('youtube:') || track.record.startsWith('desk:transition') || track.record.startsWith('desk:opening')) {
+    return ''
+  }
+  const route = track.route.trim()
+  if (!route) return ''
+  return Number.isSafeInteger(track.articleRevision) && track.articleRevision > 0
+    ? `${route}@v${track.articleRevision}`
+    : route
+}
+
+export function filterUnseenTracks(tracks: ProgrammeTrack[], seenKeys: string[]): ProgrammeTrack[] {
+  if (tracks.length === 0 || seenKeys.length === 0) return tracks
+  const set = new Set<string>(seenKeys.filter(Boolean))
+  if (set.size === 0) return tracks
+  const unseen = tracks.filter(t => {
+    const route = (t.route || '').trim()
+    if (route && set.has(route)) return false
+    const key = storySeenKey(t)
+    if (key && set.has(key)) return false
+    return true
+  })
+  return unseen.length > 0 ? unseen : tracks
+}
+
+function countTextBlocks(text: string): number {
+  const parts = text
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split(/\n\s*\n+/)
+    .map(p => p.trim())
+    .filter(Boolean)
+  return Math.max(1, parts.length)
+}
+
+export function sheetToTracks(
+  raw: unknown,
+  referenceTracks: ProgrammeTrack[],
+): { version: number; epoch: number; onAirId: string; activeTracks: ProgrammeTrack[]; heardTracks: ProgrammeTrack[]; heardKeys: string[] } {
+  const empty = { version: 0, epoch: 0, onAirId: '', activeTracks: [], heardTracks: [], heardKeys: [] }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty
+  const sheet = raw as Record<string, unknown>
+  const entries = Array.isArray(sheet.entries) ? sheet.entries : []
+  const version = typeof sheet.version === 'number' && Number.isSafeInteger(sheet.version) ? sheet.version : 0
+  const epoch = typeof sheet.sheet_epoch === 'number' && Number.isSafeInteger(sheet.sheet_epoch) ? sheet.sheet_epoch : 0
+  const onAirId = typeof sheet.on_air === 'string' ? sheet.on_air.trim() : ''
+
+  const byRoute = new Map<string, ProgrammeTrack>()
+  const byClipId = new Map<string, ProgrammeTrack>()
+  for (const t of referenceTracks) {
+    if (t.route && !byRoute.has(t.route)) byRoute.set(t.route, t)
+    const clip = parseClipFromTrack(t)
+    if (clip && !byClipId.has(clip.clip_id)) byClipId.set(clip.clip_id, t)
+  }
+
+  const extractPubRefs = (entry: Record<string, unknown>, includeMentioned = false): Array<{ route: string; version: number }> => {
+    const out: Array<{ route: string; version: number }> = []
+    const mentioned = new Set<string>()
+    if (Array.isArray(entry.cites)) {
+      for (const c of entry.cites) {
+        if (c && typeof c === 'object') {
+          const obj = c as Record<string, unknown>
+          const role = typeof obj.role === 'string' ? obj.role.trim() : ''
+          const ref = typeof obj.ref === 'string' ? obj.ref.trim() : ''
+          const parsed = parsePubRef(ref)
+          if (!parsed) continue
+          if (!includeMentioned && role === 'mentioned') {
+            mentioned.add(parsed.version > 0 ? `${parsed.route}@v${parsed.version}` : parsed.route)
+            mentioned.add(parsed.route)
+            continue
+          }
+          out.push(parsed)
+        }
+      }
+    }
+    const src = entry.source
+    if (src && typeof src === 'object') {
+      const ref = typeof (src as Record<string, unknown>).ref === 'string' ? ((src as Record<string, unknown>).ref as string).trim() : ''
+      const parsed = parsePubRef(ref)
+      if (parsed) {
+        const key = parsed.version > 0 ? `${parsed.route}@v${parsed.version}` : parsed.route
+        if (includeMentioned || (!mentioned.has(key) && !mentioned.has(parsed.route))) {
+          out.push(parsed)
+        }
+      }
+    }
+    return out
+  }
+
+  const entryToTrack = (entry: Record<string, unknown>): ProgrammeTrack | null => {
+    const id = typeof entry.id === 'string' ? entry.id.trim() : ''
+    const kind = typeof entry.kind === 'string' ? entry.kind.trim() : ''
+    if (!id || !kind) return null
+    const rawText = typeof entry.text === 'string' ? stripCitations(entry.text).trim() : ''
+    const rawTitle = typeof entry.title === 'string' ? entry.title.trim() : ''
+    const pubRefs = extractPubRefs(entry)
+    const primaryPub = pubRefs.at(0) ?? null
+    const matched = primaryPub ? byRoute.get(primaryPub.route) : undefined
+
+    if (kind === 'transition') {
+      if (!rawText) return null
+      let record = 'desk:transition'
+      const b = entry.between
+      if (b && typeof b === 'object' && !Array.isArray(b)) {
+        const bo = b as Record<string, unknown>
+        const after = typeof bo.after === 'string' ? bo.after.trim() : ''
+        const before = typeof bo.before === 'string' ? bo.before.trim() : ''
+        if (after && before && after !== before) {
+          record = `desk:transition|${after}|${before}`
+        }
+      }
+      return {
+        imageUrl: '',
+        imageAlt: '',
+        imageCredit: '',
+        id,
+        title: 'Autoradio',
+        dek: '',
+        route: '',
+        clipVersion: 0,
+        articleRevision: 0,
+        show: 'Autoradio',
+        episodeTitle: '',
+        quote: rawText,
+        record,
+        start: 0,
+        end: 0,
+        durationSeconds: 0,
+      }
+    }
+
+    if (kind === 'opening') {
+      if (!rawText) return null
+      return {
+        imageUrl: '',
+        imageAlt: '',
+        imageCredit: '',
+        id,
+        title: 'Opening',
+        dek: '',
+        route: '',
+        clipVersion: 0,
+        articleRevision: 0,
+        show: 'Autoradio',
+        episodeTitle: '',
+        quote: rawText,
+        record: 'desk:opening',
+        start: 0,
+        end: 0,
+        durationSeconds: 0,
+      }
+    }
+
+    if (kind === 'clip') {
+      const src = entry.source && typeof entry.source === 'object' ? (entry.source as Record<string, unknown>) : null
+      const clipIdFromField = typeof src?.clip_id === 'string' ? src.clip_id.trim() : ''
+      const srcRef = typeof src?.ref === 'string' ? src.ref.trim() : ''
+      const clipId = clipIdFromField || (srcRef.startsWith('clip:') ? srcRef.slice(5) : '')
+      if (!clipId) return null
+      const local = byClipId.get(clipId)
+      if (!local || !local.record.startsWith('{') || playableClip(local.record) === null) return null
+      return {
+        ...local,
+        imageUrl: local.imageUrl || matched?.imageUrl || '',
+        imageAlt: local.imageAlt || matched?.imageAlt || '',
+        imageCredit: local.imageCredit || matched?.imageCredit || '',
+        route: local.route || primaryPub?.route || matched?.route || '',
+        articleRevision: local.articleRevision || matched?.articleRevision || primaryPub?.version || 0,
+        id,
+        title: oneLine(rawTitle || local.title || 'Podcast clip', MAX_TITLE_BYTES),
+        quote: local.quote || rawText,
+      }
+    }
+
+    if (kind === 'story' || kind === 'update' || kind === 'headlines' || kind === 'answer' || kind === 'result') {
+      if (!rawText) return null
+      const route = matched?.route ?? primaryPub?.route ?? ''
+      const articleRevision = matched?.articleRevision ?? primaryPub?.version ?? 0
+      return {
+        imageUrl: matched?.imageUrl ?? '',
+        imageAlt: matched?.imageAlt ?? '',
+        imageCredit: matched?.imageCredit ?? '',
+        id,
+        title: oneLine(rawTitle || matched?.title || 'Autoradio', MAX_TITLE_BYTES),
+        dek: matched?.dek ?? '',
+        route,
+        clipVersion: 0,
+        articleRevision,
+        show: '',
+        episodeTitle: '',
+        quote: rawText,
+        record: 'desk:story',
+        start: 0,
+        end: 0,
+        durationSeconds: 0,
+      }
+    }
+
+    return null
+  }
+
+  const onAirTracks: ProgrammeTrack[] = []
+  const aheadTracks: ProgrammeTrack[] = []
+  const heardRaw: ProgrammeTrack[] = []
+  const heardKeySet = new Set<string>()
+  let lastHeardAnchor: ProgrammeTrack | null = null
+
+  for (const item of entries) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const entry = item as Record<string, unknown>
+    const state = typeof entry.state === 'string' ? entry.state.trim() : ''
+    const entryId = typeof entry.id === 'string' ? entry.id.trim() : ''
+
+    if (state === 'heard' || state === 'skipped') {
+      for (const ref of extractPubRefs(entry, false)) {
+        heardKeySet.add(ref.version > 0 ? `${ref.route}@v${ref.version}` : ref.route)
+      }
+      if (entryId) {
+        lastHeardAnchor = {
+          imageUrl: '',
+          imageAlt: '',
+          imageCredit: '',
+          id: entryId,
+          title: '',
+          dek: '',
+          route: '',
+          clipVersion: 0,
+          articleRevision: 0,
+          show: '',
+          episodeTitle: '',
+          quote: '',
+          record: 'desk:story',
+          start: 0,
+          end: 0,
+          durationSeconds: 0,
+        }
+      }
+      if (state === 'heard') {
+        const tr = entryToTrack(entry)
+        if (tr && !tr.record.startsWith('desk:transition') && !tr.record.startsWith('desk:opening')) {
+          heardRaw.push(tr)
+        }
+      }
+      continue
+    }
+
+    if (state === 'on_air') {
+      const tr = entryToTrack(entry)
+      if (tr) onAirTracks.push(tr)
+    } else if (state === 'ahead') {
+      const tr = entryToTrack(entry)
+      if (tr) aheadTracks.push(tr)
+    }
+  }
+
+  const combined = [...onAirTracks, ...aheadTracks]
+  // Preserve transitions anchored to the immediately preceding heard/skipped entry while
+  // still pruning orphan transitions and dropping trailing transitions.
+  const anchored = lastHeardAnchor ? [lastHeardAnchor, ...combined] : combined
+  const prunedWithAnchor = pruneOrphanTransitions(anchored, lastHeardAnchor ? 0 : -1)
+  const prunedBody = lastHeardAnchor ? prunedWithAnchor.slice(1) : prunedWithAnchor
+  const pruned = [...prunedBody]
+  while (pruned.length > 0 && (pruned.at(-1)?.record ?? '').startsWith('desk:transition')) {
+    pruned.pop()
+  }
+
+  return {
+    version,
+    epoch,
+    onAirId,
+    activeTracks: pruned,
+    heardTracks: heardRaw.reverse().slice(0, 8),
+    heardKeys: Array.from(heardKeySet),
+  }
+}
+
+export function buildSheetOps(
+  event: 'start' | 'finished' | 'skipped' | 'failed' | 'remove',
+  entryId: string,
+  text = '',
+  now: Date = new Date(),
+): SheetOpPayload[] {
+  const id = (entryId || '').trim()
+  if (!id || !id.startsWith('d-') || id.length > 64) return []
+  const at = now.toISOString().replace(/\.\d{3}Z$/, 'Z')
+
+  if (event === 'start') {
+    return [{ op_id: mintRequestId(), by: 'phone', op: 'aired', id, state: 'on_air', base_version: 0 }]
+  }
+  if (event === 'remove') {
+    return [{ op_id: mintRequestId(), by: 'listener', op: 'remove', id, base_version: 0 }]
+  }
+  if (event === 'finished') {
+    const lastBlock = Math.max(0, countTextBlocks(text) - 1)
+    return [
+      { op_id: mintRequestId(), by: 'phone', op: 'aired', id, state: 'on_air', base_version: 0 },
+      {
+        op_id: mintRequestId(),
+        by: 'phone',
+        op: 'aired',
+        id,
+        state: 'heard',
+        ended: { outcome: 'finished', at, last_block: lastBlock },
+        base_version: 0,
+      },
+    ]
+  }
+  if (event === 'skipped' || event === 'failed') {
+    return [
+      { op_id: mintRequestId(), by: 'phone', op: 'aired', id, state: 'on_air', base_version: 0 },
+      {
+        op_id: mintRequestId(),
+        by: 'phone',
+        op: 'aired',
+        id,
+        state: 'skipped',
+        ended: { outcome: event, at, last_block: 0 },
+        base_version: 0,
+      },
+    ]
+  }
+  return []
+}
+
+async function resolveOwnerComputer(
+  request: typeof fetch,
+  origin: string,
+  owner: string,
+): Promise<{ state: 'ok'; computer: string } | { state: 'out' | 'unavailable' | 'failed' }> {
+  if (!owner || origin !== ORIGIN) return { state: 'unavailable' }
+  const readJson = async (path: string): Promise<any> => {
+    const r = await request(origin + path, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      credentials: 'include',
+      redirect: 'error',
+      cache: 'no-store',
+      ...withDeadline(15000),
+    })
+    if (r.status === 401 || r.status === 403) throw Object.assign(Error('Signed out'), { kind: 'out' })
+    if (!r.ok) throw Error('Unavailable')
+    return r.json()
+  }
+  try {
+    const sess = await readJson('/auth/session')
+    if (!(sess?.authenticated === true && sess.user?.id === owner)) return { state: 'out' }
+    const status = await readJson('/api/compute/status')
+    const list = Array.isArray(status?.computers)
+      ? status.computers.filter(
+          (c: { kind?: string; computer_id?: string }) =>
+            (c?.kind ?? 'interactive') === 'interactive' && typeof c?.computer_id === 'string' && c.computer_id,
+        )
+      : []
+    const selected = (list.find((c: { current?: boolean }) => c.current === true) ?? list.at(0))?.computer_id ?? ''
+    if (!selected) return { state: 'unavailable' }
+    return { state: 'ok', computer: selected }
+  } catch (err) {
+    if (err && typeof err === 'object' && 'kind' in err && (err as { kind?: string }).kind === 'out') {
+      return { state: 'out' }
+    }
+    return { state: 'failed' }
+  }
+}
+
+async function confirmSameOwner(request: typeof fetch, origin: string, owner: string): Promise<boolean> {
+  try {
+    const r = await request(origin + '/auth/session', {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      credentials: 'include',
+      redirect: 'error',
+      cache: 'no-store',
+      ...withDeadline(15000),
+    })
+    if (!r.ok) return false
+    const body = await r.json()
+    return body?.authenticated === true && body.user?.id === owner
+  } catch {
+    return false
+  }
+}
+
+export function sheetClient(request: typeof fetch, origin: string) {
+  return async (
+    owner: string,
+    referenceTracks: ProgrammeTrack[],
+    generation: number,
+    extraClips: ProgrammeTrack[] = [],
+  ): Promise<SheetResult> => {
+    const empty = (state: string): SheetResult => ({
+      state,
+      owner,
+      generation,
+      version: 0,
+      epoch: 0,
+      onAirId: '',
+      activeTracks: [],
+      heardTracks: [],
+      heardKeys: [],
+    })
+    const target = await resolveOwnerComputer(request, origin, owner)
+    if (target.state !== 'ok') return empty(target.state)
+
+    try {
+      const response = await request(origin + '/api/autoradio/sheet', {
+        method: 'GET',
+        headers: {
+          accept: 'application/json',
+          'X-Choir-Computer': target.computer,
+        },
+        credentials: 'include',
+        redirect: 'error',
+        cache: 'no-store',
+        ...withDeadline(15000),
+      })
+      if (response.status === 401 || response.status === 403) return empty('out')
+      if (!response.ok) return empty('failed')
+
+      const body = await response.json()
+      if (!(await confirmSameOwner(request, origin, owner))) return empty('out')
+
+      const parsed = sheetToTracks(body, [...referenceTracks, ...extraClips])
+      return {
+        state: 'ok',
+        owner,
+        generation,
+        ...parsed,
+      }
+    } catch {
+      return empty('failed')
+    }
+  }
+}
+
+export function sheetOpsClient(request: typeof fetch, origin: string) {
+  return async (
+    owner: string,
+    event: 'start' | 'finished' | 'skipped' | 'failed' | 'remove',
+    entryIds: string | string[],
+    texts: string | string[] = '',
+  ): Promise<SheetOpsResult> => {
+    const empty = (state: string): SheetOpsResult => ({ state, owner, version: 0, epoch: 0 })
+    const ids = Array.isArray(entryIds) ? entryIds : [entryIds]
+    const quoteList = Array.isArray(texts) ? texts : [texts]
+    const ops: SheetOpPayload[] = []
+    const now = new Date()
+    for (let i = 0; i < ids.length; i++) {
+      const built = buildSheetOps(event, ids.at(i) ?? '', quoteList.at(i) ?? '', now)
+      for (const op of built) ops.push(op)
+    }
+    if (ops.length === 0) return empty('noop')
+
+    const target = await resolveOwnerComputer(request, origin, owner)
+    if (target.state !== 'ok') return empty(target.state)
+
+    try {
+      const response = await request(origin + '/api/autoradio/sheet/ops', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json',
+          'X-Choir-Computer': target.computer,
+        },
+        credentials: 'include',
+        redirect: 'error',
+        ...withDeadline(15000),
+        body: JSON.stringify({ ops }),
+      })
+      if (response.status === 401 || response.status === 403) return empty('out')
+      if (!response.ok) return empty('failed')
+      const body = await response.json().catch(() => ({}))
+      if (!(await confirmSameOwner(request, origin, owner))) return empty('out')
+      const version = typeof body?.version === 'number' && Number.isSafeInteger(body.version) ? body.version : 0
+      const epoch = typeof body?.sheet_epoch === 'number' && Number.isSafeInteger(body.sheet_epoch) ? body.sheet_epoch : 0
+      return { state: 'ok', owner, version, epoch }
+    } catch {
+      return empty('failed')
+    }
+  }
 }
 
 export function programmeClient(request: typeof fetch, origin: string) {

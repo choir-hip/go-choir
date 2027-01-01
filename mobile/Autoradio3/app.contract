@@ -325,6 +325,8 @@ type Viewport = {
 
 type AskResult = { state: string, answer: string, computer: string, thread: string, id: string, owner: string }
 type ProgrammeResult = { state: string, owner: string, generation: number, anchorId: string, tracks: Track[] }
+type SheetResult = { state: string, owner: string, generation: number, version: number, epoch: number, onAirId: string, activeTracks: Track[], heardTracks: Track[], heardKeys: string[] }
+type SheetOpsResult = { state: string, owner: string, version: number, epoch: number }
 type Writing = { address: string, owner: string, computer: string, doc: string, base: string, words: string, synced: string, problem: string, leave: string }
 type DesktopLayout = { owner: string, computer: string, visits: LibraryVisit[], order: string[], minimized: string[], maximized: string[], desk: bool, serial: number }
 type LibraryVisit = { slot: number, label: string, address: string, generation: number, area: string, owner: string, computer: string, trail: string[] }
@@ -463,6 +465,45 @@ fn isDeskTrack(track: Track) -> bool:
 fn isBridgeTrack(track: Track) -> bool:
   track.record.startsWith("desk:transition") || track.record.startsWith("desk:opening")
 
+fn storyKey(track: Track) -> string:
+  let r = track.route.trim()
+  r == "" || track.record.startsWith("episode:") || track.record.startsWith("youtube:") || isBridgeTrack(track) ? "" : (track.articleRevision > 0 ? `${r}@v${track.articleRevision}` : r)
+
+fn diffEndedIds(endedIds: string[], reported: string[]) -> string[]:
+  let clean = endedIds.filter(id => id != "")
+  if clean.length == 0:
+    []
+  elif reported.length == 0:
+    clean
+  else:
+    let seenSet = `|${reported.join("|")}|`
+    clean.filter(id => !seenSet.includes(`|${id}|`))
+
+fn appendSeenMany(existing: string[], additions: string[]) -> string[]:
+  let clean = additions.filter(k => k != "")
+  if clean.length == 0:
+    existing
+  else:
+    let addSet = `|${clean.join("|")}|`
+    let merged = existing.filter(k => k != "" && !addSet.includes(`|${k}|`)).concat(clean)
+    merged.length > 160 ? merged.slice(merged.length - 160) : merged
+
+fn filterUnseen(rows: Track[], seenKeys: string[]) -> Track[]:
+  let clean = seenKeys.filter(k => k != "")
+  if rows.length == 0 || clean.length == 0:
+    rows
+  else:
+    let seenSet = `|${clean.join("|")}|`
+    let unseen = rows.filter(t => (t.route == "" || !seenSet.includes(`|${t.route}|`)) && (storyKey(t) == "" || !seenSet.includes(`|${storyKey(t)}|`)))
+    unseen.length > 0 ? unseen : rows
+
+fn combineSheetAndFallback(active: Track[], fallback: Track[], seenKeys: string[]) -> Track[]:
+  let activeRoutes = `|${active.filter(t => t.route != "").map(t => t.route).join("|")}|`
+  let activeIds = `|${active.map(t => t.id).join("|")}|`
+  let unseen = filterUnseen(fallback, seenKeys)
+  let tail = unseen.filter(t => !activeIds.includes(`|${t.id}|`) && (t.route == "" || !activeRoutes.includes(`|${t.route}|`)))
+  active.concat(tail)
+
 fn pruneTransitions(rows: Track[], floorIdx: number) -> Track[]:
   rows.filter((row, i) => i <= floorIdx || !row.record.startsWith("desk:transition|") || row.record == `desk:transition|${i > 0 ? trackAt(rows, i - 1).id : ""}|${i + 1 < rows.length ? trackAt(rows, i + 1).id : ""}`)
 
@@ -497,6 +538,9 @@ fn deckQueueOf(rows: Track[], voice: string, places: ReaderPlace[], spokenTexts:
 fn tracksByIds(ids: string[], all: Track[]) -> Track[]:
   let allIds = all.map(t => t.id)
   ids.filter(id => allIds.indexOf(id) >= 0).map(id => trackAt(all, allIds.indexOf(id))).filter(t => t.id != "")
+
+fn reverseTracks(rows: Track[]) -> Track[]:
+  rows.map((row, i) => trackAt(rows, rows.length - 1 - i))
 
 // A matching archive excerpt may come from a different revision.
 fn editionHit(hit: SearchHit, rows: Track[]) -> SearchHit:
@@ -1422,6 +1466,17 @@ component App:
   state error = ""
   state seeded = false
   state autoPlayedOnLaunch = false
+  state seenStories: string[160] = [] persist
+  state seenOwner = "" persist
+  mutation sheetReply as shape SheetResult
+  mutation sheetOpsReply as shape SheetOpsResult queue
+  state sheetGen = 0
+  state sheetSettledGen = 0
+  state sheetEpoch = 0
+  state sheetLoadedOwner = ""
+  state sheetSettledOwner = ""
+  state sheetHeardKeys: string[] = []
+  state reportedOnAirId = ""
   mutation programmeReply as shape ProgrammeResult
   state programmeGen = 0
   state programmeSettledGen = 0
@@ -2196,7 +2251,7 @@ component App:
       status = "Paused"
   action videoEnded:
     if visibleVideo:
-      advance(true)
+      advance(true, "finished")
   action revealPlayer:
     radioHidden = false
     raiseWindow("home")
@@ -2224,6 +2279,7 @@ component App:
         if page.platform != "web":
           deckPlayedSeq = 0
           deckSyncedSig = ""
+          deckEndedSeen = []
           send deckCmd = deckWipe()
       let nextIdx = min(before.length, max(0, remainingTracks.length - 1))
       index = nextIdx
@@ -2458,6 +2514,13 @@ component App:
         let nextIndex = now ? (hasTrack ? index + 1 : 0) : index
         let next = pruneTransitions(tracks.slice(0, index + 1).concat([item]).concat(upcoming.filter(t => t.id != item.id)), nextIndex)
         if now:
+          if hasTrack && status != "Finished":
+            if sounded && storyKey(current) != "":
+              seenStories = appendSeenMany(seenStories, [storyKey(current)]).slice(-160)
+              if currentOwner != "":
+                seenOwner = currentOwner
+            if current.id.startsWith("d-") && currentOwner != "" && !offlineEdition:
+              send sheetOpsReply = reportSheetOps(currentOwner, status == "Failed" ? "failed" : "skipped", [current.id], [current.quote])
           if sounded && !isBridgeTrack(current):
             heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
           elapsed = 0
@@ -2503,6 +2566,7 @@ component App:
   state deckSeenSeq = 0
   state deckPlayedSeq = 0
   state deckSyncedSig = ""
+  state deckEndedSeen: string[] = []
   derive nativeQueueRows = page.platform != "web" && playSeq > 0 ? upcoming.filter(r => r.id != "" && !r.record.startsWith("youtube:")).slice(0, 8) : []
   derive nativePrefetchRoutes = nativeQueueRows.filter(t => t.record == "" && t.route != "" && t.articleRevision > 0).slice(0, 2).map(t => `${t.route}/v${t.articleRevision}`)
   resource liveQueueViews = resolveStory(route, 0) for route in (offlineEdition ? [] : nativePrefetchRoutes) as shape Resolved
@@ -2610,12 +2674,92 @@ component App:
   derive matchingHeadline = match listings.concat(tracks).filter(row => (row.route == readerPage || (row.articleRevision > 0 && `${row.route}/v${row.articleRevision}` == readerPage)) && row.title.trim() != "").at(0) { case some(row) => row.title, case none => "Untitled story" }
   derive articleTitle = resolved.publication.title.trim() != "" ? resolved.publication.title : matchingHeadline
 
+  derive allSeenKeys = seenStories.concat(sheetHeardKeys)
+  derive pendingSeenClear = !pending(account) && ((seenOwner != "" && ((account?.state ?? "") == "out" || (currentOwner != "" && currentOwner != seenOwner))) || (seenOwner == "" && seenStories.length > 0 && currentOwner != ""))
+  derive pendingDeskClear = !pending(account) && ((programmeOwner != "" && currentOwner != programmeOwner) || (sheetLoadedOwner != "" && currentOwner != sheetLoadedOwner))
+  derive waitingForSheet = !offlineEdition && !policyOpen && (pending(account) || pendingSeenClear || pendingDeskClear || (currentOwner != "" && sheetSettledOwner != currentOwner))
+
+  action requestSheet:
+    if sourceReady && !offlineEdition && !policyOpen && !pending(account) && !pendingSeenClear && !pendingDeskClear && currentOwner != "" && sheetLoadedOwner != currentOwner && !pending(sheetReply):
+      let nextGen = sheetGen + 1
+      sheetGen = nextGen
+      sheetLoadedOwner = currentOwner
+      send sheetReply = loadRunSheet(currentOwner, prepared, nextGen, (clips.ready ? clips.gen : 0))
+
+  task loadInitialSheet when sourceReady && !offlineEdition && !policyOpen && !pending(account) && !pendingSeenClear && !pendingDeskClear && currentOwner != "" && sheetLoadedOwner != currentOwner && !pending(sheetReply) key=`${currentOwner}|${sheetEpoch}`:
+    after(1, requestSheet)
+
+  action applySheet:
+    if sheetGen > sheetSettledGen && !pending(sheetReply):
+      sheetSettledGen = sheetGen
+      if sheetLoadedOwner == currentOwner && currentOwner != "":
+        sheetSettledOwner = currentOwner
+        if !failed(sheetReply) && (sheetReply?.state ?? "") == "ok" && (sheetReply?.owner ?? "") == currentOwner:
+          let sHeardKeys = sheetReply?.heardKeys ?? []
+          let sHeardTracks = sheetReply?.heardTracks ?? []
+          let sActive = sheetReply?.activeTracks ?? []
+          let sEpoch = sheetReply?.epoch ?? 0
+          if sEpoch > sheetEpoch:
+            sheetEpoch = sEpoch
+          sheetHeardKeys = sHeardKeys
+          if sHeardTracks.length > 0 && heard.length == 0:
+            heard = sHeardTracks.slice(0, 8)
+          let combinedKeys = seenStories.concat(sHeardKeys)
+          if !seeded && sourceReady && (sActive.length > 0 || prepared.length > 0):
+            let initialTracks = combineSheetAndFallback(sActive, prepared, combinedKeys)
+            if initialTracks.length > 0:
+              tracks = initialTracks
+              index = 0
+              seeded = true
+              let canAutoPlay = page.platform != "web" && !autoPlayedOnLaunch && !policyOpen && page.visibilityState != "hidden" && !trackAt(initialTracks, 0).record.startsWith("youtube:")
+              if canAutoPlay:
+                autoPlayedOnLaunch = true
+                error = ""
+                elapsed = 0
+                duration = 0
+                sounded = false
+                cutVoice = narratorId
+                playSeq = 1
+                speechChunk = 0
+                pendingChunkSeek = 0
+                playing = true
+                status = "Starting"
+              else:
+                status = "Ready"
+          elif seeded && sActive.length > 0:
+            if !playing && !sounded:
+              let refreshed = combineSheetAndFallback(sActive, prepared, combinedKeys)
+              if refreshed.length > 0:
+                tracks = refreshed
+                index = 0
+                status = "Ready"
+                elapsed = 0
+                duration = 0
+                error = ""
+                playSeq = playSeq + 1
+                speechChunk = 0
+                pendingChunkSeek = 0
+            else:
+              tracks = mergeDeskStretch(tracks, index, sActive, "")
+
+  task settleSheet when sheetGen > sheetSettledGen && !pending(sheetReply) key=sheetGen:
+    after(1, applySheet)
+
+  action refreshSheetEpoch:
+    if !pending(sheetOpsReply) && !failed(sheetOpsReply) && (sheetOpsReply?.owner ?? "") == currentOwner && currentOwner != "" && (sheetOpsReply?.epoch ?? 0) > sheetEpoch:
+      sheetEpoch = sheetOpsReply?.epoch ?? 0
+      sheetLoadedOwner = ""
+
+  task syncSheetEpoch when !pending(sheetOpsReply) && !failed(sheetOpsReply) && (sheetOpsReply?.owner ?? "") == currentOwner && currentOwner != "" && (sheetOpsReply?.epoch ?? 0) > sheetEpoch key=(sheetOpsReply?.epoch ?? 0):
+    after(1, refreshSheetEpoch)
+
   action seedNow:
-    if !seeded && sourceReady && prepared.length > 0:
-      tracks = prepared
+    if !seeded && sourceReady && prepared.length > 0 && !waitingForSheet:
+      let initialTracks = filterUnseen(prepared, allSeenKeys)
+      tracks = initialTracks
       index = 0
       seeded = true
-      let canAutoPlay = page.platform != "web" && !autoPlayedOnLaunch && !policyOpen && page.visibilityState != "hidden" && !trackAt(prepared, 0).record.startsWith("youtube:")
+      let canAutoPlay = page.platform != "web" && !autoPlayedOnLaunch && !policyOpen && page.visibilityState != "hidden" && !trackAt(initialTracks, 0).record.startsWith("youtube:")
       if canAutoPlay:
         autoPlayedOnLaunch = true
         error = ""
@@ -2631,12 +2775,12 @@ component App:
       else:
         status = "Ready"
 
-  task seedQueue when !seeded && sourceReady && prepared.length > 0:
+  task seedQueue when !seeded && sourceReady && prepared.length > 0 && !waitingForSheet:
     after(1, seedNow)
 
   derive deskAheadStories = upcoming.filter(t => isDeskTrack(t) && !isBridgeTrack(t))
   derive deskAheadCount = deskAheadStories.length
-  derive needProgramme = seeded && hasTrack && !offlineEdition && !policyOpen && !pending(account) && currentOwner != "" && page.visibilityState != "hidden" && !pending(programmeReply) && deskAheadCount < 2 && (page.platform == "web" || !playing || deckPlayedSeq > 0)
+  derive needProgramme = seeded && hasTrack && !offlineEdition && !policyOpen && !pending(account) && currentOwner != "" && sheetSettledOwner == currentOwner && page.visibilityState != "hidden" && !pending(programmeReply) && deskAheadCount < 2 && (page.platform == "web" || !playing || deckPlayedSeq > 0)
   derive programmeScopeKey = `${currentOwner}|${current.id}|${deskAheadCount}`
 
   action requestProgramme:
@@ -2645,7 +2789,7 @@ component App:
       programmeGen = nextGen
       programmeRequestedKey = programmeScopeKey
       programmeOwner = currentOwner
-      send programmeReply = fetchProgramme(currentOwner, "extend", tracks, index, heard, prepared, removedRoutes, nextGen, (clips.ready ? clips.gen : 0))
+      send programmeReply = fetchProgramme(currentOwner, "extend", tracks, index, heard, prepared, removedRoutes, allSeenKeys, nextGen, (clips.ready ? clips.gen : 0))
 
   task extendProgramme when needProgramme && programmeScopeKey != programmeRequestedKey && programmeScopeKey != programmeFailedFor key=programmeScopeKey:
     after(1, requestProgramme)
@@ -2663,12 +2807,26 @@ component App:
   task settleProgramme when programmeGen > programmeSettledGen && !pending(programmeReply) key=programmeGen:
     after(1, applyProgramme)
 
+  action clearSeenAccount:
+    if pendingSeenClear:
+      seenStories = []
+      seenOwner = currentOwner
+
+  task forgetSeenAccount when pendingSeenClear:
+    after(1, clearSeenAccount)
+
   action clearProgrammeAccount:
-    if programmeOwner != "" && !pending(account) && currentOwner != programmeOwner:
+    if pendingDeskClear:
       programmeOwner = ""
       programmeRequestedKey = ""
       programmeFailedFor = ""
       programmeSettledGen = programmeGen
+      sheetLoadedOwner = ""
+      sheetSettledOwner = ""
+      sheetSettledGen = sheetGen
+      sheetEpoch = 0
+      sheetHeardKeys = []
+      reportedOnAirId = ""
       let before = tracks.slice(0, index).filter(t => !isDeskTrack(t))
       let keptTracks = tracks.filter(t => !isDeskTrack(t))
       let deckOnDesk = page.platform != "web" && deckPlayedSeq > 0 && deck.itemId.startsWith("d-")
@@ -2684,8 +2842,9 @@ component App:
         if page.platform != "web" && deckPlayedSeq > 0:
           deckPlayedSeq = 0
           deckSyncedSig = ""
+          deckEndedSeen = []
           send deckCmd = deckWipe()
-      heard = heard.filter(t => !isDeskTrack(t))
+      heard = []
       if keptTracks.length > 0:
         index = min(before.length, keptTracks.length - 1)
         tracks = keptTracks
@@ -2696,10 +2855,11 @@ component App:
         index = 0
         tracks = []
 
-  task forgetProgramme when programmeOwner != "" && !pending(account) && currentOwner != programmeOwner:
+  task forgetProgramme when pendingDeskClear:
     after(1, clearProgrammeAccount)
 
-  derive additions = prepared.filter(candidate => removedRoutes.filter(route => route == candidate.route).length == 0 && tracks.filter(old => old.id == candidate.id || old.route == candidate.route).length == 0)
+  derive allSeenSet = allSeenKeys.length == 0 ? "" : `|${allSeenKeys.join("|")}|`
+  derive additions = prepared.filter(candidate => removedRoutes.filter(route => route == candidate.route).length == 0 && tracks.filter(old => old.id == candidate.id || old.route == candidate.route).length == 0 && (allSeenSet == "" || ((candidate.route == "" || !allSeenSet.includes(`|${candidate.route}|`)) && (storyKey(candidate) == "" || !allSeenSet.includes(`|${storyKey(candidate)}|`)))))
 
   action appendFresh:
     if seeded && sourceReady && additions.length > 0:
@@ -2995,6 +3155,7 @@ component App:
       let nextQueue = deckQueueOf(upcoming, cutVoice, listening, safeQueueSpoken)
       deckPlayedSeq = playSeq
       deckSyncedSig = nativeQueueSig
+      deckEndedSeen = []
       if fullEpisode:
         requestedItem = ""
         requestedLine = -1
@@ -3007,6 +3168,7 @@ component App:
     if page.platform != "web" && isVideo && deckPlayedSeq > 0:
       deckPlayedSeq = 0
       deckSyncedSig = ""
+      deckEndedSeen = []
       send deckCmd = deckWipe()
 
   task pauseDeckForVideo when page.platform != "web" && isVideo && deckPlayedSeq > 0:
@@ -3024,11 +3186,22 @@ component App:
     if page.platform != "web" && current(deck) && deck.seq > deckSeenSeq:
       deckSeenSeq = deck.seq
       if deck.ticket == playSeq:
-        let finishedRows = deck.endedIds.length > 0 ? tracksByIds(deck.endedIds, tracks) : []
+        let freshEndedIds = diffEndedIds(deck.endedIds, deckEndedSeen)
+        if freshEndedIds.length > 0:
+          deckEndedSeen = deckEndedSeen.concat(freshEndedIds)
+        let finishedRows = freshEndedIds.length > 0 ? tracksByIds(freshEndedIds, tracks) : []
         let heardRows = finishedRows.filter(t => !isBridgeTrack(t))
-        let nextListening0 = finishedRows.length > 0 ? listening.filter(place => deck.endedIds.indexOf(place.page) < 0) : listening
+        let nextListening0 = finishedRows.length > 0 ? listening.filter(place => freshEndedIds.indexOf(place.page) < 0) : listening
         if heardRows.length > 0:
-          heard = heardRows.concat(heard.filter(old => deck.endedIds.indexOf(old.id) < 0)).slice(0, 8)
+          heard = heardRows.concat(heard.filter(old => freshEndedIds.indexOf(old.id) < 0)).slice(0, 8)
+          seenStories = appendSeenMany(seenStories, heardRows.map(t => storyKey(t))).slice(-160)
+          if currentOwner != "":
+            seenOwner = currentOwner
+        // Native decks prepend endedIds newest-first; report finished desk entries oldest-first
+        // so server on_air takeovers settle each entry as finished rather than left.
+        let finishedDesk = reverseTracks(finishedRows.filter(t => t.id.startsWith("d-")))
+        if finishedDesk.length > 0 && currentOwner != "" && !offlineEdition:
+          send sheetOpsReply = reportSheetOps(currentOwner, "finished", finishedDesk.map(t => t.id), finishedDesk.map(t => t.quote))
         let matchedPos = deck.itemId != "" && deck.itemId != current.id ? tracks.map(t => t.id).indexOf(deck.itemId) : -1
         let nextIndex = matchedPos >= 0 ? matchedPos : index
         let activeTrack = trackAt(tracks, nextIndex)
@@ -3057,6 +3230,9 @@ component App:
           sounded = true
           error = ""
           status = "On air"
+          if activeTrack.id.startsWith("d-") && activeTrack.id != reportedOnAirId && currentOwner != "" && !offlineEdition:
+            reportedOnAirId = activeTrack.id
+            send sheetOpsReply = reportSheetOps(currentOwner, "start", [activeTrack.id], [""])
         elif deck.state == "starting":
           playing = true
           sounded = false
@@ -3085,11 +3261,21 @@ component App:
           pendingChunkSeek = 0
           deckPlayedSeq = 0
           deckSyncedSig = ""
+          deckEndedSeen = []
 
   task followDeck when page.platform != "web" && current(deck) key=deck.seq:
     change(applyDeck)
 
-  action advance(autoplay: bool):
+  action advance(autoplay: bool, outcome: string):
+    let prevTrack = current
+    let prevKey = storyKey(prevTrack)
+    let sheetOutcome = status == "Failed" ? "failed" : outcome
+    if prevKey != "" && (outcome == "finished" || sounded):
+      seenStories = appendSeenMany(seenStories, [prevKey]).slice(-160)
+      if currentOwner != "":
+        seenOwner = currentOwner
+    if prevTrack.id.startsWith("d-") && currentOwner != "" && !offlineEdition && (outcome == "finished" || (outcome == "skipped" && status != "Finished")):
+      send sheetOpsReply = reportSheetOps(currentOwner, sheetOutcome, [prevTrack.id], [prevTrack.quote])
     if index + 1 < tracks.length:
       if sounded && !isBridgeTrack(current):
         heard = [current].concat(heard.filter(old => old.id != current.id)).slice(0, 8)
@@ -3121,7 +3307,7 @@ component App:
         send deckCmd = deckAct(op="finish", value=0)
 
   action nextTrack:
-    advance(true)
+    advance(true, "skipped")
 
   action queueFromPaper(story: Track, focusTarget: string, immediate: bool):
     let matches = upcoming.filter(old => old.route == story.route)
@@ -3155,6 +3341,13 @@ component App:
     if at >= 0 && at < upcoming.length && trackAt(upcoming, at).id == story.id:
       if !story.record.startsWith("episode:") && !story.record.startsWith("youtube:") && story.route != "":
         removedRoutes = removedRoutes.concat([story.route])
+      let removedKey = storyKey(story)
+      if removedKey != "":
+        seenStories = appendSeenMany(seenStories, [removedKey]).slice(-160)
+        if currentOwner != "":
+          seenOwner = currentOwner
+      if story.id.startsWith("d-") && currentOwner != "" && !offlineEdition:
+        send sheetOpsReply = reportSheetOps(currentOwner, "remove", [story.id], [""])
       if upcoming.length == 1:
         browseFocus = true
       elif at + 1 == shownRows.length && shownRows.length < upcoming.length:
@@ -3202,6 +3395,13 @@ component App:
       tracks = pruneTransitions(tracks.slice(0, index + 1).concat(rest.slice(0, dest)).concat([trackAt(shownRows, source)]).concat(rest.slice(dest)).concat(upcoming.slice(shownRows.length)), index)
 
   action startAt(to: number, left: number, entering: string):
+    if current.id != "" && current.id != entering && status != "Finished":
+      if sounded && storyKey(current) != "":
+        seenStories = appendSeenMany(seenStories, [storyKey(current)]).slice(-160)
+        if currentOwner != "":
+          seenOwner = currentOwner
+      if current.id.startsWith("d-") && currentOwner != "" && !offlineEdition:
+        send sheetOpsReply = reportSheetOps(currentOwner, status == "Failed" ? "failed" : "skipped", [current.id], [current.quote])
     let history = heard.filter(old => old.id != entering)
     heard = sounded && !isBridgeTrack(current) ? [current].concat(history.filter(old => old.id != current.id)).slice(0, 8) : history
     if left < 7 && !frontPending && !pending(clips):
@@ -3248,6 +3448,9 @@ component App:
     sounded = true
     error = ""
     status = "On air"
+    if current.id.startsWith("d-") && current.id != reportedOnAirId && currentOwner != "" && !offlineEdition:
+      reportedOnAirId = current.id
+      send sheetOpsReply = reportSheetOps(currentOwner, "start", [current.id], [""])
 
   action onPause:
     if status == "On air" || status == "Starting":
@@ -3339,12 +3542,12 @@ component App:
     if fullEpisode:
       listening = listening.filter(place => place.page != current.id)
     if playing:
-      if page.platform == "web" && current.record == "" && !fullEpisode && cut.chunkCount > 1 && speechChunk + 1 < cut.chunkCount:
+      if page.platform == "web" && (current.record == "" || current.record.startsWith("desk:")) && !fullEpisode && cut.chunkCount > 1 && speechChunk + 1 < cut.chunkCount:
         pendingChunkSeek = 0
         elapsed = cut.baseSeconds + cut.seconds
         speechChunk = speechChunk + 1
       else:
-        advance(true)
+        advance(true, "finished")
 
   action refuseCut:
     if cutFailed && status != "Failed":

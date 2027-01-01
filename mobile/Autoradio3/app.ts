@@ -601,9 +601,8 @@ export async function submitAsk(owner:string,slug:string,computer:string,thread:
   return ask({owner,slug,computer,thread,id,words,address,title,text},send)
 }
 
-import {programmeClient,selectProgrammeInputs,type ProgrammeResult} from './programme.ts'
-export async function fetchProgramme(owner:string,cause:string,tracks:Track[],index:number,heard:Track[],prepared:Track[],removedRoutes:string[],generation:number,clipsGen:number):Promise<ProgrammeResult>{
-  const {ahead,candidates}=selectProgrammeInputs(tracks,index,heard,prepared,removedRoutes)
+import {programmeClient,selectProgrammeInputs,sheetClient,sheetOpsClient,type ProgrammeResult,type SheetResult,type SheetOpsResult} from './programme.ts'
+function verifiedExtraClips(clipsGen:number):Track[]{
   const extraClips:Track[]=[]
   for(const clip of getPublicClipsFeed(clipsGen).clips){
     const raw=JSON.stringify(clip)
@@ -625,7 +624,20 @@ export async function fetchProgramme(owner:string,cause:string,tracks:Track[],in
       durationSeconds:clip.duration_seconds||0,
     })
   }
-  return programmeClient(authFetch,browserOrigin())(owner,cause,ahead,candidates,generation,extraClips)
+  return extraClips
+}
+export async function fetchProgramme(owner:string,cause:string,tracks:Track[],index:number,heard:Track[],prepared:Track[],removedRoutes:string[],seenKeys:string[],generation:number,clipsGen:number):Promise<ProgrammeResult>{
+  const {ahead,candidates}=selectProgrammeInputs(tracks,index,heard,prepared,removedRoutes,seenKeys)
+  return programmeClient(authFetch,browserOrigin())(owner,cause,ahead,candidates,generation,verifiedExtraClips(clipsGen))
+}
+export async function loadRunSheet(owner:string,prepared:Track[],generation:number,clipsGen:number):Promise<SheetResult>{
+  return sheetClient(authFetch,browserOrigin())(owner,prepared,generation,verifiedExtraClips(clipsGen))
+}
+export async function reportSheetOps(owner:string,event:string,ids:string[],quotes:string[]):Promise<SheetOpsResult>{
+  if(event!=='start'&&event!=='finished'&&event!=='skipped'&&event!=='failed'&&event!=='remove'){
+    return {state:'noop',owner,version:0,epoch:0}
+  }
+  return sheetOpsClient(authFetch,browserOrigin())(owner,event,ids,quotes)
 }
 
 import {workspace,openCopy} from './workspace.ts'

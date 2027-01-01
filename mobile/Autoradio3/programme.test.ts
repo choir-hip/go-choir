@@ -8,6 +8,12 @@ import {
   pruneOrphanTransitions,
   selectProgrammeInputs,
   programmeClient,
+  storySeenKey,
+  filterUnseenTracks,
+  sheetToTracks,
+  buildSheetOps,
+  sheetClient,
+  sheetOpsClient,
   type ProgrammeTrack,
 } from './programme.ts'
 import { playableClip } from './playable-clip.ts'
@@ -405,8 +411,323 @@ test('F6: contract enables native-only auto-play on launch, desk speech, heard c
   expect(contract).toContain('track.record.startsWith("desk:")')
   expect(contract).toContain('mutation programmeReply as shape ProgrammeResult')
   expect(contract).toContain('page.platform == "web" || !playing || deckPlayedSeq > 0')
-  expect(contract).toContain('heard = heard.filter(t => !isDeskTrack(t))')
+  expect(contract).toContain('heard = []')
   expect(contract).toContain('deck.itemId.startsWith("d-")')
   expect(contract).toContain('tracks = pruneTransitions(past.concat([item]).concat(future), past.length)')
   expect(stage).toContain('programme')
+})
+
+test('S1: storySeenKey versions by revision and filterUnseenTracks skips heard stories with empty fallback', () => {
+  const aV3 = baseTrack({ id: 'a3', route: 'story-a', articleRevision: 3 })
+  const aV4 = baseTrack({ id: 'a4', route: 'story-a', articleRevision: 4 })
+  const bV1 = baseTrack({ id: 'b1', route: 'story-b', articleRevision: 1 })
+  const bridge = baseTrack({ id: 'd-s1.s0', route: '', articleRevision: 0, record: 'desk:transition' })
+
+  expect(storySeenKey(aV3)).toBe('story-a@v3')
+  expect(storySeenKey(aV4)).toBe('story-a@v4')
+  expect(storySeenKey(bridge)).toBe('')
+
+  // Hearing story-a at v3 skips aV3, keeps bV1, AND still plays newer version aV4!
+  expect(filterUnseenTracks([aV3, bV1], ['story-a@v3']).map(t => t.id)).toEqual(['b1'])
+  expect(filterUnseenTracks([aV4, bV1], ['story-a@v3']).map(t => t.id)).toEqual(['a4', 'b1'])
+
+  // Bare route in seenKeys matches any revision of that route
+  expect(filterUnseenTracks([aV4, bV1], ['story-a']).map(t => t.id)).toEqual(['b1'])
+
+  // If every track has been heard, fall back cleanly to the full list (never empty radio)
+  expect(filterUnseenTracks([aV3, bV1], ['story-a@v3', 'story-b@v1']).map(t => t.id)).toEqual(['a3', 'b1'])
+})
+
+test('S2: sheetToTracks and sheetClient hydrate on_air, ahead, heard, and heardKeys from /api/autoradio/sheet', async () => {
+  const frontA = baseTrack({ id: 'front-a', route: 'story-a', title: 'Story A', articleRevision: 3 })
+  const frontB = baseTrack({ id: 'front-b', route: 'story-b', title: 'Story B', articleRevision: 5, imageUrl: 'https://choir.news/img/b.jpg' })
+  const frontC = baseTrack({ id: 'front-c', route: 'story-c', title: 'Story C', articleRevision: 2 })
+
+  const serverSheet = {
+    version: 14,
+    sheet_epoch: 0,
+    on_air: 'd-s9.s1',
+    position_seconds: 12,
+    entries: [
+      {
+        id: 'd-s8.s0',
+        kind: 'story',
+        placed_by: 'desk',
+        state: 'heard',
+        title: 'Story A already heard',
+        text: 'Old desk text for A.',
+        cites: [{ ref: 'pub:story-a@v3', role: 'subject', label: 'Story A' }],
+        est_seconds: 40,
+        revision: 0,
+      },
+      {
+        id: 'd-s9.s1',
+        kind: 'story',
+        placed_by: 'desk',
+        state: 'on_air',
+        title: 'Story B on air',
+        text: 'Desk script for Story B [1].',
+        cites: [{ ref: 'pub:story-b@v5', role: 'subject', label: 'Story B' }],
+        est_seconds: 50,
+        revision: 0,
+      },
+      {
+        id: 'd-s9.s2',
+        kind: 'transition',
+        placed_by: 'desk',
+        state: 'ahead',
+        title: '',
+        text: 'From B over to C.',
+        between: { after: 'd-s9.s1', before: 'd-s9.s3' },
+        est_seconds: 6,
+        revision: 0,
+      },
+      {
+        id: 'd-s9.s3',
+        kind: 'story',
+        placed_by: 'desk',
+        state: 'ahead',
+        title: 'Story C ahead',
+        text: 'Desk script for Story C.',
+        cites: [{ ref: 'pub:story-c@v2', role: 'subject', label: 'Story C' }],
+        est_seconds: 45,
+        revision: 0,
+      },
+      // Unverified clip without local fingerprint must be dropped along with its transition
+      {
+        id: 'd-s9.s4',
+        kind: 'transition',
+        placed_by: 'desk',
+        state: 'ahead',
+        title: '',
+        text: 'Into missing clip.',
+        between: { after: 'd-s9.s3', before: 'd-s9.s5' },
+        est_seconds: 4,
+        revision: 0,
+      },
+      {
+        id: 'd-s9.s5',
+        kind: 'clip',
+        placed_by: 'desk',
+        state: 'ahead',
+        title: 'Unverified clip',
+        text: 'Clip intro',
+        source: { ref: 'clip:clip-deadbeef9999', label: 'Show', clip_id: 'clip-deadbeef9999' },
+        est_seconds: 30,
+        revision: 0,
+      },
+    ],
+  }
+
+  const parsed = sheetToTracks(serverSheet, [frontA, frontB, frontC])
+  expect(parsed.activeTracks.map(t => t.id)).toEqual(['d-s9.s1', 'd-s9.s2', 'd-s9.s3'])
+  expect(parsed.activeTracks[0].imageUrl).toBe('https://choir.news/img/b.jpg')
+  expect(parsed.activeTracks[0].quote).toBe('Desk script for Story B.')
+  expect(parsed.activeTracks[1].record).toBe('desk:transition|d-s9.s1|d-s9.s3')
+  expect(parsed.heardTracks.map(t => t.id)).toEqual(['d-s8.s0'])
+  expect(parsed.heardKeys).toContain('story-a@v3')
+
+  const seenUrls: string[] = []
+  const fakeFetch = (async (input: string) => {
+    seenUrls.push(input)
+    if (input.endsWith('/auth/session')) return new Response(JSON.stringify({ authenticated: true, user: { id: 'owner-1' } }), { status: 200 })
+    if (input.endsWith('/api/compute/status')) return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-9', kind: 'interactive', current: true }] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/sheet')) return new Response(JSON.stringify(serverSheet), { status: 200 })
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+
+  const res = await sheetClient(fakeFetch, 'https://choir.news')('owner-1', [frontA, frontB, frontC], 3)
+  expect(res.state).toBe('ok')
+  expect(res.version).toBe(14)
+  expect(res.activeTracks.map(t => t.id)).toEqual(['d-s9.s1', 'd-s9.s2', 'd-s9.s3'])
+  expect(res.heardKeys).toContain('story-a@v3')
+  expect(seenUrls.some(u => u.endsWith('/api/autoradio/sheet'))).toBe(true)
+})
+
+test('S3: buildSheetOps and sheetOpsClient emit valid settlement ops for desk tracks only', async () => {
+  const now = new Date('2026-12-31T22:40:00Z')
+  // Non-desk track produces 0 server ops
+  expect(buildSheetOps('finished', 'summary:story-a', 'Para 1.\n\nPara 2.', now)).toEqual([])
+
+  // Desk finished emits 2-op self-healing batch (aired on_air + aired heard with explicit ended.outcome=finished)
+  const fin = buildSheetOps('finished', 'd-s9.s1', 'Para 1.\n\nPara 2.\n\nPara 3.', now)
+  expect(fin.length).toBe(2)
+  expect(fin[0]).toMatchObject({ by: 'phone', op: 'aired', id: 'd-s9.s1', state: 'on_air', base_version: 0 })
+  expect(fin[1]).toMatchObject({
+    by: 'phone',
+    op: 'aired',
+    id: 'd-s9.s1',
+    state: 'heard',
+    ended: { outcome: 'finished', at: '2026-12-31T22:40:00Z', last_block: 2 },
+    base_version: 0,
+  })
+
+  // Desk skipped emits 2-op batch (aired on_air + aired skipped with explicit ended.outcome=skipped)
+  const sk = buildSheetOps('skipped', 'd-s9.s1', 'Para 1.', now)
+  expect(sk.length).toBe(2)
+  expect(sk[1]).toMatchObject({
+    by: 'phone',
+    op: 'aired',
+    id: 'd-s9.s1',
+    state: 'skipped',
+    ended: { outcome: 'skipped', at: '2026-12-31T22:40:00Z', last_block: 0 },
+    base_version: 0,
+  })
+
+  // Desk remove emits 1 listener remove op
+  const rm = buildSheetOps('remove', 'd-s9.s3', '', now)
+  expect(rm.length).toBe(1)
+  expect(rm[0]).toMatchObject({ by: 'listener', op: 'remove', id: 'd-s9.s3', base_version: 0 })
+
+  // Verify POST /api/autoradio/sheet/ops carries X-Choir-Computer and { ops }
+  let postedBody = ''
+  let postedComp = ''
+  const fakeFetch = (async (input: string, init: RequestInit = {}) => {
+    const h = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), String(v)]))
+    if (input.endsWith('/auth/session')) return new Response(JSON.stringify({ authenticated: true, user: { id: 'owner-1' } }), { status: 200 })
+    if (input.endsWith('/api/compute/status')) return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-9', kind: 'interactive', current: true }] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/sheet/ops')) {
+      postedBody = String(init.body ?? '')
+      postedComp = h['x-choir-computer'] ?? ''
+      return new Response(JSON.stringify({ version: 15, results: [] }), { status: 200 })
+    }
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+
+  const opRes = await sheetOpsClient(fakeFetch, 'https://choir.news')('owner-1', 'finished', 'd-s9.s1', 'Para 1.\n\nPara 2.')
+  expect(opRes.state).toBe('ok')
+  expect(postedComp).toBe('comp-9')
+  expect(JSON.parse(postedBody).ops.length).toBe(2)
+})
+
+test('S4: contract persists seenStories, loads server run sheet on launch, and reports ops on playback events', () => {
+  const contract = readFileSync(new URL('./app.contract', import.meta.url), 'utf8')
+  expect(contract).toContain('state seenStories: string[160] = [] persist')
+  expect(contract).toContain('state seenOwner = "" persist')
+  expect(contract).toContain('mutation sheetReply as shape SheetResult')
+  expect(contract).toContain('mutation sheetOpsReply as shape SheetOpsResult queue')
+  expect(contract).toContain('loadRunSheet(')
+  expect(contract).toContain('reportSheetOps(')
+  // B1/B2: native applyDeck diffs cumulative deck.endedIds against deckEndedSeen and reverses newest-first endedIds to oldest-first for server settlement
+  expect(contract).toContain('state deckEndedSeen: string[] = []')
+  expect(contract).toContain('let freshEndedIds = diffEndedIds(deck.endedIds, deckEndedSeen)')
+  expect(contract).toContain('deckEndedSeen = deckEndedSeen.concat(freshEndedIds)')
+  expect(contract).toContain('let finishedDesk = reverseTracks(finishedRows.filter(t => t.id.startsWith("d-")))')
+  // N5: account switch / sign-in clears seenStories and waits for desk clear before loading new owner sheet
+  expect(contract).toContain('derive pendingSeenClear =')
+  expect(contract).toContain('derive pendingDeskClear =')
+  expect(contract).toContain('!pendingSeenClear && !pendingDeskClear')
+  // N6: epoch repair triggers run-sheet re-fetch
+  expect(contract).toContain('task syncSheetEpoch when')
+})
+
+test('S5: B1/N1/N2/N3/N4/N6 edge cases (heard-anchored transitions, mentioned cites, failed outcome, epoch + owner confirm)', async () => {
+  const frontA = baseTrack({ id: 'summary:story-a', route: 'story-a', articleRevision: 3, title: 'Story A' })
+  const frontB = baseTrack({ id: 'summary:story-b', route: 'story-b', articleRevision: 1, title: 'Story B' })
+  const frontC = baseTrack({ id: 'summary:story-c', route: 'story-c', articleRevision: 2, title: 'Story C' })
+
+  // N1 + N2: leading transition anchored to immediately preceding heard entry survives;
+  // role="mentioned" cite is excluded from heardKeys while role="subject" is included.
+  const serverSheet = {
+    version: 20,
+    sheet_epoch: 2,
+    on_air: '',
+    entries: [
+      {
+        id: 'd-s9.s0',
+        kind: 'story',
+        placed_by: 'desk',
+        state: 'heard',
+        title: 'Heard A',
+        text: 'Heard script.',
+        source: { ref: 'pub:story-c@v2', label: 'Mentioned source fallback' },
+        cites: [
+          { ref: 'pub:story-a@v3', role: 'subject', label: 'Story A' },
+          { ref: 'pub:story-c@v2', role: 'mentioned', label: 'Story C mentioned only' },
+        ],
+      },
+      {
+        id: 'd-s9.s1',
+        kind: 'transition',
+        placed_by: 'desk',
+        state: 'ahead',
+        title: '',
+        text: 'From Story A into Story B.',
+        between: { after: 'd-s9.s0', before: 'd-s9.s2' },
+      },
+      {
+        id: 'd-s9.s2',
+        kind: 'story',
+        placed_by: 'desk',
+        state: 'ahead',
+        title: 'Story B',
+        text: 'Desk script for Story B.',
+        cites: [{ ref: 'pub:story-b@v1', role: 'subject', label: 'Story B' }],
+      },
+      // Two consecutive unanchored trailing transitions must BOTH be dropped
+      {
+        id: 'd-s9.s3',
+        kind: 'transition',
+        placed_by: 'desk',
+        state: 'ahead',
+        title: '',
+        text: 'Trailing bridge 1.',
+      },
+      {
+        id: 'd-s9.s4',
+        kind: 'transition',
+        placed_by: 'desk',
+        state: 'ahead',
+        title: '',
+        text: 'Trailing bridge 2.',
+      },
+    ],
+  }
+  const parsed = sheetToTracks(serverSheet, [frontA, frontB, frontC])
+  expect(parsed.activeTracks.map(t => t.id)).toEqual(['d-s9.s1', 'd-s9.s2'])
+  expect(parsed.activeTracks[0].record).toBe('desk:transition|d-s9.s0|d-s9.s2')
+  expect(parsed.heardKeys).toContain('story-a@v3')
+  expect(parsed.heardKeys).not.toContain('story-c@v2')
+
+  // N3: failed outcome settles no forecast (state: skipped, ended.outcome: failed)
+  const now = new Date('2026-12-31T22:55:00Z')
+  const failOps = buildSheetOps('failed', 'd-s9.s2', 'Desk script.', now)
+  expect(failOps.length).toBe(2)
+  expect(failOps[1]).toMatchObject({
+    by: 'phone',
+    op: 'aired',
+    id: 'd-s9.s2',
+    state: 'skipped',
+    ended: { outcome: 'failed', at: '2026-12-31T22:55:00Z', last_block: 0 },
+  })
+
+  // N6: sheetOpsClient returns sheet_epoch and fails closed if owner changed before response settles
+  let sessionReads = 0
+  const okFetch = (async (input: string) => {
+    if (input.endsWith('/auth/session')) {
+      sessionReads++
+      return new Response(JSON.stringify({ authenticated: true, user: { id: 'owner-1' } }), { status: 200 })
+    }
+    if (input.endsWith('/api/compute/status')) return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-9', kind: 'interactive', current: true }] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/sheet/ops')) return new Response(JSON.stringify({ version: 21, sheet_epoch: 3, results: [] }), { status: 200 })
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+  const okRes = await sheetOpsClient(okFetch, 'https://choir.news')('owner-1', 'failed', 'd-s9.s2', 'Desk script.')
+  expect(okRes).toEqual({ state: 'ok', owner: 'owner-1', version: 21, epoch: 3 })
+  expect(sessionReads).toBe(2)
+
+  // Owner switched mid-flight between preflight and POST settlement -> returns 'out'
+  let driftReads = 0
+  const driftFetch = (async (input: string) => {
+    if (input.endsWith('/auth/session')) {
+      driftReads++
+      const id = driftReads === 1 ? 'owner-1' : 'owner-2'
+      return new Response(JSON.stringify({ authenticated: true, user: { id } }), { status: 200 })
+    }
+    if (input.endsWith('/api/compute/status')) return new Response(JSON.stringify({ computers: [{ computer_id: 'comp-9', kind: 'interactive', current: true }] }), { status: 200 })
+    if (input.endsWith('/api/autoradio/sheet/ops')) return new Response(JSON.stringify({ version: 21, sheet_epoch: 3, results: [] }), { status: 200 })
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+  const driftRes = await sheetOpsClient(driftFetch, 'https://choir.news')('owner-1', 'finished', 'd-s9.s2', 'Desk script.')
+  expect(driftRes.state).toBe('out')
 })
