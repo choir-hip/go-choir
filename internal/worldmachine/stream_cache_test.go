@@ -179,7 +179,7 @@ func TestStreamCacheBudgets(t *testing.T) {
 	}
 	var remaining time.Duration
 	stop := errors.New("observed routing budget")
-	_, err := cache.getBeatRoutingIndex(t.Context(), scope, func(ctx context.Context) (*Snapshot, error) {
+	_, err := cache.getBeatRoutingIndex(t.Context(), scope, func(ctx context.Context) (beatRoutingRows, error) {
 		d, _ := ctx.Deadline()
 		remaining = time.Until(d)
 		return nil, stop

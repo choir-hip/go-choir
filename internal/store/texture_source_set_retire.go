@@ -286,7 +286,7 @@ func (s *Store) validateSourceRefKeysForReplay(ctx context.Context, batch *compu
 		return
 	}
 	start := time.Now()
-	err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{PageSize: replayDerivedKeyPageSize, OnlyNeeded: true})
+	err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{TextureOnly: true, PageSize: replayDerivedKeyPageSize, OnlyNeeded: true})
 	log.Printf("store: replay: derived keys checked before the first source set retirement in %s (doc_validated=%v rev_validated=%v err=%v)",
 		time.Since(start).Round(time.Millisecond), s.textureSourceSetRetireDerivedKeysValidated(), s.textureSourceSetRetireRevKeysValidated(), err)
 }

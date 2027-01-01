@@ -195,6 +195,7 @@ func (s *Store) StartDerivedKeyValidation(ctx context.Context) {
 
 var derivedKeyFamilies = []string{
 	objectgraph.KeyActorWakeOutboxProjected,
+	objectgraph.KeyBeatRoutingDesk, objectgraph.KeyBeatRoutingEvent,
 	objectgraph.KeyRunAgentID,
 	objectgraph.KeyCommitmentAddressee,
 	objectgraph.KeySourceRefDocID,

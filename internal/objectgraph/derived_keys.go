@@ -49,6 +49,8 @@ const DerivedKeysTable = "og_key_index"
 
 // The derived key families.
 const (
+	KeyBeatRoutingDesk     = "wm_entity.beat_routing.v1"
+	KeyBeatRoutingEvent    = "wm_event.beat_routing.v1"
 	KeyRunAgentID          = "run.agent_id"
 	KeyCommitmentAddressee = "commitment_record.addressee"
 	KeySourceRefDocID      = "source_ref.doc_id"
@@ -125,6 +127,9 @@ type derivedFamily struct {
 	// joins og_bodies (deriveSQL). Not part of markIdentity: the split moved
 	// the body, not the expression.
 	needsBody bool
+	// sparse families store only qualifying rows. The expression is the
+	// membership predicate and participates in the durable mark identity.
+	sparse bool
 }
 
 // The outbox family is first: a pass validates the families in this order,
@@ -132,6 +137,8 @@ type derivedFamily struct {
 // larger kind.
 var derivedFamilies = []derivedFamily{
 	{Name: KeyActorWakeOutboxProjected, Kind: ActorWakeOutboxKind, expr: jsonTextSQL(`metadata`, `'$.projected'`)},
+	{Name: KeyBeatRoutingDesk, Kind: "choir.wm_entity", expr: beatDeskPredicate, sparse: true},
+	{Name: KeyBeatRoutingEvent, Kind: "choir.wm_event", expr: beatEventPredicate, sparse: true},
 	{Name: KeyRunAgentID, Kind: "choir.run", expr: jsonTextSQL(`metadata`, `'$.agent_id'`)},
 	{Name: KeyCommitmentAddressee, Kind: commitmentRecordKind, expr: jsonTextSQL(bodyTextSQL, `'$.addressee'`), ordered: true, needsBody: true},
 	{Name: KeySourceRefDocID, Kind: "choir.source_ref", expr: jsonTextSQL(`metadata`, `'$.doc_id'`)},
@@ -402,6 +409,10 @@ func (d *DerivedKeys) InvalidateAll(reason string) {
 // failure form, so the join is in both.
 func deriveSQL(fam *derivedFamily, where string, ok bool) string {
 	value, flag := `substr(`+fam.expr+`, 1, 255)`, `1`
+	if fam.sparse && ok {
+		value = "'1'"
+		where += " AND (" + fam.expr + ")"
+	}
 	if !ok {
 		value, flag = `NULL`, `0`
 	}
@@ -444,7 +455,16 @@ func (d *DerivedKeys) Maintain(ctx context.Context, x DerivedKeyExecer, canonica
 
 // deriveOne derives one row, tolerating an expression error.
 func (d *DerivedKeys) deriveOne(ctx context.Context, x DerivedKeyExecer, fam *derivedFamily, canonicalID string) {
-	if _, err := x.ExecContext(ctx, deriveSQL(fam, `canonical_id = ?`, true), fam.Name, string(fam.Kind), canonicalID); err == nil {
+	result, err := x.ExecContext(ctx, deriveSQL(fam, `canonical_id = ?`, true), fam.Name, string(fam.Kind), canonicalID)
+	if err == nil && fam.sparse {
+		// An update may leave the predicate, including by tombstoning.
+		var n int64
+		n, err = result.RowsAffected()
+		if err == nil && n == 0 {
+			_, err = x.ExecContext(ctx, `DELETE FROM `+DerivedKeysTable+` WHERE canonical_id=? AND key_name=?`, canonicalID, fam.Name)
+		}
+	}
+	if err == nil {
 		d.noteWrite(fam.Name)
 		return
 	}
@@ -613,6 +633,12 @@ func (s *SQLStore) readDerived(ctx context.Context, fam *derivedFamily, query st
 		return nil, false, fmt.Errorf("objectgraph sql: begin key index tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	return s.readDerivedTx(ctx, tx, fam, query, args)
+}
+
+// readDerivedTx also lets a compound read check several families against
+// one WAL snapshot. A tripwire can end tx, so stop at the first !ok.
+func (s *SQLStore) readDerivedTx(ctx context.Context, tx *sql.Tx, fam *derivedFamily, query string, args []any) ([]Object, bool, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, false, fmt.Errorf("objectgraph sql: read key index: %w", err)
@@ -655,7 +681,7 @@ func (s *SQLStore) readDerived(ctx context.Context, fam *derivedFamily, query st
 		// updated_at is compared only where it orders the answer (the
 		// validator compares the same columns, so a row it accepts never
 		// trips here).
-		if !present || o.ObjectKind != fam.Kind || o.OwnerID != r.owner || o.ContentHash != r.hash || (fam.ordered && !o.UpdatedAt.Equal(r.updatedAt.UTC())) {
+		if !present || o.ObjectKind != fam.Kind || o.OwnerID != r.owner || o.ContentHash != r.hash || (fam.sparse && o.Tombstone) || (fam.ordered && !o.UpdatedAt.Equal(r.updatedAt.UTC())) {
 			s.derived.mismatches[fam.Name].Add(1)
 			s.derived.Invalidate(fam.Name, fmt.Sprintf("read found %s different from its key row", r.id))
 			// Durable too: a crash before the next finalize or pass must not
@@ -688,6 +714,9 @@ func (s *SQLStore) listByDerivedKeyNewest(ctx context.Context, fam *derivedFamil
 
 // DerivedKeyValidation tunes ValidateDerivedKeys.
 type DerivedKeyValidation struct {
+	// TextureOnly keeps synchronous retirement replay from starting a
+	// background-sized validation of unrelated kinds during recovery.
+	TextureOnly bool
 	// PageSize is the number of og_objects rows compared per transaction;
 	// the write connection is held for one page at a time. Zero means 200.
 	PageSize int
@@ -746,7 +775,12 @@ func ogHeadPageSQL(after, before string, limit int, fam *derivedFamily) (string,
 
 // headColumns are the og_objects columns a validation reads for a family.
 func headColumns(fam *derivedFamily) string {
-	columns := `canonical_id, owner_id, ` + fam.validationHashSQL() + `, object_kind`
+	kind := "object_kind"
+	if fam.sparse {
+		// Preserve every raw id for pagination, but compare only members.
+		kind = "CASE WHEN (" + fam.expr + ") THEN object_kind ELSE '' END"
+	}
+	columns := `canonical_id, owner_id, ` + fam.validationHashSQL() + ", " + kind
 	if fam.ordered {
 		columns += `, updated_at`
 	}
@@ -793,6 +827,10 @@ func (s *SQLStore) ValidateDerivedKeys(ctx context.Context, opt DerivedKeyValida
 	full := true
 	for i := range derivedFamilies {
 		fam := &derivedFamilies[i]
+		if opt.TextureOnly && fam.Kind != "choir.source_ref" && fam.Kind != "choir.texture_revision" {
+			full = false
+			continue
+		}
 		if opt.OnlyNeeded && d.Validated(fam.Name) && !d.RepairPending(fam.Name) {
 			full = false
 			continue
@@ -1219,6 +1257,10 @@ func (s *SQLStore) reconcile(ctx context.Context, tx *sql.Tx, fam *derivedFamily
 func diffSide(fam *derivedFamily, heads []derivedSideRow, side map[string]derivedSideRow, sideOrder []string) (redo, orphans []string, bad bool) {
 	present := make(map[string]bool, len(heads))
 	for _, h := range heads {
+		// ID repairs include nonmembers so old keys can be removed.
+		if fam.sparse && h.kind == "" {
+			continue
+		}
 		present[h.id] = true
 		r, have := side[h.id]
 		if have && !r.ok {

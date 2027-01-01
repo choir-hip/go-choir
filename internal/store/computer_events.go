@@ -335,7 +335,7 @@ func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest strin
 				if allowLegacyTextureBootstrap {
 					pageSize = replayDerivedKeyPageSize
 				}
-				if err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{OnlyNeeded: true, PageSize: pageSize}); err != nil {
+				if err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{TextureOnly: true, OnlyNeeded: true, PageSize: pageSize}); err != nil {
 					return err
 				}
 				break

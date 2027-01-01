@@ -409,3 +409,102 @@ func TestLoadBeatRoutingUsesOwnerComputerKindIndex(t *testing.T) {
 		t.Fatalf("LoadBeatRouting returned %d objects, want 40 (20 desks + 20 beat events)", len(got))
 	}
 }
+
+// An old store has no rows for either routing family. The first online
+// comparison must repair only matching rows, and both marks must survive open.
+func TestLoadBeatRoutingSparseDerivedKeys(t *testing.T) {
+	db, s := openDerivedStore(t)
+	ctx := WithReader(WithWriter(t.Context(), WriterKernel), WriterKernel)
+	// The current generated columns reject malformed JSON at insertion.
+	for _, pred := range []string{beatDeskPredicate, beatEventPredicate} {
+		var match int
+		if err := db.QueryRow("SELECT " + pred + " FROM (SELECT 0 tombstone,'{' metadata)").Scan(&match); err != nil || match != 1 {
+			t.Fatal(match, err)
+		}
+	}
+	head := "paper|1|a"
+	bindTestHead(s, &head)
+	at := time.Now().UTC()
+	const desk = "choir.wm_entity"
+	const event = "choir.wm_event"
+	const outcome = `{"stroke":"outcome","author_entity_id":"desk:newsroom:front"}`
+	items := []Object{
+		splitObj("obj:choir.wm_entity:o:a", desk, "o", "{}", `{"entity_kind":"desk"}`, at),
+		splitObj("obj:choir.wm_event:o:b", event, "o", "{}", outcome, at),
+		splitObj("obj:choir.wm_event:o:c", event, "o", "{}", `{"stroke":"forecast","author_entity_id":"desk:newsroom:beat:space"}`, at),
+		splitObj("legacy", event, "o", "{}", outcome, at),
+		splitObj("obj:choir.wm_entity:o:d", desk, "o", "{}", `{"entity_kind":"desk","entity_kind":"other"}`, at),
+		splitObj("obj:choir.wm_event:o:e", event, "o", "{}", `{"stroke":"forecast","author_entity_id":"desk:newsroom:front"}`, at),
+		splitObj("obj:choir.wm_entity:o:f", desk, "o", "{}", `{"entity_kind":"desk"}`, at),
+		splitObj("obj:choir.wm_event:o:g", event, "o", "{}", outcome, at),
+		splitObj("obj:choir.wm_event:p:h", event, "p", "{}", outcome, at),
+	}
+	items[6].Tombstone = true
+	items[7].ComputerID = "elsewhere"
+	for _, o := range items {
+		rawOldBinaryPut(t, db, o)
+	}
+	if _, err := db.Exec(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<1000)
+ INSERT INTO og_objects(canonical_id,object_kind,owner_id,computer_id,content_hash,metadata,created_at,updated_at)
+ SELECT 'obj:choir.wm_event:o:x'||i,'choir.wm_event','o','c','h','{}','a','b' FROM seq`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(s *SQLStore, want int, indexed bool) {
+		t.Helper()
+		before := s.derived.sideReads.Load()
+		got, err := NewScopedBackend(s).LoadBeatRouting(ctx, "o", "c")
+		if err != nil || len(got) != want || (s.derived.sideReads.Load() > before) != indexed {
+			t.Fatalf("got %d want %d indexed=%v err=%v", len(got), want, indexed, err)
+		}
+		for _, o := range got {
+			if o.OwnerID != "o" || o.ComputerID != "c" || o.Tombstone {
+				t.Fatalf("wrong scope %s", o.CanonicalID)
+			}
+		}
+	}
+	check(s, 5, false)
+	if err := s.ValidateDerivedKeys(ctx, DerivedKeyValidation{OnlyNeeded: true, PageSize: 31, ReadDB: db, WriteBatchSize: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, db, `SELECT COUNT(*) FROM og_key_index WHERE key_name IN (?,?) AND canonical_id<>''`, KeyBeatRoutingDesk, KeyBeatRoutingEvent); n != 7 {
+		t.Fatalf("sparse keys %d", n)
+	}
+	if _, err := db.Exec("ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	plan := explainPlan(t, db, beatRoutingIDsSQL, KeyBeatRoutingEvent, "o", "c")
+	fetch := explainPlan(t, db, snapshotFetchByIDSQL(3), "x", "y", "z")
+	t.Log(plan, fetch)
+	if !strings.Contains(plan, "SEARCH og_key_index USING INDEX idx_og_key_index_recent") || !strings.Contains(fetch, "canonical_id=?") || strings.Contains(plan+fetch, "SCAN ") {
+		t.Fatal(plan, fetch)
+	}
+	reopen := func() *SQLStore {
+		r := NewSQLStore(db)
+		if err := r.EnsureSchema(ctx); err != nil {
+			t.Fatal(err)
+		}
+		bindTestHead(r, &head)
+		r.TrustDerivedKeyMarks(ctx)
+		return r
+	}
+	s = reopen()
+	check(s, 5, true)
+	items[0].Metadata = []byte(`{"entity_kind":"other"}`)
+	items[1].Tombstone = true
+	for _, o := range items[:2] {
+		if err := s.PutObject(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(s, 3, true)
+	if _, err := db.Exec("UPDATE og_key_index SET content_hash='stale' WHERE canonical_id='legacy'"); err != nil {
+		t.Fatal(err)
+	}
+	check(s, 3, true)
+	if s.derived.Validated(KeyBeatRoutingEvent) {
+		t.Fatal("stale family remained trusted")
+	}
+	check(reopen(), 3, false)
+	head = "paper|2|b"
+	check(reopen(), 3, false)
+}

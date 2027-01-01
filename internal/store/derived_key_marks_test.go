@@ -143,6 +143,7 @@ func (h *marksHarness) replay(ops ...computerevent.ProjectionOp) {
 }
 
 var allFamilies = []string{
+	objectgraph.KeyBeatRoutingDesk, objectgraph.KeyBeatRoutingEvent,
 	objectgraph.KeyActorWakeOutboxProjected,
 	objectgraph.KeyRunAgentID,
 	objectgraph.KeyCommitmentAddressee,
@@ -627,4 +628,31 @@ func TestFullPassRunsWhenDueAndItsClockSurvivesARestart(t *testing.T) {
 		t.Fatal("the clock moved with no pass")
 	}
 	h.wantValidated("after the full pass", every(true))
+}
+
+func TestBeatRoutingDerivedProjectionAndReplay(t *testing.T) {
+	h := newMarksHarness(t)
+	at := time.Now().UTC()
+	desk := h.op("choir.wm_entity", "space", map[string]any{"entity_kind": "desk"}, `{"id":"desk:newsroom:beat:space","kind":"desk"}`, at)
+	forecast := h.op("choir.wm_event", "moon", map[string]any{"author_entity_id": "desk:newsroom:beat:space", "stroke": "forecast"}, `{}`, at)
+	if err := h.s.ValidateDerivedKeys(t.Context(), objectgraph.DerivedKeyValidation{OnlyNeeded: true, TextureOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if h.s.derivedKeys().Validated(objectgraph.KeyBeatRoutingDesk) || h.s.derivedKeys().Validated(objectgraph.KeyBeatRoutingEvent) {
+		t.Fatal("retirement started routing backfill")
+	}
+	h.pass()
+	if err := h.finalize(desk); err != nil {
+		t.Fatal(err)
+	}
+	h.replay(forecast)
+	h.reopen()
+	h.wantValidated("reopened after replay", every(true))
+	h.wantCurrent("routing maintenance")
+	for _, key := range []string{objectgraph.KeyBeatRoutingDesk, objectgraph.KeyBeatRoutingEvent} {
+		var n int
+		if err := h.s.db.QueryRow(`SELECT count(*) FROM og_key_index WHERE key_name=? AND key_value='1'`, key).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("%s count=%d err=%v", key, n, err)
+		}
+	}
 }

@@ -2,6 +2,7 @@ package objectgraph
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -195,18 +196,50 @@ func (b *ScopedBackend) CommitConditional(ctx context.Context, conditions []Obje
 	return nil
 }
 
+// Keep the fallback, incremental SQL maintenance and online comparison
+// on identical SQLite predicates, including first-key and malformed JSON.
+const beatDeskPredicate = `tombstone=0 AND CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.entity_kind')='desk' ELSE 1 END`
+const beatEventPredicate = `tombstone=0 AND CASE WHEN json_valid(metadata) THEN
+ (json_extract(metadata,'$.stroke')='outcome' AND json_extract(metadata,'$.author_entity_id')='desk:newsroom:front')
+ OR (json_extract(metadata,'$.stroke') IN ('outcome','forecast') AND json_extract(metadata,'$.author_entity_id') GLOB 'desk:newsroom:beat:*')
+ ELSE 1 END`
+
 // beatRoutingSQL loads only desk entities and newsroom beat/front routing events
 // in one consistent WAL read snapshot. Using UNION ALL binds object_kind in
 // idx_og_objects_owner_computer_kind on both branches even after ANALYZE on a
 // skewed single-tenant Paper store (an OR or IN branch degrades to SCAN h).
-const beatRoutingSQL = scopedObjectSelectSQL + ` WHERE h.object_kind='choir.wm_entity' AND h.owner_id=? AND h.computer_id=? AND h.tombstone=0
- AND CASE WHEN json_valid(h.metadata) THEN json_extract(h.metadata,'$.entity_kind')='desk' ELSE 1 END
+const beatRoutingSQL = scopedObjectSelectSQL + ` WHERE h.object_kind='choir.wm_entity' AND h.owner_id=? AND h.computer_id=? AND ` + beatDeskPredicate + `
 UNION ALL
-` + scopedObjectSelectSQL + ` WHERE h.object_kind='choir.wm_event' AND h.owner_id=? AND h.computer_id=? AND h.tombstone=0
- AND CASE WHEN json_valid(h.metadata) THEN
- (json_extract(h.metadata,'$.stroke')='outcome' AND json_extract(h.metadata,'$.author_entity_id')='desk:newsroom:front')
- OR (json_extract(h.metadata,'$.stroke') IN ('outcome','forecast') AND json_extract(h.metadata,'$.author_entity_id') GLOB 'desk:newsroom:beat:*')
- ELSE 1 END`
+` + scopedObjectSelectSQL + ` WHERE h.object_kind='choir.wm_event' AND h.owner_id=? AND h.computer_id=? AND ` + beatEventPredicate
+
+// Scope headers before fetching bodies. Keep missing headers visible to
+// readDerivedTx so its stale-row tripwire still withdraws the family.
+const beatRoutingIDsSQL = `SELECT og_key_index.canonical_id,og_key_index.owner_id,og_key_index.updated_at,og_key_index.content_hash
+ FROM og_key_index INDEXED BY idx_og_key_index_recent
+ LEFT JOIN og_objects h ON h.canonical_id=og_key_index.canonical_id
+ WHERE key_name=? AND key_value='1' AND og_key_index.owner_id=? AND (h.computer_id=? OR h.obj_id IS NULL)`
+
+func (s *SQLStore) readBeatRouting(ctx context.Context, owner, computer string) ([]Object, bool, error) {
+	d := s.derived
+	if !d.readable(KeyBeatRoutingDesk) || !d.readable(KeyBeatRoutingEvent) {
+		return nil, false, nil
+	}
+	d.sideReads.Add(1)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable, ReadOnly: true})
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	var out []Object
+	for _, name := range []string{KeyBeatRoutingDesk, KeyBeatRoutingEvent} {
+		rows, ok, err := s.readDerivedTx(ctx, tx, derivedFamilyByName(name), beatRoutingIDsSQL, []any{name, owner, computer})
+		if !ok || err != nil {
+			return nil, false, err
+		}
+		out = append(out, rows...)
+	}
+	return out, true, nil
+}
 
 // LoadBeatRouting reads one consistent view without entering the full-snapshot
 // queue. Lifecycle claims can only be authored by Front or a parent Beat.
@@ -222,6 +255,9 @@ func (b *ScopedBackend) LoadBeatRouting(ctx context.Context, owner, computer str
 	if s, ok := b.readStore.(*SQLStore); ok && s.db != nil {
 		if err := checkReadKinds(ctx, kinds); err != nil {
 			return nil, err
+		}
+		if objs, ok, err := s.readBeatRouting(ctx, owner, computer); ok || err != nil {
+			return objs, err
 		}
 		return s.queryObjects(ctx, beatRoutingSQL, owner, computer, owner, computer)
 	}

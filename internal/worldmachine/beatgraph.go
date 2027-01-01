@@ -1965,6 +1965,14 @@ func RunBeatLifecycleSweep(ctx context.Context, wm *Store, now time.Time, opts B
 	return res, nil
 }
 
+// WarmBeatRouting starts the same shared load as ResolveSubbeat without
+// waiting for a cold JSON fallback on the boot path.
+func (s *Store) WarmBeatRouting(ctx context.Context) {
+	if s.checkReady() == nil && s.cache != nil && ctx.Err() == nil {
+		s.cache.startBeatRouting(ctx, s.scope, s.loadBeatRouting)
+	}
+}
+
 // ResolveSubbeat uses desk lineage, parent outcomes and Beat forecasts.
 // Forecast joins can add topics even when the original seed lacked them.
 func (s *Store) ResolveSubbeat(ctx context.Context, topics []string) (string, error) {
@@ -1976,7 +1984,7 @@ func (s *Store) ResolveSubbeat(ctx context.Context, topics []string) (string, er
 		if err != nil {
 			return "", err
 		}
-		_, slug := ResolveBeatForSnapshot(snap, topics, nil)
+		_, slug := ResolveBeat(snap.build(), topics, nil)
 		return slug, nil
 	}
 	idx, err := s.cache.getBeatRoutingIndex(ctx, s.scope, s.loadBeatRouting)
@@ -1989,12 +1997,12 @@ func (s *Store) ResolveSubbeat(ctx context.Context, topics []string) (string, er
 	return slug, nil
 }
 
-func (s *Store) loadBeatRouting(ctx context.Context) (*Snapshot, error) {
+func (s *Store) loadBeatRouting(ctx context.Context) (beatRoutingRows, error) {
 	objects, err := s.backend.LoadBeatRouting(ctx, s.scope.OwnerID, s.scope.ComputerID)
 	if err != nil {
 		return nil, err
 	}
-	snap := &Snapshot{Entities: map[string]Entity{}, Events: map[string]Event{}}
+	rows := make(beatRoutingRows, len(objects))
 	for _, obj := range objects {
 		if obj.Tombstone {
 			continue
@@ -2003,7 +2011,7 @@ func (s *Store) loadBeatRouting(ctx context.Context) (*Snapshot, error) {
 		if err != nil {
 			return nil, err
 		}
-		apply(snap)
+		rows[obj.CanonicalID] = apply
 	}
-	return snap, nil
+	return rows, nil
 }

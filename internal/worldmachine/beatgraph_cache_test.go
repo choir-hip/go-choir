@@ -60,7 +60,7 @@ func TestSubbeatCacheWrites(t *testing.T) {
 			if err := wm.PutEntity(ctx, desk); err != nil {
 				t.Fatal(err)
 			}
-			check("space", true)
+			check("space", false)
 			obj := func(k objectgraph.ObjectKind, v any) objectgraph.Object {
 				b, err := json.Marshal(v)
 				if err != nil {
@@ -346,4 +346,142 @@ func TestSubbeatCacheScopeIsolation(t *testing.T) {
 	if og.loads.Load() != 3 {
 		t.Fatalf("loads=%d want 3", og.loads.Load())
 	}
+}
+
+// Compare every committed prefix with a fresh SQL read, including deletions
+// without a body, replacement of an indexed row and an in-flight first read.
+func TestResolveSubbeatIncremental(t *testing.T) {
+	wm, og, cache := newCacheTestStore(t)
+	ctx := t.Context()
+	cold := NewStore(og.SQLStore, wm.scope)
+	at := time.Now().UTC()
+	commit := func(objs ...objectgraph.Object) {
+		t.Helper()
+		if err := og.PutBatchConditional(ctx, nil, objectgraph.Batch{Objects: objs}); err != nil {
+			t.Fatal(err)
+		}
+		cache.ApplyObjects(wm.scope, objs)
+	}
+	desk := func(slug, topic string) objectgraph.Object {
+		t.Helper()
+		e, err := makeBeatEntity(NewsroomBeatSpec{Slug: slug, TopicEntities: []string{topic}}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := wm.marshalObject(KindEntity, e.ID, e, map[string]any{"entity_kind": "desk"}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	check := func() {
+		t.Helper()
+		for _, topic := range []string{"moon", "mars", "stars", "venus"} {
+			topics := []string{topic}
+			want, err := cold.ResolveSubbeat(ctx, topics)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := wm.ResolveSubbeat(ctx, topics)
+			if err != nil || got != want || og.loads.Load() != 1 {
+				t.Fatalf("%s got %q (%v), cold %q, loads %d", topic, got, err, want, og.loads.Load())
+			}
+		}
+	}
+	og.readDone, og.publish = make(chan struct{}, 1), make(chan struct{})
+	result := make(chan string, 1)
+	go func() {
+		got, err := wm.ResolveSubbeat(ctx, []string{"moon"})
+		if err != nil {
+			t.Error(err)
+		}
+		result <- got
+	}()
+	<-og.readDone
+	commit(desk("space", "moon"))
+	close(og.publish)
+	if got := <-result; got != "space" {
+		t.Fatalf("missed concurrent write: %q", got)
+	}
+	check()
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	defer func() { close(stop); wg.Wait() }()
+	for range 4 {
+		wg.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				got, err := wm.ResolveSubbeat(ctx, []string{"venus"})
+				if err != nil || (got != "" && got != "space" && got != "space/sky") {
+					t.Errorf("concurrent %q %v", got, err)
+					return
+				}
+			}
+		})
+	}
+	parent, child := NewsroomBeatEntityID("space"), NewsroomBeatEntityID("space/sky")
+	commit(desk("space", "mars"), desk("space/sky", "stars"))
+	check()
+	ev := Event{Envelope: EventEnvelope{ID: "forecast", Stroke: StrokeForecast, AuthorEntityID: child, JoinedEntities: []string{child, "venus"}}}
+	f, err := wm.marshalObject(KindEvent, "forecast", ev, map[string]any{"stroke": "forecast", "author_entity_id": child}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit(f)
+	check()
+	if got, err := wm.ResolveSubbeat(ctx, []string{"venus"}); got != "space/sky" || err != nil {
+		t.Fatal(got, err)
+	}
+	callTestBeatLifecycleEvent(t, wm, child, parent, "fold", BeatLifecycleDormant, at.Add(time.Hour))
+	check()
+	callTestBeatLifecycleEvent(t, wm, parent, NewsroomFrontEntityID, "fold-root", BeatLifecycleDormant, at.Add(2*time.Hour))
+	check()
+	callTestBeatLifecycleEvent(t, wm, parent, NewsroomFrontEntityID, "activate", BeatLifecycleActive, at.Add(3*time.Hour))
+	check()
+	f.Tombstone = true
+	commit(f)
+	check()
+	other, err := wm.marshalObject(KindEntity, child, Entity{ID: child, Kind: EntityOther}, map[string]any{"entity_kind": "other"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit(other)
+	check()
+	o := desk("space", "mars")
+	o.Tombstone = true
+	if err := og.PutObject(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	o.Body, o.Metadata = nil, nil
+	cache.ApplyObjects(wm.scope, []objectgraph.Object{o})
+	check()
+}
+
+func TestWarmBeatRoutingDoesNotWaitForColdRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		r := &routingReader{read: func(context.Context, int32) ([]objectgraph.Object, error) {
+			<-release
+			return nil, nil
+		}}
+		wm := r.store()
+		wm.WarmBeatRouting(t.Context())
+		synctest.Wait()
+		if r.calls.Load() != 1 {
+			t.Fatal("boot did not start warmup")
+		}
+		wait, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		defer cancel()
+		if _, err := wm.ResolveSubbeat(wait, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		close(release)
+		if _, err := wm.ResolveSubbeat(t.Context(), nil); err != nil || r.calls.Load() != 1 {
+			t.Fatal("waiter cancelled shared warmup", err, r.calls.Load())
+		}
+	})
 }

@@ -1014,7 +1014,7 @@ func isSubbeatResearchOpeningCast(rec types.CommitmentRecord) bool {
 // assignCaptureToSubbeatResearch resolves the verified subbeat desk for a
 // Capture Router decision and commits a typed pre-story assignment to
 // research:subbeat:<slug> without creating or updating any Texture story.
-func (rt *Runtime) assignCaptureToSubbeatResearch(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) (SubbeatResearchReceipt, error) {
+func (rt *Runtime) assignCaptureToSubbeatResearch(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta, resolveSubbeat func([]string) (string, error)) (SubbeatResearchReceipt, error) {
 	packet, labels := rt.buildEvidencePacket(ctx, ownerID, computerID, view, d.DecisionID, metaCache)
 	if len(packet.Captures) == 0 {
 		return SubbeatResearchReceipt{}, fmt.Errorf("no verified public captures for subbeat research")
@@ -1022,7 +1022,7 @@ func (rt *Runtime) assignCaptureToSubbeatResearch(ctx context.Context, ownerID, 
 	slug := ""
 	if topics := newsroomTopicalEntities(packet.Entities); len(topics) > 0 {
 		var err error
-		slug, err = rt.store.WorldMachine(ownerID, computerID).ResolveSubbeat(wmKernelContext(ctx), topics)
+		slug, err = resolveSubbeat(topics)
 		if err != nil {
 			return SubbeatResearchReceipt{}, fmt.Errorf("resolve subbeat: %w", err)
 		}

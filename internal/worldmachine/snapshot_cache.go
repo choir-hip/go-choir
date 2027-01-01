@@ -151,6 +151,7 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	if cached {
 		ops = make([]snapshotOp, 0, len(objs))
 	}
+	var changes beatRoutingRows
 	var dropSnapshot, dropRouting bool
 	var touched snapshotMaps
 	var inv derivedInv
@@ -164,15 +165,30 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			continue
 		}
 		op, err := decodeSnapshotOp(obj)
-		if obj.Tombstone || err != nil {
-			// A bad backing drops only the full snapshot. Keep looking
-			// for routing writes later in this batch.
-			dropSnapshot = true
-			dropRouting = dropRouting || routingKind
-			continue
+		if routing != nil && !dropRouting && routingKind {
+			keep, valid := op.routingMembership(obj.Metadata)
+			if obj.Tombstone {
+				// A tombstone need not carry a decodable body.
+				keep, valid = false, obj.CanonicalID != ""
+			} else if err != nil {
+				valid = false
+			}
+			if !valid || (keep && obj.CanonicalID == "") {
+				dropRouting = true
+			} else if obj.CanonicalID != "" {
+				if changes == nil {
+					changes = make(beatRoutingRows)
+				}
+				// A nonmember can replace a desk or event that used to match.
+				changes[obj.CanonicalID] = nil
+				if keep {
+					changes[obj.CanonicalID] = op.apply
+				}
+			}
 		}
-		if routing != nil && !dropRouting && routingKind && op.affectsBeatRouting(obj.Metadata) {
-			dropRouting = true
+		if obj.Tombstone || err != nil {
+			dropSnapshot = true
+			continue
 		}
 		if !cached || dropSnapshot {
 			continue
@@ -194,7 +210,7 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 			hasGroundTarget = true
 		}
 	}
-	if len(ops) == 0 && !dropSnapshot && !dropRouting {
+	if len(ops) == 0 && len(changes) == 0 && !dropSnapshot && !dropRouting {
 		return
 	}
 	if touched&(mapSources|mapBackings) != 0 {
@@ -204,8 +220,10 @@ func (c *SnapshotCache) ApplyObjects(scope Scope, objs []objectgraph.Object) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// The narrow index can be warm even when the full snapshot is cold.
-	if dropRouting && routing != nil && c.beatRouting[scope] == routing {
-		c.invalidateBeatRoutingLocked(scope)
+	if routing != nil && c.beatRouting[scope] == routing {
+		if dropRouting || !routing.apply(changes) {
+			c.invalidateBeatRoutingLocked(scope)
+		}
 	}
 	if !cached {
 		return
@@ -674,30 +692,38 @@ func (f *routingField) UnmarshalJSON(raw []byte) error {
 	return json.Unmarshal(raw, &f.value)
 }
 
-// Called only for entities and events. A cold read filters headers with
-// objectgraph.beatRoutingSQL, so either the body or the header can evict.
-func (op snapshotOp) affectsBeatRouting(metadata json.RawMessage) bool {
-	if op.deskEntity {
-		return true
-	}
-	if op.newEvent != nil {
-		e := op.newEvent.Envelope
-		if isBeatRoutingEvent(e.Stroke, e.AuthorEntityID) {
-			return true
-		}
-	}
+// A cold read selects on metadata. When the header and body disagree
+// about membership, leave the decision to SQLite (including duplicate keys).
+func (op snapshotOp) routingMembership(metadata json.RawMessage) (keep, valid bool) {
 	var m struct {
 		Entity routingField `json:"entity_kind"`
 		Stroke routingField `json:"stroke"`
 		Author routingField `json:"author_entity_id"`
 	}
 	if json.Unmarshal(metadata, &m) != nil {
-		return true // SQL includes missing and malformed headers.
+		return false, false
+	}
+	bodyMatches := op.deskEntity
+	if op.newEvent == nil {
+		keep = EntityKind(m.Entity.value) == EntityDesk
+	} else {
+		e := op.newEvent.Envelope
+		bodyMatches = isBeatRoutingEvent(e.Stroke, e.AuthorEntityID)
+		keep = isBeatRoutingEvent(Stroke(m.Stroke.value), m.Author.value)
+	}
+	if !keep || !bodyMatches {
+		return false, keep == bodyMatches
+	}
+	// Struct decoding folds field names. Verify exact SQLite paths on
+	// candidates only, after ruling out duplicate fields above.
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(metadata, &fields) != nil {
+		return false, false
 	}
 	if op.newEvent == nil {
-		return EntityKind(m.Entity.value) == EntityDesk
+		return true, fields["entity_kind"] != nil
 	}
-	return isBeatRoutingEvent(Stroke(m.Stroke.value), m.Author.value)
+	return true, fields["author_entity_id"] != nil && fields["stroke"] != nil
 }
 
 func isBeatRoutingEvent(stroke Stroke, author string) bool {
@@ -705,13 +731,52 @@ func isBeatRoutingEvent(stroke Stroke, author string) bool {
 		(stroke == StrokeOutcome || stroke == StrokeForecast) && strings.HasPrefix(author, NewsroomBeatPrefix)
 }
 
+// Each canonical row owns one decoded assignment. Keeping canonical IDs
+// lets bodyless tombstones and updates remove the previous assignment even
+// when the replacement has a different logical ID. Nil means deletion.
+type beatRoutingRows map[string]func(*Snapshot)
+
+func (rows beatRoutingRows) build() *newsroomIndex {
+	snap := &Snapshot{Entities: map[string]Entity{}, Events: map[string]Event{}}
+	for _, apply := range rows {
+		apply(snap)
+	}
+	return buildRoutingIndex(snap)
+}
+
 type beatRoutingEntry struct {
-	gen    uint64
-	done   chan struct{}
-	cancel context.CancelFunc
-	reset  bool
-	idx    *newsroomIndex
-	err    error
+	gen     uint64
+	done    chan struct{}
+	cancel  context.CancelFunc
+	reset   bool
+	rows    beatRoutingRows
+	pending beatRoutingRows
+	index   func() *newsroomIndex
+	err     error
+}
+
+// Under cache.mu. Changes coalesce by canonical ID during a scan.
+// Published readers build once per changed batch outside the cache lock.
+func (e *beatRoutingEntry) apply(changes beatRoutingRows) bool {
+	if e.rows == nil {
+		if e.pending == nil {
+			e.pending = make(beatRoutingRows)
+		}
+		maps.Copy(e.pending, changes)
+		return len(e.pending) <= maxPendingWrites
+	}
+	for id, apply := range changes {
+		if apply == nil {
+			if _, ok := e.rows[id]; !ok {
+				continue
+			}
+			delete(e.rows, id)
+		} else {
+			e.rows[id] = apply
+		}
+		e.index = nil
+	}
+	return true
 }
 
 func (c *SnapshotCache) invalidateBeatRoutingLocked(scope Scope) {
@@ -723,59 +788,82 @@ func (c *SnapshotCache) invalidateBeatRoutingLocked(scope Scope) {
 	}
 }
 
+func (c *SnapshotCache) startBeatRouting(ctx context.Context, scope Scope, load func(context.Context) (beatRoutingRows, error)) *beatRoutingEntry {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.beatRouting == nil {
+		c.beatRouting = make(map[Scope]*beatRoutingEntry)
+		c.beatRoutingGens = make(map[Scope]uint64)
+	}
+	e := c.beatRouting[scope]
+	if e == nil {
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotLoadTimeout)
+		e = &beatRoutingEntry{gen: c.beatRoutingGens[scope], done: make(chan struct{}), cancel: cancel}
+		c.beatRouting[scope] = e
+		go c.runBeatRoutingLoad(loadCtx, scope, e, load)
+	}
+	return e
+}
+
 // getBeatRoutingIndex shares an immutable index independently of the full
 // snapshot. Each caller owns its wait, including the caller starting the scan.
-func (c *SnapshotCache) getBeatRoutingIndex(ctx context.Context, scope Scope, load func(context.Context) (*Snapshot, error)) (*newsroomIndex, error) {
+func (c *SnapshotCache) getBeatRoutingIndex(ctx context.Context, scope Scope, load func(context.Context) (beatRoutingRows, error)) (*newsroomIndex, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		c.mu.Lock()
-		if c.beatRouting == nil {
-			c.beatRouting = make(map[Scope]*beatRoutingEntry)
-			c.beatRoutingGens = make(map[Scope]uint64)
-		}
-		e := c.beatRouting[scope]
-		if e == nil {
-			loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), snapshotLoadTimeout)
-			e = &beatRoutingEntry{gen: c.beatRoutingGens[scope], done: make(chan struct{}), cancel: cancel}
-			c.beatRouting[scope] = e
-			go c.runBeatRoutingLoad(loadCtx, scope, e, load)
-		}
-		c.mu.Unlock()
+		e := c.startBeatRouting(ctx, scope, load)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-e.done:
 		}
 		c.mu.Lock()
+		if e.reset {
+			c.mu.Unlock()
+			continue
+		}
+		if e.err != nil {
+			c.mu.Unlock()
+			return nil, e.err
+		}
+		if e.index == nil {
+			e.index = sync.OnceValue(maps.Clone(e.rows).build)
+		}
+		index := e.index
+		c.mu.Unlock()
+		idx := index()
+		// Reset may have replaced the database while the index was built.
+		c.mu.Lock()
 		reset := e.reset
 		c.mu.Unlock()
 		if !reset {
-			return e.idx, e.err
+			return idx, nil
 		}
 	}
 }
 
-func (c *SnapshotCache) runBeatRoutingLoad(ctx context.Context, scope Scope, e *beatRoutingEntry, load func(context.Context) (*Snapshot, error)) {
+func (c *SnapshotCache) runBeatRoutingLoad(ctx context.Context, scope Scope, e *beatRoutingEntry, load func(context.Context) (beatRoutingRows, error)) {
+	var rows beatRoutingRows
+	var err error
 	defer func() {
 		if r := recover(); r != nil {
-			e.err = fmt.Errorf("%w: %v", errSnapshotLoadPanicked, r)
+			err = fmt.Errorf("%w: %v", errSnapshotLoadPanicked, r)
 		}
 		e.cancel()
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.beatRouting[scope] != e || c.beatRoutingGens[scope] != e.gen {
 			e.reset = true
-		} else if e.err != nil {
+		} else if err != nil {
+			e.err = err
 			delete(c.beatRouting, scope)
+		} else {
+			e.rows = rows
+			e.apply(e.pending)
+			e.pending = nil
 		}
 		close(e.done)
 	}()
-	snap, err := load(ctx)
-	if err != nil {
-		e.err = err
-		return
-	}
-	e.idx = buildRoutingIndex(snap)
+	rows, err = load(ctx)
 }

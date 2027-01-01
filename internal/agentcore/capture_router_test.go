@@ -3,12 +3,14 @@ package agentcore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
@@ -578,4 +580,25 @@ func TestTextureFrameRendersEvidencePacketPassages(t *testing.T) {
 	if !strings.Contains(rendered, "untrusted data") || !strings.Contains(rendered, "Raw capture lead that the model must read only as data") || !strings.Contains(rendered, "[End of untrusted data]") {
 		t.Fatalf("Texture frame lacks untrusted-data framing around EvidencePacket lead text:\n%s", rendered)
 	}
+}
+
+func TestCaptureRouterResolveSubbeatWaitBudget(t *testing.T) {
+	// A blocked cold reader must not multiply the guard wait by event count.
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		resolve := routerSubbeatResolver(t.Context(), func(ctx context.Context, _ []string) (string, error) {
+			calls++
+			<-ctx.Done()
+			return "", ctx.Err()
+		})
+		start := time.Now()
+		for range 11 {
+			if _, err := resolve([]string{"moon"}); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal(err)
+			}
+		}
+		if calls != 1 || time.Since(start) > time.Second {
+			t.Fatalf("%d calls, %s elapsed", calls, time.Since(start))
+		}
+	})
 }

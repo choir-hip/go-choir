@@ -616,6 +616,7 @@ func (rt *Runtime) bootstrapNewsroomTreesAtBoot(ctx context.Context) {
 		if _, err := worldmachine.BootstrapNewsroomTree(wmKernelContext(ctx), wm, beats, time.Now().UTC()); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("worldmachine: boot newsroom bootstrap owner=%s computer=%s: %v", ownerID, computerID, err)
 		}
+		wm.WarmBeatRouting(wmKernelContext(ctx))
 	}
 }
 

@@ -884,6 +884,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		}
 		return decision, true
 	}
+	resolveSubbeat := routerSubbeatResolver(wmKernelContext(ctx), rt.store.WorldMachine(ownerID, computerID).ResolveSubbeat)
 	// act performs one decision. It is false when the learning fold could not be
 	// refreshed and the pass must end.
 	// A search's caller hands act the worker slot it reserved; act releases it
@@ -930,7 +931,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 		rt.logCaptureRoute(view, decision)
 		rt.enqueueProjection(ownerID, computerID, view, decision.StoryDoc, metaCache)
 		if !needsSideEffect {
-			outcome := rt.performCaptureRoute(ctx, ownerID, computerID, view, decision, metaCache)
+			outcome := rt.performCaptureRoute(ctx, ownerID, computerID, view, decision, metaCache, resolveSubbeat)
 			natural, discovered := viewOriginBreakdown(view)
 			if outcome.NaturalOrigins == 0 && outcome.SearchDiscoveredOrigins == 0 {
 				outcome.NaturalOrigins, outcome.SearchDiscoveredOrigins = natural, discovered
@@ -987,7 +988,7 @@ func (rt *Runtime) routeTouchedEventsLocked(ctx context.Context, ownerID, comput
 			return true
 		}
 		actionStarted := time.Now()
-		outcome := rt.performCaptureRoute(ctx, ownerID, computerID, view, decision, metaCache)
+		outcome := rt.performCaptureRoute(ctx, ownerID, computerID, view, decision, metaCache, resolveSubbeat)
 		var callMs int64
 		if decision.Action == captureRouteSearch1Source {
 			callMs = time.Since(actionStarted).Milliseconds()
@@ -1531,13 +1532,30 @@ func (rt *Runtime) commitLearningRecord(ctx context.Context, ownerID, computerID
 	return nil
 }
 
-func (rt *Runtime) performCaptureRoute(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta) LearningOutcome {
+// One short cold wait per guarded pass, shared by live flush and recovery.
+// The detached load keeps warming after the waiter leaves. Return the error
+// to the existing retry path, without assigning an unverified offbeats desk.
+func routerSubbeatResolver(ctx context.Context, resolve func(context.Context, []string) (string, error)) func([]string) (string, error) {
+	var loadErr error
+	return func(topics []string) (string, error) {
+		if loadErr != nil {
+			return "", loadErr
+		}
+		wait, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		slug, err := resolve(wait, topics)
+		loadErr = err
+		return slug, err
+	}
+}
+
+func (rt *Runtime) performCaptureRoute(ctx context.Context, ownerID, computerID string, view eventShadowView, d captureRouteDecision, metaCache map[string]routerCaptureMeta, resolveSubbeat func([]string) (string, error)) LearningOutcome {
 	switch d.Action {
 	case captureRouteResearch:
 		// K27 Research-first: verified corroborated evidence routes to the
 		// persistent subbeat Research desk before any story is opened or fed.
 		rt.paperFunnel.twoOutletReady.Add(1)
-		receipt, err := rt.assignCaptureToSubbeatResearch(ctx, ownerID, computerID, view, d, metaCache)
+		receipt, err := rt.assignCaptureToSubbeatResearch(ctx, ownerID, computerID, view, d, metaCache, resolveSubbeat)
 		if err != nil {
 			log.Printf("capture router: research assign event=%s: %v", d.EventID, err)
 			return LearningOutcome{Verdict: "error", Error: err.Error()}

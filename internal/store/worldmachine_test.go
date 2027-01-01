@@ -334,5 +334,7 @@ func TestWorldMachineSubbeatSharedAcrossHandlesAndProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("science", "science")
+	check("space", "") // no reload from the bypassed write
+	h.store.ResetWorldMachineSnapshotCacheForTests()
 	check("space", "space")
 }
