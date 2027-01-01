@@ -998,3 +998,55 @@ func TestFrontNominationsOneCellPrompt(t *testing.T) {
 		t.Fatal("Front guidance leaked to Beat")
 	}
 }
+
+func TestTextureCaptureTrustBudgetCold(t *testing.T) {
+	rt, _ := testRuntime(t)
+	ctx := wmKernelContext(t.Context())
+	rec := &types.RunRecord{OwnerID: "cold-budget", ComputerID: rt.TextureComputerID(), RunID: "cold-run"}
+	score := 0.96
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("cap-%d", i)
+		at := time.Now().UTC()
+		if _, err := rt.IngestCaptureWorldMachine(ctx, rec.OwnerID, rec.ComputerID, worldmachine.CaptureIngestInput{
+			CaptureID: id, URL: "https://example.org/" + id, Title: id,
+			Summary: "Public grid report " + id, ArrivedAt: at,
+			ProvenanceLabels: []string{types.LabelWorldUntrusted},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rt.RecordCaptureCompressionAudit(ctx, rec.OwnerID, rec.ComputerID, worldmachine.TextureCaptureScoreInput{
+			ScorerDeskID: "desk:texture:" + id, CaptureID: id, RawText: "Verified grid report",
+			Score: &score, AuditKey: "audit-" + id, ScoredAt: at.Add(time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt.store.ResetWorldMachineSnapshotCacheForTests()
+	db := rt.store.ReadDB()
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	c, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	cold := rt.textureCaptureTrustBudget(c, rec, "doc", "rev", 1, nil)
+	if elapsed := time.Since(start); elapsed >= 1500*time.Millisecond || cold == nil ||
+		cold.RawReadFloor != worldmachine.CaptureRawReadFloor || cold.RawReadFloor <= 0 ||
+		!cold.NTooSmall || cold.CaptureTrustScore != 0 || cold.CompressionAccuracy != 0.5 ||
+		cold.RawReadShare != worldmachine.DefaultCaptureRawReadShare {
+		t.Fatalf("cold after %v: %+v", elapsed, cold)
+	}
+	if got := rt.CaptureSpotCheckCoverage(rec.RunID).RawReadShare; got != cold.RawReadShare {
+		t.Fatalf("recorded cold share %v, want %v", got, cold.RawReadShare)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	warm := rt.textureCaptureTrustBudget(ctx, rec, "doc", "rev", 1, nil)
+	if warm == nil || warm.NTooSmall || warm.CaptureTrustScore <= 0 || warm.CompressionAccuracy <= 0.5 {
+		t.Fatalf("warm: %+v", warm)
+	}
+}

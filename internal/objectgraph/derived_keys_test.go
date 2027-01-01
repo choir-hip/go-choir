@@ -1438,3 +1438,103 @@ type errExecer struct{ err error }
 func (e errExecer) ExecContext(context.Context, string, ...any) (sql.Result, error) {
 	return nil, e.err
 }
+
+func TestLoadOpenConversationHeadsSparseDerivedKeys(t *testing.T) {
+	db, s := openDerivedStore(t)
+	ctx := WithReader(WithWriter(t.Context(), WriterKernel), WriterKernel)
+	const key = KeyOpenConversationHead
+	var match int
+	if err := db.QueryRow("SELECT " + openConversationHeadPredicate + " FROM (SELECT 0 tombstone,'{' body)").Scan(&match); err != nil || match != 1 {
+		t.Fatal(match, err)
+	}
+	head := "paper|1|a"
+	bindTestHead(s, &head)
+	const kind = "choir.conversation_head"
+	makeHead := func(id, owner string, open bool) Object {
+		return splitObj("obj:"+kind+":"+owner+":"+id, kind, owner, fmt.Sprintf(`{"open":%t}`, open), "{}", time.Now().UTC())
+	}
+	a, b := makeHead("a", "o", true), makeHead("b", "o", false)
+	dead, other := makeHead("dead", "o", true), makeHead("other", "o", true)
+	dead.Tombstone = true
+	other.ComputerID = "other"
+	for _, o := range []Object{a, b, dead, other, makeHead("p", "p", true)} {
+		rawOldBinaryPut(t, db, o)
+	}
+	check := func(indexed bool, id string) {
+		t.Helper()
+		before := s.derived.sideReads.Load()
+		got, ok, err := s.ListOpenConversationHeads(ctx, "o", "c")
+		if err != nil || ok != indexed || (id == "" && len(got) != 0) || (id != "" && (len(got) != 1 || got[0].CanonicalID != id)) {
+			t.Fatalf("objects=%v indexed=%v err=%v", got, ok, err)
+		}
+		if indexed && s.derived.sideReads.Load() != before+1 {
+			t.Fatal("expected one side read")
+		}
+	}
+	check(false, "")
+	if err := s.ValidateDerivedKeys(ctx, DerivedKeyValidation{OnlyNeeded: true, PageSize: 2, ReadDB: db, WriteBatchSize: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, db, "SELECT count(*) FROM og_key_index WHERE key_name=? AND canonical_id<>''", key); n != 3 {
+		t.Fatalf("keys=%d", n)
+	}
+	plan := explainPlan(t, db, openConversationHeadIDsSQL, key, "o", "c")
+	if !strings.Contains(plan, "SEARCH og_key_index USING INDEX idx_og_key_index_recent") || strings.Contains(plan, "SCAN ") {
+		t.Fatal(plan)
+	}
+	reopen := func() {
+		s = NewSQLStore(db)
+		if err := s.EnsureSchema(ctx); err != nil {
+			t.Fatal(err)
+		}
+		bindTestHead(s, &head)
+		s.TrustDerivedKeyMarks(ctx)
+	}
+	reopen()
+	check(true, a.CanonicalID)
+	func() {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		verify := func(o Object, valid bool) {
+			t.Helper()
+			if err := s.derived.VerifyObjectFamilyTx(ctx, tx, o.CanonicalID, key); (err == nil) != valid {
+				t.Fatalf("verify %s want %v: %v", o.CanonicalID, valid, err)
+			}
+		}
+		verify(a, true)
+		verify(b, true)
+		if _, err := tx.Exec("UPDATE og_key_index SET canonical_id=? WHERE canonical_id=? AND key_name=?", b.CanonicalID, a.CanonicalID, key); err != nil {
+			t.Fatal(err)
+		}
+		verify(a, false)
+		verify(b, false)
+	}()
+	put := func(o Object) {
+		t.Helper()
+		if err := s.PutObject(ctx, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Body, b.Body = b.Body, a.Body
+	put(a)
+	check(true, "")
+	put(b)
+	check(true, b.CanonicalID)
+	b.Tombstone = true
+	put(b)
+	check(true, "")
+	b.Tombstone = false
+	put(b)
+	if _, err := db.Exec("UPDATE og_key_index SET content_hash='stale' WHERE canonical_id=?", b.CanonicalID); err != nil {
+		t.Fatal(err)
+	}
+	check(false, "")
+	if s.derived.Validated(key) || s.derived.mismatches[key].Load() != 1 {
+		t.Fatal("stale row did not trip read guard")
+	}
+	reopen()
+	check(false, "")
+}

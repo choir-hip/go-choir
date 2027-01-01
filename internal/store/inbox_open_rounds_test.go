@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -153,4 +156,119 @@ func TestOpenRoundBetween(t *testing.T) {
 	}
 	mustCommitInbox(t, s, "pair-close", nil, types.NewRoundClosureRecord(from, to, 1, "run_completed", ""))
 	check(inboxTestOwner, inboxTestComputer, from, to, false)
+}
+
+func TestOpenRoundsConversationIndex(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	closures := seedOpenRounds(t, s, 4)
+	read := func() [][]types.ConversationHead {
+		t.Helper()
+		if _, err := s.OpenConversationHeads(ctx, " ", inboxTestComputer); err == nil {
+			t.Fatal("empty owner accepted")
+		}
+		all, err := s.OpenConversationHeads(ctx, inboxTestOwner, inboxTestComputer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		addressed, err := s.OpenRoundsAddressedTo(ctx, inboxTestOwner, inboxTestComputer, "research:doc-000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cast, err := s.OpenRoundsCastBy(ctx, inboxTestOwner, inboxTestComputer, "texture:doc-000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [][]types.ConversationHead{all, addressed, cast}
+	}
+	before := read()
+	const key = objectgraph.KeyOpenConversationHead
+	if s.derivedKeys().Validated(key) || len(before[0]) != 4 || len(before[1]) != 1 || len(before[2]) != 1 {
+		t.Fatalf("unexpected initial state %v", before)
+	}
+	validate := func() {
+		if err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{PageSize: 2}); err != nil {
+			t.Fatal(err)
+		}
+		if !s.derivedKeys().Validated(key) {
+			t.Fatal("unvalidated")
+		}
+	}
+	validate()
+	if got := read(); !reflect.DeepEqual(before, got) {
+		t.Fatalf("before %v after %v", before, got)
+	}
+	if _, err := s.CommitInboxRecords(ctx, closureRequest(t, closures[0])); err != nil {
+		t.Fatal(err)
+	}
+	after := read()
+	if len(after[0]) != 3 || len(after[1]) != 0 || len(after[2]) != 0 || !s.derivedKeys().Validated(key) {
+		t.Fatalf("after closure %v", after)
+	}
+	if _, err := s.DB().Exec("UPDATE og_key_index SET content_hash='stale' WHERE key_name=?", key); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); !reflect.DeepEqual(after, got) || s.derivedKeys().Validated(key) {
+		t.Fatalf("failed stale fallback %v", got)
+	}
+	if _, err := s.DB().Exec("UPDATE og_bodies SET body=x'7b' WHERE obj_id=(SELECT obj_id FROM og_objects WHERE object_kind='choir.conversation_head' LIMIT 1)"); err != nil {
+		t.Fatal(err)
+	}
+	validate()
+	if _, err := s.OpenConversationHeads(ctx, inboxTestOwner, inboxTestComputer); err == nil {
+		t.Fatal("malformed body silently skipped")
+	}
+}
+
+// Before the open predicate existed, large heads could be stored as zstd.
+// They must survive validation as candidates and be filtered after decoding.
+func TestOpenConversationHeadsLegacyCompressed(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	closures := seedOpenRounds(t, s, 2)
+	if _, err := s.CommitInboxRecords(ctx, closureRequest(t, closures[0])); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []types.ConversationHead {
+		t.Helper()
+		got, err := s.OpenConversationHeads(ctx, inboxTestOwner, inboxTestComputer)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("heads=%v err=%v", got, err)
+		}
+		return got
+	}
+	want := read()
+	rows, err := s.DB().Query("SELECT obj_id,body FROM og_bodies JOIN og_objects USING(obj_id) WHERE object_kind='choir.conversation_head'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	frames := map[int64][]byte{}
+	for rows.Next() {
+		var id int64
+		var body []byte
+		if err := rows.Scan(&id, objectgraph.ScanBody(&body)); err != nil {
+			t.Fatal(err)
+		}
+		// Use a compression-eligible kind to emulate the old encoder.
+		frame, z, err := objectgraph.EncodeBodyForKind("choir.texture_revision", append(body, strings.Repeat(" ", 1024)...))
+		if err != nil || !z {
+			t.Fatal("legacy frame", err)
+		}
+		frames[id] = frame
+	}
+	if err := rows.Err(); err != nil || len(frames) != 2 {
+		t.Fatal(len(frames), err)
+	}
+	for id, frame := range frames {
+		if _, err := s.DB().Exec("UPDATE og_bodies SET body=? WHERE obj_id=?", frame, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.ValidateDerivedKeys(ctx, objectgraph.DerivedKeyValidation{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(); !reflect.DeepEqual(got, want) || !s.derivedKeys().Validated(objectgraph.KeyOpenConversationHead) {
+		t.Fatalf("legacy compressed heads %v", got)
+	}
 }

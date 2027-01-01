@@ -1391,8 +1391,7 @@ func (s *Store) OpenRoundBetween(ctx context.Context, ownerID, computerID, caste
 // in the same compare-and-set batch as every record that changes it, and it
 // is what stepConversation validates a closure against, so the head is the
 // authority a closure commits under. VerifyInboxHeads checks the heads
-// against the fold. This read costs one header row per conversation of the
-// computer and one primary-key read per conversation of the inbox.
+// against the fold. Validated reads fetch only open heads.
 func (s *Store) OpenRoundsAddressedTo(ctx context.Context, ownerID, computerID, inbox string) ([]types.ConversationHead, error) {
 	inbox = strings.TrimSpace(inbox)
 	// A conversation id is "conv:<a>|<b>" with a < b (InboxConversationID),
@@ -1447,7 +1446,7 @@ func (s *Store) OpenConversationHeads(ctx context.Context, ownerID, computerID s
 }
 
 // openConversationHeads reads the open conversation heads of one owner and
-// computer: one header row per conversation of the owner, and one
+// computer. Until validation the fallback reads one header per conversation and one
 // primary-key read per head that wanted(conversation id) keeps. Metadata
 // that does not name its conversation is read whole rather than skipped.
 func (s *Store) openConversationHeads(ctx context.Context, ownerID, computerID string, wanted func(string) bool, keep func(types.ConversationHead) bool) ([]types.ConversationHead, error) {
@@ -1459,29 +1458,42 @@ func (s *Store) openConversationHeads(ctx context.Context, ownerID, computerID s
 	if graph == nil {
 		return nil, fmt.Errorf("open rounds: object graph not initialized")
 	}
-	objs, err := graph.ListObjectsByKindOwnerWhere(ctx, string(ogKindConversationHead), ownerID, -1, func(ref objectgraph.HeaderRow) (bool, error) {
-		if ref.Tombstone || ref.ComputerID != computerID {
-			return false, nil
-		}
-		var meta struct {
-			ConversationID string `json:"conversation_id"`
-		}
-		if wanted != nil && json.Unmarshal(ref.Metadata, &meta) == nil && meta.ConversationID != "" && !wanted(meta.ConversationID) {
-			return false, nil
-		}
-		return true, nil
-	})
+	// Preserve the owner requirement of ListObjectsByKindOwnerWhere.
+	if ownerID == "" {
+		return nil, fmt.Errorf("objectgraph sql: owner_id is required")
+	}
+	objs, indexed, err := graph.ListOpenConversationHeads(ctx, ownerID, computerID)
 	if err != nil {
 		return nil, err
 	}
+	if !indexed {
+		objs, err = graph.ListObjectsByKindOwnerWhere(ctx, string(ogKindConversationHead), ownerID, -1, func(ref objectgraph.HeaderRow) (bool, error) {
+			if ref.Tombstone || ref.ComputerID != computerID {
+				return false, nil
+			}
+			var meta struct {
+				ConversationID string `json:"conversation_id"`
+			}
+			if wanted != nil && json.Unmarshal(ref.Metadata, &meta) == nil && meta.ConversationID != "" && !wanted(meta.ConversationID) {
+				return false, nil
+			}
+			return true, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	var open []types.ConversationHead
 	for _, obj := range objs {
-		if obj.Tombstone {
+		if obj.Tombstone || obj.ComputerID != computerID {
 			continue
 		}
 		head, err := decodeLifecycleObject[types.ConversationHead](obj)
 		if err != nil {
 			return nil, fmt.Errorf("conversation head decode %s: %w", obj.CanonicalID, err)
+		}
+		if indexed && wanted != nil && !wanted(head.ConversationID) {
+			continue
 		}
 		if head.Open && (keep == nil || keep(head)) {
 			open = append(open, head)

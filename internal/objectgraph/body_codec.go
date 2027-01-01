@@ -70,7 +70,7 @@ var bodyEncoder = sync.OnceValues(func() (*zstd.Encoder, error) {
 })
 
 var plainBodyKinds = []ObjectKind{
-	commitmentRecordKind, "choir.event", "choir.run", "choir.run_acceptance",
+	commitmentRecordKind, "choir.conversation_head", "choir.event", "choir.run", "choir.run_acceptance",
 	"choir.worker_update", "choir.lease", "choir.decision_record",
 	"choir.package_install", legacyPackageInstallKind,
 }

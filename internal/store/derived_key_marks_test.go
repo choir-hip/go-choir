@@ -145,7 +145,7 @@ func (h *marksHarness) replay(ops ...computerevent.ProjectionOp) {
 var allFamilies = []string{
 	objectgraph.KeyBeatRoutingDesk, objectgraph.KeyBeatRoutingEvent,
 	objectgraph.KeyWMTextureRevision, objectgraph.KeyWMBackingEvent, objectgraph.KeyWMCitationFrom,
-	objectgraph.KeyActorWakeOutboxProjected,
+	objectgraph.KeyActorWakeOutboxProjected, objectgraph.KeyOpenConversationHead,
 	objectgraph.KeyRunAgentID,
 	objectgraph.KeyCommitmentAddressee,
 	objectgraph.KeySourceRefDocID,
@@ -369,7 +369,7 @@ func TestDerivedValidationTracksEveryFamily(t *testing.T) {
 	if !allFamiliesValidated(d) {
 		t.Fatal("freshly validated families missing")
 	}
-	for _, name := range []string{objectgraph.KeyWMTextureRevision, objectgraph.KeyWMBackingEvent, objectgraph.KeyWMCitationFrom} {
+	for _, name := range []string{objectgraph.KeyOpenConversationHead, objectgraph.KeyWMTextureRevision, objectgraph.KeyWMBackingEvent, objectgraph.KeyWMCitationFrom} {
 		d.Invalidate(name, "simulate missing mark on upgrade")
 		if allFamiliesValidated(d) {
 			t.Fatalf("background validation ignored %s", name)
