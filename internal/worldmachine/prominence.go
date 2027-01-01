@@ -1012,6 +1012,59 @@ func StoryProminenceScore(snap *Snapshot, storyDocID string, now time.Time) Stor
 	return storyProminenceScoreFiltered(snap, storyDocID, "", now)
 }
 
+// StoryRevisionProminenceScoreCold reads only this revision's forecasts and
+// settlements. Source arrivals and other revisions' calibration require the
+// full snapshot and are unavailable while it warms.
+func (s *Store) StoryRevisionProminenceScoreCold(ctx context.Context, storyDocID, revisionKey string, candidateHorizons []int, now time.Time) (StoryProminenceSummary, error) {
+	if err := s.checkReady(); err != nil {
+		return StoryProminenceSummary{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return StoryProminenceSummary{}, err
+	}
+	storyDocID, revisionKey = strings.TrimSpace(storyDocID), strings.TrimSpace(revisionKey)
+	if storyDocID == "" || revisionKey == "" {
+		return StoryProminenceSummary{StoryDocID: storyDocID}, nil
+	}
+
+	hours := slices.Clone(ProminenceHorizonsHours)
+	for _, h := range candidateHorizons {
+		if h >= 1 && h <= 87600 {
+			hours = append(hours, h)
+		}
+	}
+	slices.Sort(hours)
+	coldSnap := newWorldSnapshot()
+	for _, h := range slices.Compact(hours) {
+		id := ProminenceForecastEventID(storyDocID, revisionKey, h)
+		ev, ok, err := s.GetEvent(ctx, id)
+		if err != nil {
+			return StoryProminenceSummary{}, err
+		}
+		if !ok {
+			continue
+		}
+		coldSnap.Events[id] = ev
+		cid, err := s.canonicalID(KindSettlement, id)
+		if err != nil {
+			return StoryProminenceSummary{}, err
+		}
+		obj, live, err := s.loadEgressLiveObject(ctx, cid)
+		if err != nil {
+			return StoryProminenceSummary{}, err
+		}
+		if !live {
+			continue
+		}
+		apply, _, err := decodeSnapshotObject(obj)
+		if err != nil {
+			return StoryProminenceSummary{}, err
+		}
+		apply(coldSnap)
+	}
+	return StoryRevisionProminenceScore(coldSnap, storyDocID, revisionKey, now), nil
+}
+
 // StoryRevisionProminenceScore computes the multi-horizon prominence summary
 // strictly for the forecasts declared on revisionKey of storyDocID, so a newer
 // revision that omitted prominence declarations never silently inherits an

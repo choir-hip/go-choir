@@ -2,10 +2,14 @@ package agentcore
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/yusefmosiah/go-choir/internal/store"
+	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 )
 
@@ -55,10 +59,35 @@ func (rt *Runtime) StoryRevisionProminenceScore(ctx context.Context, ownerID, co
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
-	if err != nil {
+	revisionID = strings.TrimSpace(revisionID)
+	if snap, release, ok := rt.acquireWarmOrFastWMSnapshot(wmKernelContext(ctx), ownerID, computerID, wmHotReadTimeout); ok {
+		defer release()
+		return worldmachine.StoryRevisionProminenceScore(snap, docID, revisionID, now), nil
+	}
+	if err := ctx.Err(); err != nil {
 		return worldmachine.StoryProminenceSummary{}, err
 	}
-	defer release()
-	return worldmachine.StoryRevisionProminenceScore(snap, docID, revisionID, now), nil
+	if revisionID == "" {
+		return worldmachine.StoryProminenceSummary{StoryDocID: docID}, nil
+	}
+
+	// Only custom horizons need metadata. Scores always come from WM events.
+	readCtx := withKindReader(ctx, "choir.texture_revision")
+	rev, err := rt.store.GetLifecycleRevision(readCtx, ownerID, computerID, revisionID)
+	if errors.Is(err, store.ErrNotFound) {
+		rev, err = rt.store.GetRevision(readCtx, revisionID, ownerID)
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return worldmachine.StoryProminenceSummary{}, err
+	}
+	var meta struct {
+		Horizons []types.ProminenceForecastSpec `json:"prominence_horizons"`
+	}
+	var horizons []int
+	if rev.DocID == docID && json.Unmarshal(rev.Metadata, &meta) == nil {
+		for _, spec := range meta.Horizons {
+			horizons = append(horizons, spec.HorizonHours)
+		}
+	}
+	return rt.store.WorldMachine(ownerID, computerID).StoryRevisionProminenceScoreCold(wmKernelContext(ctx), docID, revisionID, horizons, now)
 }

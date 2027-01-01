@@ -1051,8 +1051,8 @@ func (h *Handler) autoputerTextureRevisionResponseFromRecord(ctx context.Context
 }
 
 // storyProminence returns the story's current normalized multi-horizon
-// prominence score, or nil when the runtime/store has none. It reads only the
-// computer's world-machine snapshot and never writes.
+// prominence score, or nil when the runtime/store has none. During snapshot
+// warmup the runtime reads this revision's forecast and settlement slots.
 func (h *Handler) storyProminence(ctx context.Context, rev types.Revision) *float64 {
 	if h == nil || h.Core == nil || strings.TrimSpace(rev.OwnerID) == "" || strings.TrimSpace(rev.DocID) == "" || strings.TrimSpace(rev.RevisionID) == "" {
 		return nil
