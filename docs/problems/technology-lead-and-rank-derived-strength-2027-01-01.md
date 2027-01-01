@@ -46,7 +46,7 @@ changed, out was undefined, two slice attempts panicked, and the final
 length check showed zero. Four worker PIDs appeared across ten cells.
 The desk consulted its prior outlook. Its final summary and nowcast led
 with the flood and Listeria recall, matching v13. Its actual two IDs
-were the aviation channel and Madrid festivities. Receipt rlm:report:14.
+were the aviation channel and Madrid festivities. Receipt rlm:report:19.
 The cause of the worker change and its causal effect on the choice are
 unknown. The mismatch is in the packet before rendering.
 
