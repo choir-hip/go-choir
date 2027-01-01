@@ -508,3 +508,43 @@ func TestLoadBeatRoutingSparseDerivedKeys(t *testing.T) {
 	head = "paper|2|b"
 	check(reopen(), 3, false)
 }
+
+func TestLoadWMForecastsByAuthorMalformedAndPlan(t *testing.T) {
+	db, s := openDerivedStore(t)
+	ctx := WithReader(WithWriter(t.Context(), WriterKernel), WriterKernel)
+	// Confirm SQLite never aborts on malformed metadata JSON.
+	var match int
+	if err := db.QueryRow(`SELECT CASE WHEN json_valid(metadata) THEN json_extract(metadata,'$.author_entity_id')='desk:texture:d1' AND json_extract(metadata,'$.stroke')='forecast' ELSE 1 END FROM (SELECT '{' metadata)`).Scan(&match); err != nil || match != 1 {
+		t.Fatalf("malformed metadata predicate = (%d, %v), want (1, nil)", match, err)
+	}
+	at := time.Now().UTC()
+	const kind ObjectKind = "choir.wm_event"
+	rows := []Object{
+		splitObj("obj:choir.wm_event:o:match", kind, "o", `{}`, `{"author_entity_id":"desk:texture:d1","stroke":"forecast"}`, at),
+		splitObj("obj:choir.wm_event:o:other-author", kind, "o", `{}`, `{"author_entity_id":"desk:texture:d2","stroke":"forecast"}`, at),
+		splitObj("obj:choir.wm_event:o:outcome", kind, "o", `{}`, `{"author_entity_id":"desk:texture:d1","stroke":"outcome"}`, at),
+		splitObj("obj:choir.wm_event:o:tomb", kind, "o", `{}`, `{"author_entity_id":"desk:texture:d1","stroke":"forecast"}`, at),
+		splitObj("obj:choir.wm_event:o:other-comp", kind, "o", `{}`, `{"author_entity_id":"desk:texture:d1","stroke":"forecast"}`, at),
+		splitObj("obj:choir.wm_event:p:other-owner", kind, "p", `{}`, `{"author_entity_id":"desk:texture:d1","stroke":"forecast"}`, at),
+	}
+	rows[3].Tombstone = true
+	rows[4].ComputerID = "elsewhere"
+	for _, o := range rows {
+		rawOldBinaryPut(t, db, o)
+	}
+	got, err := NewScopedBackend(s).LoadWMForecastsByAuthor(ctx, "o", "c", "desk:texture:d1")
+	if err != nil {
+		t.Fatalf("LoadWMForecastsByAuthor: %v", err)
+	}
+	if len(got) != 1 || got[0].CanonicalID != "obj:choir.wm_event:o:match" {
+		t.Fatalf("got %+v, want only match", got)
+	}
+	if _, err := db.Exec("ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	plan := explainPlan(t, db, authorForecastSQL, "o", "c", string(kind), "desk:texture:d1")
+	t.Log(plan)
+	if !strings.Contains(plan, "SEARCH h USING INDEX") || strings.Contains(plan, "SCAN ") {
+		t.Fatalf("expected indexed search without scan, got: %s", plan)
+	}
+}

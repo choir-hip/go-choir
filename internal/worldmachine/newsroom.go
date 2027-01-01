@@ -659,6 +659,24 @@ func registerNewsroomBeatWithSnapshot(ctx context.Context, wm *Store, snap *Snap
 	return ent, nil
 }
 
+// isRegisteredNewsroomBeat follows the same parent chain as isSelfOrAncestor
+// without loading unrelated entities, events or sources.
+func isRegisteredNewsroomBeat(ctx context.Context, wm *Store, id string) (bool, error) {
+	seen := map[string]bool{}
+	for cur := id; cur != "" && !seen[cur]; {
+		if cur == NewsroomFrontEntityID {
+			return true, nil
+		}
+		seen[cur] = true
+		ent, ok, err := wm.GetEntity(ctx, cur)
+		if err != nil || !ok || (cur == id && ent.Kind != EntityDesk) {
+			return false, err
+		}
+		cur = strings.TrimSpace(ent.ParentEntityID)
+	}
+	return false, nil
+}
+
 // RegisterNewsroomStory idempotently attaches a persistent, addressable story
 // Texture sub-RLM (desk:texture:<docID>) under an already-registered beat
 // (desk:newsroom:beat:<slug>) or desk:newsroom:offbeats when beatSlug is empty,
@@ -694,17 +712,14 @@ func RegisterNewsroomStory(ctx context.Context, wm *Store, docID, beatSlug, labe
 			return Entity{}, err
 		}
 		candidateID := NewsroomBeatPrefix + norm
-		snap, release, err := wm.AcquireSharedSnapshot(ctx)
+		registered, err := isRegisteredNewsroomBeat(ctx, wm, candidateID)
 		if err != nil {
 			return Entity{}, err
 		}
-		if existingBeat, registered := snap.Entities[candidateID]; registered &&
-			existingBeat.Kind == EntityDesk &&
-			isSelfOrAncestor(snap, NewsroomFrontEntityID, candidateID) {
+		if registered {
 			cleanSlug = norm
 			parentID = candidateID
 		}
-		release()
 	}
 
 	cleanDocID := NewsroomStoryDocID(storyID)
@@ -734,12 +749,11 @@ func RegisterNewsroomStory(ctx context.Context, wm *Store, docID, beatSlug, labe
 		return ent, nil
 	}
 	if errors.Is(err, ErrAlreadyExists) || errors.Is(err, ErrConflict) {
-		snap, release, snapErr := wm.AcquireSharedSnapshot(ctx)
-		if snapErr != nil {
-			return Entity{}, snapErr
+		existing, ok, getErr := wm.GetEntity(ctx, storyID)
+		if getErr != nil {
+			return Entity{}, getErr
 		}
-		defer release()
-		if existing, ok := snap.Entities[storyID]; ok {
+		if ok {
 			return existing, nil
 		}
 	}

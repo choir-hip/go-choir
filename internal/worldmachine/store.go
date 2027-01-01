@@ -421,6 +421,34 @@ func (s *Store) GetEntity(ctx context.Context, id string) (Entity, bool, error) 
 	return e, true, nil
 }
 
+// GetSource reads one source by id without loading the scope. ok is false when
+// no live record exists.
+func (s *Store) GetSource(ctx context.Context, id string) (Source, bool, error) {
+	if err := s.checkReady(); err != nil {
+		return Source{}, false, err
+	}
+	id = strings.TrimSpace(id)
+	cid, err := s.canonicalID(KindSource, id)
+	if err != nil {
+		return Source{}, false, err
+	}
+	obj, err := s.backend.LoadObject(ctx, cid)
+	if errors.Is(err, objectgraph.ErrNotFound) {
+		return Source{}, false, nil
+	}
+	if err != nil {
+		return Source{}, false, fmt.Errorf("load source %s: %w", id, err)
+	}
+	if obj.Tombstone {
+		return Source{}, false, nil
+	}
+	var e Source
+	if err := json.Unmarshal(obj.Body, &e); err != nil {
+		return Source{}, false, fmt.Errorf("decode source %s: %w", id, err)
+	}
+	return e, true, nil
+}
+
 // GetEvent reads one event by id without loading the scope. ok is false when
 // no live record exists.
 func (s *Store) GetEvent(ctx context.Context, id string) (Event, bool, error) {
@@ -1249,10 +1277,17 @@ func (s *Store) buildSupersessionWrite(snap *Snapshot, ev Event, supID string) (
 // differing objects, or conditional conflicts, it returns ErrAlreadyExists or
 // ErrConflict so the caller can fall back to per-item Call semantics.
 func (s *Store) callBatch(ctx context.Context, events []Event) error {
+	return s.callBatchWithTargets(ctx, events, nil)
+}
+
+// A private cold prominence view already contains the target forecasts and
+// their settlement and supersession state. Always enforce the same atomic
+// absence conditions at commit, including on per-item retries.
+func (s *Store) callBatchWithTargets(ctx context.Context, events []Event, snap *Snapshot) error {
 	if len(events) == 0 {
 		return nil
 	}
-	if len(events) == 1 {
+	if len(events) == 1 && snap == nil {
 		return s.Call(ctx, events[0])
 	}
 	if err := s.checkReady(); err != nil {
@@ -1297,10 +1332,9 @@ func (s *Store) callBatch(ctx context.Context, events []Event) error {
 	var (
 		conditions []objectgraph.ObjectCondition
 		batch      objectgraph.Batch
-		snap       *Snapshot
 		release    = noRelease
 	)
-	if needSnap {
+	if needSnap && snap == nil {
 		var err error
 		snap, release, err = s.AcquireSharedSnapshot(ctx)
 		if err != nil {

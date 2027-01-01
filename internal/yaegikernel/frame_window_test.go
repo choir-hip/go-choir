@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -246,5 +247,40 @@ func TestFrontNominationsDeliveredPrefix(t *testing.T) {
 	}
 	if seq, _ := DeliveredRecords(WithDeliveredRecords(ctx, SessionFrame{RunID: "next"}), "next"); seq != 0 {
 		t.Fatal(seq)
+	}
+}
+
+func TestFrontNominationsOneCellExample(t *testing.T) {
+	example := choirFunctionDocs["FrontNominations"].Example
+	for _, part := range []string{`for cur := ""; ;`, "choir.FrontNominations(cur)", "json.Unmarshal", "items", "next_cursor", "break"} {
+		if !strings.Contains(example, part) {
+			t.Errorf("missing %q in %s", part, example)
+		}
+	}
+	b, issuer := newTestBroker(t)
+	scope, err := NewChoirScope(b, issuer, "c1", "act1", 1, "front", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exports := scope.ChoirExports()
+	calls := 0
+	exports["choir/choir"]["FrontNominations"] = reflect.ValueOf(func(cur string) (JSON, error) {
+		calls++
+		if calls == 1 && cur == "" {
+			return JSON(`{"items":[{"nomination_ref":"a"}],"next_cursor":"more"}`), nil
+		}
+		if calls == 2 && cur == "more" {
+			return JSON(`{"items":[{"nomination_ref":"b"}],"next_cursor":""}`), nil
+		}
+		return nil, fmt.Errorf("unexpected cursor %q", cur)
+	})
+	sess, err := NewSession(NewAllowlist(DefaultSafeStdlibPackagesList()...), exports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	res, err := sess.Eval(t.Context(), "import \"choir\"\nimport \"encoding/json\"\n"+example+"\nfmt.Println(len(pins))")
+	if err != nil || strings.TrimSpace(res.Stdout) != "2" || calls != 2 {
+		t.Fatalf("calls=%d stdout=%q err=%v", calls, res.Stdout, err)
 	}
 }

@@ -280,3 +280,25 @@ func (b *ScopedBackend) LoadBeatRouting(ctx context.Context, owner, computer str
 	}
 	return b.LoadScope(ctx, owner, computer, kinds)
 }
+
+const authorForecastSQL = scopedObjectSelectSQL + ` WHERE h.owner_id=? AND h.computer_id=? AND h.object_kind=? AND h.tombstone=0
+ AND CASE WHEN json_valid(h.metadata) THEN json_extract(h.metadata,'$.author_entity_id')=? AND json_extract(h.metadata,'$.stroke')='forecast' ELSE 1 END`
+
+// LoadWMForecastsByAuthor reads candidate forecasts for cold supersession
+// checks. Filter scoped headers before fetching bodies, outside the snapshot
+// queue. Rows with malformed metadata are conservatively returned for body-
+// based verification by the caller.
+func (b *ScopedBackend) LoadWMForecastsByAuthor(ctx context.Context, owner, computer, author string) ([]Object, error) {
+	const kind ObjectKind = "choir.wm_event"
+	if b == nil || b.readStore == nil || owner == "" || computer == "" || author == "" {
+		return nil, fmt.Errorf("objectgraph: invalid forecast scope or author")
+	}
+	ctx = ensureReader(ctx)
+	if err := checkReadKind(ctx, kind); err != nil {
+		return nil, err
+	}
+	if s, ok := b.readStore.(*SQLStore); ok && s.db != nil {
+		return s.queryObjects(ctx, authorForecastSQL, owner, computer, string(kind), author)
+	}
+	return b.LoadScope(ctx, owner, computer, []ObjectKind{kind})
+}

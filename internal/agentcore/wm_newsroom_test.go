@@ -280,6 +280,10 @@ func TestWMNewsroomFrontToBeatToStoryFrameLessonInheritance(t *testing.T) {
 	if strings.Contains(rendered, "Obsolete front heuristic to retract") {
 		t.Fatalf("Texture frame included retracted front lesson:\n%s", rendered)
 	}
+	prompt, _ := rt.worldMachineChildLessonsPrompt(wmCtx, owner, computer, worldmachine.NewsroomBeatEntityID("energy"), worldmachine.NewsroomStoryEntityID(doc.DocID))
+	if !strings.Contains(prompt, "verify grid alerts") || !strings.Contains(prompt, "distinguish reserve alerts") {
+		t.Fatalf("warm child lost inherited lessons: %s", prompt)
+	}
 }
 
 func TestWMNewsroomAsyncCaptureRoutingEmergentBeatsAndFrontTeaching(t *testing.T) {
@@ -865,5 +869,132 @@ func TestWMNewsroomChildLineageCanonicalizesMixedCaseBeat(t *testing.T) {
 	}
 	if _, bad := snap.Entities["desk:newsroom:beat:Energy/Grid_Storage"]; bad {
 		t.Fatal("mixed-case alias beat entity must not dangle in snapshot")
+	}
+}
+
+func TestWorldMachineFrameChildLessonsOpenedStoryBeatCold(t *testing.T) {
+	rt, _ := testRuntime(t)
+	owner, computer := "cold-owner", rt.TextureComputerID()
+	ctx := wmKernelContext(context.Background())
+	if _, err := rt.BootstrapNewsroomTree(ctx, owner, computer, []worldmachine.NewsroomBeatSpec{{Slug: "energy", TopicEntities: []string{"entity:grid"}}}); err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(ctx context.Context) string {
+		beat, _ := wmOpenedStoryBeatAndLabel(ctx, rt, nil, ReductionScope{OwnerID: owner, ComputerID: computer}, yaegikernel.StagedIntent{Statement: `{"entities":["entity:grid"]}`}, nil)
+		return beat
+	}
+	rt.store.ResetWorldMachineSnapshotCacheForTests()
+	// Hold the only reader so the detached scan cannot finish until all
+	// three optional callers have returned. Skip unrelated lineage writes.
+	db := rt.store.ReadDB()
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, f := range []func(context.Context){
+		func(c context.Context) { rt.worldMachineFrameContext(c, owner, computer, "doc") },
+		func(c context.Context) { rt.worldMachineChildLessonsPrompt(c, owner, computer, "", "") },
+		func(c context.Context) {
+			if beat := resolve(c); beat != "" {
+				t.Errorf("cold beat %q", beat)
+			}
+		},
+	} {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		start := time.Now()
+		f(c)
+		cancel()
+		if elapsed := time.Since(start); elapsed >= 1500*time.Millisecond {
+			t.Errorf("blocked for %v", elapsed)
+		}
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var beat string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if beat = resolve(ctx); beat == "energy" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if beat != "energy" {
+		t.Fatalf("after warmup got %q", beat)
+	}
+}
+
+func TestProminenceColdPointReads(t *testing.T) {
+	rt, _ := testRuntime(t)
+	ctx := wmKernelContext(context.Background())
+	wm := rt.store.WorldMachine("cold-owner", rt.TextureComputerID())
+	now := time.Now().UTC()
+	if err := wm.Arrive(ctx, worldmachine.Source{ID: worldmachine.CaptureSourceID("cap"), BodyRef: "body", ArrivedAt: now, Mentions: []string{"ent:grid"}}); err != nil {
+		t.Fatal(err)
+	}
+	rev := wm6StoryRevision("r", "doc", "Title", "cap")
+	specs := []types.ProminenceForecastSpec{{HorizonHours: 1, Probability: .5}, {HorizonHours: 24, Probability: .8}}
+	for i, key := range []string{"omit", "explicit", "cited", "single"} {
+		var entities []string
+		horizons := specs
+		switch key {
+		case "omit":
+			horizons = nil
+		case "explicit":
+			entities = []string{"ent:other"}
+		case "single":
+			horizons = specs[:1]
+		}
+		if err := rt.wmRecordTextureProminence(ctx, wm, "desk:texture:doc", "doc", key, entities, &rev, nil, false, "", horizons, now.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, release, ok := wm.TryAcquireSharedSnapshot(); ok {
+			release()
+			t.Fatalf("%s warmed the scope", key)
+		}
+		ev, ok, err := wm.GetEvent(ctx, worldmachine.ProminenceForecastEventID("doc", key, 1))
+		if err != nil || ok != (key != "omit") {
+			t.Fatalf("%s: %v %v", key, ok, err)
+		}
+		if !ok {
+			continue
+		}
+		want := "ent:grid"
+		if key == "explicit" {
+			want = "ent:other"
+		}
+		if strings.Join(ev.Envelope.JoinedEntities, ",") != want {
+			t.Fatalf("%s: %+v", key, ev.Envelope)
+		}
+		if i > 1 && ev.Envelope.SupersedesEventID != worldmachine.ProminenceForecastEventID("doc", []string{"explicit", "cited"}[i-2], 1) {
+			t.Fatalf("lost supersession: %+v", ev.Envelope)
+		}
+	}
+	// After settlement neither the latest forecast nor its superseded
+	// predecessors may be picked when the next revision arrives cold.
+	later := now.Add(48 * time.Hour)
+	if _, err := wm.SettleAtHorizon(ctx, worldmachine.ProminenceForecastEventID("doc", "single", 1), later); err != nil {
+		t.Fatal(err)
+	}
+	rt.store.ResetWorldMachineSnapshotCacheForTests()
+	if err := rt.wmRecordTextureProminence(ctx, wm, "desk:texture:doc", "doc", "after", []string{"ent:grid"}, nil, nil, false, "", specs[:1], later); err != nil {
+		t.Fatal(err)
+	}
+	after, ok, err := wm.GetEvent(ctx, worldmachine.ProminenceForecastEventID("doc", "after", 1))
+	if err != nil || !ok || after.Envelope.SupersedesEventID != "" {
+		t.Fatalf("after settlement: %+v %v", after.Envelope, err)
+	}
+}
+
+func TestFrontNominationsOneCellPrompt(t *testing.T) {
+	for _, phrase := range []string{"one Go cell", `for cur := ""; ;`, "choir.FrontNominations(cur)", "items", "next_cursor", "program.category_weights", "front_decision"} {
+		if !strings.Contains(newsroomPrompt("front"), phrase) {
+			t.Errorf("missing %q", phrase)
+		}
+	}
+	if strings.Contains(newsroomPrompt("beat"), "FrontNominations") {
+		t.Fatal("Front guidance leaked to Beat")
 	}
 }

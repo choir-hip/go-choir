@@ -1,6 +1,7 @@
 package agentcore
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"testing"
@@ -60,7 +61,7 @@ func TestWorldMachineReadOnlyViewsLeaveSharedSnapshotUnchanged(t *testing.T) {
 			laneci.PredictRunFailureProb(snap, laneci.DeskChoirSoftwareID, laneci.WorkflowRun{HeadBranch: "lane/x"}, nil)
 			wmCIRunHasOutcome(snap, 1)
 			wmScoreDirection(snap, "a", "desk:d", false)
-			wmProminenceTopicalEntities(snap, []string{"z", "a"}, nil)
+			wmProminenceTopicalEntities(context.Background(), nil, snap.Sources["s"].Mentions, nil)
 		}()
 	}
 	wg.Wait()

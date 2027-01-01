@@ -1535,3 +1535,60 @@ func TestNewsroomTighteningInvariants(t *testing.T) {
 			promoBeat.ParentEntityID, promoEv.Envelope.AuthorEntityID)
 	}
 }
+
+func TestGetSourcePointRead(t *testing.T) {
+	ctx := context.Background()
+	og := objectgraph.NewMemoryStore()
+	wm := NewStore(og, Scope{OwnerID: "o", ComputerID: "c"})
+	src := Source{ID: "source", BodyRef: "body", ArrivedAt: time.Now().UTC(), Mentions: []string{"ent:grid"}}
+	if _, ok, err := wm.GetSource(ctx, src.ID); err != nil || ok {
+		t.Fatalf("missing: %v %v", ok, err)
+	}
+	if err := wm.Arrive(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := wm.GetSource(ctx, src.ID); err != nil || !ok || got.ID != src.ID || len(got.Mentions) != 1 || got.Mentions[0] != "ent:grid" {
+		t.Fatalf("found: %+v %v %v", got, ok, err)
+	}
+	cid, err := wm.canonicalID(KindSource, src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := og.PutObject(ctx, objectgraph.Object{CanonicalID: cid, Tombstone: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := wm.GetSource(ctx, src.ID); err != nil || ok {
+		t.Fatalf("tombstone: %v %v", ok, err)
+	}
+}
+
+func TestRegisterNewsroomStoryCold(t *testing.T) {
+	ctx := context.Background()
+	wm, backend, _ := newCacheTestStore(t)
+	now := time.Now().UTC()
+	if _, err := BootstrapNewsroomTree(ctx, wm, []NewsroomBeatSpec{{Slug: "energy"}, {Slug: "grid-storage", ParentBeatSlug: "energy"}}, now); err != nil {
+		t.Fatal(err)
+	}
+	// Seed malformed legacy lineage directly. PutEntity refuses cycles.
+	for slug, parent := range map[string]string{"cycle-a": "cycle-b", "cycle-b": "cycle-a"} {
+		e := Entity{ID: NewsroomBeatEntityID(slug), Kind: EntityDesk, ParentEntityID: NewsroomBeatEntityID(parent), CreatedAt: now}
+		obj, err := wm.marshalObject(KindEntity, e.ID, e, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := backend.PutObject(objectgraph.WithWriter(ctx, objectgraph.WriterKernel), obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for slug, want := range map[string]string{"energy": NewsroomBeatEntityID("energy"), "energy/grid-storage": NewsroomBeatEntityID("energy/grid-storage"), "missing": NewsroomOffbeatsEntityID, "cycle-a": NewsroomOffbeatsEntityID} {
+		for _, label := range []string{"original", "replacement"} {
+			got, err := RegisterNewsroomStory(ctx, wm, "doc-"+slug, slug, label, now)
+			if err != nil || got.ParentEntityID != want || got.Label != "original" {
+				t.Fatalf("%s: %+v %v", slug, got, err)
+			}
+		}
+	}
+	if n := backend.loads.Load(); n != 0 {
+		t.Fatalf("%d scope scans", n)
+	}
+}

@@ -872,31 +872,40 @@ func wmBuildProminenceItems(specs []types.ProminenceForecastSpec, why string, bl
 // wmProminenceTopicalEntities resolves the story's topical entities for its
 // multi-horizon prominence forecasts: explicit write entities first, else the
 // world-machine mentions of the captures the committed revision cites.
-func wmProminenceTopicalEntities(snap *worldmachine.Snapshot, entities []string, committedRev *types.Revision) []string {
+func wmProminenceTopicalEntities(ctx context.Context, wm *worldmachine.Store, entities []string, committedRev *types.Revision) ([]string, error) {
 	topical := worldmachine.FilterTopicalEntities(entities)
-	if len(topical) > 0 {
-		return topical
-	}
-	if snap == nil || committedRev == nil {
-		return nil
+	if len(topical) > 0 || committedRev == nil {
+		return topical, nil
 	}
 	docs, err := texturewrite.CitedCaptures(*committedRev)
-	if err != nil {
-		return nil
+	if err != nil || len(docs) == 0 {
+		return nil, nil
 	}
-	var fromCaps []string
-	for _, capID := range docs {
-		capID = strings.TrimSpace(capID)
-		if capID == "" {
+	snap, release, warm := wm.TryAcquireSharedSnapshot()
+	if warm {
+		defer release()
+	}
+	var mentions []string
+	for _, doc := range docs {
+		if strings.TrimSpace(doc) == "" {
 			continue
 		}
-		src, ok := snap.Sources[worldmachine.CaptureSourceID(capID)]
-		if !ok {
-			continue
+		id := worldmachine.CaptureSourceID(strings.TrimSpace(doc))
+		var src worldmachine.Source
+		var ok bool
+		if warm {
+			src, ok = snap.Sources[id]
+		} else {
+			src, ok, err = wm.GetSource(ctx, id)
+			if err != nil {
+				return nil, err
+			}
 		}
-		fromCaps = append(fromCaps, src.Mentions...)
+		if ok {
+			mentions = append(mentions, src.Mentions...)
+		}
 	}
-	return worldmachine.FilterTopicalEntities(fromCaps)
+	return worldmachine.FilterTopicalEntities(mentions), nil
 }
 
 // wmProminenceProvenanceLabels sanitizes the provenance labels carried by a
@@ -974,20 +983,14 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 	if rt == nil || wm == nil || strings.TrimSpace(docID) == "" || strings.TrimSpace(authorID) == "" {
 		return nil
 	}
-	snap, release, err := wm.AcquireSharedSnapshot(ctx)
-	if err != nil {
-		return err
-	}
-	defer release()
-	topical := wmProminenceTopicalEntities(snap, entities, committedRev)
-	release()
-	if len(topical) == 0 {
-		return nil
-	}
 	items := wmBuildProminenceItems(specs, why, declassified)
 	if len(items) == 0 {
 		log.Printf("worldmachine: prominence declaration omitted doc=%s rev=%s", docID, revisionKey)
 		return nil
+	}
+	topical, err := wmProminenceTopicalEntities(ctx, wm, entities, committedRev)
+	if err != nil || len(topical) == 0 {
+		return err
 	}
 	_, err = worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
 		StoryDocID:        docID,
@@ -1525,6 +1528,29 @@ func wmUnionFrameLessonLabels(lessons []texturewrite.FrameLesson) types.LabelSet
 	return set
 }
 
+const wmHotReadTimeout = 250 * time.Millisecond
+
+// Bound only the caller's wait. The shared cache continues warming for later turns.
+func (rt *Runtime) acquireWarmOrFastWMSnapshot(ctx context.Context, ownerID, computerID string, wait time.Duration) (*worldmachine.Snapshot, func(), bool) {
+	if err := ctx.Err(); err != nil {
+		return nil, func() {}, false
+	}
+	wm := rt.store.WorldMachine(ownerID, computerID)
+	if snap, release, ok := wm.TryAcquireSharedSnapshot(); ok {
+		return snap, release, true
+	}
+	bctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	snap, release, err := wm.AcquireSharedSnapshot(bctx)
+	if err == nil && snap != nil {
+		return snap, release, true
+	}
+	if release != nil {
+		release()
+	}
+	return nil, func() {}, false
+}
+
 // worldMachineFrameContext loads active world-model lessons, overlapping/late-citing
 // Choir stories (Neighborhood + CitedBy), and ranked retrievable Choir predictions
 // for a Texture document from a single Snapshot read, enforcing strict count/byte
@@ -1539,9 +1565,8 @@ func (rt *Runtime) worldMachineFrameContext(ctx context.Context, ownerID, comput
 	if ownerID == "" || computerID == "" {
 		return nil, nil, nil, nil
 	}
-	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(ctx)
-	if err != nil || snap == nil {
-		release()
+	snap, release, ok := rt.acquireWarmOrFastWMSnapshot(ctx, ownerID, computerID, wmHotReadTimeout)
+	if !ok {
 		return nil, nil, nil, nil
 	}
 	defer release()
@@ -1662,9 +1687,8 @@ func (rt *Runtime) worldMachineChildLessonsPrompt(ctx context.Context, ownerID, 
 		return "", nil
 	}
 	_ = rt.registerWorldMachineChildLineage(ctx, ownerID, computerID, parentDeskID, childDeskID, time.Now().UTC())
-	snap, release, err := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(ctx)
-	if err != nil || snap == nil {
-		release()
+	snap, release, ok := rt.acquireWarmOrFastWMSnapshot(ctx, ownerID, computerID, wmHotReadTimeout)
+	if !ok {
 		return "", nil
 	}
 	defer release()

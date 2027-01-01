@@ -8,6 +8,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
@@ -1298,7 +1299,8 @@ func (rt *Runtime) openStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 	// the live-event check and story commit with other router writers.
 	guard := rt.routerGuardFor(ownerID, computerID)
 	guard.Lock()
-	defer guard.Unlock()
+	unlock := sync.OnceFunc(guard.Unlock)
+	defer unlock()
 	for _, id := range []string{recordID, researchSubbeatFeedRecordPrefix + slug + ":" + assignment.AssignmentID} {
 		if exists, err := rt.store.CommitmentRecordExists(ctx, ownerID, computerID, id); err != nil || exists {
 			return "", false, err
@@ -1369,6 +1371,8 @@ func (rt *Runtime) openStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 		}
 		return "", false, err
 	}
+	// The inbox commit completes duplicate prevention. Registration is independent.
+	unlock()
 	if len(receipt.Records) > 0 && receipt.Records[0].OpenedStory {
 		docID := docOfStoryRef(receipt.Records[0].Inbox)
 		rt.paperFunnel.textureStarted.Add(1)

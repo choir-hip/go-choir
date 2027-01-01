@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
 // K9 Station WM6: Multi-horizon prominence forecasts (replacing subjective 1-10
@@ -241,13 +243,22 @@ func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProm
 	// The forecasts a new one may supersede are read out before any write, so
 	// nothing holds the snapshot while this call commits.
 	var active []Event
+	var cold *Snapshot
 	if in.SupersedePrevious {
-		snap, release, err := wm.AcquireSharedSnapshot(ctx)
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		active = activeProminenceForecasts(snap, docID, authorID, now)
-		release()
+		if snap, release, ok := wm.TryAcquireSharedSnapshot(); ok {
+			active = activeProminenceForecasts(snap, docID, authorID, now)
+			release()
+		} else {
+			var err error
+			cold, err = wm.coldProminenceTargets(ctx, docID, authorID, now)
+			if err != nil {
+				return nil, err
+			}
+			active = activeProminenceForecasts(cold, docID, authorID, now)
+		}
 	}
 
 	out := make([]Event, 0, len(in.Items))
@@ -360,24 +371,74 @@ func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProm
 		return out, nil
 	}
 	if len(out) == 1 {
-		if err := wm.Call(ctx, out[0]); err != nil && !errors.Is(err, ErrAlreadyExists) {
+		if err := wm.callBatchWithTargets(ctx, out, cold); err != nil && !errors.Is(err, ErrAlreadyExists) {
 			return nil, err
 		}
 		return out, nil
 	}
-	if err := wm.callBatch(ctx, out); err != nil {
+	if err := wm.callBatchWithTargets(ctx, out, cold); err != nil {
 		if !errors.Is(err, ErrAlreadyExists) && !errors.Is(err, ErrConflict) {
 			return nil, err
 		}
 		// Preserve exact per-item Call semantics when an item already exists
 		// with different content or raced against another writer.
 		for _, ev := range out {
-			if itemErr := wm.Call(ctx, ev); itemErr != nil && !errors.Is(itemErr, ErrAlreadyExists) {
+			if itemErr := wm.callBatchWithTargets(ctx, []Event{ev}, cold); itemErr != nil && !errors.Is(itemErr, ErrAlreadyExists) {
 				return nil, itemErr
 			}
 		}
 	}
 	return out, nil
+}
+
+// coldProminenceTargets keeps every forecast by this author, including
+// superseders without a prominence tag. Only candidate targets need their
+// deterministic settlement and supersession slots read. Forecasts are
+// immutable and buildSupersessionWrite fences both slots against races.
+func (s *Store) coldProminenceTargets(ctx context.Context, docID, authorID string, at time.Time) (*Snapshot, error) {
+	if err := s.checkReady(); err != nil {
+		return nil, err
+	}
+	rows, err := s.backend.LoadWMForecastsByAuthor(ctx, s.scope.OwnerID, s.scope.ComputerID, authorID)
+	if err != nil {
+		return nil, err
+	}
+	snap := newWorldSnapshot()
+	for _, obj := range rows {
+		apply, _, err := decodeSnapshotObject(obj)
+		if err != nil {
+			return nil, err
+		}
+		apply(snap)
+	}
+	for _, target := range activeProminenceForecasts(snap, docID, authorID, at) {
+		id := target.Envelope.ID
+		for _, slot := range []struct {
+			kind objectgraph.ObjectKind
+			key  string
+		}{{KindSettlement, id}, {KindCitation, supersessionSlotKey(id)}} {
+			cid, err := s.canonicalID(slot.kind, slot.key)
+			if err != nil {
+				return nil, err
+			}
+			obj, err := s.backend.LoadObject(ctx, cid)
+			if errors.Is(err, objectgraph.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if obj.Tombstone {
+				continue
+			}
+			apply, _, err := decodeSnapshotObject(obj)
+			if err != nil {
+				return nil, err
+			}
+			apply(snap)
+		}
+	}
+	return snap, nil
 }
 
 // activeProminenceForecasts lists docID's unsettled, unsuperseded, non-private

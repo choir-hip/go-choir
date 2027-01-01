@@ -197,9 +197,8 @@ func wmOpenedStoryBeatAndLabel(ctx context.Context, rt *Runtime, rec *types.RunR
 			computerID = rt.TextureComputerID()
 		}
 		if computerID != "" {
-			snap, release, err := rt.store.WorldMachine(scope.OwnerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
-			defer release()
-			if err == nil && snap != nil {
+			if snap, release, ok := rt.acquireWarmOrFastWMSnapshot(wmKernelContext(ctx), scope.OwnerID, computerID, wmHotReadTimeout); ok {
+				defer release()
 				entities, tags := wmStoryOpenResolveInputs(snap, meta, committed, in)
 				if beatID, slug := worldmachine.ResolveBeatForSnapshot(snap, entities, tags); beatID != "" && beatID != worldmachine.NewsroomOffbeatsEntityID && slug != "" {
 					beatSlug = slug

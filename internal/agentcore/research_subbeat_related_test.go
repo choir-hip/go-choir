@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
 
@@ -203,8 +205,25 @@ func TestOpenStoryFromSubbeatResearchRedirectsDuplicateEventToFeed(t *testing.T)
 			Action: types.ResearchSubbeatActionNew, Title: "Harbor fire escalation", MainPoint: "Escalation confirmed.",
 			Summary: "Distinct incident detail confirmed.",
 		})
+		guard := rt.routerGuardFor(owner, computer)
+		var observed, locked atomic.Bool
+		previous := worldmachine.SetCommitObserverForTests(func(scope worldmachine.Scope, _, _, _ int) {
+			if scope.OwnerID != owner || scope.ComputerID != computer {
+				return
+			}
+			observed.Store(true)
+			if guard.TryLock() {
+				guard.Unlock()
+			} else {
+				locked.Store(true)
+			}
+		})
+		defer worldmachine.SetCommitObserverForTests(previous)
 		if err := admitLatestForTest(ctx, rt, owner, computer, deskmanifest.AdmitterInbox(owner)); err != nil {
 			t.Fatalf("AdmitResearchReport: %v", err)
+		}
+		if !observed.Load() || locked.Load() {
+			t.Fatalf("registration observed=%v router guard held=%v", observed.Load(), locked.Load())
 		}
 		if docs := storyDocs(t, rt, owner, computer); len(docs) != 2 {
 			t.Fatalf("docs=%d want private + new = 2", len(docs))
