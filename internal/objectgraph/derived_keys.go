@@ -3,6 +3,7 @@ package objectgraph
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -307,6 +308,37 @@ func DerivedKeyFamilies() []DerivedKeyFamily {
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+// VerifyObjectFamilyTx checks inside tx that one derived-key family matches
+// canonicalID's stored state in og_key_index. Dense (or unregistered) families
+// require a derive_ok=1 row; sparse families require derive_ok=1 when the
+// object satisfies the family's membership predicate and no row otherwise.
+func (d *DerivedKeys) VerifyObjectFamilyTx(ctx context.Context, tx *sql.Tx, canonicalID, keyName string) error {
+	want := true
+	if fam := derivedFamilyByName(keyName); fam != nil && fam.sparse {
+		q := `SELECT CASE WHEN (` + fam.membershipSQL() + `) THEN 1 ELSE 0 END FROM og_objects WHERE canonical_id=?`
+		if fam.needsBody {
+			q = `SELECT CASE WHEN (` + fam.membershipSQL() + `) THEN 1 ELSE 0 END FROM og_objects LEFT JOIN og_bodies ON og_bodies.obj_id=og_objects.obj_id WHERE og_objects.canonical_id=?`
+		}
+		var member int
+		if err := tx.QueryRowContext(ctx, q, canonicalID).Scan(&member); err != nil {
+			return fmt.Errorf("derived key %s unavailable", keyName)
+		}
+		want = member != 0
+	}
+	var ok bool
+	err := tx.QueryRowContext(ctx, "SELECT derive_ok FROM "+DerivedKeysTable+" WHERE canonical_id=? AND key_name=?", canonicalID, keyName).Scan(&ok)
+	if !want {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("derived key %s unexpected for non-member", keyName)
+	}
+	if err != nil || !ok {
+		return fmt.Errorf("derived key %s unavailable", keyName)
+	}
+	return nil
 }
 
 // DerivedKeys returns the store's side-table state.

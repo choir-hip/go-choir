@@ -332,9 +332,8 @@ func RehydratePack(ctx context.Context, path string, s Store, computer, kind, id
 			if fam.Kind != o.ObjectKind {
 				continue
 			}
-			var ok bool
-			if err := tx.QueryRowContext(ctx, "SELECT derive_ok FROM og_key_index WHERE canonical_id=? AND key_name=?", o.CanonicalID, fam.Name).Scan(&ok); err != nil || !ok {
-				return Manifest{}, fmt.Errorf("derived key %s unavailable", fam.Name)
+			if err := store.DerivedKeys().VerifyObjectFamilyTx(ctx, tx, o.CanonicalID, fam.Name); err != nil {
+				return Manifest{}, err
 			}
 		}
 	}
