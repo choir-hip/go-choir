@@ -420,3 +420,30 @@ storage and preview code into the public renderer. For the selected title
 and dek only, `briefing.ts` produces a 24 kHz mono WAV for the same object
 URL lifecycle as verified excerpts. It buffers the summary and checks abort
 between sentences. This is not full-document streaming.
+
+### Exact 3 iOS `WKWebView` JIT engine + `JSContext` fallback (2026-12-31)
+
+Physical iPhone testing on TestFlight `1.3 (520279–520280)` exposed that
+in-process `JavaScriptCore` (`JSContext`, which cannot JIT on iOS under W^X)
+runs the WASM engines in LLInt interpreter mode. Measured on Apple Silicon
+against the pinned compact cast (`mesm.bundle.js`):
+
+| Runtime | Heart cold | Heart warm (~5 s audio) | Miles/Phonon cold | Miles/Phonon warm (~4.5 s audio) |
+| --- | ---: | ---: | ---: | ---: |
+| In-process `JSContext` (no JIT) | 2,431–7,365 ms | 975–2,071 ms (0.20–0.42×) | 11,029–27,630 ms | 5,121–8,017 ms (1.15–1.80×) |
+| Offline `WKWebView` (`WebContent` JIT) | 178 ms | 28 ms (0.006×) | 458–498 ms | 92 ms (0.021×) |
+
+In `JSContext`, Phonon voices (`miles`, `maeve`, `hadley`) ran slower than real
+time (especially at 1.6× speed), caused 5–10 s `"Starting playback…"` stalls on
+voice rotation, and heated the phone. `mobile/Autoradio3/deck/apple/MesmDeckVoice.swift`
+now uses an offline, non-persistent `WKWebView` served strictly via a custom
+`WKURLSchemeHandler` (`mesm://local/...`, CSP `default-src 'none'; script-src
+'unsafe-inline' 'wasm-unsafe-eval' mesm:; connect-src mesm:;`, navigation policy
+blocking all other origins) as primary synthesis engine, matching Android's
+offscreen `WebView` architecture in `MesmDeckVoice.kt`. If iOS suspends or
+terminates `WebContent` while backgrounded (detected via a 3.5–6.0 s watchdog
+or `webViewWebContentProcessDidTerminate`), `MesmDeckSynthesizer` transparently
+falls back to the in-process `JSContext` thread and re-enables `WKWebView` on
+foreground return. `Provider.swift` scales buffer watermarks (`30s` / `16s`)
+and next-story prefetch lead (`22s`) by `max(1.0, rate)` and emits estimated
+duration immediately when streaming begins.

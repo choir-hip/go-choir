@@ -205,7 +205,7 @@ private final class DeckController {
     } else if (prefetchWriter != nil || prefetchTask != nil) && prefetchTargetId != firstId {
       discardPrefetch()
     }
-    if state == "playing" && (!isStreamingSpeech || (synthesisComplete && (duration - elapsed) <= 20.0)) {
+    if state == "playing" && (!isStreamingSpeech || (synthesisComplete && (duration - elapsed) <= prefetchLeadSeconds())) {
       maybePrefetchNext()
     }
     updateRemoteCommands()
@@ -355,6 +355,8 @@ private final class DeckController {
         interrupted = false
         if shouldResume && current != nil && state == "paused" {
           resumeByUser()
+        } else if !shouldResume && state == "paused" {
+          userPaused = true
         }
       @unknown default:
         break
@@ -388,7 +390,11 @@ private final class DeckController {
         return
       }
       ensureSession()
-      if isStreamingSpeech && !streamFiles.isEmpty {
+      if isStreamingSpeech && pendingSeekTarget != nil {
+        _ = ensureStreamEngine(gen: generation)
+        waitingForNextChunk = true
+        emit()
+      } else if isStreamingSpeech && !streamFiles.isEmpty {
         seekIntoSynthesizedStream(target: elapsed, gen: generation)
       } else if let player, state == "playing" {
         player.rate = Float(rate)
@@ -661,9 +667,11 @@ private final class DeckController {
   }
 
   private static let streamFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
-  private static let bufferHighWaterSec = 24.0
-  private static let bufferLowWaterSec = 14.0
   private static let minSegmentsAhead = 2
+
+  private func bufferHighWater() -> Double { 30.0 * max(1.0, rate) }
+  private func bufferLowWater() -> Double { 16.0 * max(1.0, rate) }
+  private func prefetchLeadSeconds() -> Double { 22.0 * max(1.0, rate) }
 
   private func streamNeedsMoreAudio() -> Bool {
     guard isStreamingSpeech else { return false }
@@ -671,6 +679,8 @@ private final class DeckController {
     let anchor = pendingSeekTarget ?? elapsed
     let ahead = synthesized - anchor
     let segmentsAhead = streamFiles.count - currentChunkIndex
+    let highWater = bufferHighWater()
+    let lowWater = bufferLowWater()
     if userPaused || interrupted {
       if pendingSeekTarget != nil {
         return ahead < 6.0
@@ -679,16 +689,16 @@ private final class DeckController {
     }
     if waitingForNextChunk || pendingSeekTarget != nil {
       streamSynthesisSleeping = false
-      return ahead < Self.bufferHighWaterSec || segmentsAhead < Self.minSegmentsAhead
+      return ahead < highWater || segmentsAhead < Self.minSegmentsAhead
     }
     if streamSynthesisSleeping {
-      if ahead < Self.bufferLowWaterSec || segmentsAhead < Self.minSegmentsAhead {
+      if ahead < lowWater || segmentsAhead < Self.minSegmentsAhead {
         streamSynthesisSleeping = false
         return true
       }
       return false
     }
-    if ahead >= Self.bufferHighWaterSec && segmentsAhead >= Self.minSegmentsAhead {
+    if ahead >= highWater && segmentsAhead >= Self.minSegmentsAhead {
       streamSynthesisSleeping = true
       return false
     }
@@ -818,6 +828,11 @@ private final class DeckController {
       streamNeedsRescheduleOnResume = true
       return
     }
+    if pendingSeekTarget != nil {
+      _ = ensureStreamEngine(gen: gen)
+      waitingForNextChunk = true
+      return
+    }
     seekIntoSynthesizedStream(target: resumeAt, gen: gen)
   }
 
@@ -840,7 +855,7 @@ private final class DeckController {
           self.elapsed = min(upper, max(0.0, self.streamPlaybackOriginSec + playedSec))
         }
         self.wakeStreamDemand()
-        if self.synthesisComplete && (self.duration - self.elapsed) <= 20.0 {
+        if self.synthesisComplete && (self.duration - self.elapsed) <= self.prefetchLeadSeconds() {
           self.maybePrefetchNext()
         }
         self.emit()
@@ -933,6 +948,7 @@ private final class DeckController {
       )
     } else {
       startSentence = 0
+      emit()
     }
 
     activeTask = Task { [weak self] in
@@ -1120,7 +1136,7 @@ private final class DeckController {
     if nextIdx < streamFiles.count {
       currentChunkIndex = nextIdx
       wakeStreamDemand()
-      if synthesisComplete && (duration - elapsed) <= 20.0 {
+      if synthesisComplete && (duration - elapsed) <= prefetchLeadSeconds() {
         maybePrefetchNext()
       }
       emit()
@@ -1172,7 +1188,7 @@ private final class DeckController {
       return
     }
     emit()
-    if state == "playing" && (duration - elapsed) <= 20.0 {
+    if state == "playing" && (duration - elapsed) <= prefetchLeadSeconds() {
       maybePrefetchNext()
     }
   }
@@ -1393,7 +1409,7 @@ private final class DeckController {
           startStreamTicker(gen: generation)
           wakeStreamDemand()
           emit()
-          if synthesisComplete && (duration - elapsed) <= 20.0 {
+          if synthesisComplete && (duration - elapsed) <= prefetchLeadSeconds() {
             maybePrefetchNext()
           }
         } else if !streamFiles.isEmpty {
@@ -1476,6 +1492,7 @@ private final class DeckController {
     rate = clampRate(nextRate)
     if isStreamingSpeech {
       streamTimePitch?.rate = Float(rate)
+      wakeStreamDemand()
     } else if let player, state == "playing" {
       player.rate = Float(rate)
     }
@@ -1694,7 +1711,7 @@ private final class DeckController {
       }
       return
     }
-    if isStreamingSpeech && (!synthesisComplete || (duration - elapsed) > 20.0) { return }
+    if isStreamingSpeech && (!synthesisComplete || (duration - elapsed) > prefetchLeadSeconds()) { return }
     let spoken = next.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !spoken.isEmpty else { return }
     if let ready = prefetched, ready.id == next.id, ready.kind == "speech", ready.key == spoken, ready.voice == next.voice {
@@ -1736,7 +1753,7 @@ private final class DeckController {
             self.prefetchTargetId = nil
             guard self.upcoming.first?.id == targetId else {
               try? FileManager.default.removeItem(at: file)
-              if self.state == "playing" && (!self.isStreamingSpeech || (self.synthesisComplete && (self.duration - self.elapsed) <= 20.0)) {
+              if self.state == "playing" && (!self.isStreamingSpeech || (self.synthesisComplete && (self.duration - self.elapsed) <= self.prefetchLeadSeconds())) {
                 self.maybePrefetchNext()
               }
               return

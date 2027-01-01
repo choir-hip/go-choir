@@ -102,3 +102,30 @@ test('iOS streaming voice uses gapless AVAudioEngine, sentence-level segments, g
   const pump=voiceSwift.slice(voiceSwift.indexOf('private func pump('),voiceSwift.indexOf('private func synthSentenceOnThread('))
   expect(pump.indexOf('__mesmBusy')).toBeLessThan(pump.indexOf('RunLoop.current.run'))
 })
+
+// Failure list for 5-10s "Starting playback..." stalls & thermal load in iOS Mesm:
+// 1. In-process JavaScriptCore JSContext has no JIT on iOS (W^X), making Phonon voices
+//    (miles/maeve/hadley) run at 1.15x-1.80x RTF (5-8s per sentence, 11-27s cold load)
+//    and heating the phone; WKWebView WebContent has Apple's JIT (28-92ms, 48x-175x real-time).
+// 2. WKWebView must stay strictly offline via custom WKURLSchemeHandler (`mesm://local/...`)
+//    with CSP blocking external origins, and automatically fall back to in-process JSContext
+//    if iOS suspends or terminates WebContent in background.
+// 3. Cancellation in JSContext fallback must not destroy the loaded JSContext unnecessarily.
+// 4. Streaming buffer high/low water marks and next-story prefetch threshold must scale with
+//    playback rate (e.g. 1.6x), and startStreamingSpeech must emit estimated duration immediately.
+test('iOS Mesm uses offline WKWebView JIT primary with JSContext fallback and speed-scaled prefetch',()=>{
+  const voiceSwift=readFileSync(new URL('./deck/apple/MesmDeckVoice.swift',import.meta.url),'utf8')
+  const provider=readFileSync(new URL('./deck/apple/Provider.swift',import.meta.url),'utf8')
+
+  expect(voiceSwift).toContain('import WebKit')
+  expect(voiceSwift).toContain('WKURLSchemeHandler')
+  expect(voiceSwift).toContain('WKWebView')
+  expect(voiceSwift).toContain('webViewWebContentProcessDidTerminate')
+  expect(voiceSwift).toContain('decidePolicyFor navigationAction')
+  expect(voiceSwift).toContain("wasm-unsafe-eval")
+  // JSContext fallback preserved for background suspension safety
+  expect(voiceSwift).toContain('JSContext')
+  // Speed-scaled buffer and prefetch window in Provider.swift
+  expect(provider).toContain('prefetchLeadSeconds')
+  expect(provider).toContain('bufferHighWater')
+})
