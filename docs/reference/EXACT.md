@@ -1,5 +1,16 @@
 # EXACT: the reference for building Autoradio's app on Exact
 
+## Pure desk methods in R1a
+
+The broker accepts `exact:<deskprogram.Revision()>#rank` or an authorized
+Texture revision whose named method points to that exact contract. The host
+runs [the embedded program](../../internal/deskprogram/evaluate.go) with a
+typed snapshot and no broker handles. A Texture cannot supply executable
+source or grant itself effects. The cache key includes the SHA-256 of the
+release evaluator at `CHOIR_RANK_BINARY`, the contract and canonical inputs.
+Set an absolute path to the release evaluator. Only successful digests
+are cached, keyed by path, file identity, size and modification time.
+
 ## Exact 3 experiments for Autoradio 1
 
 [App Modules at the December 27 pin](../design/exact-3-app-modules-2026-12-29.md)

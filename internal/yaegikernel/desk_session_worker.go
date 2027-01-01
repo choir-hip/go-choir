@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/childthread"
-	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
 	"github.com/yusefmosiah/go-choir/internal/types"
 )
 
@@ -321,6 +320,9 @@ func (c DeskSessionWorkerConfig) sessionEnv() []string {
 		prefix + "SOCK_FD=3",
 		prefix + "MEMORY_LIMIT_BYTES=" + fmt.Sprintf("%d", c.Session.MemoryLimitBytes),
 	}
+	if c.Session.MethodGrants != nil {
+		env = append(env, prefix+"METHOD_GRANTS="+joinCSV(append([]string{"scoped"}, c.Session.MethodGrants...)))
+	}
 	if len(c.Session.AllowedPackages) > 0 {
 		env = append(env, prefix+"ALLOWED_PACKAGES="+joinCSV(c.Session.AllowedPackages))
 	}
@@ -346,7 +348,14 @@ func SessionWorkerConfigFromEnv(getenv func(string) string, prefix string) Sessi
 		fmt.Sscanf(v, "%d", &epoch)
 	}
 	goModules, goModulesSum, goModulesErr := readGoModulesEnv(getenv, prefix)
+	grants := splitCSV(getenv(prefix + "METHOD_GRANTS"))
+	if len(grants) > 0 {
+		grants = grants[1:]
+	} else {
+		grants = nil
+	}
 	return SessionWorkerConfig{
+		MethodGrants:     grants,
 		GoModules:        goModules,
 		GoModulesSHA256:  goModulesSum,
 		goModulesErr:     goModulesErr,
@@ -792,7 +801,7 @@ func (w *DeskSessionWorker) checkFrame(req BrokerRequest) (reason string, forged
 		return fmt.Sprintf("refused: epoch %d is not this worker's epoch %d", req.Epoch, w.cfg.Session.Epoch), false
 	}
 	role := w.cfg.Session.Role
-	if !deskmanifest.FrameAllowedAt(role, w.cfg.Session.DeskEpoch, string(req.Action)) {
+	if !MethodFrameAllowed(role, w.cfg.Session.DeskEpoch, w.cfg.Session.MethodGrants, req.Action) {
 		return fmt.Sprintf("refused: desk %q may not call %s", role, req.Action), false
 	}
 	// The shape of what the cell wrote: lengths, ranges, depth. Checked here
@@ -855,10 +864,17 @@ func (w *DeskSessionWorker) writeEgressResult(requestID string, res json.RawMess
 		resp.Result = res
 	}
 	raw, err := json.Marshal(resp)
-	if err != nil {
-		return
+	if err != nil || len(raw) > MaxFramePayload {
+		raw, err = json.Marshal(NewErrorResponse(requestID, "egress result cannot fit the worker frame", 0))
 	}
-	_ = w.framed.WriteFrame(StreamBrokerEgressResult, raw)
+	if err == nil {
+		err = w.framed.WriteFrame(StreamBrokerEgressResult, raw)
+	}
+	if err != nil {
+		// EvalFrame owns w.mu while waiting for the reader. Closing the
+		// transport wakes that reader and lets EvalFrame reap the worker.
+		_ = w.framed.Close()
+	}
 }
 
 // Kill terminates the worker's process group and marks it dead. Staged

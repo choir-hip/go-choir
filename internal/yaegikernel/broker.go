@@ -120,7 +120,7 @@ func (b *Broker) HandleRequest(ctx context.Context, req *BrokerRequest) *BrokerR
 		return b.handleListDir(ctx, req, receiptID, start)
 	case ActionSearchStart, ActionRead, ActionSearchWireCorpus, ActionTextureSearch,
 		ActionReadEvidence, ActionListEvidence, ActionGetRunMemoryEntry,
-		ActionProductAPI, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
+		ActionProductAPI, ActionCall, ActionEval, ActionInfer, ActionWake, ActionResearch, ActionPollSource, ActionReadCapture, ActionStories, ActionShotStart, ActionShotWait, ActionScreens, ActionInstallPacket, ActionSystem1, ActionRelateStories, ActionRelate, ActionSourceAPI, ActionRequestLease, ActionObjectGet, ActionObjectList, ActionReadMail, ActionWorldView, ActionReadDeskCast,
 		ActionCorpusCaptures, ActionCorpusTexts, ActionCorpusNear, ActionCorpusEdges, ActionRelatedStories, ActionReadStory, ActionTextureCheck,
 		ActionEntityVisual, ActionWikiQuery, ActionImageSearch, ActionViewImage, ActionForecastImage, ActionImagePriors, ActionSelectStoryImage, ActionRefuseStoryImage:
 		return b.handleEgress(ctx, req, receiptID, start)

@@ -15,6 +15,7 @@ import (
 // bounding the prebound choir surface (trusted worker flag from the verified
 // outer capability, never model input).
 type SessionWorkerConfig struct {
+	MethodGrants    []string
 	AllowedPackages []string
 	ComputerID      string
 	ActivationID    string
@@ -128,6 +129,7 @@ func buildSessionWorker(cfg SessionWorkerConfig) (*Session, *Broker, *ChoirScope
 	if err != nil {
 		return fail("choirscope", err)
 	}
+	scope.bindMethod(cfg.MethodGrants)
 	sess, err := NewSessionWithGoModules(allowlist, scope.ChoirExports(), bundle)
 	if err != nil {
 		return fail("session", err)

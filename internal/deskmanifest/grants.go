@@ -78,7 +78,7 @@ var capsuleMutateVerbs = []string{"exec", "read_file", "write_file", "list_dir",
 // grant, so a verb set and a grant set determine each other (VerbGrant).
 var catalogue = map[string]grantSpec{
 	// The semantic-act tier (the app set).
-	"act.cast":          {Verbs: []string{"Cast"}},
+	"act.cast":          {Verbs: []string{"Cast", "Call", "CallMethods", "Eval", "Infer", "Wake"}},
 	"act.ask":           {Verbs: []string{"Ask"}},
 	"act.reply":         {Verbs: []string{"Reply"}},
 	"act.cancel":        {Verbs: []string{"CancelAct"}},
@@ -433,6 +433,12 @@ func (d *Desk) resolve() error {
 			}
 		}
 		for _, v := range spec.Verbs {
+			// Only persistent system desks with their own prompt may exercise
+			// their cast authority through the method broker. App grants and
+			// transient role surfaces remain unchanged.
+			if g.Name == "act.cast" && v != "Cast" && (d.Kind != KindSystem || !d.Prompt) {
+				continue
+			}
 			// Only the global editor can enumerate its forwarded assignments.
 			if v == "FrontNominations" && d.Name != Front {
 				continue

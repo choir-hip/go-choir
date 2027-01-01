@@ -555,6 +555,15 @@ func (h *actorHandler) handleInboxRecord(ctx context.Context, u actor.Update, me
 	if err != nil {
 		return nil, fmt.Errorf("actorruntime: resolve inbox record scope: %w", err)
 	}
+	if strings.HasPrefix(u.Content, agentcore.DeskWakePrefix) {
+		if err := h.rt.DeliverDeskWake(ctx, ownerID, computerID, agentID, u.Content); err != nil {
+			if errors.Is(err, agentcore.ErrInvalidDeskWake) {
+				return nil, fmt.Errorf("%w: deliver self-continuation: %v", actor.ErrDurableInvalid, err)
+			}
+			return nil, fmt.Errorf("%w: deliver self-continuation: %v", actor.ErrDeferUnprocessed, err)
+		}
+		return memory, nil
+	}
 	switch {
 	case deskmanifest.IsDocumentInbox(agentID):
 		if h.textureOwner == nil {

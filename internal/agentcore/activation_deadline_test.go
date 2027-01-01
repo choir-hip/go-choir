@@ -176,7 +176,7 @@ func TestResearchChildSwitchesOnQuotaWithTheComputersLedgerAndChain(t *testing.T
 	p := &quotaThenOK{}
 	rt := &Runtime{provider: p, modelPolicy: modelpolicy.NewManager(modelpolicy.ManagerConfig{})}
 	parent := toolregistry.ExecutionContext{OwnerID: "o", ComputerID: "c", AgentID: "research:o", RunID: "run-parent"}
-	lineage := researchLineage{ownerID: "o", selection: provideriface.LLMSelection{Provider: "synthetic", Model: "m"}}
+	lineage := researchLineage{ownerID: "o", selection: provideriface.LLMSelection{Provider: "synthetic", Model: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"}}
 	spec := yaegikernel.ResearchChild{Objective: "alpha"}
 	first := rt.runResearchChild(context.Background(), parent, lineage, spec, researchFanOut{})
 	if first.Error != "" || !strings.HasPrefix(first.Findings, "done on ") || strings.Contains(first.Findings, "synthetic") {
@@ -193,7 +193,7 @@ func TestResearchChildIncidentIsVisibleAndKeyedByTheChild(t *testing.T) {
 	p := &allQuotaProvider{}
 	rt := &Runtime{provider: p, modelPolicy: modelpolicy.NewManager(modelpolicy.ManagerConfig{})}
 	parent := toolregistry.ExecutionContext{OwnerID: "o", ComputerID: "c", AgentID: "research:o", RunID: "run-parent"}
-	lineage := researchLineage{ownerID: "o", selection: provideriface.LLMSelection{Provider: "synthetic", Model: "m"}}
+	lineage := researchLineage{ownerID: "o", selection: provideriface.LLMSelection{Provider: "synthetic", Model: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {

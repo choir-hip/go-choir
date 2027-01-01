@@ -5,27 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/lease"
 	"github.com/yusefmosiah/go-choir/internal/modelcatalog"
-	"github.com/yusefmosiah/go-choir/internal/objectgraph"
-
 	"github.com/yusefmosiah/go-choir/internal/modelpolicy"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/provideriface"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/toolregistry"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
-
-// researchChildConcurrency bounds how many child research activations run
-// at once per choir.Research call. Each child is a host worker process, so
-// this protects guest memory; it never refuses a child, it queues it.
-const researchChildConcurrency = 4
 
 // The research desk's fan-out (plan MA4.6, section 8.6). A choir.Research
 // child runs as one of two roles, each a narrowing of the research desk's
@@ -62,19 +56,12 @@ func researchChildRoleOf(spec yaegikernel.ResearchChild) (string, error) {
 // researchChildPreamble is prepended to the research desk prompt for a child
 // activation. It states the child's job, not a procedure.
 var researchChildPreamble = map[string]string{
-	researchWebRole:     `You are a web child of a parent research desk, working on one objective. Do this objective's work yourself with the read-only world verbs. You cannot search the owner's own stories, fan out further, report, message or write: whatever you end your turn with is returned to the parent as your Report. Investigate the objective deeply, then end with your findings: each claim with its date and source URL, and what remains uncertain.`,
-	researchTextureRole: `You are the Texture child of a parent research desk, working on one objective. Your only verb beyond reading your own session is choir.SearchTexture(query, limit), the Texture custodian's guarded search of the owner's own stories: ranked refs with short snippets, never a whole document. You cannot reach the web, fan out further, report, message or write: whatever you end your turn with is returned to the parent as your Report, labelled as the owner's private text. Search with several wordings, then end with your findings: each claim with the story ref it comes from, and what the owner's stories do not cover. The world verbs and the research procedure in the prompt below are not yours; ignore them.`,
+	researchWebRole:     `You are a web child of a parent research desk, working on one objective. Do this objective's work yourself with the read-only world verbs. You cannot search the owner's own stories, report, message or write: whatever you end your turn with is returned to the parent as your Report. Investigate the objective deeply, then end with your findings: each claim with its date and source URL, and what remains uncertain.`,
+	researchTextureRole: `You are the Texture child of a parent research desk, working on one objective. Your only observation beyond reading your own session is choir.SearchTexture(query, limit), the Texture custodian's guarded search of the owner's own stories: ranked refs with short snippets, never a whole document. You cannot reach the web, report, message or write: whatever you end your turn with is returned to the parent as your Report, labelled as the owner's private text. Search with several wordings, then end with your findings: each claim with the story ref it comes from, and what the owner's stories do not cover. The world verbs and the research procedure in the prompt below are not yours; ignore them.`,
 }
 
-// The time carve-out (M6.5: "a carve-out of the parent's budget"). A
-// desk's choir.Research call returns within researchCallWindow, so the desk
-// can report; each child gets researchChildShare of that time and is told
-// it (problems/research-fanout-overruns-computer-model-budget-2026-10-11.md,
-// amendment 00:52Z). Children cannot call choir.Research: one level of
-// fan-out, rounds over recursion (owner 2026-10-11, PD1).
+// The legacy wire promised a finite window even when the caller had none.
 var researchCallWindow = 10 * time.Minute
-
-const researchChildShare = 0.75
 
 type researchLineageKey struct{}
 
@@ -105,14 +92,7 @@ func researchLineageFrom(ctx context.Context, execCtx toolregistry.ExecutionCont
 	return lineage
 }
 
-// runResearchChildren serves choir.Research (RLM actor recursion; settled
-// design docs/archive/reviews/rlm-implementation-consensus-2026-08-29.md D7b/M6.5,
-// results as return values per the 2026-09-15 ontology consensus; mission
-// docs/archive/definitions/choir-research-fanout-2026-10-10.md). Each child is a
-// research-child desk on its own model loop: read-only world verbs, no
-// further choir.Research (PD1), no messaging, reporting or writes, and an inert
-// ledger reduction (no run record, no channel). The whole tree ends with the
-// calling cell's deadline.
+// Research is the compatibility spelling of Call with a read role.
 func (rt *Runtime) runResearchChildren(ctx context.Context, parent toolregistry.ExecutionContext, payload json.RawMessage) (json.RawMessage, error) {
 	var req yaegikernel.ResearchPayload
 	if err := json.Unmarshal(payload, &req); err != nil {
@@ -129,45 +109,19 @@ func (rt *Runtime) runResearchChildren(ctx context.Context, parent toolregistry.
 	if rt == nil || rt.provider == nil {
 		return nil, fmt.Errorf("research: no model provider on this computer")
 	}
-	lineage := researchLineageFrom(ctx, parent)
-	deadline, ok := ctx.Deadline()
-	if !ok || time.Until(deadline) > researchCallWindow {
-		deadline = time.Now().Add(researchCallWindow)
-	}
-	ctx, cancel := context.WithDeadline(ctx, deadline)
+	ctx, cancel := context.WithTimeout(ctx, researchCallWindow)
 	defer cancel()
 	start := time.Now()
-	fan := researchFanOut{id: deskmanifest.ResearchInbox(firstNonEmpty(parent.RunID, "norun")) + ":" + uuid.NewString()[:8]}
-	results := make([]yaegikernel.ResearchChildResult, len(req.Children))
-	sem := make(chan struct{}, researchChildConcurrency)
-	var wg sync.WaitGroup
+	methods := make([]methodRequest, len(req.Children))
 	for i, spec := range req.Children {
-		wg.Add(1)
-		go func(i int, spec yaegikernel.ResearchChild) {
-			defer wg.Done()
-			f := fan
-			f.index = i
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				results[i] = rt.runResearchChildRefused(ctx, parent, lineage, spec, f, ctx.Err().Error())
-				return
-			}
-			results[i] = rt.runResearchChild(ctx, parent, lineage, spec, f)
-		}(i, spec)
+		methods[i] = researchMethod(spec)
 	}
-	wg.Wait()
+	receipts := rt.methodBatch(ctx, parent, deskmanifest.ResearcherName(), methods)
+	results := make([]yaegikernel.ResearchChildResult, len(receipts))
+	for i, r := range receipts {
+		results[i] = researchResult(req.Children[i], r)
+	}
 	log.Print(researchTreeSpendLine(parent.RunID, results, time.Since(start)))
-	// The fan-out is scored after the parent has its results: one judge call
-	// for all its children, asynchronously, never waited on (subcall_judge.go).
-	var castIDs []string
-	for _, r := range results {
-		if r.CastID != "" && r.ReportID != "" {
-			castIDs = append(castIDs, r.CastID)
-		}
-	}
-	rt.enqueueSubCallJudge(firstNonEmpty(parent.OwnerID, lineage.ownerID), strings.TrimSpace(parent.ComputerID), fan.id, castIDs, 0)
 	return json.Marshal(results)
 }
 
@@ -193,45 +147,22 @@ func researchTreeSpendLine(root string, results []yaegikernel.ResearchChildResul
 type researchFanOut struct {
 	id    string
 	index int
+	size  int
 }
 
-// runResearchChildRefused records a child that never started (its parent's
-// time ran out while it queued): it is still a Cast with a Report, so no
-// sub-call goes unrecorded.
-func (rt *Runtime) runResearchChildRefused(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, spec yaegikernel.ResearchChild, fan researchFanOut, cause string) yaegikernel.ResearchChildResult {
-	role, roleErr := researchChildRoleOf(spec)
-	result := yaegikernel.ResearchChildResult{Objective: spec.Objective, Role: role, Model: spec.Model, Error: cause}
-	if roleErr != nil {
-		result.Error += "; " + roleErr.Error()
-		return result
-	}
-	childKey := uuid.NewString()
-	cast, err := rt.openChildCast(ctx, parent, lineage, spec, role, fan, childKey)
-	if err != nil {
-		result.Error += "; " + err.Error()
-		return result
-	}
-	return rt.closeChildCast(ctx, cast, result, childKey)
+func researchMethod(spec yaegikernel.ResearchChild) methodRequest {
+	return methodRequest{kind: yaegikernel.ActionCall, legacy: true, MethodSpec: yaegikernel.MethodSpec{Objective: spec.Objective, Model: spec.Model, Role: spec.Role,
+		Expect: yaegikernel.MethodExpect{Questions: spec.Questions, PSuccess: spec.PSuccess, Weight: spec.Weight}}}
+}
+func researchResult(spec yaegikernel.ResearchChild, r types.InvocationReceipt) yaegikernel.ResearchChildResult {
+	return yaegikernel.ResearchChildResult{Objective: spec.Objective, Model: r.ModelID, Role: r.Role, Findings: r.Output, Error: r.Error, DurationMs: r.ElapsedMs, InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CachedInputTokens: r.CachedTokens, CastID: r.CastID, ReportID: r.ReportID, WeightZero: r.WeightZero}
 }
 
-// runResearchChild runs one child as a Cast: the parent's precommitment is
-// recorded before the child starts, the child's findings are recorded as its
-// Report, and the findings are handed to the parent cell only once that
-// Report is durable. A spec naming no known role is refused before any Cast.
 func (rt *Runtime) runResearchChild(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, spec yaegikernel.ResearchChild, fan researchFanOut) yaegikernel.ResearchChildResult {
-	role, err := researchChildRoleOf(spec)
-	if err != nil {
-		return yaegikernel.ResearchChildResult{Objective: spec.Objective, Model: spec.Model, Error: err.Error()}
-	}
-	childKey := uuid.NewString()
-	cast, err := rt.openChildCast(ctx, parent, lineage, spec, role, fan, childKey)
-	if err != nil {
-		return yaegikernel.ResearchChildResult{Objective: spec.Objective, Role: role, Model: spec.Model, Error: err.Error()}
-	}
-	rt.noteRunChild(parent.RunID)
-	result := rt.runResearchChildWork(ctx, parent, lineage, spec, role, childKey)
-	return rt.closeChildCast(ctx, cast, result, childKey)
+	return researchResult(spec, rt.invoke(ctx, parent, deskmanifest.ResearcherName(), lineage, researchMethod(spec), fan, time.Now(), nil))
 }
+
+const methodPrompt = "Execute the caller's objective. Use the granted read and computation verbs in desk_go_eval as needed. Return your result directly. You cannot write, send, cast or wake. Delegated grants: "
 
 func (rt *Runtime) runResearchChildWork(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, spec yaegikernel.ResearchChild, role, childKey string) yaegikernel.ResearchChildResult {
 	start := time.Now()
@@ -249,7 +180,7 @@ func (rt *Runtime) runResearchChildWork(ctx context.Context, parent toolregistry
 	childExec.ToolCallID = ""
 	childExec.Profile = deskmanifest.ResearcherName()
 	childExec.Role = role
-	share := researchChildDeadline(ctx)
+	share := methodDeadline(ctx, time.Now(), 0)
 	ctx, cancel := context.WithDeadline(ctx, share)
 	defer cancel()
 	childCtx := context.WithValue(ctx, researchLineageKey{}, researchLineage{ownerID: lineage.ownerID, channelID: lineage.channelID, selection: selection, fallbacks: fallbacks})
@@ -257,17 +188,9 @@ func (rt *Runtime) runResearchChildWork(ctx context.Context, parent toolregistry
 	// MA3.3: the child reads as the desk it runs as, not as its parent; the
 	// web child holds no lease, and the Texture child holds only its own.
 	childCtx = researchChildReadContext(childCtx, childExec.Profile)
-	if role == researchTextureRole {
-		leased, end, err := rt.researchTextureChildContext(childCtx, parent, lineage, childKey)
-		if err != nil {
-			result.Model = selection.Model
-			result.Error = err.Error()
-			return result
-		}
-		defer end()
-		childCtx = leased
+	if role == researchTextureRole && slices.Contains(childGrants(ctx), "texture.search") {
+		childCtx = objectgraph.WithLeases(withDeskReader(childCtx, researchTextureRole), rt.leaseAuthority(), parent.RunID)
 	}
-
 	workers := newResearchChildDeskWorkers(role, childKey)
 	defer workers.release(deskWorkerActivationID(childExec))
 	registry, err := toolregistry.NewToolRegistryWithTools(newDeskGoEvalTool(rt, workers, role))
@@ -275,16 +198,19 @@ func (rt *Runtime) runResearchChildWork(ctx context.Context, parent toolregistry
 		result.Error = err.Error()
 		return result
 	}
-	systemPrompt, err := rt.researchChildSystemPrompt(lineage.ownerID, role)
-	if err != nil {
-		result.Error = err.Error()
-		return result
-	}
 	objectiveText := spec.Objective
-	if lessonsBlock, lessonLabels := rt.worldMachineChildLessonsPrompt(childCtx, lineage.ownerID, parent.ComputerID, wmAuthorEntityID(parent.RunRecord, parent.Profile, parent.AgentID), "desk:"+role); lessonsBlock != "" {
-		objectiveText = lessonsBlock + "\n" + objectiveText
-		if len(lessonLabels) > 0 {
-			rt.taintRun(childExec.RunID, lessonLabels)
+	systemPrompt := methodPrompt + strings.Join(childGrants(ctx), ", ")
+	if scope := caller(ctx); scope == nil || scope.legacy {
+		systemPrompt, err = rt.researchChildSystemPrompt(lineage.ownerID, role)
+		if err != nil {
+			result.Error = err.Error()
+			return result
+		}
+		if lessonsBlock, lessonLabels := rt.worldMachineChildLessonsPrompt(childCtx, lineage.ownerID, parent.ComputerID, wmAuthorEntityID(parent.RunRecord, parent.Profile, parent.AgentID), "desk:"+role); lessonsBlock != "" {
+			objectiveText = lessonsBlock + "\n" + objectiveText
+			if len(lessonLabels) > 0 {
+				rt.taintRun(childExec.RunID, lessonLabels)
+			}
 		}
 	}
 	userMsg, _ := json.Marshal(map[string]any{
@@ -335,6 +261,9 @@ func (rt *Runtime) researchChildServedEmitter(ctx context.Context, parent toolre
 		if json.Unmarshal(payload, &rec) != nil {
 			return
 		}
+		if scope := caller(ctx); scope != nil && len(rec.Models) > 0 {
+			scope.served = rec.Models[len(rec.Models)-1]
+		}
 		rec.Role = role
 		raw, err := json.Marshal(rec)
 		if err != nil {
@@ -346,16 +275,6 @@ func (rt *Runtime) researchChildServedEmitter(ctx context.Context, parent toolre
 		}
 		rt.recordDeskEvent(context.WithoutCancel(ctx), parent, types.EventModelServed, m)
 	}
-}
-
-// researchChildDeadline is a child's share of its parent's remaining time,
-// measured when the child starts (queueing counts against the parent).
-func researchChildDeadline(ctx context.Context) time.Time {
-	parentDeadline, ok := ctx.Deadline()
-	if !ok {
-		parentDeadline = time.Now().Add(researchCallWindow)
-	}
-	return time.Now().Add(time.Duration(float64(time.Until(parentDeadline)) * researchChildShare))
 }
 
 // researchChildTime tells the child how long it has. It is per child and
@@ -377,7 +296,7 @@ func (rt *Runtime) researchChildSystemPrompt(ownerID, role string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return preamble + "\n\n" + rolePrompt, nil
+	return preamble + "\n\nUse choir.Call for smaller objectives, choir.Eval for pinned pure methods and choir.Infer for model calls when granted. Return your result directly.\n\n" + rolePrompt, nil
 }
 
 // researchChildCacheScope is the cache thread research children of one role
@@ -452,7 +371,7 @@ func researchChildReadContext(ctx context.Context, profile string) context.Conte
 // research desk reads as itself and the web child as research with no lease,
 // so neither is admitted by it. end revokes it when the child ends; the
 // parent run's end, or a restart, ends it too.
-func (rt *Runtime) researchTextureChildContext(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, childKey string) (context.Context, func(), error) {
+func (rt *Runtime) researchTextureChildContext(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, childKey string, scope ...*invocation) (context.Context, func(), error) {
 	if rt.leases == nil {
 		return nil, nil, fmt.Errorf("choir.Research: a Texture child needs the lease service, and this computer has none")
 	}
@@ -461,6 +380,9 @@ func (rt *Runtime) researchTextureChildContext(ctx context.Context, parent toolr
 	granted, err := rt.leases.IssueTextureSearch(ctx, owner, strings.TrimSpace(parent.ComputerID), runID, researchTextureRole+":"+childKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("choir.Research: the Texture custodian did not issue texture.search: %w", err)
+	}
+	if len(scope) > 0 {
+		scope[0].leaseID = granted.LeaseID
 	}
 	end := func() {
 		if err := rt.leases.End(context.WithoutCancel(ctx), granted.LeaseID, "research Texture child ended"); err != nil {
@@ -504,4 +426,53 @@ func (rt *Runtime) textureSearchEgress(ctx context.Context, exec toolregistry.Ex
 		hits = []store.TextureSearchHit{}
 	}
 	return json.Marshal(map[string]any{"results": hits, "count": len(hits), "query": query})
+}
+
+// A descendant borrows the same live lease. Revocation cannot be undone
+// by asking for a new nested activation.
+func (rt *Runtime) methodTextureLease(ctx context.Context, e toolregistry.ExecutionContext, l researchLineage, scope *invocation) (context.Context, func(), error) {
+	if scope.parent != nil {
+		if !rt.methodLeaseLive(e, scope.parent.leaseID) {
+			return ctx, nil, fmt.Errorf("texture.search lease expired")
+		}
+		scope.leaseID = scope.parent.leaseID
+		return ctx, func() {}, nil
+	}
+	leased, end, err := rt.researchTextureChildContext(ctx, e, l, scope.id, scope)
+	if err != nil {
+		return ctx, nil, err
+	}
+	return leased, end, nil
+}
+func (rt *Runtime) methodLeaseLive(e toolregistry.ExecutionContext, id string) bool {
+	if rt.leases == nil || id == "" {
+		return false
+	}
+	for _, l := range rt.leases.Live(e.OwnerID) {
+		if l.LeaseID == id && l.ComputerID == e.ComputerID && l.HolderRunID == e.RunID && slices.Contains(l.Scope.Grants, lease.GrantTextureSearch) && (l.ExpiresAt.IsZero() || time.Now().Before(l.ExpiresAt)) {
+			return true
+		}
+	}
+	return false
+}
+func (rt *Runtime) checkInvocationRead(ctx context.Context, e toolregistry.ExecutionContext, a yaegikernel.BrokerAction) error {
+	p := caller(ctx)
+	if p == nil {
+		return nil
+	}
+	switch a {
+	case yaegikernel.ActionTextureSearch:
+		if !rt.methodLeaseLive(e, p.leaseID) {
+			return fmt.Errorf("texture.search lease expired")
+		}
+	case yaegikernel.ActionRead, yaegikernel.ActionSearchStart:
+		labels, err := rt.runLabelsStrict(ctx, e.OwnerID, e.ComputerID, e.RunID)
+		if err != nil {
+			return err
+		}
+		if hasNonCaptureOwnerPrivate(labels) {
+			return fmt.Errorf("owner_private forbids world.read")
+		}
+	}
+	return nil
 }

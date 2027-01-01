@@ -82,6 +82,7 @@ var ErrPreGenesis = errors.New("computer is pre-genesis")
 // the store so that run handles and events survive autoputer process restarts
 // (VAL-RUNTIME-010).
 type Runtime struct {
+	lastExact atomic.Pointer[exactValue]
 	// autoradioSheets holds the Autoradio run sheets this process has loaded
 	// (api_autoradio_sheet.go). One per runtime, so two API handlers over the
 	// same runtime never sequence one sheet twice.

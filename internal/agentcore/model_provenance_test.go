@@ -198,8 +198,8 @@ func TestDocumentModelProvenanceReachesResearchChildren(t *testing.T) {
 		Models: []types.ModelServedUsage{{Provider: "opencode-go", Model: "deepseek-v4.1-flash", Calls: 2}}})
 	parent := toolregistry.ExecutionContext{OwnerID: owner, AgentID: research.AgentID, RunID: research.RunID}
 	spec := yaegikernel.ResearchChild{Objective: "alpha"}
-	first := rt.runResearchChild(ctx, parent, researchLineage{ownerID: owner, selection: provideriface.LLMSelection{Provider: "openrouter", Model: "flint"}}, spec, researchFanOut{})
-	second := rt.runResearchChild(ctx, parent, researchLineage{ownerID: owner, selection: provideriface.LLMSelection{Provider: "synthetic", Model: "m"}}, spec, researchFanOut{})
+	first := rt.runResearchChild(ctx, parent, researchLineage{ownerID: owner, selection: provideriface.LLMSelection{Provider: "openrouter", Model: "~recursive/flint-latest:free"}}, spec, researchFanOut{})
+	second := rt.runResearchChild(ctx, parent, researchLineage{ownerID: owner, selection: provideriface.LLMSelection{Provider: "synthetic", Model: "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017"}}, spec, researchFanOut{})
 	if first.Error != "" || second.Error != "" || strings.Contains(second.Findings, "synthetic") {
 		t.Fatalf("children = %+v / %+v", first, second)
 	}
@@ -213,7 +213,7 @@ func TestDocumentModelProvenanceReachesResearchChildren(t *testing.T) {
 		t.Fatalf("parent model missing")
 	}
 	children := provenanceRole(got, yaegikernel.SessionRoleResearchWeb)
-	if m, ok := provenanceModel(children, "flint"); !ok || m.Calls != 1 {
+	if m, ok := provenanceModel(children, "~recursive/flint-latest:free"); !ok || m.Calls != 1 {
 		t.Fatalf("first child's model missing: %+v", children)
 	}
 	if len(children) != 2 {

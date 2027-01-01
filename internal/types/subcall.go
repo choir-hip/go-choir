@@ -105,7 +105,8 @@ type SubCallSelfAnswer struct {
 // CommitmentSubCall is the body of a sub-call record. Kind says which fields
 // are read.
 type CommitmentSubCall struct {
-	Kind string `json:"kind"`
+	Invocation *InvocationReceipt `json:"invocation,omitempty"`
+	Kind       string             `json:"kind"`
 	// Plane is "desk_cast" for the judgment of a desk-to-desk Cast (plan
 	// 4.4, amendment 2026-11-05); empty for a sub-call.
 	Plane string `json:"plane,omitempty"`

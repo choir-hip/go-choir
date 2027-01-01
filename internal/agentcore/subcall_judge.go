@@ -811,7 +811,8 @@ func (rt *Runtime) sampleMaterialDisagreement(ctx context.Context, owner, comput
 //
 // Cost and bound: one indexed addressee read of the newest subCallSweepWindow
 // records of the sub-call ledger; no scan of record bodies. Work older than the
-// window is not swept.
+// window is not swept for legacy calls. Ephemeral methods have a separate
+// open set updated in the same transaction as each Cast and Report.
 func (rt *Runtime) sweepSubCallsAtBoot(ctx context.Context) {
 	if rt == nil || rt.store == nil {
 		return
@@ -828,6 +829,17 @@ func (rt *Runtime) sweepSubCallsAtBoot(ctx context.Context) {
 }
 
 func (rt *Runtime) sweepSubCalls(ctx context.Context, owner, computer string, resume bool) {
+	// Close lost methods on both kinds of boot. Their code is never reissued.
+	open, err := rt.store.OpenInvocationCasts(ctx, owner, computer)
+	if err != nil {
+		log.Printf("subcall: boot: read open invocations: %v", err)
+	}
+	for _, cast := range open {
+		report := buildSubCallReport(subCallReportParams{Cast: cast, Child: cast.SubCall.Role + ":" + cast.SubCall.ChildKey, Interrupted: true, Now: time.Now()})
+		if err := rt.appendSubCallRecord(ctx, owner, computer, report); err != nil {
+			log.Printf("subcall: boot: close %s: %v", cast.RecordID, err)
+		}
+	}
 	ledger, err := rt.store.ListCommitmentRecords(ctx, owner, computer, types.SubCallLedgerAddressee, subCallSweepWindow)
 	if err != nil {
 		log.Printf("subcall judge: boot: read the ledger: %v", err)
@@ -848,7 +860,9 @@ func (rt *Runtime) sweepSubCalls(ctx context.Context, owner, computer string, re
 		}
 		switch b.Kind {
 		case types.SubCallCast:
-			casts[rec.RecordID] = rec
+			if b.Invocation == nil {
+				casts[rec.RecordID] = rec
+			}
 		case types.SubCallReport:
 			reports[b.CastID] = rec
 		case types.SubCallJudgeWork:
@@ -884,7 +898,7 @@ func (rt *Runtime) sweepSubCalls(ctx context.Context, owner, computer string, re
 		log.Printf("subcall judge: crash boot closed open judge work %s", id)
 	}
 	for castID, report := range reports {
-		if hasWork[castID] || settledByJudge[castID] || rt.subCallIsQueued(castID) {
+		if !needsMethodJudge(report.SubCall.Invocation) || hasWork[castID] || settledByJudge[castID] || rt.subCallIsQueued(castID) {
 			continue
 		}
 		fanOut := report.SubCall.FanOutID

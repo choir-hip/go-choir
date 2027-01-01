@@ -191,6 +191,17 @@ func buildSubCallReport(p subCallReportParams) types.CommitmentRecord {
 		claims = []types.ReportClaim{{Text: boundRunes(text, subCallReportRunes), Sources: cites}}
 	}
 	cb := p.Cast.SubCall
+	var receipt *types.InvocationReceipt
+	if p.Interrupted && cb.Invocation != nil {
+		r := *cb.Invocation
+		r.ReportID = types.SubCallReportRecordID(p.Cast.RecordID)
+		r.Error = stop
+		r.Partial = true
+		r.ShadowCostUnits = 1
+		r.OutputDigest = digestText("")
+		r.Labels = types.NewLabelSet(r.Labels...).Union(types.NewLabelSet(p.Cast.Provenance.Labels...)).Strings()
+		receipt = &r
+	}
 	return types.CommitmentRecord{
 		SchemaID: types.CommitmentRecordSchemaV1, RecordID: types.SubCallReportRecordID(p.Cast.RecordID),
 		Kind: types.CommitmentKindReport, Discrepancy: types.DiscrepancyUnresolved,
@@ -201,7 +212,7 @@ func buildSubCallReport(p subCallReportParams) types.CommitmentRecord {
 		EmitterKind: types.CommitmentEmitterAgent, ComputerID: p.Cast.ComputerID,
 		Addressee: types.SubCallLedgerAddressee, EvidenceRefs: cites,
 		ParentID: p.Cast.RecordID, Final: true,
-		SubCall: &types.CommitmentSubCall{Kind: types.SubCallReport, FanOutID: cb.FanOutID, Role: cb.Role,
+		SubCall: &types.CommitmentSubCall{Kind: types.SubCallReport, Invocation: receipt, FanOutID: cb.FanOutID, Role: cb.Role,
 			ParentRunID: cb.ParentRunID, ParentAgent: cb.ParentAgent, ChildKey: cb.ChildKey, CastID: p.Cast.RecordID, Model: p.Model},
 	}
 }
@@ -274,7 +285,7 @@ type subCallRecorded struct {
 // them, otherwise the weight-zero mark. A computer with no store (a test
 // harness) records nothing and the child runs as before; with a store, a Cast
 // that cannot be recorded means the child does not run.
-func (rt *Runtime) openChildCast(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, spec yaegikernel.ResearchChild, role string, fan researchFanOut, childKey string) (*subCallRecorded, error) {
+func (rt *Runtime) openChildCast(ctx context.Context, parent toolregistry.ExecutionContext, lineage researchLineage, spec yaegikernel.ResearchChild, role string, fan researchFanOut, childKey string, invocation ...*types.InvocationReceipt) (*subCallRecorded, error) {
 	owner, computer := firstNonEmpty(parent.OwnerID, lineage.ownerID), strings.TrimSpace(parent.ComputerID)
 	if rt == nil || rt.store == nil || owner == "" || computer == "" {
 		return nil, nil
@@ -288,41 +299,86 @@ func (rt *Runtime) openChildCast(ctx context.Context, parent toolregistry.Execut
 	if err != nil {
 		return nil, fmt.Errorf("the call could not be made a Cast: %w", err)
 	}
+	if len(invocation) > 0 {
+		r := invocation[0]
+		r.CastID, r.WeightZero = cast.RecordID, cast.WeightZero
+		started := *r
+		cast.SubCall.Invocation = &started
+		cast.Provenance.Labels = r.Labels
+	}
 	if err := rt.appendSubCallRecord(context.WithoutCancel(ctx), owner, computer, cast); err != nil {
 		return nil, fmt.Errorf("the call's Cast could not be recorded, so the child did not run: %w", err)
 	}
-	rt.sampleInertness(owner, computer, []types.CommitmentRecord{cast})
+	if needsMethodJudge(cast.SubCall.Invocation) {
+		rt.sampleInertness(owner, computer, []types.CommitmentRecord{cast})
+	}
 	return &subCallRecorded{cast: cast, owner: owner, comput: computer}, nil
 }
 
-// closeChildCast records the child's Report and the parent's self-score, and
-// only then hands the findings back. A Report that cannot be recorded is not
-// returned: an unrecorded result would be unscored (no sub-call is exempt).
-func (rt *Runtime) closeChildCast(ctx context.Context, rec *subCallRecorded, result yaegikernel.ResearchChildResult, childKey string) yaegikernel.ResearchChildResult {
+// The bounded claims serve the judge. The immutable receipt holds the exact
+// adopted result, including incomplete output that the caller can observe.
+func (rt *Runtime) closeInvocation(ctx context.Context, rec *subCallRecorded, r types.InvocationReceipt) types.InvocationReceipt {
 	if rec == nil {
-		return result
+		return r
 	}
 	ctx = context.WithoutCancel(ctx)
 	now := time.Now()
-	report := buildSubCallReport(subCallReportParams{Cast: rec.cast, Child: rec.cast.SubCall.Role + ":" + childKey,
-		Model: result.Model, Text: result.Findings, Error: result.Error, Now: now})
-	// The Texture child's Report carries the owner's private Texture text
-	// (MA4.6, plan 8.6): it is labelled so, whatever else the run read.
-	if rec.cast.SubCall.Role == researchTextureRole {
-		report.Provenance.Labels = types.NewLabelSet(report.Provenance.Labels...).Union(researchTextureLabels).Strings()
-	}
-	result.CastID, result.WeightZero = rec.cast.RecordID, rec.cast.WeightZero
+	report := buildSubCallReport(subCallReportParams{Cast: rec.cast, Child: rec.cast.SubCall.Role + ":" + r.InvocationID, Model: r.ModelID, Text: r.Output, Error: r.Error, Now: now})
+	r.ReportID = report.RecordID
+	report.SubCall.Invocation = &r
+	report.Provenance.Labels = r.Labels
 	if err := rt.appendSubCallRecord(ctx, rec.owner, rec.comput, report); err != nil {
-		log.Printf("subcall: record the Report of %s: %v", rec.cast.RecordID, err)
-		result.Findings = ""
-		result.Error = strings.TrimSpace(result.Error + "; the child's Report could not be recorded, so its findings are not returned: " + err.Error())
-		return result
+		r.Output, r.ReportID, r.OutputDigest = "", "", ""
+		r.Error = "cannot adopt an unrecorded result: " + err.Error()
+		r.Partial = true
+		return r
 	}
-	result.ReportID = report.RecordID
 	if self, ok := buildSubCallSelfScore(rec.cast, now); ok {
 		if err := rt.appendSubCallRecord(ctx, rec.owner, rec.comput, self); err != nil {
-			log.Printf("subcall: record the self-score of %s: %v", rec.cast.RecordID, err)
+			log.Printf("subcall: self-score %s: %v", r.CastID, err)
 		}
 	}
-	return result
+	return r
+}
+
+// ReplayInvocation reads a scoped recorded result. Missing, legacy and
+// interrupted receipts never fall through to execution.
+func (rt *Runtime) ReplayInvocation(ctx context.Context, owner, computer, reportID string) (types.InvocationReceipt, error) {
+	rec, err := rt.store.GetCommitmentRecord(ctx, owner, computer, reportID)
+	if err != nil {
+		return types.InvocationReceipt{}, err
+	}
+	if rec == nil || rec.SubCall == nil || rec.SubCall.Kind != types.SubCallReport || rec.SubCall.Invocation == nil {
+		return types.InvocationReceipt{}, fmt.Errorf("missing invocation receipt")
+	}
+	r := *rec.SubCall.Invocation
+	if r.ReportID != reportID || r.CastID != rec.ParentID || types.SubCallReportRecordID(r.CastID) != reportID || digestText(r.Output) != r.OutputDigest {
+		return types.InvocationReceipt{}, fmt.Errorf("invalid invocation receipt")
+	}
+	return r, nil
+}
+
+// ReplayInvocationBatch reads the ordered adoption manifest from any one
+// sibling's Report. It never consults the provider or the transient worker.
+func (rt *Runtime) ReplayInvocationBatch(ctx context.Context, owner, computer, reportID string) ([]types.InvocationReceipt, error) {
+	seed, err := rt.ReplayInvocation(ctx, owner, computer, reportID)
+	if err != nil {
+		return nil, err
+	}
+	if seed.BatchSize <= 0 || seed.BatchIndex < 0 || seed.BatchIndex >= seed.BatchSize || seed.BatchID == "" || seed.CastID != types.SubCallCastRecordID(seed.BatchID, seed.BatchIndex) {
+		return nil, fmt.Errorf("invalid invocation batch")
+	}
+	var out []types.InvocationReceipt
+	for i := range seed.BatchSize {
+		id := types.SubCallReportRecordID(types.SubCallCastRecordID(seed.BatchID, i))
+		r, err := rt.ReplayInvocation(ctx, owner, computer, id)
+		if err != nil {
+			return nil, err
+		}
+		if r.ParentInvocationID != seed.ParentInvocationID || r.BatchID != seed.BatchID || r.BatchIndex != i || r.BatchSize != seed.BatchSize {
+			return nil, fmt.Errorf("inconsistent invocation batch at %d", i)
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }

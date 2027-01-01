@@ -334,6 +334,11 @@ var verbDispatch = map[string]dispatch{
 	"ShotWait":         {"shot_wait", false},
 	"Screens":          {"screens", false},
 	"InstallPacket":    {"install_packet", false},
+	"Call":             {"call", false},
+	"CallMethods":      {"call", false},
+	"Infer":            {"infer", false},
+	"Eval":             {"eval", false},
+	"Wake":             {"wake", false},
 	"Research":         {"research", false},
 	"SearchTexture":    {"texture_search", false},
 	"CheckWrite":       {"texture_check", false},
@@ -476,7 +481,7 @@ var system = []Desk{
 		// The research desk's web child (plan 8.6) reads the world and
 		// returns its findings to the parent as a Report. It holds no lease,
 		// so no owner-private Texture text reaches it, and it cannot message,
-		// write or fan out. It does NOT hold corpus.read (review, 2026-11-24):
+		// write. Recursive calls require separate inherited authority. It does NOT hold corpus.read (review, 2026-11-24):
 		// a page it reads can steer it, and with the corpus enumerable (a page
 		// of 5,000 rows, 200 texts a call) and Read open to any host, that is
 		// a way to carry the corpus out. The parent holds the verbs and

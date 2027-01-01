@@ -34,7 +34,7 @@ import (
 //   - deskEgress (the durable record is the source of truth; the cache is
 //     a view of it, flushed at each reducer commit): every host-mediated choir.* call of a desk cell that
 //     returns outside content (Read, PollSource, SourceAPI, SearchStart,
-//     SearchWireCorpus, SearchTexture, Research, ReadCapture, ReadEvidence, ListEvidence,
+//     SearchWireCorpus, SearchTexture, Research, Call, Infer, Eval, ReadCapture, ReadEvidence, ListEvidence,
 //     ProductAPI, Stories, CorpusTexts as ReadCapture, the other Corpus verbs);
 //   - the records a cell was shown through choir.Records(), by the labels
 //     their provenance carries (cellRecords.labelsThrough);
@@ -215,11 +215,41 @@ var (
 	worldReadLabels = types.NewLabelSet(types.LabelWorldUntrusted)
 )
 
+// The capture floor marks the stored copy of outside text. Corpus search
+// excludes private records and gateCaptureRead checks their own labels.
+// Preserve the floor in receipts and keep every other private atom binding.
+func hasNonCaptureOwnerPrivate(labels []string) bool {
+	for _, l := range labels {
+		if l == "owner_private" || strings.HasPrefix(l, types.LabelOwnerPrivatePrefix) && l != types.OwnerPrivateLabel("capture") {
+			return true
+		}
+	}
+	return false
+}
+
 // egressReadLabels is the label set an egress action's result carries, and
 // whether the action reads at all. result is the host's own reply, read for
 // the labels a stored object already carries.
 func egressReadLabels(action yaegikernel.BrokerAction, payload, result json.RawMessage) (types.LabelSet, bool) {
 	switch action {
+	case yaegikernel.ActionWake:
+		return nil, false // Only the ID of the caller's own continuation.
+	case yaegikernel.ActionCall, yaegikernel.ActionInfer, yaegikernel.ActionEval:
+		var receipts []types.InvocationReceipt
+		if action != yaegikernel.ActionCall {
+			result = append(append([]byte{'['}, result...), ']')
+		}
+		if json.Unmarshal(result, &receipts) != nil || len(receipts) == 0 {
+			return types.NewLabelSet(types.OwnerPrivateLabel("unknown"), types.LabelWorldUntrusted), true
+		}
+		var labels []string
+		for _, r := range receipts {
+			labels = append(labels, r.Labels...)
+		}
+		if action != yaegikernel.ActionEval {
+			labels = append(labels, types.LabelWorldUntrusted)
+		}
+		return types.NewLabelSet(labels...), true
 	case yaegikernel.ActionReadCapture:
 		// The floor every capture read carries, plus what the capture record
 		// itself is labelled (MA3.3): the host reads it from the record.

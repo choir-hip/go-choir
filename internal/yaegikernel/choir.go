@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,7 @@ type ChoirScope struct {
 	handleRef    atomic.Pointer[string]
 	issuer       *HandleIssuer
 	actions      []BrokerAction
+	methodGrants []string
 	computerID   string
 	epoch        uint64
 	activationID string
@@ -153,7 +155,7 @@ const SessionRoleResearch = "research"
 // roles of a research cell's choir.Research (plan MA4.6, section 8.6). The
 // web child has the read-only world verbs and no lease; the Texture child
 // has only choir.SearchTexture, under the texture.search lease the Texture
-// custodian issues it. Neither can fan out further, message or write; each
+// custodian issues it. Neither can message or write; each
 // child's findings return to the parent as its Report.
 const (
 	SessionRoleResearchWeb     = "research_web"
@@ -378,6 +380,9 @@ func (s *ChoirScope) call(action BrokerAction, payload any, result any) error {
 	}
 	if result != nil {
 		if err := json.Unmarshal(resp.Result, result); err != nil {
+			if action == ActionCall || action == ActionEval || action == ActionInfer || action == ActionWake {
+				return fmt.Errorf("choir.%s: invalid reply: %w", action, err)
+			}
 		}
 	}
 	return nil
@@ -422,6 +427,15 @@ func (s *ChoirScope) deskModule(name string) bool {
 		return false
 	}
 	d, ok := deskmanifest.Lookup(s.desk)
+	if s.methodGrants != nil {
+		if action, _, found := deskmanifest.VerbAction(name); found {
+			return MethodFrameAllowed(s.desk, 0, s.methodGrants, BrokerAction(action))
+		}
+		if grant, found := deskmanifest.VerbGrant(name); found {
+			return ok && d.HasVerb(name) && slices.Contains(s.methodGrants, grant)
+		}
+		return false
+	}
 	return ok && d.HasVerb(name)
 }
 
@@ -477,6 +491,11 @@ func (s *ChoirScope) ChoirExports() interp.Exports {
 		"SearchStart":      func() reflect.Value { return reflect.ValueOf(s.SearchStart) },
 		"SearchWait":       func() reflect.Value { return reflect.ValueOf(s.SearchWait) },
 		"Searches":         func() reflect.Value { return reflect.ValueOf(s.searches) }, // a value: choir.Searches.Get(id), .List()
+		"Call":             func() reflect.Value { return reflect.ValueOf(s.Call) },
+		"CallMethods":      func() reflect.Value { return reflect.ValueOf(s.CallMethods) },
+		"Infer":            func() reflect.Value { return reflect.ValueOf(s.Infer) },
+		"Eval":             func() reflect.Value { return reflect.ValueOf(s.Eval) },
+		"Wake":             func() reflect.Value { return reflect.ValueOf(s.Wake) },
 		"Research":         func() reflect.Value { return reflect.ValueOf(s.Research) },
 		"Read":             func() reflect.Value { return reflect.ValueOf(s.Read) },
 		"Reads":            func() reflect.Value { return reflect.ValueOf(s.Reads) },

@@ -278,6 +278,8 @@ func (m *deskSessionWorkers) acquire(ctx context.Context, key string, persistent
 	if m.sessions == nil {
 		m.sessions = map[string]*deskSession{}
 	}
+	method := caller(ctx)
+	nonBlocking := method != nil || yaegikernel.IsMethodAdmission(ctx)
 	shared := ""
 	waitStart := time.Now()
 	waitCtx := ctx
@@ -291,8 +293,11 @@ func (m *deskSessionWorkers) acquire(ctx context.Context, key string, persistent
 	for {
 		for {
 			s := m.sessions[key]
-			if s == nil || s.busyRun == "" || s.busyRun == runID {
+			if s == nil || s.busyRun == "" || !nonBlocking && s.busyRun == runID {
 				break
+			}
+			if nonBlocking {
+				return deskSessionLease{}, fmt.Errorf("%w: busy desk session", yaegikernel.ErrMethodAdmission)
 			}
 			other, since, freed := s.busyRun, s.busySince, s.freed
 			m.mu.Unlock()
@@ -330,6 +335,9 @@ func (m *deskSessionWorkers) acquire(ctx context.Context, key string, persistent
 		// Another cell is starting this session's worker: wait for it, then
 		// look again.
 		if starting := m.spawning[key]; starting != nil {
+			if nonBlocking {
+				return deskSessionLease{}, fmt.Errorf("%w: desk session starting", yaegikernel.ErrMethodAdmission)
+			}
 			m.mu.Unlock()
 			select {
 			case <-starting.done:
@@ -353,6 +361,9 @@ func (m *deskSessionWorkers) acquire(ctx context.Context, key string, persistent
 		if parent == nil {
 			parent = ctx
 		}
+		if nonBlocking {
+			parent = yaegikernel.WithMethodAdmission(parent)
+		}
 		spawnCtx, cancelSpawn := context.WithCancel(parent)
 		starting := &deskSpawn{done: make(chan struct{}), cancel: cancelSpawn}
 		if m.spawning == nil {
@@ -361,7 +372,7 @@ func (m *deskSessionWorkers) acquire(ctx context.Context, key string, persistent
 		m.spawning[key] = starting
 		cfg.Context = spawnCtx
 		m.mu.Unlock()
-		w, err := spawnDeskSessionWorker(cfg)
+		w, err := startDeskWorker(cfg)
 		m.mu.Lock()
 		cancelSpawn()
 		delete(m.spawning, key)
@@ -578,7 +589,7 @@ func (m *deskSessionWorkers) closeAll() {
 }
 
 func sameDeskSessionConfig(a, b yaegikernel.SessionWorkerConfig) bool {
-	return a.Role == b.Role && a.DeskEpoch == b.DeskEpoch && a.ComputerID == b.ComputerID && a.AllowedRoot == b.AllowedRoot &&
+	return slices.Equal(a.MethodGrants, b.MethodGrants) && (a.MethodGrants == nil) == (b.MethodGrants == nil) && a.Role == b.Role && a.DeskEpoch == b.DeskEpoch && a.ComputerID == b.ComputerID && a.AllowedRoot == b.AllowedRoot &&
 		bytes.Equal(a.GoModules, b.GoModules)
 }
 
@@ -628,6 +639,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 				WorkerArg: deskWorkerArg,
 				Session: yaegikernel.SessionWorkerConfig{
 					AllowedPackages:  yaegikernel.DeskAllowedPackages(deskRole),
+					MethodGrants:     childGrants(ctx),
 					ComputerID:       execCtx.ComputerID,
 					ActivationID:     activationID,
 					Epoch:            deskWorkerEpoch(execCtx),
@@ -672,7 +684,7 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 					// second check, on the host handler itself, so no caller of
 					// the handler can serve a desk an action its row lacks
 					// (SEC-02, defense in depth).
-					if !deskmanifest.FrameAllowedAt(deskRole, deskEpoch, string(action)) {
+					if !yaegikernel.MethodFrameAllowed(deskRole, deskEpoch, childGrants(egrCtx), action) {
 						return nil, fmt.Errorf("refused: desk %q may not call %s", deskRole, action)
 					}
 					if err := yaegikernel.ValidatePayload(action, payload); err != nil {
@@ -684,6 +696,9 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 					var err error
 					var decision map[string]any
 					if action == yaegikernel.ActionSearchStart {
+						if err := rt.checkInvocationRead(egrCtx, cellExec, action); err != nil {
+							return nil, err
+						}
 						// An async search never reaches deskEgress, so its query is
 						// gated here, as an egress call is.
 						if gateErr := rt.gateEgressCall(egrCtx, deskRole, cellExec, action, payload); gateErr != nil {
@@ -756,6 +771,11 @@ func newDeskGoEvalTool(rt *Runtime, workers *deskSessionWorkers, deskRole string
 			lease, err := workers.acquire(ctx, sessionKey, persistent, activationID, workerCfg)
 			if err != nil {
 				spawnErr := fmt.Errorf("desk_go_eval: spawn worker: %w", err)
+				// End only this invocation. Otherwise the model can retry a tool
+				// error indefinitely while the blocked ancestors still own the pool.
+				if scope := caller(ctx); scope != nil && scope.cancel != nil && errors.Is(err, yaegikernel.ErrMethodAdmission) {
+					scope.cancel(spawnErr)
+				}
 				rt.logDeskCell(deskCellTelemetryEvent{
 					runID: execCtx.RunID, desk: deskRole, role: telemetryRole,
 					class: deskCellClassPoisoned, ms: 0, outBytes: len(spawnErr.Error()), callArgsBytes: callArgsBytes, loop: workers,
@@ -1557,6 +1577,14 @@ func cellHostDeadlineError(deskRole string, deadline, elapsed time.Duration) str
 // network/content actions go to researchDeps.HostEgress — one deps surface,
 // never an open socket.
 func (rt *Runtime) deskEgress(egrCtx context.Context, deskRole string, cellExec toolregistry.ExecutionContext, action yaegikernel.BrokerAction, payload json.RawMessage) (json.RawMessage, error) {
+	if p := caller(egrCtx); p != nil {
+		if !yaegikernel.MethodFrameAllowed(deskRole, 0, p.grants, action) {
+			return nil, fmt.Errorf("ephemeral method refused %s", action)
+		}
+		if err := rt.checkInvocationRead(egrCtx, cellExec, action); err != nil {
+			return nil, err
+		}
+	}
 	// A story Texture's attempt to read a capture is the read a research Cast
 	// after a feed is owed (story_research_context.go). It counts before the
 	// gate and the read: a capture the gate refuses, or that is gone, is not
@@ -1600,6 +1628,10 @@ func (rt *Runtime) deskEgressRead(egrCtx context.Context, deskRole string, cellE
 	}
 	if (deskRole == deskmanifest.Front || deskRole == deskmanifest.Beat) && action != yaegikernel.ActionReadDeskCast && action != yaegikernel.ActionTextureCheck {
 		return nil, fmt.Errorf("newsroom desks read only published assignments and casts")
+	}
+	switch action {
+	case yaegikernel.ActionCall, yaegikernel.ActionInfer, yaegikernel.ActionEval, yaegikernel.ActionWake:
+		return rt.methodEgress(egrCtx, deskRole, cellExec, action, payload)
 	}
 	if action == yaegikernel.ActionSystem1 {
 		return rt.system1Egress(egrCtx, deskRole, cellExec, payload)

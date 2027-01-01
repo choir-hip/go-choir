@@ -465,6 +465,13 @@ func workerShare(budget, desksMax uint64) uint64 {
 // sandbox's, exceeds the desks cgroup: no wait can admit it.
 var errDesksMemoryNeverFits = errors.New("desks memory too small")
 
+func desksNeverFits(ctx context.Context) error {
+	if IsMethodAdmission(ctx) {
+		return fmt.Errorf("%w: %w", ErrMethodAdmission, errDesksMemoryNeverFits)
+	}
+	return errDesksMemoryNeverFits
+}
+
 // admitLocked reserves w's claim (and its sandbox's, for a class with no
 // live sandbox) if it fits beside every live claim, joining or registering
 // the class's sandbox.
@@ -613,6 +620,12 @@ func (p *gvisorPool) admit(ctx context.Context, w *gvisorWaiter, role string) (g
 		if head && ctx.Err() == nil && relieveDeskMemoryPressure() {
 			continue
 		}
+		// A method's caller is itself holding a worker. Never park behind
+		// that worker (or another waiter). Withdraw under the same lock as
+		// cancellation so a racing grant is taken exactly once.
+		if IsMethodAdmission(ctx) {
+			break
+		}
 		select {
 		case g := <-w.granted:
 			return g, time.Since(queuedAt), g.err
@@ -636,6 +649,9 @@ func (p *gvisorPool) admit(ctx context.Context, w *gvisorWaiter, role string) (g
 		// Granted (or refused by its class) as the deadline fell: take it.
 		return g, time.Since(queuedAt), g.err
 	default:
+	}
+	if IsMethodAdmission(ctx) {
+		return gvisorGrant{}, 0, fmt.Errorf("%w: %w: no immediate %s worker slot (%d MiB claimed of %d MiB)", ErrMethodAdmission, errDesksMemoryCommitted, role, committed>>20, w.desksMax>>20)
 	}
 	return gvisorGrant{}, 0, fmt.Errorf("%w: a %s worker waited %s for %d MiB beside %d MiB claimed of the desks cgroup's %d MiB (%d others waiting): %v",
 		errDesksMemoryCommitted, role, time.Since(queuedAt).Round(time.Millisecond), w.claim>>20, committed>>20, w.desksMax>>20, waiting, ctx.Err())
@@ -666,7 +682,7 @@ func (p *gvisorPool) admitProcess(ctx context.Context, cls deskSandboxClass, rol
 		claim = budget
 	}
 	if claim > desksMax {
-		return nil, fmt.Errorf("%w: a %s worker needs %d MiB, more than the desks cgroup's %d MiB", errDesksMemoryNeverFits, role, claim>>20, desksMax>>20)
+		return nil, fmt.Errorf("%w: a %s worker needs %d MiB, more than the desks cgroup's %d MiB", desksNeverFits(ctx), role, claim>>20, desksMax>>20)
 	}
 	w := &gvisorWaiter{classA: cls.Class == TrustClassFirstPartyCustodian, cls: cls, claim: claim, desksMax: desksMax, process: true}
 	_, queued, err := p.admit(ctx, w, role)
@@ -707,7 +723,7 @@ func (p *gvisorPool) attach(ctx context.Context, cls deskSandboxClass, bin, work
 	share := workerShare(budget, desksMax)
 	claim := gvisorWorkerClaim(share)
 	if desksMax > 0 && claim+gvisorSandboxOverheadBytes > desksMax {
-		return nil, fmt.Errorf("%w: a %s worker needs %d MiB with its sandbox, more than the desks cgroup's %d MiB", errDesksMemoryNeverFits, role, (claim+gvisorSandboxOverheadBytes)>>20, desksMax>>20)
+		return nil, fmt.Errorf("%w: a %s worker needs %d MiB with its sandbox, more than the desks cgroup's %d MiB", desksNeverFits(ctx), role, (claim+gvisorSandboxOverheadBytes)>>20, desksMax>>20)
 	}
 
 	if r := p.available(); r != "" {

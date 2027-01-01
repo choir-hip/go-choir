@@ -78,6 +78,11 @@ func NewLabelSet(labels ...string) LabelSet {
 	out := make(LabelSet, 0, len(labels))
 	for _, l := range labels {
 		l = strings.TrimSpace(l)
+		// A legacy private marker with no kind must survive canonicalization
+		// as a private atom, including joins with the public capture floor.
+		if l == "owner_private" {
+			l = OwnerPrivateLabel("unknown")
+		}
 		if !ValidLabel(l) {
 			continue
 		}

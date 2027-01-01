@@ -20,6 +20,20 @@ import (
 // in flight through it).
 var spawnDeskSessionWorker = yaegikernel.SpawnDeskSessionWorker
 
+// A text-only method never consumes a worker. Reserve a prospective
+// worker only for a real start, outside the pool mutex. Once it starts,
+// resident memory and the Linux pool ledger account for it until reap.
+func startDeskWorker(cfg yaegikernel.DeskSessionWorkerConfig) (*yaegikernel.DeskSessionWorker, error) {
+	if yaegikernel.IsMethodAdmission(cfg.Context) {
+		release, err := yaegikernel.ReserveMethodWorker(cfg.Session.Role)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
+	return spawnDeskSessionWorker(cfg)
+}
+
 // deskSpawn is a session's worker start in flight outside the pool mutex.
 type deskSpawn struct {
 	// done closes when the start ends.

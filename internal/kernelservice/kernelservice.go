@@ -78,7 +78,7 @@ var builtin = []Manifest{
 		"choir.inbox_cursor", "choir.inbox_head", "choir.conversation_head",
 		"choir.lifecycle_cancel_intent", "choir.lifecycle_command", "choir.lifecycle_event", "choir.lifecycle_sequence",
 		// The ledger and the wake outbox.
-		"choir.commitment_record", "choir.actor_wake_outbox", "choir.scheduler_sequence", "choir.migration_marker",
+		"choir.commitment_record", "choir.invocation_head", "choir.actor_wake_outbox", "choir.scheduler_sequence", "choir.migration_marker",
 		// The unified four-stroke world-machine hypergraph (K9 WM1,
 		// docs/design/world-machine-spec-2026-12-10.md): append-once entities,
 		// sources, events (forecasts/outcomes/lessons/scores/collisions),

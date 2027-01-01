@@ -71,9 +71,9 @@ func TestOnlyEngineeringHoldsExecAndWriteFile(t *testing.T) {
 // yaegikernel's frame_role_test.go, which is pinned against the module sets.
 var pinnedFrame = map[string][]string{
 	Capture:         {},
-	Management:      {"product_api", "read_capture", "read_desk_cast", "stories", "shot_start", "shot_wait", "screens", "install_packet"},
-	Texture:         {"read_capture", "read_desk_cast", "texture_check", "image_search", "view_image", "forecast_image", "image_priors", "select_story_image", "refuse_story_image"},
-	Research:        {"search_start", "read", "search_wire_corpus", "read_evidence", "list_evidence", "get_run_memory_entry", "research", "poll_source", "read_capture", "read_desk_cast", "system1", "relate_stories", "relate", "source_api", "texture_search", "corpus_captures", "corpus_texts", "corpus_near", "corpus_edges", "related_stories", "read_story", "entity_visual", "wiki_query", "image_search", "view_image", "forecast_image", "image_priors"},
+	Management:      {"call", "infer", "eval", "wake", "product_api", "read_capture", "read_desk_cast", "stories", "shot_start", "shot_wait", "screens", "install_packet"},
+	Texture:         {"call", "infer", "eval", "wake", "read_capture", "read_desk_cast", "texture_check", "image_search", "view_image", "forecast_image", "image_priors", "select_story_image", "refuse_story_image"},
+	Research:        {"call", "infer", "eval", "wake", "search_start", "read", "search_wire_corpus", "read_evidence", "list_evidence", "get_run_memory_entry", "research", "poll_source", "read_capture", "read_desk_cast", "system1", "relate_stories", "relate", "source_api", "texture_search", "corpus_captures", "corpus_texts", "corpus_near", "corpus_edges", "related_stories", "read_story", "entity_visual", "wiki_query", "image_search", "view_image", "forecast_image", "image_priors"},
 	ResearchWeb:     {"search_start", "read", "read_capture", "search_wire_corpus", "read_evidence", "list_evidence"},
 	ResearchTexture: {"texture_search"},
 	ManagementTask:  {"read_capture", "stories"},

@@ -40,18 +40,13 @@ func (s *Store) AppendCommitmentRecord(ctx context.Context, ownerID, computerID 
 		return "", err
 	}
 	now := time.Now().UTC()
-	metadata := map[string]any{
-		"record_id":   rec.RecordID,
-		"agent_id":    rec.Provenance.AgentID,
-		"model_id":    rec.Provenance.ModelID,
-		"discrepancy": string(rec.Discrepancy),
-		"schema_id":   rec.SchemaID,
-		"created_at":  now.UTC().Format(time.RFC3339Nano),
-		"updated_at":  now.UTC().Format(time.RFC3339Nano),
-	}
+	metadata := commitmentMetadata(rec, now)
 	obj, err := lifecycleObject(ogKindCommitmentRecord, ownerID, computerID, rec.RecordID, rec, metadata, now, now)
 	if err != nil {
 		return "", err
+	}
+	if b := rec.SubCall; b != nil && b.Invocation != nil && (b.Kind == types.SubCallCast || b.Kind == types.SubCallReport) {
+		return obj.CanonicalID, s.appendInvocation(ctx, obj, rec)
 	}
 	condition := objectgraph.ObjectCondition{CanonicalID: obj.CanonicalID, Exists: false}
 	if err := s.ogStore.PutBatchConditional(ctx, []objectgraph.ObjectCondition{condition}, objectgraph.Batch{Objects: []objectgraph.Object{obj}}); err != nil {
@@ -61,6 +56,18 @@ func (s *Store) AppendCommitmentRecord(ctx context.Context, ownerID, computerID 
 		return "", err
 	}
 	return obj.CanonicalID, nil
+}
+
+func commitmentMetadata(rec types.CommitmentRecord, now time.Time) map[string]any {
+	return map[string]any{
+		"record_id":   rec.RecordID,
+		"agent_id":    rec.Provenance.AgentID,
+		"model_id":    rec.Provenance.ModelID,
+		"discrepancy": string(rec.Discrepancy),
+		"schema_id":   rec.SchemaID,
+		"created_at":  now.UTC().Format(time.RFC3339Nano),
+		"updated_at":  now.UTC().Format(time.RFC3339Nano),
+	}
 }
 
 // CommitmentRecordExists reports whether the deterministic commitment-record

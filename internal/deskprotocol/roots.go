@@ -208,7 +208,7 @@ var Roots = []Root{
 	{Name: "yaegikernel.ProtocolVersion", Direction: Both},
 	{Name: "yaegikernel.BrokerRequest", Direction: Emitted},
 	{Name: "yaegikernel.BrokerResponse", Direction: Received},
-	{Name: "yaegikernel.BrokerAction", Direction: Emitted},
+	{Name: "yaegikernel.BrokerAction", Direction: Emitted, Open: true},
 
 	// The rest of the broker wire and the packet transports a worker of
 	// another build decodes (Devin amendment 1: anything a different desk or an
@@ -222,6 +222,12 @@ var Roots = []Root{
 	{Name: "yaegikernel.WriteFileResult", Direction: Received},
 	{Name: "yaegikernel.ListDirPayload", Direction: Emitted},
 	{Name: "yaegikernel.ListDirResult", Direction: Received},
+	{Name: "yaegikernel.CallPayload", Direction: Emitted},
+	{Name: "yaegikernel.EvalPayload", Direction: Emitted},
+	{Name: "yaegikernel.InferRequest", Direction: Emitted},
+	{Name: "yaegikernel.WakeRequest", Direction: Emitted},
+	{Name: "yaegikernel.WakeResult", Direction: Received},
+	{Name: "types.InvocationReceipt", Direction: Received},
 	{Name: "yaegikernel.ResearchPayload", Direction: Emitted},
 	{Name: "yaegikernel.ResearchChild", Direction: Emitted},
 	{Name: "yaegikernel.ResearchChildResult", Direction: Received},

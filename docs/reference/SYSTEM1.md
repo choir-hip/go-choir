@@ -6,6 +6,13 @@ of them and carries the subpage's tag. Replaces `JEV.md` (renamed so the page
 is about the role, not one vendor). Code lines are those the subpages give, at
 `origin/main` dc637a84f, and drift; failure handling is cited by file and symbol, not by line.
 
+**R1a cell interface.** `choir.Infer` with `model_class` set to `system1`
+sends the complete list of closed questions through the same System 1
+service as `choir.System1`. The optional prompt prefixes each question.
+A recursive call needs `system1.call` and capture references separately
+require `captures.read`. The invocation Report records usage, model,
+provider, labels and replay status. A replay spends no new tokens.
+
 Tags: **[V]** vendor's own page or figure; **[T]** third party or independent
 evaluator; **[P]** paper (arXiv or peer-reviewed); **[R]** relayed,
 unverified; **M** measured by us (window in

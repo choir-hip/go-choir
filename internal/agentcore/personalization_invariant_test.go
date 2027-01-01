@@ -396,6 +396,7 @@ func TestPersonalizationRegistryNoHiddenDossiers(t *testing.T) {
 		"choir.wm_settlement":                true,
 		"choir.wm_ci_schedule":               true,
 		"choir.conversation_head":            true,
+		"choir.invocation_head":              true,
 		"choir.inbox_command":                true,
 		"choir.inbox_cursor":                 true,
 		"choir.inbox_head":                   true,

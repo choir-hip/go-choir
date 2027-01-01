@@ -111,7 +111,7 @@ type system1Context struct {
 }
 
 func (rt *Runtime) system1Egress(ctx context.Context, deskRole string, exec toolregistry.ExecutionContext, payload json.RawMessage) (json.RawMessage, error) {
-	if !deskmanifest.SpawnsResearch(deskRole) {
+	if !deskmanifest.SpawnsResearch(deskRole) && (caller(ctx) == nil || !yaegikernel.MethodFrameAllowed(deskRole, 0, childGrants(ctx), yaegikernel.ActionSystem1)) {
 		return nil, fmt.Errorf("choir.System1 belongs to the research desk; this session is %q", deskRole)
 	}
 	if rt == nil || rt.store == nil {
@@ -130,6 +130,14 @@ func (rt *Runtime) system1Egress(ctx context.Context, deskRole string, exec tool
 	questions, err := yaegikernel.ValidateSystem1Questions(req.Questions)
 	if err != nil {
 		return nil, err
+	}
+	if caller(ctx) != nil {
+		q := methodRequest{kind: yaegikernel.ActionSystem1, MethodSpec: yaegikernel.MethodSpec{Objective: questions[0].Text, ModelClass: "system1"}, infer: &yaegikernel.InferRequest{ModelClass: "system1", Questions: questions}}
+		r := rt.methodBatch(ctx, exec, deskRole, []methodRequest{q})[0]
+		if r.Error != "" {
+			return nil, fmt.Errorf("choir.System1: %s", r.Error)
+		}
+		return json.RawMessage(r.Output), nil
 	}
 	return rt.System1().Ask(ctx, exec, owner, computer, system1Ask{questions: questions})
 }
@@ -167,6 +175,7 @@ func (s system1Service) Ask(ctx context.Context, exec toolregistry.ExecutionCont
 
 // system1Ask is one call's questions, validated, and how it may be answered.
 type system1Ask struct {
+	meter     *types.InvocationReceipt
 	questions []yaegikernel.System1Question
 	// crossRun lets an answer another run of this computer recorded for the
 	// same digest answer this run (the host's story analysis, slice c0 §3):
@@ -241,6 +250,7 @@ func (rt *Runtime) system1Call(ctx context.Context, exec toolregistry.ExecutionC
 			Digest   string          `json:"request_digest"`
 			Computer string          `json:"computer_id"`
 			Model    string          `json:"model"`
+			Provider string          `json:"provider"`
 			Result   json.RawMessage `json:"result"`
 		}
 		_ = json.Unmarshal(ev.Payload, &rec)
@@ -253,6 +263,11 @@ func (rt *Runtime) system1Call(ctx context.Context, exec toolregistry.ExecutionC
 				break
 			}
 			if ev.RunID == runID {
+				if ask.meter != nil {
+					ask.meter.ModelID = rec.Model
+					ask.meter.CacheHit = true
+					ask.meter.Provider = firstNonEmpty(rec.Provider, "openrouter")
+				}
 				return system1Replay(rec.Result)
 			}
 			// The tape is read oldest first: the newest answer wins.
@@ -323,6 +338,12 @@ func (rt *Runtime) system1Call(ctx context.Context, exec toolregistry.ExecutionC
 		return nil, err
 	}
 	model := firstNonEmpty(distribution.Model, candidateJudgmentModel)
+	if r := ask.meter; r != nil {
+		r.ModelID = model
+		r.Provider = firstNonEmpty(distribution.Provider, "openrouter")
+		r.InputTokens = distribution.Usage.InputTokens
+		r.OutputTokens = distribution.Usage.OutputTokens
+	}
 	if ask.model != nil {
 		*ask.model = model
 	}
@@ -331,7 +352,7 @@ func (rt *Runtime) system1Call(ctx context.Context, exec toolregistry.ExecutionC
 	log.Print(toolregistry.ModelCallLine(runID, "decision-model", model, ask.labels.Strings()))
 	if err := rt.appendSystem1Event(ctx, exec, owner, computer, runID, answeredID, system1PhaseAnswered, withSubjects(map[string]any{
 		"request_digest": digest, "request_event_id": requestID, "computer_id": computer, "question_ids": ids,
-		"model": model, "response_id": distribution.ID, "result": json.RawMessage(resultRaw),
+		"model": model, "provider": distribution.Provider, "response_id": distribution.ID, "result": json.RawMessage(resultRaw),
 		"usage": distribution.Usage, "input_tokens": distribution.Usage.InputTokens, "output_tokens": distribution.Usage.OutputTokens,
 		"cost_usd": distribution.Usage.Cost, "labels": ask.labels.Strings(),
 	}, ask.subjects, ask.story)); err != nil {

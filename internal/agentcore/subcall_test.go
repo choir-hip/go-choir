@@ -34,10 +34,10 @@ func (p *subCallChildProvider) CallWithTools(_ context.Context, req providerifac
 	raw := rawMessagesForTest(req.Messages)
 	for key, text := range p.findings {
 		if strings.Contains(raw, key) {
-			return &provideriface.ToolLoopResponse{StopReason: "end_turn", Text: text, Model: "child-model"}, nil
+			return &provideriface.ToolLoopResponse{StopReason: "end_turn", Text: text, Model: req.Model}, nil
 		}
 	}
-	return &provideriface.ToolLoopResponse{StopReason: "end_turn", Text: "no findings", Model: "child-model"}, nil
+	return &provideriface.ToolLoopResponse{StopReason: "end_turn", Text: "no findings", Model: req.Model}, nil
 }
 
 // subCallJudge is a CandidateJudge that answers the batch it is given. By
@@ -192,7 +192,7 @@ func (f *subCallFixture) research(t *testing.T, children []yaegikernel.ResearchC
 	deskTestWorkerBin(t)
 	payload, _ := json.Marshal(yaegikernel.ResearchPayload{Children: children})
 	ctx := toolregistry.WithExecutionContext(context.Background(), f.parent)
-	ctx = context.WithValue(ctx, researchLineageKey{}, researchLineage{ownerID: f.owner, selection: provideriface.LLMSelection{Model: "child-model"}})
+	ctx = context.WithValue(ctx, researchLineageKey{}, researchLineage{ownerID: f.owner, selection: provideriface.LLMSelection{Provider: "opencode-go", Model: "deepseek-v4.1-flash"}})
 	out, err := f.rt.runResearchChildren(ctx, f.parent, payload)
 	if err != nil {
 		t.Fatalf("runResearchChildren: %v", err)
@@ -552,7 +552,7 @@ func TestSubCallBatchIsNotSettledTwice(t *testing.T) {
 // A judge of the child's own family settles, but is not independent.
 func TestSubCallSameFamilyJudgeIsNotIndependent(t *testing.T) {
 	f := newSubCallFixture(t, map[string]string{"gamma": "findings"})
-	f.judge.model = "child-model-2" // the children run as child-model
+	f.judge.model = "deepseek-ai/DeepSeek-V4.1-Flash-1017" // same family as the child, different route
 	results := f.research(t, []yaegikernel.ResearchChild{{Objective: "gamma family", Questions: []types.TypedQuestion{subCallYesNo(0.7)}, PSuccess: fp(0.7), Weight: fp(0.5)}})
 	f.rt.waitSubCallJudge()
 	st := f.record(t, types.SubCallSettlementRecordID(results[0].CastID, types.SubCallJudgeScorerID))

@@ -438,3 +438,27 @@ func TestGvisorAdmissionFailedClassRefusesQueued(t *testing.T) {
 	}
 	releaseGrant(held, claim)
 }
+
+func TestMethodAdmissionNeverQueuesBehindAncestors(t *testing.T) {
+	p := admissionTestPool(t)
+	const claim = 128 << 20
+	const capacity = 2*claim + gvisorSandboxOverheadBytes
+	ctx, cancel := context.WithTimeout(WithMethodAdmission(t.Context()), 2*time.Second)
+	defer cancel()
+	for range 2 {
+		g, _, err := p.admit(ctx, admissionWaiter(TrustClassFirstPartyCustodian, "ancestor", claim, capacity), "ancestor")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer releaseGrant(g, claim)
+	}
+	for _, process := range []bool{false, true} {
+		child := admissionWaiter(TrustClassFirstPartyCustodian, "child", claim, capacity)
+		child.process = process
+		start := time.Now()
+		_, _, err := p.admit(ctx, child, "child")
+		if !errors.Is(err, errDesksMemoryCommitted) || !errors.Is(err, ErrMethodAdmission) || time.Since(start) > 500*time.Millisecond || len(p.queue) != 0 || p.committed != capacity {
+			t.Fatalf("err=%v queue=%d committed=%d", err, len(p.queue), p.committed)
+		}
+	}
+}
