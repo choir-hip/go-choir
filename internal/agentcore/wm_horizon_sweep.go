@@ -253,19 +253,8 @@ func (rt *Runtime) resolveChoirStoryRevEventID(ctx context.Context, snap *worldm
 	} else {
 		// Direct canonical Texture revision event ID match (non-URL refHint only),
 		// strictly validated against isResolvableChoirStoryRevEvent.
-		if hint != "" {
-			if ev, ok := snap.Events[hint]; ok {
-				if _, valid := isResolvableChoirStoryRevEvent(ev, excludeDocID); valid {
-					return ev.Envelope.ID
-				}
-			}
-			if evID := wmTextureRevEventID(hint); evID != "" {
-				if ev, ok := snap.Events[evID]; ok {
-					if _, valid := isResolvableChoirStoryRevEvent(ev, excludeDocID); valid {
-						return ev.Envelope.ID
-					}
-				}
-			}
+		if id := directStoryRevision(hint, excludeDocID, func(id string) worldmachine.Event { return snap.Events[id] }); id != "" {
+			return id
 		}
 		slug := hint
 		version := 0

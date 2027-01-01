@@ -193,3 +193,93 @@ func TestGuardedStream(t *testing.T) {
 		})
 	}
 }
+
+type malformedProvenanceStore struct{ Store }
+
+func (s malformedProvenanceStore) ListObjects(ctx context.Context, f ListFilter) ([]Object, error) {
+	rows, err := s.Store.ListObjects(ctx, f)
+	return append(rows, Object{Metadata: []byte("{")}), err
+}
+
+func TestWMProvenanceIndex(t *testing.T) {
+	ctx := WithWriter(t.Context(), WriterKernel)
+
+	for _, tc := range []struct {
+		kind                     ObjectKind
+		key, meta, family, value string
+	}{
+		{"choir.wm_event", "", `{"wm_id":"wm:texture_rev:a"}`, KeyWMTextureRevision, "1"},
+		{"choir.wm_backing", "a", `{"event_id":"a"}`, KeyWMBackingEvent, "a"},
+		{"choir.wm_citation", "a", `{"from_event_id":"a"}`, KeyWMCitationFrom, "a"},
+	} {
+		db, s := openSplitStore(t)
+		b := NewScopedBackend(s)
+		for _, id := range []string{"ok", "other", "gone", "unrelated"} {
+			obj := splitObj(id+string(tc.kind), tc.kind, "o", "{}", tc.meta, time.Now())
+			switch id {
+			case "other":
+				obj.ComputerID = "else"
+			case "gone":
+				obj.Tombstone = true
+			case "unrelated":
+				obj.Metadata = []byte(`{"wm_id":"other","event_id":"other","from_event_id":"other"}`)
+			}
+			writeObj(t, db, obj)
+		}
+		// Generated columns reject malformed inserts. Exercise the guard directly.
+		var match int
+		if err := db.QueryRow("SELECT coalesce((" + derivedFamilyByName(tc.family).membershipSQL() + "),0) FROM (SELECT 0 tombstone,'{' metadata)").Scan(&match); err != nil || match != 0 {
+			t.Fatal(match, err)
+		}
+		check := func() {
+			t.Helper()
+			got, err := b.LoadWMProvenance(ctx, "o", "c", tc.kind, tc.key)
+			if err != nil || len(got) != 1 || got[0].CanonicalID != "ok"+string(tc.kind) {
+				t.Fatalf("%s: %v %v", tc.kind, got, err)
+			}
+		}
+		check() // no mark, historical objects written before maintenance
+		b = NewScopedBackend(malformedProvenanceStore{s})
+		check()
+		head := "paper|1|a"
+		bindTestHead(s, &head)
+		if err := s.ValidateDerivedKeys(ctx, DerivedKeyValidation{}); err != nil {
+			t.Fatal(err)
+		}
+		s = NewSQLStore(db)
+		if err := s.EnsureSchema(ctx); err != nil {
+			t.Fatal(err)
+		}
+		bindTestHead(s, &head)
+		s.TrustDerivedKeyMarks(ctx)
+		b = NewScopedBackend(s)
+		plan := dbxplan.Plan(t, db, wmProvenanceIDsSQL, tc.family, tc.value, "o", "c")
+		if !strings.Contains(plan, "SEARCH og_key_index USING INDEX") || strings.Contains(plan, "SCAN ") {
+			t.Fatal(plan)
+		}
+		before := s.derived.sideReads.Load()
+		check()
+		if s.derived.sideReads.Load() != before+1 {
+			t.Fatal("did not use validated keys")
+		}
+		extra := splitObj("extra", tc.kind, "o", "{}", tc.meta, time.Now())
+		if err := s.PutObject(ctx, extra); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := b.LoadWMProvenance(ctx, "o", "c", tc.kind, tc.key); err != nil || len(got) != 2 {
+			t.Fatal(got, err)
+		}
+		extra.Tombstone = true
+		if err := s.PutObject(ctx, extra); err != nil {
+			t.Fatal(err)
+		}
+		check()
+		if _, err := db.Exec("UPDATE og_key_index SET content_hash='stale' WHERE key_name=? AND canonical_id<>''", tc.family); err != nil {
+			t.Fatal(err)
+		}
+		check()
+		if s.derived.readable(tc.family) || s.derived.Mismatches(tc.family) != 1 {
+			t.Fatal("stale family still trusted")
+		}
+	}
+}

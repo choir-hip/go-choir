@@ -1087,12 +1087,7 @@ func (rt *Runtime) emitTextureRevisionCitations(
 	if rt == nil || wm == nil || revEventID == "" || authorID == "" {
 		return
 	}
-	snap, release, err := wm.AcquireSharedSnapshot(ctx)
-	if err != nil || snap == nil {
-		release()
-		return
-	}
-	defer release()
+	reads, release := openCitationReads(wm)
 	// Citations are written after the last read, so they update the cached
 	// snapshot in place.
 	var cites []worldmachine.Citation
@@ -1138,6 +1133,9 @@ func (rt *Runtime) emitTextureRevisionCitations(
 		}
 	}
 
+	// Defer story discovery until after the point reads. All story refs
+	// share one bounded lookup and one revision candidate set.
+	var stories []citationStoryRef
 	captures := rt.TextureCaptures()
 	for _, ref := range refs {
 		capID := ref.id
@@ -1177,26 +1175,13 @@ func (rt *Runtime) emitTextureRevisionCitations(
 			}
 		}
 		if isChoirURL {
-			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, firstNonEmpty(storyRef, capURL), storyPubID, docID); citedRevEvID != "" && citedRevEvID != revEventID {
-				cites = append(cites, worldmachine.Citation{
-					FromEventID:    revEventID,
-					ToEventID:      citedRevEvID,
-					Kind:           worldmachine.CiteTranscludes,
-					CreatedAt:      now,
-					AuthorEntityID: authorID,
-				})
-			}
+			stories = append(stories, citationStoryRef{firstNonEmpty(storyRef, capURL), storyPubID})
 		}
 
 		// Capture outcome event -> CiteSupports (NEVER Attach, preserving Law L2).
 		// Corpus publication and podcast citations have no web_capture outcome event.
 		if !isPublishedStory && !isPublishedPodcast && capID != "" {
-			var targetEvID string
-			if b, ok := snap.Backings[worldmachine.CaptureSourceID(capID)]; ok && strings.TrimSpace(b.EventID) != "" {
-				targetEvID = b.EventID
-			} else if cand := worldmachine.CaptureOutcomeEventID(capID); snap.Events[cand].Envelope.ID != "" {
-				targetEvID = cand
-			}
+			targetEvID := reads.captureTarget(ctx, capID)
 			if targetEvID != "" && targetEvID != revEventID {
 				cites = append(cites, worldmachine.Citation{
 					FromEventID:    revEventID,
@@ -1209,20 +1194,20 @@ func (rt *Runtime) emitTextureRevisionCitations(
 		}
 	}
 
-	for _, storyRef := range citedStories {
-		if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, storyRef, storyRef, docID); citedRevEvID != "" && citedRevEvID != revEventID {
-			cites = append(cites, worldmachine.Citation{
-				FromEventID:    revEventID,
-				ToEventID:      citedRevEvID,
-				Kind:           worldmachine.CiteTranscludes,
-				CreatedAt:      now,
-				AuthorEntityID: authorID,
-			})
-		}
+	for _, ref := range citedStories {
+		stories = append(stories, citationStoryRef{ref, ref})
 	}
-
+	if len(stories) > 0 {
+		storyCtx, cancel := context.WithTimeout(ctx, storyCitationTimeout)
+		for _, story := range stories {
+			if id := reads.storyID(storyCtx, rt, ownerID, computerID, story, docID); id != "" && id != revEventID {
+				cites = append(cites, worldmachine.Citation{FromEventID: revEventID, ToEventID: id, Kind: worldmachine.CiteTranscludes, CreatedAt: now, AuthorEntityID: authorID})
+			}
+		}
+		cancel()
+	}
 	for _, predID := range citedPredictions {
-		if predEv, ok := snap.Events[predID]; ok &&
+		if predEv := reads.event(ctx, predID); predEv.Envelope.ID == predID &&
 			predEv.Envelope.Stroke == worldmachine.StrokeForecast &&
 			!worldmachine.IsOwnerPrivateEvent(predEv) &&
 			predID != revEventID {

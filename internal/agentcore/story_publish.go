@@ -368,28 +368,10 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 	if captures == nil {
 		return nil, nil, nil, fmt.Errorf("the capture store is not configured")
 	}
-	ctx, cancel := context.WithTimeout(ctx, citedOutletsTimeout)
+	captureCtx, cancel := context.WithTimeout(ctx, citedOutletsTimeout)
 	defer cancel()
 	seenPublisher, seenOrigin, seenLinkOnly := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	var wmSnap *worldmachine.Snapshot
-	wmLoaded := false
-	releaseWM := func() {}
-	defer func() { releaseWM() }()
-	loadWMSnap := func() *worldmachine.Snapshot {
-		if wmLoaded {
-			return wmSnap
-		}
-		wmLoaded = true
-		if rt == nil || rt.store == nil || strings.TrimSpace(ownerID) == "" || strings.TrimSpace(computerID) == "" {
-			return nil
-		}
-		snap, release, serr := rt.store.WorldMachine(ownerID, computerID).AcquireSharedSnapshot(wmKernelContext(ctx))
-		releaseWM = release
-		if serr == nil {
-			wmSnap = snap
-		}
-		return wmSnap
-	}
+	var stories []citationStoryRef
 	addOrigin := func(publisher, origin string) {
 		publisher = strings.ToLower(strings.TrimSpace(publisher))
 		origin = strings.ToLower(strings.TrimSpace(origin))
@@ -408,7 +390,7 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 
 	for _, ref := range refs {
 		lookup := texturewrite.PodcastLookupKey(ref.Doc, ref.URI)
-		capture, err := captures.CaptureBlocks(ctx, ownerID, lookup)
+		capture, err := captures.CaptureBlocks(captureCtx, ownerID, lookup)
 		if err != nil {
 			log.Printf("story publish: cited capture %s does not count toward outlets: %v", lookup, err)
 			continue
@@ -442,20 +424,10 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 			// capture) never count as an external outlet themselves; resolve
 			// the cited Choir story's WM revision event (strictly excluding
 			// this story's own docID) and union its underlying external outlets.
-			snap := loadWMSnap()
-			storyURL := firstNonEmpty(capture.Permalink, capture.Route, capture.URL)
-			storyHint := firstNonEmpty(capture.PublicationID, capture.Route)
-			if citedRevEvID := rt.resolveChoirStoryRevEventID(ctx, snap, ownerID, computerID, storyURL, storyHint, excludeDocID); citedRevEvID != "" {
-				for _, u := range choirUnderlyingOutlets(snap, citedRevEvID) {
-					addOrigin(u.Publisher, u.Origin)
-				}
-			} else {
-				// An own-host story never counts as an independent external
-				// outlet itself, whether its WM revision event resolves or it
-				// predates WM6; the other cited external outlets alone decide
-				// Law L9's >= 2 outlet gate.
-				log.Printf("story publish: own-host cited story %s has no resolvable WM revision event; it counts no external outlet itself", storyURL)
-			}
+			stories = append(stories, citationStoryRef{
+				firstNonEmpty(capture.Permalink, capture.Route, capture.URL),
+				firstNonEmpty(capture.PublicationID, capture.Route),
+			})
 			continue
 		}
 		if prov.Publisher == "" {
@@ -469,6 +441,34 @@ func (rt *Runtime) citedProvenanceInScope(ctx context.Context, ownerID, computer
 			continue
 		}
 		addOrigin(prov.Publisher, prov.Origin)
+	}
+	// Finish every capture before starting WM work. Even a stalled story
+	// lookup cannot consume the deadline of a later external capture.
+	cancel()
+	if len(stories) > 0 && rt.store != nil && strings.TrimSpace(ownerID) != "" && strings.TrimSpace(computerID) != "" {
+		wmCtx, stop := context.WithTimeout(wmKernelContext(ctx), storyCitationTimeout)
+		defer stop()
+		reads, release := openCitationReads(rt.store.WorldMachine(ownerID, computerID))
+		defer release()
+		for _, story := range stories {
+			id := reads.storyID(wmCtx, rt, ownerID, computerID, story, excludeDocID)
+			if id == "" {
+				log.Printf("story publish: own-host cited story %s has no resolvable WM revision event; it counts no external outlet itself", story.url)
+				continue
+			}
+			snap := reads.warm
+			if snap == nil {
+				view, err := reads.wm.OutletSnapshot(wmCtx, id)
+				if err != nil {
+					log.Printf("story publish: provenance for %s: %v", id, err)
+					continue
+				}
+				snap = view
+			}
+			for _, u := range choirUnderlyingOutlets(snap, id) {
+				addOrigin(u.Publisher, u.Origin)
+			}
+		}
 	}
 	for p := range seenPublisher {
 		publishers = append(publishers, p)

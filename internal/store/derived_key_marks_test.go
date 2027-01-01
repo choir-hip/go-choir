@@ -144,6 +144,7 @@ func (h *marksHarness) replay(ops ...computerevent.ProjectionOp) {
 
 var allFamilies = []string{
 	objectgraph.KeyBeatRoutingDesk, objectgraph.KeyBeatRoutingEvent,
+	objectgraph.KeyWMTextureRevision, objectgraph.KeyWMBackingEvent, objectgraph.KeyWMCitationFrom,
 	objectgraph.KeyActorWakeOutboxProjected,
 	objectgraph.KeyRunAgentID,
 	objectgraph.KeyCommitmentAddressee,
@@ -360,6 +361,21 @@ func TestWithdrawnFamilyLosesItsMarkAtTheNextFinalize(t *testing.T) {
 	}
 	h.reopen()
 	h.wantValidated("after a withdrawal and a finalize", except(true, objectgraph.KeyRunAgentID))
+}
+
+func TestDerivedValidationTracksEveryFamily(t *testing.T) {
+	h := trustedHarness(t)
+	d := h.s.derivedKeys()
+	if !allFamiliesValidated(d) {
+		t.Fatal("freshly validated families missing")
+	}
+	for _, name := range []string{objectgraph.KeyWMTextureRevision, objectgraph.KeyWMBackingEvent, objectgraph.KeyWMCitationFrom} {
+		d.Invalidate(name, "simulate missing mark on upgrade")
+		if allFamiliesValidated(d) {
+			t.Fatalf("background validation ignored %s", name)
+		}
+		h.pass()
+	}
 }
 
 // Case 5: a replayed batch keeps the table and the marks; the reopen trusts

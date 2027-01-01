@@ -193,20 +193,13 @@ func (s *Store) StartDerivedKeyValidation(ctx context.Context) {
 	}()
 }
 
-var derivedKeyFamilies = []string{
-	objectgraph.KeyActorWakeOutboxProjected,
-	objectgraph.KeyBeatRoutingDesk, objectgraph.KeyBeatRoutingEvent,
-	objectgraph.KeyRunAgentID,
-	objectgraph.KeyCommitmentAddressee,
-	objectgraph.KeySourceRefDocID,
-	objectgraph.KeySourceRefRevisionID,
-	objectgraph.KeySourceRefPin,
-	objectgraph.KeyTextureRevisionDependency,
-}
+// Use the registry so a newly added family triggers online validation even
+// when every pre-upgrade mark was trusted at open.
+var derivedKeyFamilies = objectgraph.DerivedKeyFamilies()
 
 func allFamiliesValidated(d *objectgraph.DerivedKeys) bool {
-	for _, name := range derivedKeyFamilies {
-		if !d.Validated(name) {
+	for _, family := range derivedKeyFamilies {
+		if !d.Validated(family.Name) {
 			return false
 		}
 	}
@@ -214,8 +207,8 @@ func allFamiliesValidated(d *objectgraph.DerivedKeys) bool {
 }
 
 func anyRepairPending(d *objectgraph.DerivedKeys) bool {
-	for _, name := range derivedKeyFamilies {
-		if d.RepairPending(name) {
+	for _, family := range derivedKeyFamilies {
+		if d.RepairPending(family.Name) {
 			return true
 		}
 	}

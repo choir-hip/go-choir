@@ -49,6 +49,9 @@ const DerivedKeysTable = "og_key_index"
 
 // The derived key families.
 const (
+	KeyWMTextureRevision   = "wm_event.texture_revision.v1"
+	KeyWMBackingEvent      = "wm_backing.event_id.v1"
+	KeyWMCitationFrom      = "wm_citation.from_event_id.v1"
 	KeyBeatRoutingDesk     = "wm_entity.beat_routing.v1"
 	KeyBeatRoutingEvent    = "wm_event.beat_routing.v1"
 	KeyRunAgentID          = "run.agent_id"
@@ -130,6 +133,16 @@ type derivedFamily struct {
 	// sparse families store only qualifying rows. The expression is the
 	// membership predicate and participates in the durable mark identity.
 	sparse bool
+	// For sparse relations expr yields the exact ID or NULL for a nonmember.
+	// Unlike metadata prefix searches, relation lookups require the whole ID.
+	sparseValue bool
+}
+
+func (fam *derivedFamily) membershipSQL() string {
+	if fam.sparseValue {
+		return "(" + fam.expr + ") IS NOT NULL"
+	}
+	return fam.expr
 }
 
 // The outbox family is first: a pass validates the families in this order,
@@ -139,6 +152,9 @@ var derivedFamilies = []derivedFamily{
 	{Name: KeyActorWakeOutboxProjected, Kind: ActorWakeOutboxKind, expr: jsonTextSQL(`metadata`, `'$.projected'`)},
 	{Name: KeyBeatRoutingDesk, Kind: "choir.wm_entity", expr: beatDeskPredicate, sparse: true},
 	{Name: KeyBeatRoutingEvent, Kind: "choir.wm_event", expr: beatEventPredicate, sparse: true},
+	{Name: KeyWMTextureRevision, Kind: "choir.wm_event", expr: wmRevisionPredicate, sparse: true},
+	{Name: KeyWMBackingEvent, Kind: "choir.wm_backing", expr: wmBackingValue, sparse: true, sparseValue: true},
+	{Name: KeyWMCitationFrom, Kind: "choir.wm_citation", expr: wmCitationValue, sparse: true, sparseValue: true},
 	{Name: KeyRunAgentID, Kind: "choir.run", expr: jsonTextSQL(`metadata`, `'$.agent_id'`)},
 	{Name: KeyCommitmentAddressee, Kind: commitmentRecordKind, expr: jsonTextSQL(bodyTextSQL, `'$.addressee'`), ordered: true, needsBody: true},
 	{Name: KeySourceRefDocID, Kind: "choir.source_ref", expr: jsonTextSQL(`metadata`, `'$.doc_id'`)},
@@ -411,7 +427,10 @@ func deriveSQL(fam *derivedFamily, where string, ok bool) string {
 	value, flag := `substr(`+fam.expr+`, 1, 255)`, `1`
 	if fam.sparse && ok {
 		value = "'1'"
-		where += " AND (" + fam.expr + ")"
+		if fam.sparseValue {
+			value = fam.expr
+		}
+		where += " AND (" + fam.membershipSQL() + ")"
 	}
 	if !ok {
 		value, flag = `NULL`, `0`
@@ -778,7 +797,7 @@ func headColumns(fam *derivedFamily) string {
 	kind := "object_kind"
 	if fam.sparse {
 		// Preserve every raw id for pagination, but compare only members.
-		kind = "CASE WHEN (" + fam.expr + ") THEN object_kind ELSE '' END"
+		kind = "CASE WHEN (" + fam.membershipSQL() + ") THEN object_kind ELSE '' END"
 	}
 	columns := `canonical_id, owner_id, ` + fam.validationHashSQL() + ", " + kind
 	if fam.ordered {

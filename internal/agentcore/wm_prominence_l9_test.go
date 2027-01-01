@@ -932,3 +932,52 @@ func TestWM6Seat2SecurityProbes(t *testing.T) {
 		t.Fatalf("Probe 5 frameLabels leaked owner_private:email: %v", frameLabels.Strings())
 	}
 }
+
+func TestEmitTextureColdCitations(t *testing.T) {
+	ctx := wmKernelContext(context.Background())
+	rt, _ := testRuntime(t)
+	owner, computer := "cold", rt.cfg.ComputerID
+	wm := rt.store.WorldMachine(owner, computer)
+	now := time.Now().UTC()
+	under := wm6AttachExternalCapture(t, wm, "under", "reuters.com", nil, now)
+	direct := wm6AttachExternalCapture(t, wm, "direct", "apnews.com", nil, now)
+	prior, current := wmTextureRevEventID("prior"), wmTextureRevEventID("current")
+	for _, id := range []string{prior, current, "forecast"} {
+		doc := strings.TrimPrefix(id, "wm:texture_rev:")
+		env := worldmachine.EventEnvelope{ID: id, AuthorEntityID: wmStoryDeskEntityID(doc), Stroke: worldmachine.StrokeOutcome,
+			Tense: worldmachine.TenseNowcast, BackingKind: worldmachine.BackingClaim, InterventionMode: worldmachine.InterventionBaseline,
+			CreatedAt: now, JoinedEntities: []string{"ent:port"}, TopicTags: []string{"doc:" + doc, "version:v1"}}
+		if id == "forecast" {
+			env.Stroke, env.Tense, env.Horizon = worldmachine.StrokeForecast, worldmachine.TenseForecast, now.Add(time.Hour)
+		}
+		if err := wm.Call(ctx, worldmachine.Event{Envelope: env, Payload: &worldmachine.EventPayload{Claim: &worldmachine.ClaimSpec{
+			Probability: 0.7, TargetKind: "texture_revision", Summary: doc, Horizon: env.Horizon}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wm.Cite(ctx, worldmachine.Citation{FromEventID: prior, ToEventID: under, Kind: worldmachine.CiteSupports, AuthorEntityID: wmStoryDeskEntityID("prior"), CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	poisonWorldMachine(t, rt, owner, computer)
+	prose := wm6ProseBlocks("The port agreement was approved on Tuesday.")
+	rt.SetTextureCaptures(wm6FakeCaptures{byKey: map[string]texturewrite.Capture{
+		"story":  {Doc: "story", URL: "https://choir.news/pub/texture/port-" + shortPubIDSuffix(types.StoryPublicationID(owner, "prior")) + "/v1", Blocks: prose},
+		"direct": {Doc: "direct", URL: "https://apnews.com/article/port", Blocks: prose},
+	}})
+	rev := wm6StoryRevision("current", "current", "Port", "story", "direct")
+	for doc, want := range map[string]string{"current": "apnews.com,reuters.com", "prior": "apnews.com"} {
+		pubs, _, _, err := rt.citedProvenanceInScope(ctx, owner, computer, doc, rev)
+		if err != nil || strings.Join(pubs, ",") != want {
+			t.Errorf("doc %s outlets %v, want %s: %v", doc, pubs, want, err)
+		}
+	}
+	rt.emitTextureRevisionCitations(ctx, wm, owner, computer, "current", current, wmStoryDeskEntityID("current"), &rev, nil, []string{current}, []string{"forecast"}, now)
+	for target, kind := range map[string]string{prior: worldmachine.CiteTranscludes, direct: worldmachine.CiteSupports, "forecast": worldmachine.CitePrediction} {
+		var n int
+		err := rt.store.ReadDB().QueryRowContext(ctx, `SELECT count(*) FROM og_objects WHERE object_kind='choir.wm_citation'
+		  AND json_extract(metadata,'$.from_event_id')=? AND json_extract(metadata,'$.to_event_id')=? AND json_extract(metadata,'$.citation_kind')=?`, current, target, kind).Scan(&n)
+		if err != nil || n != 1 {
+			t.Errorf("citation %s to %s count %d: %v", kind, target, n, err)
+		}
+	}
+}

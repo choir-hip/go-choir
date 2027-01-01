@@ -359,6 +359,9 @@ func idsOf(t *testing.T, db *sql.DB, query string, args ...any) []string {
 // for bounded large-document K23-B2 retirement.
 func TestMarkIdentityGolden(t *testing.T) {
 	want := map[string]string{
+		KeyWMTextureRevision:             "og_key_index mark g1 fd74ee0ab1c473a0",
+		KeyWMBackingEvent:                "og_key_index mark g1 4293200af9c84e37",
+		KeyWMCitationFrom:                "og_key_index mark g1 a7462aa2d24481ac",
 		KeyBeatRoutingDesk:               "og_key_index mark g1 1a69160be872cbb7",
 		KeyBeatRoutingEvent:              "og_key_index mark g1 f29db0cf788b09d2",
 		"actor_wake_outbox.projected":    "og_key_index mark g1 ecb480a78a946ea9",
