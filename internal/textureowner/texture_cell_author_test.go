@@ -13,6 +13,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/texturewrite"
 	"github.com/yusefmosiah/go-choir/internal/types"
+	"github.com/yusefmosiah/go-choir/internal/worldmachine"
 	"github.com/yusefmosiah/go-choir/internal/yaegikernel"
 )
 
@@ -327,5 +328,38 @@ func TestWaitAndRejectCarryTheDispatchFoldAndTheCursor(t *testing.T) {
 	}
 	if head := headOf(t, s, rec); head.RevisionID != base.RevisionID {
 		t.Fatal("Wait or Reject minted a revision")
+	}
+}
+
+func TestCommitTextureTurnUnlocksBeforeProminence(t *testing.T) {
+	h, s, rec := cellAuthorSetup(t, "unlock")
+	ctx := t.Context()
+	if _, err := h.commitTextureTurn(ctx, &rec, yaegikernel.TextureTurn{}, "empty"); err == nil || !h.textureEditMu.TryLock() {
+		t.Fatal("refusal leaked edit lock")
+	}
+	h.textureEditMu.Unlock()
+	base := headOf(t, s, rec)
+	observed := false
+	prev := worldmachine.SetCommitObserverForTests(func(scope worldmachine.Scope, _, _, _ int) {
+		if scope.OwnerID != rec.OwnerID || scope.ComputerID != rec.ComputerID {
+			return
+		}
+		observed = true
+		if !h.textureEditMu.TryLock() {
+			t.Error("prominence still owns edit lock")
+			return
+		}
+		h.textureEditMu.Unlock()
+	})
+	defer worldmachine.SetCommitObserverForTests(prev)
+	turn := yaegikernel.TextureTurn{BaseRevisionID: base.RevisionID, Wait: "appeal", Write: &yaegikernel.TextureWrite{
+		Edits: "@replace b2\nThe court ruled that the merger may proceed {{cite https://example.org/court \"the court ruled that the merger may proceed\"}}.",
+		Why:   "state the ruling", Entities: []string{"ent:court"}, ProminenceHorizons: []types.ProminenceForecastSpec{{HorizonHours: 24, Probability: .6}},
+	}}
+	if _, err := h.commitTextureTurn(ctx, &rec, turn, "unlock-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !observed {
+		t.Fatal("missing prominence callback")
 	}
 }

@@ -203,6 +203,7 @@ type Store struct {
 	og                   *objectgraph.Service
 	ogStore              *objectgraph.SQLStore
 	ogReadStore          *objectgraph.SQLStore
+	openConversations    openConversationsCache
 	// wmSnapCache is the shared per-(owner, computer) world-machine snapshot
 	// cache, lazily created; Reopen resets it.
 	wmCacheMu   sync.Mutex

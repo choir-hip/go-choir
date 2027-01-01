@@ -278,3 +278,42 @@ func TestCaptureLearningResearchOutcomes(t *testing.T) {
 		t.Fatal(b, err)
 	}
 }
+
+func TestCaptureAssignmentViewColdAndWarm(t *testing.T) {
+	rt, s := testRuntime(t)
+	o, c := "cold-capture", rt.TextureComputerID()
+	ctx := wmKernelContext(t.Context())
+	now := time.Now().UTC()
+	wm := s.WorldMachine(o, c)
+	concept := types.NormalizeOntologyConcept(types.OntologyConcept{ConceptID: "energy", Kind: "subbeat", Slug: "energy", Label: "Energy", State: "candidate", ProposedByDesk: deskmanifest.CaptureInbox, CreatedAt: now, UpdatedAt: now, EvidenceRefs: []string{"metrics:1"}, Definition: types.OntologyDefinition{Description: "Energy policy", Question: "Energy?", Threshold: .6}})
+	if _, err := worldmachine.RecordOntologyConcept(ctx, wm, worldmachine.OntologyConceptEventInput{Concept: concept}); err != nil {
+		t.Fatal(err)
+	}
+	a := captureAssignment(c, types.CaptureOutcomeMetrics{Samples: 10, JevBrier: .23}, now)
+	s.ResetWorldMachineSnapshotCacheForTests()
+	db := s.ReadDB()
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	cold, err := rt.captureAssignmentView(bounded, o, c, a)
+	var b captureBrief
+	if elapsed := time.Since(start); elapsed >= 1500*time.Millisecond || err != nil || cold.RecordID != a.RecordID || json.Unmarshal([]byte(cold.Body), &b) != nil || b.Metrics.Samples != 10 || b.Concepts != nil {
+		t.Fatalf("cold after %v: %+v %v", elapsed, cold, err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wm.Snapshot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	warm, err := rt.captureAssignmentView(ctx, o, c, a)
+	if err != nil || json.Unmarshal([]byte(warm.Body), &b) != nil || len(b.Concepts) != 1 || b.Concepts[0].ConceptID != "energy" {
+		t.Fatalf("warm %+v %v", warm, err)
+	}
+}

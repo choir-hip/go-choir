@@ -992,16 +992,37 @@ func (rt *Runtime) wmRecordTextureProminence(ctx context.Context, wm *worldmachi
 	if err != nil || len(topical) == 0 {
 		return err
 	}
+	// A successful scoped lookup is authoritative, even for the first
+	// revision. Unscoped legacy revisions have no such history.
+	var keys []string
+	if _, release, warm := wm.TryAcquireSharedSnapshot(); warm {
+		release()
+	} else if rt.store != nil && (committedRev == nil || committedRev.ComputerID != "") {
+		scope := wm.Scope()
+		readCtx := withKindReader(ctx, "choir.texture_revision")
+		if revs, listErr := rt.store.ListRevisionsByScope(readCtx, docID, scope.OwnerID, scope.ComputerID, 50); listErr == nil {
+			// Include this turn even for an empty result. Its deterministic
+			// event ID is excluded by latestProminenceForecast on retries.
+			keys = append(keys, revisionKey)
+			for _, rev := range revs {
+				keys = append(keys, rev.RevisionID)
+			}
+			if doc, docErr := rt.store.GetLifecycleDocument(withKindReader(ctx, "choir.texture_document"), scope.OwnerID, scope.ComputerID, docID); docErr == nil && doc.CurrentRevisionID != "" {
+				keys = append(keys, doc.CurrentRevisionID)
+			}
+		}
+	}
 	_, err = worldmachine.RecordStoryProminenceForecasts(ctx, wm, worldmachine.StoryProminenceInput{
-		StoryDocID:        docID,
-		RevisionKey:       revisionKey,
-		AuthorEntityID:    authorID,
-		TopicalEntities:   topical,
-		ProvenanceLabels:  provLabels,
-		CreatedAt:         now,
-		Items:             items,
-		SupersedePrevious: true,
-		ValueProvenance:   worldmachine.ProminenceValueDeclared,
+		StoryDocID:            docID,
+		RevisionKey:           revisionKey,
+		AuthorEntityID:        authorID,
+		TopicalEntities:       topical,
+		ProvenanceLabels:      provLabels,
+		CreatedAt:             now,
+		Items:                 items,
+		SupersedePrevious:     true,
+		CandidateRevisionKeys: keys,
+		ValueProvenance:       worldmachine.ProminenceValueDeclared,
 	})
 	return err
 }

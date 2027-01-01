@@ -12,7 +12,7 @@ import (
 	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 )
 
-func projectColdPackRetire(ctx context.Context, tx *sql.Tx, body json.RawMessage, d *objectgraph.DerivedKeys) error {
+func projectColdPackRetire(ctx context.Context, tx *sql.Tx, body json.RawMessage, d *objectgraph.DerivedKeys, heads *conversationChanges) error {
 	p, err := computerevent.DecodeColdPackRetire(body)
 	if err != nil {
 		return err
@@ -53,6 +53,9 @@ func projectColdPackRetire(ctx context.Context, tx *sql.Tx, body json.RawMessage
 		}
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM og_objects WHERE canonical_id IN (`+marks+`)`, args...)
+	if err == nil {
+		heads.retire(p.ObjectKind, matched)
+	}
 	return err
 }
 

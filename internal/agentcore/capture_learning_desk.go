@@ -71,16 +71,16 @@ func (rt *Runtime) captureAssignmentView(ctx context.Context, o, c string, r typ
 	if err != nil {
 		return yaegikernel.InboxRecord{}, err
 	}
-	snap, release, err := rt.store.WorldMachine(o, c).AcquireSharedSnapshot(wmKernelContext(ctx))
-	if err != nil {
-		return yaegikernel.InboxRecord{}, err
-	}
-	defer release()
-	// The projection is sorted by kind, slug and concept ID.
-	b.Concepts = worldmachine.LearningOntologyConcepts(snap)
-	if len(b.Concepts) > maxCaptureBriefConcepts {
-		b.ConceptsTruncated = len(b.Concepts) - maxCaptureBriefConcepts
-		b.Concepts = b.Concepts[:maxCaptureBriefConcepts]
+	// The assignment is complete without optional concept metadata. A cold
+	// snapshot can keep warming after the cell has returned.
+	if snap, release, ok := rt.acquireWarmOrFastWMSnapshot(wmKernelContext(ctx), o, c, wmHotReadTimeout); ok {
+		// The projection is sorted by kind, slug and concept ID.
+		b.Concepts = worldmachine.LearningOntologyConcepts(snap)
+		if len(b.Concepts) > maxCaptureBriefConcepts {
+			b.ConceptsTruncated = len(b.Concepts) - maxCaptureBriefConcepts
+			b.Concepts = b.Concepts[:maxCaptureBriefConcepts]
+		}
+		release()
 	}
 	// Construct a fresh view: no generic captures, support, evidence or run fields.
 	return yaegikernel.InboxRecord{Seq: r.InboxSeq, RecordID: r.RecordID, Kind: "cast", From: deskmanifest.CaptureHostInbox, Round: r.Round, Objective: captureObjective, Body: string(mustCanonicalJSON(b))}, nil

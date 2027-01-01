@@ -55,6 +55,9 @@ func NewStoreReadWrite(readStore, writeStore objectgraph.Store, scope Scope, cac
 	}
 }
 
+// Scope returns the owner and computer bound to this handle.
+func (s *Store) Scope() Scope { return s.scope }
+
 func (s *Store) checkReady() error {
 	if s == nil || s.backend == nil {
 		return fmt.Errorf("%w: nil objectgraph store", ErrInvalidInput)

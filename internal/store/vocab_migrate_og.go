@@ -797,7 +797,7 @@ func (s *Store) applyOGMigration(ctx context.Context, objs []*ogObjectRow, edges
 			return fmt.Errorf("og migrate edge write %s: %w", e.edgeID, err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.openConversations.commitRewrite(tx); err != nil {
 		return fmt.Errorf("og migrate commit: %w", err)
 	}
 	if changed {
@@ -1109,7 +1109,7 @@ func (s *Store) revertOGMigration(ctx context.Context, rep *MigrationReport) err
 			return fmt.Errorf("og revert edge %s: %w", entry.NewEdgeID, err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.openConversations.commitRewrite(tx); err != nil {
 		return fmt.Errorf("og revert commit: %w", err)
 	}
 	if len(rep.OGObjects) > 0 || len(rep.OGEdges) > 0 {

@@ -330,9 +330,10 @@ type SQLStore struct {
 	// readDB, when set on a write store, is the WAL read pool of the same
 	// database. The read-only checks that run before the interceptor use it,
 	// so they do not queue behind the single writer.
-	readDB    *sql.DB
-	intercept MutationInterceptor
-	validate  WriteValidator
+	readDB             *sql.DB
+	intercept          MutationInterceptor
+	validate           WriteValidator
+	beforeDirectCommit func([]Object, string) func(bool)
 	// derived is the state of the og_key_index side table (derived_keys.go),
 	// shared by the write and read stores of one database.
 	derived *DerivedKeys
@@ -479,6 +480,25 @@ func (s *SQLStore) SetMutationInterceptor(fn MutationInterceptor) {
 		return
 	}
 	s.intercept = fn
+}
+
+// SetDirectCommitHook installs a cache fence before the store is shared.
+// Only direct SQL commits use it. Intercepted writes are observed by the
+// projector at its own commit. A physical delete supplies only the ID.
+func (s *SQLStore) SetDirectCommitHook(hook func([]Object, string) func(bool)) {
+	s.beforeDirectCommit = hook
+}
+
+func (s *SQLStore) commitObjects(tx *sql.Tx, objs []Object, deletedID string) error {
+	var finish func(bool)
+	if s.beforeDirectCommit != nil {
+		finish = s.beforeDirectCommit(objs, deletedID)
+	}
+	err := tx.Commit()
+	if finish != nil {
+		finish(err == nil)
+	}
+	return err
 }
 
 func (s *SQLStore) SetWriteValidator(fn WriteValidator) {
@@ -667,7 +687,7 @@ func (s *SQLStore) PutObject(ctx context.Context, obj Object) error {
 		return fmt.Errorf("objectgraph sql: put object: %w", err)
 	}
 	s.derived.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
-	if err := tx.Commit(); err != nil {
+	if err := s.commitObjects(tx, []Object{obj}, ""); err != nil {
 		return fmt.Errorf("objectgraph sql: put object: commit: %w", err)
 	}
 	s.noteStoryWrite([]Object{obj})
@@ -1354,7 +1374,7 @@ func (s *SQLStore) putBatchChecked(ctx context.Context, conditions []ObjectCondi
 	if err := putBatchTx(ctx, tx, batch, s.derived); err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.commitObjects(tx, batch.Objects, ""); err != nil {
 		return fmt.Errorf("objectgraph sql: batch commit: %w", err)
 	}
 	s.noteStoryWrite(batch.Objects)
@@ -2329,7 +2349,7 @@ func (s *SQLStore) DeleteObject(ctx context.Context, id string) error {
 		return fmt.Errorf("objectgraph sql: delete object: %w", err)
 	}
 	s.derived.Drop(ctx, tx, id)
-	if err := tx.Commit(); err != nil {
+	if err := s.commitObjects(tx, nil, id); err != nil {
 		return fmt.Errorf("objectgraph sql: delete object: commit: %w", err)
 	}
 	s.noteStoryDelete()

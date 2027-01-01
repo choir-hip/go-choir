@@ -428,19 +428,12 @@ func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest strin
 			return fmt.Errorf("computer event projection: %w", err)
 		}
 	}
+	var heads conversationChanges
 	pb := s.newPartitionBatch(false)
 	if batch != nil {
 		recordedAt := trustedRecordedEventTime(preparedEvent, receipt)
-		var projectErr error
-		if allowLegacyTextureBootstrap {
-			// Replay keeps the side table in step in its transaction, as the
-			// live projector does, so a replayed tail (a compact rebase, a
-			// snapshot restore, a crash between a pin and its finalize)
-			// leaves no family stale (docs/design/derived-key-marks-2026-11-01.md).
-			projectErr = projectBatchForReplay(ctx, tx, *batch, sequence, recordedAt, s.derivedKeys(), stmts, pb)
-		} else {
-			projectErr = projectBatch(ctx, tx, *batch, sequence, recordedAt, s.derivedKeys(), stmts, pb)
-		}
+		// Replay and live commits advance the same derived keys and caches.
+		projectErr := projectBatchWithReplayTextureBootstrap(ctx, tx, *batch, sequence, allowLegacyTextureBootstrap, strings.TrimSpace(batch.ComputerID), recordedAt, s.derivedKeys(), stmts, pb, &heads)
 		if projectErr != nil {
 			return projectErr
 		}
@@ -462,7 +455,12 @@ func (s *Store) finalizeBatch(ctx context.Context, computerID, eventDigest strin
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	finish := s.openConversations.beforeCommit(heads, "")
+	err = tx.Commit()
+	if finish != nil {
+		finish(err == nil)
+	}
+	if err != nil {
 		return err
 	}
 	pb.committed()

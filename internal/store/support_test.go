@@ -157,7 +157,7 @@ func TestSupportPairsAreListedByCheckAndVerdictsAreASystemAct(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := projectColdPackRetire(ctx, tx, raw, nil); err != nil {
+	if err := projectColdPackRetire(ctx, tx, raw, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

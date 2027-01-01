@@ -66,10 +66,6 @@ const (
 	// "false") without reading every outbox row ever written
 	// (docs/problems/actor-wake-outbox-list-full-scan-2026-10-23.md).
 	KeyActorWakeOutboxProjected = "actor_wake_outbox.projected"
-
-	KeyOpenConversationHead = "conversation_head.open.v1"
-	// Keep malformed bodies visible so the inbox decoder reports the error.
-	openConversationHeadPredicate = `tombstone=0 AND (CASE WHEN json_valid(` + bodyTextSQL + `) THEN json_extract(` + bodyTextSQL + `, '$.open')=1 ELSE 1 END)`
 )
 
 // sourceRefRevisionIDKeyExpr extracts a trimmed non-empty text
@@ -155,7 +151,6 @@ func (fam *derivedFamily) membershipSQL() string {
 // larger kind.
 var derivedFamilies = []derivedFamily{
 	{Name: KeyActorWakeOutboxProjected, Kind: ActorWakeOutboxKind, expr: jsonTextSQL(`metadata`, `'$.projected'`)},
-	{Name: KeyOpenConversationHead, Kind: "choir.conversation_head", expr: openConversationHeadPredicate, sparse: true, needsBody: true},
 	{Name: KeyBeatRoutingDesk, Kind: "choir.wm_entity", expr: beatDeskPredicate, sparse: true},
 	{Name: KeyBeatRoutingEvent, Kind: "choir.wm_event", expr: beatEventPredicate, sparse: true},
 	{Name: KeyWMTextureRevision, Kind: "choir.wm_event", expr: wmRevisionPredicate, sparse: true},
@@ -473,8 +468,8 @@ func deriveSQL(fam *derivedFamily, where string, ok bool) string {
 		value, flag = `NULL`, `0`
 	}
 	from := `og_objects`
-	if fam.Name == KeySourceRefPin || fam.Name == KeyTextureRevisionDependency || (fam.sparse && fam.needsBody) {
-		// Keep missing bodies visible to the predicate, as in validation and restore.
+	if fam.Name == KeySourceRefPin || fam.Name == KeyTextureRevisionDependency {
+		// Missing bodies are unsafe dependencies, never absent index entries.
 		from = `og_objects LEFT JOIN og_bodies USING (obj_id)`
 	} else if fam.needsBody {
 		from = `og_objects JOIN og_bodies USING (obj_id)`
@@ -813,28 +808,20 @@ func derivedKeyRange(kind ObjectKind) (lo, hi string) {
 }
 
 // ogHeadPageSQL is the validator's page of og_objects headers inside the
-// id range (after, before), in canonical_id order. A range walk of the unique
-// index stops after limit rows. Only sparse body predicates join bodies.
-// The kind is not in the predicate on
+// id range (after, before), in canonical_id order, with no body and no
+// metadata: a canonical_id range walk of the unique index that stops after
+// limit rows, each a header lookup. The kind is not in the predicate on
 // purpose: with it the planner takes a secondary index on object_kind and
 // sorts the whole kind for every page (the plan-shape test EXPLAINs this
 // text). The caller drops a row of another kind.
 //
 // An ordered family adds updated_at; only a family whose reads are ordered by
-// updated_at needs it (derivedFamily.ordered).
+// updated_at needs it (derivedFamily.ordered). Every column is a header
+// column.
 func ogHeadPageSQL(after, before string, limit int, fam *derivedFamily) (string, []any) {
-	return `SELECT ` + headColumns(fam) + validationFromSQL(fam) + `
+	return `SELECT ` + headColumns(fam) + ` FROM og_objects
 		WHERE canonical_id > ? AND canonical_id < ?
 		ORDER BY canonical_id ASC LIMIT ?`, []any{after, before, limit}
-}
-
-// Only sparse body predicates need bodies to decide membership. Dense
-// families still compare header hashes without loading the body.
-func validationFromSQL(fam *derivedFamily) string {
-	if fam.sparse && fam.needsBody {
-		return ` FROM og_objects LEFT JOIN og_bodies USING (obj_id)`
-	}
-	return ` FROM og_objects`
 }
 
 // headColumns are the og_objects columns a validation reads for a family.
@@ -1453,7 +1440,7 @@ func readValidationIDs(ctx context.Context, tx *sql.Tx, fam *derivedFamily, ids 
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+headColumns(fam)+validationFromSQL(fam)+`
+	rows, err := tx.QueryContext(ctx, `SELECT `+headColumns(fam)+` FROM og_objects
 		WHERE object_kind = '`+string(fam.Kind)+`' AND canonical_id IN (`+marks+`) ORDER BY canonical_id ASC`, args...)
 	if err != nil {
 		return nil, nil, nil, err
@@ -1521,23 +1508,3 @@ const (
 	KeySourceRefPin              = "source_ref.entity_pin.v1"
 	KeyTextureRevisionDependency = "texture_revision.dependency.v1"
 )
-
-const openConversationHeadIDsSQL = `SELECT og_key_index.canonical_id, og_key_index.owner_id, og_key_index.updated_at, og_key_index.content_hash
- FROM og_key_index INDEXED BY idx_og_key_index_recent
- LEFT JOIN og_objects h ON h.canonical_id=og_key_index.canonical_id
- WHERE key_name=? AND key_value='1' AND og_key_index.owner_id=?
- AND (h.computer_id=? OR h.obj_id IS NULL)`
-
-// ListOpenConversationHeads returns indexed=false when the caller must
-// scan headers. Keep dangling keys in the result for readDerived's tripwire.
-func (s *SQLStore) ListOpenConversationHeads(ctx context.Context, ownerID, computerID string) ([]Object, bool, error) {
-	if s == nil || s.db == nil || !s.derived.readable(KeyOpenConversationHead) {
-		return nil, false, nil
-	}
-	ctx = ensureReader(ctx)
-	fam := derivedFamilyByName(KeyOpenConversationHead)
-	if err := checkReadKind(ctx, fam.Kind); err != nil {
-		return nil, false, err
-	}
-	return s.readDerived(ctx, fam, openConversationHeadIDsSQL, []any{fam.Name, ownerID, computerID})
-}

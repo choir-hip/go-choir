@@ -268,6 +268,7 @@ func openStore(dbPath string) (*Store, error) {
 	doneOGSchema(nil)
 	s.ogStore = ogWriteStore
 	ogWriteStore.SetWriteValidator(s.vocabWriteGuard)
+	ogWriteStore.SetDirectCommitHook(s.openConversations.beforeCommit)
 	// A persisted migration report means this store already cut over: the
 	// write guard activates immediately on reopen.
 	s.armVocabFenceFromReport()
@@ -464,6 +465,7 @@ func (s *Store) Reopen(path string) error {
 	// and pass every write. Bind it to s, and keep the fence armed if either
 	// side is cut over (fail closed).
 	live.ogStore.SetWriteValidator(s.vocabWriteGuard)
+	live.ogStore.SetDirectCommitHook(s.openConversations.beforeCommit)
 	if live.vocabCutover.Load() {
 		s.vocabCutover.Store(true)
 	}
@@ -474,6 +476,7 @@ func (s *Store) Reopen(path string) error {
 		s.ogReadStore.SetBeforeSnapshot(s.offerSnapshotGap)
 		s.ogReadStore.SetStreamGuard(worldStreamGuard(s.statePath, worldStreamGrowth))
 	}
+	s.openConversations.reset()
 	s.storyIndexCache.reset()
 	s.resetWorldMachineSnapshotCache()
 	// The adopted store's partitions; this store's were closed by Close.
@@ -576,6 +579,7 @@ func (s *Store) closeWithDeadline(deadline time.Time) error {
 	}
 	s.stopTapeWriteSummary() // reads counters only; a failed close above keeps it running
 	s.closedOK = true
+	s.openConversations.reset()
 	var err error
 	if closeErr := s.closeDepositUpcastLedger(); closeErr != nil {
 		err = closeErr

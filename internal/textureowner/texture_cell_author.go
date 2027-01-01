@@ -8,6 +8,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -193,7 +194,8 @@ func (h *Handler) textureCaptures() texturewrite.CaptureSource {
 func (h *Handler) commitTextureTurn(ctx context.Context, rec *types.RunRecord, turn yaegikernel.TextureTurn, identity string) (string, error) {
 	ctx = asTextureReader(ctx)
 	h.textureEditMu.Lock()
-	defer h.textureEditMu.Unlock()
+	unlock := sync.OnceFunc(h.textureEditMu.Unlock)
+	defer unlock()
 	if turn.Write == nil && turn.Done == "" && turn.Wait == "" && len(turn.Rejects) == 0 && turn.Idle == "" {
 		return "", fmt.Errorf("texture cell author: the turn has no Write, Done, Wait or Reject")
 	}
@@ -290,7 +292,7 @@ func (h *Handler) commitTextureTurn(ctx context.Context, rec *types.RunRecord, t
 		})
 		return string(out), nil
 	}
-	return h.commitTextureWrite(ctx, rec, doc, mutation, turn, args, reason, durableLifecycle)
+	return h.commitTextureWrite(ctx, rec, doc, mutation, turn, args, reason, durableLifecycle, unlock)
 }
 
 // sentRecords are the records a turn's transaction sent, each with the round it
@@ -316,7 +318,7 @@ func writeChangesNothing(base texturedoc.StructuredTextureDoc, baseEntities []te
 }
 
 // commitTextureWrite materializes a Write against the head and commits it.
-func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, doc types.Document, mutation *store.AgentMutation, turn yaegikernel.TextureTurn, args textureTurnArgs, reason string, durableLifecycle bool) (string, error) {
+func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, doc types.Document, mutation *store.AgentMutation, turn yaegikernel.TextureTurn, args textureTurnArgs, reason string, durableLifecycle bool, unlock func()) (string, error) {
 	ctx = asTextureReader(ctx)
 	computerID := strings.TrimSpace(rec.ComputerID)
 	var baseRev types.Revision
@@ -504,6 +506,9 @@ func (h *Handler) commitTextureWrite(ctx context.Context, rec *types.RunRecord, 
 	h.emitTextureDocumentRevisionEventForRun(ctx, rec, stored)
 	completed, _ := json.Marshal(map[string]string{"doc_id": doc.DocID, "revision_id": stored.RevisionID, "loop_id": rec.RunID})
 	h.emitTextureAgentEvent(ctx, rec, types.EventTextureAgentRevisionCompleted, events.CauseToolExecution, completed)
+	// The revision is durable and emitted. The remaining work uses this
+	// revision and this turn, independent of subsequent document edits.
+	unlock()
 	// A live Texture write records its multi-horizon prominence forecasts in
 	// the world machine before auto-publish reads the revision, so the
 	// published manifest and the revision response carry the normalized

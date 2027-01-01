@@ -44,14 +44,10 @@ type projectedSessionIdentity struct {
 // pb collects the batch's telemetry partition writes (telemetry_partition.go);
 // the caller flushes it before it commits tx.
 func projectBatch(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
-	return projectBatchWithReplayTextureBootstrap(ctx, tx, batch, pos, false, strings.TrimSpace(batch.ComputerID), recordedAt, derived, stmts, pb)
+	return projectBatchWithReplayTextureBootstrap(ctx, tx, batch, pos, false, strings.TrimSpace(batch.ComputerID), recordedAt, derived, stmts, pb, nil)
 }
 
-func projectBatchForReplay(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
-	return projectBatchWithReplayTextureBootstrap(ctx, tx, batch, pos, true, strings.TrimSpace(batch.ComputerID), recordedAt, derived, stmts, pb)
-}
-
-func projectBatchWithReplayTextureBootstrap(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, allowReplayTextureBootstrap bool, replayComputerID string, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
+func projectBatchWithReplayTextureBootstrap(ctx context.Context, tx *sql.Tx, batch computerevent.ProjectionBatch, pos uint64, allowReplayTextureBootstrap bool, replayComputerID string, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch, heads *conversationChanges) error {
 	if tx == nil {
 		return fmt.Errorf("computer event projection: missing transaction")
 	}
@@ -63,14 +59,14 @@ func projectBatchWithReplayTextureBootstrap(ctx context.Context, tx *sql.Tx, bat
 		computerID = replayComputerID
 	}
 	for i, op := range batch.Ops {
-		if err := projectOp(ctx, tx, op, pos, i, allowReplayTextureBootstrap, replayComputerID, computerID, recordedAt, derived, stmts, pb); err != nil {
+		if err := projectOp(ctx, tx, op, pos, i, allowReplayTextureBootstrap, replayComputerID, computerID, recordedAt, derived, stmts, pb, heads); err != nil {
 			return fmt.Errorf("computer event projection: op %d: %w", i, err)
 		}
 	}
 	return nil
 }
 
-func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, pos uint64, opIndex int, allowReplayTextureBootstrap bool, replayComputerID, computerID string, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch) error {
+func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, pos uint64, opIndex int, allowReplayTextureBootstrap bool, replayComputerID, computerID string, recordedAt time.Time, derived *objectgraph.DerivedKeys, stmts *projectStmts, pb *partitionBatch, heads *conversationChanges) error {
 	switch strings.TrimSpace(op.Kind) {
 	case computerevent.ProjectionOpDesktopState:
 		return projectDesktopState(ctx, tx, op.Body, computerID)
@@ -84,7 +80,7 @@ func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, p
 		case telemetryPartitionStamp:
 			return projectTelemetryPartitionEvent(ctx, tx, op.Body, pos, opIndex, pb)
 		}
-		return projectObject(ctx, tx, op.Body, derived, stmts)
+		return projectObject(ctx, tx, op.Body, derived, stmts, heads)
 	case computerevent.ProjectionOpObjectEdge:
 		return projectObjectEdge(ctx, tx, op.Body)
 	case computerevent.ProjectionOpRunMemoryEntry:
@@ -120,7 +116,7 @@ func projectOp(ctx context.Context, tx *sql.Tx, op computerevent.ProjectionOp, p
 	case computerevent.ProjectionOpColdEdgeRetire:
 		return projectColdEdgeRetire(ctx, tx, op.Body)
 	case computerevent.ProjectionOpColdPackRetire:
-		return projectColdPackRetire(ctx, tx, op.Body, derived)
+		return projectColdPackRetire(ctx, tx, op.Body, derived, heads)
 	case computerevent.ProjectionOpTextureSourceEntityRetire:
 		return projectTextureSourceEntityRetire(ctx, tx, op.Body, derived)
 	case computerevent.ProjectionOpTextureSourceSetRetire:
@@ -252,7 +248,7 @@ func projectDesktopState(ctx context.Context, tx *sql.Tx, body json.RawMessage, 
 	return nil
 }
 
-func projectObject(ctx context.Context, tx *sql.Tx, body json.RawMessage, derived *objectgraph.DerivedKeys, stmts *projectStmts) error {
+func projectObject(ctx context.Context, tx *sql.Tx, body json.RawMessage, derived *objectgraph.DerivedKeys, stmts *projectStmts, heads ...*conversationChanges) error {
 	var obj objectgraph.Object
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return fmt.Errorf("decode object: %w", err)
@@ -285,6 +281,9 @@ func projectObject(ctx context.Context, tx *sql.Tx, body json.RawMessage, derive
 		return fmt.Errorf("project object: %w", err)
 	}
 	derived.Maintain(ctx, tx, obj.CanonicalID, obj.ObjectKind)
+	if len(heads) > 0 && heads[0] != nil && isConversationChange(obj) {
+		*heads[0] = append(*heads[0], obj)
+	}
 	return nil
 }
 

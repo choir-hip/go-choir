@@ -10,6 +10,7 @@ import (
 
 	"github.com/yusefmosiah/go-choir/internal/agentprofile"
 	"github.com/yusefmosiah/go-choir/internal/deskmanifest"
+	"github.com/yusefmosiah/go-choir/internal/objectgraph"
 	"github.com/yusefmosiah/go-choir/internal/store"
 	"github.com/yusefmosiah/go-choir/internal/types"
 	"github.com/yusefmosiah/go-choir/internal/worldmachine"
@@ -598,5 +599,41 @@ func TestWMProminenceRecLabelsExtraPrivateNotPersistedFailsClosedBothSites(t *te
 	}
 	if sum := worldmachine.StoryProminenceScore(snap3, docID, time.Now().UTC().Add(time.Minute)); sum.HasProminence {
 		t.Fatalf("rec.Labels bundle-tainted story leaked into public prominence: %+v", sum)
+	}
+}
+
+// An unrelated, undecodable forecast by the same desk fails both an author
+// scan and a full snapshot. It must never be read by either cold write.
+func TestRecordTextureWriteProminenceColdRevisions(t *testing.T) {
+	rt, s := testRuntime(t)
+	ctx := wmKernelContext(t.Context())
+	o, c := "prom-cold", rt.TextureComputerID()
+	doc := seedStory(t, s, o, c, "cold-story", "Harbor", "seed")
+	rec := wmPromTestRunRecord("cold-write", o, c, doc)
+	author := wmAuthorEntityID(rec, rec.AgentProfile, rec.AgentID)
+	id, err := objectgraph.BuildCanonicalID(worldmachine.KindEvent, o, objectgraph.StableSuffixFromKey(c+":poison"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, _ := json.Marshal(map[string]string{"author_entity_id": author, "stroke": "forecast"})
+	body := []byte("{")
+	if err := objectgraph.NewSQLStore(s.DB()).PutObject(ctx, objectgraph.Object{CanonicalID: id, ObjectKind: worldmachine.KindEvent, OwnerID: o, ComputerID: c, Metadata: meta, Body: body, ContentHash: objectgraph.ContentHash(worldmachine.KindEvent, body, meta)}); err != nil {
+		t.Fatal(err)
+	}
+	wm := s.WorldMachine(o, c)
+	previous := ""
+	for i, rev := range []string{"rev-" + doc, "rev-next"} {
+		if i > 0 {
+			commitStoryRevision(t, rt, o, c, doc, rev, "New report", "The harbor reopened.", "")
+		}
+		s.ResetWorldMachineSnapshotCacheForTests()
+		if err := rt.RecordTextureWriteProminence(ctx, rec, doc, rev, wmPromTestWrite(rev, .7)); err != nil {
+			t.Fatal(err)
+		}
+		ev, ok, err := wm.GetEvent(ctx, worldmachine.ProminenceForecastEventID(doc, rev, 24))
+		if !ok || err != nil || ev.Envelope.SupersedesEventID != previous {
+			t.Fatalf("rev %s want target %q got %+v err %v", rev, previous, ev.Envelope, err)
+		}
+		previous = ev.Envelope.ID
 	}
 }

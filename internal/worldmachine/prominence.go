@@ -202,6 +202,9 @@ type StoryProminenceInput struct {
 	GraceBuffer       time.Duration
 	Items             []ProminenceForecastItem
 	SupersedePrevious bool
+	// CandidateRevisionKeys bounds cold target lookups to this story's
+	// revisions. Omit when revision history is unavailable.
+	CandidateRevisionKeys []string
 	// ValueProvenance is ProminenceValueDeclared when the writer declared the
 	// horizons, or ProminenceValueDefault for the automatic 0.5 ladder. Empty
 	// preserves an untagged legacy event (classified missing, not default).
@@ -253,7 +256,11 @@ func RecordStoryProminenceForecasts(ctx context.Context, wm *Store, in StoryProm
 			release()
 		} else {
 			var err error
-			cold, err = wm.coldProminenceTargets(ctx, docID, authorID, now)
+			if len(in.CandidateRevisionKeys) > 0 {
+				cold, err = wm.coldProminenceTargetsByRevisions(ctx, docID, authorID, in.CandidateRevisionKeys, in.Items, now)
+			} else {
+				cold, err = wm.coldProminenceTargets(ctx, docID, authorID, now)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -411,6 +418,61 @@ func (s *Store) coldProminenceTargets(ctx context.Context, docID, authorID strin
 		}
 		apply(snap)
 	}
+	return s.loadProminenceSlots(ctx, snap, docID, authorID, at)
+}
+
+func (s *Store) coldProminenceTargetsByRevisions(ctx context.Context, docID, authorID string, keys []string, items []ProminenceForecastItem, at time.Time) (*Snapshot, error) {
+	snap := newWorldSnapshot()
+	seen := make(map[string]bool)
+	for _, key := range keys {
+		for _, item := range items {
+			id := ProminenceForecastEventID(docID, key, item.HorizonHours)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			ev, ok, err := s.GetEvent(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				snap.Events[id] = ev
+			}
+		}
+	}
+	if _, err := s.loadProminenceSlots(ctx, snap, docID, authorID, at); err != nil {
+		return nil, err
+	}
+	// supersederOf verifies the author and backlink on the citing event.
+	// A non-prominence forecast can occupy this slot too. Use it as a
+	// witness only, never as a new candidate lacking its own slot checks.
+	for _, id := range snap.Supersessions {
+		if _, ok := snap.Events[id]; ok {
+			continue
+		}
+		ev, ok, err := s.GetEvent(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			snap.Events[id] = ev
+		}
+	}
+	// Decide all exclusions before pruning, so a chain A <- B <- C
+	// still excludes A even when C is outside the requested revisions.
+	var exclude []string
+	for id := range snap.Events {
+		if !seen[id] || supersederOf(snap, id) != "" {
+			exclude = append(exclude, id)
+		}
+	}
+	for _, id := range exclude {
+		delete(snap.Events, id)
+	}
+	return snap, nil
+}
+
+func (s *Store) loadProminenceSlots(ctx context.Context, snap *Snapshot, docID, authorID string, at time.Time) (*Snapshot, error) {
 	for _, target := range activeProminenceForecasts(snap, docID, authorID, at) {
 		id := target.Envelope.ID
 		for _, slot := range []struct {
