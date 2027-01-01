@@ -995,7 +995,64 @@ func (rt *Runtime) assignCaptureToSubbeatResearch(ctx context.Context, ownerID, 
 		CandidateStoryID: strings.TrimSpace(d.StoryDoc),
 		CaptureIDs:       captureIDs,
 	}
-	return rt.assignSubbeatResearchWithEvidence(withKernelReader(ctx), ownerID, computerID, assignment, packet, labels)
+	kctx := withKernelReader(ctx)
+	if coalesced, ok, cerr := rt.coalescePendingSubbeatAssignment(kctx, ownerID, computerID, slug, assignment.EventID, assignment.CandidateStoryID); cerr != nil {
+		return SubbeatResearchReceipt{}, cerr
+	} else if ok {
+		return coalesced, nil
+	}
+	return rt.assignSubbeatResearchWithEvidence(kctx, ownerID, computerID, assignment, packet, labels)
+}
+
+// coalescePendingSubbeatAssignment returns an existing in-flight Capture Router
+// assignment on the same subbeat desk for the same EventID and CandidateStoryID
+// so additional captures joining an event mid-investigation do not mint
+// redundant parallel Casts while unrelated events run concurrently.
+func (rt *Runtime) coalescePendingSubbeatAssignment(ctx context.Context, ownerID, computerID, rawSubbeat, eventID, candidateStoryID string) (SubbeatResearchReceipt, bool, error) {
+	eventID = strings.TrimSpace(eventID)
+	if eventID == "" || rt == nil || rt.store == nil {
+		return SubbeatResearchReceipt{}, false, nil
+	}
+	slug, err := normalizeResearchSubbeat(rawSubbeat)
+	if err != nil {
+		return SubbeatResearchReceipt{}, false, err
+	}
+	deskID := deskmanifest.ResearchSubbeatInbox(slug)
+	requester := deskmanifest.AdmitterInbox(ownerID)
+	conversation := types.InboxConversationID(requester, deskID)
+	state, err := rt.store.ConversationState(ctx, ownerID, computerID, conversation)
+	if err != nil {
+		return SubbeatResearchReceipt{}, false, fmt.Errorf("subbeat research: conversation %s: %w", conversation, err)
+	}
+	if !state.Open || len(state.PendingCasts) == 0 {
+		return SubbeatResearchReceipt{}, false, nil
+	}
+	pendingIDs := make([]string, 0, len(state.PendingCasts))
+	for id := range state.PendingCasts {
+		pendingIDs = append(pendingIDs, id)
+	}
+	sort.Strings(pendingIDs)
+	for _, pid := range pendingIDs {
+		pendingRec, perr := rt.store.GetCommitmentRecord(ctx, ownerID, computerID, pid)
+		if perr != nil || pendingRec == nil {
+			continue
+		}
+		stored, ok := researchSubbeatAssignmentOfRecord(*pendingRec)
+		if !ok || stored.EventID != eventID || stored.CandidateStoryID != candidateStoryID {
+			continue
+		}
+		return SubbeatResearchReceipt{
+			RecordID:       pendingRec.RecordID,
+			Inbox:          deskID,
+			RequesterInbox: requester,
+			Assignment:     stored.AssignmentID,
+			Subbeat:        slug,
+			Round:          pendingRec.Round,
+			Replay:         true,
+			CommittedAt:    pendingRec.Provenance.CommittedAt,
+		}, true, nil
+	}
+	return SubbeatResearchReceipt{}, false, nil
 }
 
 const (
@@ -1261,7 +1318,7 @@ func (rt *Runtime) openStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 			redirected := rec
 			redirected.Action = types.ResearchSubbeatActionExisting
 			redirected.StoryID = existingDoc
-			if _, err := rt.feedStoryFromSubbeatResearch(ctx, ownerID, computerID, slug, assignmentRec, assignment, reportRec, redirected); err != nil {
+			if _, err := rt.feedStoryFromSubbeatResearchLocked(ctx, ownerID, computerID, slug, assignmentRec, assignment, reportRec, redirected); err != nil {
 				return "", false, err
 			}
 			return existingDoc, false, nil
@@ -1354,6 +1411,13 @@ func (rt *Runtime) liveOfferableStoryForEvent(ctx context.Context, ownerID, comp
 }
 
 func (rt *Runtime) feedStoryFromSubbeatResearch(ctx context.Context, ownerID, computerID, slug string, assignmentRec types.CommitmentRecord, assignment types.ResearchSubbeatAssignment, reportRec types.CommitmentRecord, rec types.ResearchSubbeatRecommendation) (bool, error) {
+	guard := rt.routerGuardFor(ownerID, computerID)
+	guard.Lock()
+	defer guard.Unlock()
+	return rt.feedStoryFromSubbeatResearchLocked(ctx, ownerID, computerID, slug, assignmentRec, assignment, reportRec, rec)
+}
+
+func (rt *Runtime) feedStoryFromSubbeatResearchLocked(ctx context.Context, ownerID, computerID, slug string, assignmentRec types.CommitmentRecord, assignment types.ResearchSubbeatAssignment, reportRec types.CommitmentRecord, rec types.ResearchSubbeatRecommendation) (bool, error) {
 	rawStoryID := strings.TrimSpace(rec.StoryID)
 	if rawStoryID == "" {
 		return false, fmt.Errorf("%w: existing recommendation requires story_id", errSubbeatInvalidStoryTarget)
@@ -1369,6 +1433,30 @@ func (rt *Runtime) feedStoryFromSubbeatResearch(ctx context.Context, ownerID, co
 	captures, verifiedMeta, labels, err := rt.subbeatResearchEvidenceCaptures(ctx, assignment, reportRec)
 	if err != nil {
 		return false, fmt.Errorf("researched story feed: %w", err)
+	}
+	if strings.TrimSpace(assignment.EventID) != "" {
+		knownOrigins, knownPublishers, kerr := rt.storyKnownOrigins(ctx, ownerID, computerID, storyID, verifiedMeta)
+		if kerr != nil {
+			return false, fmt.Errorf("researched story feed known origins: %w", kerr)
+		}
+		hasNewOrigin := false
+		for _, id := range captures {
+			meta := verifiedMeta[id]
+			prov := captureProvenanceForRecord(meta.URL, "", meta.Title, meta.Lead)
+			pub := strings.ToLower(strings.TrimSpace(prov.Publisher))
+			orig := strings.ToLower(strings.TrimSpace(prov.countedOrigin()))
+			if pub == "" && orig == "" {
+				hasNewOrigin = true
+				break
+			}
+			if (orig != "" && !knownOrigins[orig]) && (pub == "" || !knownPublishers[pub]) {
+				hasNewOrigin = true
+				break
+			}
+		}
+		if !hasNewOrigin {
+			return false, nil
+		}
 	}
 	var existingPacket *types.EvidencePacket
 	if assignmentRec.Cast != nil {

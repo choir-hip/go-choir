@@ -475,6 +475,10 @@ func TestPersonalizationRegistryNoHiddenDossiers(t *testing.T) {
 		// Public global Autopaper Front edition committed by Paper in Store B
 		// (strictly reader-isolated; zero user preferences or dossiers).
 		"choir.front_edition": true,
+		// Scoped immutable desk method source revisions and CAS heads (R1b).
+		// System/desk code artifacts, not user personalization dossiers.
+		"choir.desk_method":      true,
+		"choir.desk_method_head": true,
 	}
 
 	nonPersonalizationEdgeKinds := map[string]bool{
