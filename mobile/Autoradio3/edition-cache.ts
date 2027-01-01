@@ -6,7 +6,7 @@ type Reply={status:number,control:string,value:unknown,vary?:string,cookie?:stri
 type Get=(path:string)=>Promise<Reply>
 type Pin={publication_id:string,latest_revision:number,route:{bare:string,permalink:string},revision_id?:string|null}
 type Optional<T>=T|null
-type Feed={edition_id:Optional<string>,next_cursor:Optional<string>,sections:Optional<{id:string,label:string}[]>,stories:(Omit<Pin,'revision_id'> & {
+type Feed={edition_id:Optional<string>,edition_published_at:Optional<string>,next_cursor:Optional<string>,sections:Optional<{id:string,label:string}[]>,stories:(Omit<Pin,'revision_id'> & {
   title:string,dek:string,is_lead:Optional<boolean>,revision_id:Optional<string>,
   image_url:Optional<string>,image_alt:Optional<string>,image_provenance:ResolvedStoryData['image_provenance'],
   updated_at:Optional<string>,version_count:Optional<number>,prominence:Optional<number>,source_count:Optional<number>,words:Optional<number>,
@@ -52,7 +52,8 @@ export async function readEdition(store:Store,section:string):Promise<Feed>{
   if(section && !sectionID(section)) throw Error('Invalid section')
   const index:Index=await load(store,indexKey)
   if(!index.pages.includes(section)) throw Error('Section not saved')
-  return load(store,pageKey(index.slot,section))
+  const saved=await load(store,pageKey(index.slot,section))
+  return {edition_id:null,edition_published_at:null,...saved}
 }
 export async function readArticle(store:Store,route:string):Promise<Article>{
   const index:Index=await load(store,indexKey)
@@ -142,7 +143,7 @@ export async function editionStep(store:Store,get:Get,cursor:string):Promise<str
       const copy=copies.get(link)
       if(copy) stories.push({...copy.pin,title:copy.title,dek:copy.dek,section:list.section})
     }
-    await store.set(pageKey(slot,list.section),JSON.stringify({stories,sections,next_cursor:''}))
+    await store.set(pageKey(slot,list.section),JSON.stringify({edition_id:null,edition_published_at:null,stories,sections,next_cursor:''}))
   }
   await store.remove(pendingKey)
   await store.set(indexKey,JSON.stringify({slot,routes,pages}))

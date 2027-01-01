@@ -87,6 +87,28 @@ func TestFrontEditionTraversal(t *testing.T) {
 	if err != nil || len(page.Stories) != 2 || page.Stories[0].LatestRevision != 1 || page.Stories[0].Dek != "The harbor may reopen." || page.Stories[0].Rank != 2 || page.Stories[1].Rank != 0 || page.Stories[1].IsLead || page.NextCursor != "" {
 		t.Fatal(page, err)
 	}
+	if first.EditionPublishedAt == nil || !first.EditionPublishedAt.Equal(a.PublishedAt.UTC()) {
+		t.Fatalf("expected EditionPublishedAt %v on front page, got %v", a.PublishedAt.UTC(), first.EditionPublishedAt)
+	}
+	if page.EditionPublishedAt == nil || !page.EditionPublishedAt.Equal(a.PublishedAt.UTC()) {
+		t.Fatalf("expected EditionPublishedAt %v on cursor page, got %v", a.PublishedAt.UTC(), page.EditionPublishedAt)
+	}
+	// Section/beat edition parity: EditionPublishedAt is also returned for section feeds.
+	sec := a
+	sec.Section = "world"
+	sec.EditionID = "pub-world-v1"
+	sec.PredecessorEditionID = ""
+	sec.PublishedAt = a.PublishedAt.Add(-15 * time.Minute).UTC()
+	if _, err := f.svc.PutFrontEdition(ctx, sec); err != nil {
+		t.Fatal(err)
+	}
+	secPage, err := f.svc.ListFrontStoriesInSection(ctx, 10, "", "world")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secPage.EditionPublishedAt == nil || !secPage.EditionPublishedAt.Equal(sec.PublishedAt.UTC()) {
+		t.Fatalf("expected EditionPublishedAt %v on section page, got %v", sec.PublishedAt.UTC(), secPage.EditionPublishedAt)
+	}
 }
 
 func TestFrontEditionRefusedPins(t *testing.T) {

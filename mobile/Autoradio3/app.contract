@@ -49,6 +49,7 @@ type PaperSection = { id: string, label: string }
 
 type FrontFeed = {
   edition_id: string?,
+  edition_published_at: string?,
   sections: PaperSection[]?,
   next_cursor: string?,
   stories: FrontStory[],
@@ -234,6 +235,12 @@ type StoryNav = {
   sectionLabel: string,
   dek: string,
   publishedLabel: string,
+  publishedAge: string,
+}
+
+type PaperFreshness = {
+  editionLabel: string,
+  storyMeta: string[],
 }
 
 type RelatedStory = {
@@ -2520,7 +2527,15 @@ component App:
   derive artReady = !pending(illustration) && !failed(illustration) && illustration.revision == resolved.route.permalink
   resource revisionUrl = revisionLink(resolved.route.bare, resolved.route.permalink, resolved.version.revision) when identityOk && !resolvedPending && !resolvedFailed as shape string else empty()
   resource sources = presentSources(resolved.references, resolved.route.bare) when identityOk && !resolvedPending && !resolvedFailed as shape ReaderSource[] else empty()
-  resource readerNav = storyNavigation(readerPage, listings, tracks, displayedFront, category, (identityOk && !resolvedPending && !resolvedFailed ? resolved.version.published_at : "")) when readerPage != "" as shape StoryNav else empty()
+  state freshMinute = 0
+  action tickFresh:
+    freshMinute = freshMinute + 1
+  task refreshFreshness when (visitingPaper || readerOpen) && page.visibilityState != "hidden":
+    every(60000, tickFresh)
+  derive activeSectionLabel = match categories.filter(c => c.id == sectionId).at(0) { case some(c) => c.label, case none => sectionId }
+  resource editionFreshness = paperTimestamps(listingFeed, listings, sectionId, activeSectionLabel, mineOpen, freshMinute) when visitingPaper && !listingBusy && !listingError as shape PaperFreshness else empty()
+  resource readerNav = storyNavigation(readerPage, listings, tracks, displayedFront, category, (identityOk && !resolvedPending && !resolvedFailed ? resolved.version.published_at : ""), freshMinute) when readerPage != "" as shape StoryNav else empty()
+  derive versionTimestamp = readerNav.publishedAge != "" && readerNav.publishedLabel != "" ? `${readerNav.publishedAge} · ${readerNav.publishedLabel}` : (readerNav.publishedAge != "" ? readerNav.publishedAge : readerNav.publishedLabel)
   mutation adjacentPrefetch as shape number
   action runAdjacentPrefetch:
     if identityOk && !resolvedPending && !resolvedFailed && (readerNav.prevPage != "" || readerNav.nextPage != ""):
@@ -3435,7 +3450,7 @@ component App:
   derive shareReady = identityOk && !resolvedPending && !resolvedFailed && !pending(revisionUrl) && !failed(revisionUrl) && revisionUrl != "" && revisionUrl == `https://choir.news${resolved.route.permalink}`
   resource versionSteps = publicationSteps(resolved.route.bare, resolved.route.permalink, resolved.version.revision, resolved.nav) when shareReady as shape VersionStep[] else empty()
   derive steps = pending(versionSteps) || failed(versionSteps) || !shareReady ? [] : versionSteps.filter(item => item.source == resolved.route.permalink)
-  resource versionRows = storyVersions(resolved.version.revision, latestRevision, readerNav.publishedLabel, steps) when shareReady as shape StoryVersionRow[] else empty()
+  resource versionRows = storyVersions(resolved.version.revision, latestRevision, versionTimestamp, steps) when shareReady as shape StoryVersionRow[] else empty()
   state readerMenuEntry = 0
   derive readerMenuOpen = shareReady && readerMenuEntry == readerEntryId
   state sharing = ""
@@ -4431,6 +4446,8 @@ component App:
                               button "My edition" press=showEdition testId="paper-mine" flex-shrink=0 white-space="nowrap" min-height=44 aria-pressed=mineOpen color=(mineOpen ? theme.accent : theme.fg) appearance="none" focus=claimWindowControl
                               for categoryItem in categories key=categoryItem.id:
                                 button categoryItem.label press=chooseSection(categoryItem.id) testId=`section-${categoryItem.id}` flex-shrink=0 white-space="nowrap" min-height=44 aria-pressed=(sectionId == categoryItem.id) color=(sectionId == categoryItem.id ? theme.accent : theme.fg) appearance="none" focus=claimWindowControl
+                          if !listingBusy && !listingError && !pending(editionFreshness) && !failed(editionFreshness) && editionFreshness.editionLabel != "":
+                            text editionFreshness.editionLabel testId="paper-edition-meta" font-family="system-ui" font-size=12 color=theme.muted width="100%" text-align="left"
                           box height=4
                           if mineOpen && topicsBound:
                             if choosingTopics:
@@ -4480,6 +4497,8 @@ component App:
                                             text story.imageCredit font-family="system-ui" font-size=13 color=theme.muted text-align="left"
                                       if story.dek != "":
                                         text story.dek class=theme.read font-size=17 color=theme.muted text-align="justify" width="100%" line-height=1.4 line-clamp=3
+                                  if !pending(editionFreshness) && !failed(editionFreshness) && (editionFreshness.storyMeta.at(n) ?? "") != "":
+                                    text (editionFreshness.storyMeta.at(n) ?? "") testId=`paper-meta-${n}` font-family="system-ui" font-size=12 color=theme.muted text-align="left"
                                   if seeded && hasTrack && choiceAt(choices, n).route == story.route && choiceAt(choices, n).next != "":
                                     row gap=12 align-items="center":
                                       if choiceAt(choices, n).play != "":
@@ -4532,7 +4551,7 @@ component App:
                                     if shareReady:
                                       button press=toggleVersions id="reader-versions" testId="reader-versions" aria-label=`Published versions, viewing version ${resolved.version.revision}` aria-expanded=versionsShown focus=claimWindowControl appearance="none" width="100%" min-height=44:
                                         row width="100%" align-items="center" gap=6 padding="4px 0":
-                                          text (readerNav.publishedLabel != "" ? `Version ${resolved.version.revision} of ${latestRevision} · ${readerNav.publishedLabel}` : `Version ${resolved.version.revision} of ${latestRevision}`) font-family="system-ui" font-size=13 color=theme.muted text-align="left"
+                                          text (versionTimestamp != "" ? `Version ${resolved.version.revision} of ${latestRevision} · ${versionTimestamp}` : `Version ${resolved.version.revision} of ${latestRevision}`) font-family="system-ui" font-size=13 color=theme.muted text-align="left"
                                           text "›" font-size=18 color=theme.muted aria-hidden=true
                                   if readerNav.count > 1:
                                     row width="100%" height=44 align-items="center" gap=8 role="group" aria-label="Adjacent stories" testId="reader-axis":

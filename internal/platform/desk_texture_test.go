@@ -56,7 +56,7 @@ func TestLivingDeskTexture(t *testing.T) {
 			t.Fatal(slug, err)
 		}
 		first, err := s.ListFrontStoriesInSection(ctx, 1, "", e.Section)
-		if err != nil || !strings.HasSuffix(first.EditionID, "-v1") {
+		if err != nil || !strings.HasSuffix(first.EditionID, "-v1") || first.EditionPublishedAt == nil || first.EditionPublishedAt.IsZero() {
 			t.Fatal(first, err)
 		}
 		e.PredecessorEditionID, e.EditionID, e.FrontRevisionID = "a", "b", "rev2"
@@ -67,7 +67,7 @@ func TestLivingDeskTexture(t *testing.T) {
 			t.Fatal("replay", err)
 		}
 		old, err := s.ListFrontStoriesInSection(ctx, 1, first.NextCursor, e.Section)
-		if err != nil || old.EditionID != first.EditionID || old.Stories[0].Rank != 2 {
+		if err != nil || old.EditionID != first.EditionID || old.EditionPublishedAt == nil || !old.EditionPublishedAt.Equal(*first.EditionPublishedAt) || old.Stories[0].Rank != 2 {
 			t.Fatal(old, err)
 		}
 		h := NewHandler(s)
@@ -105,7 +105,7 @@ func TestLivingDeskTexture(t *testing.T) {
 		for _, section := range []string{e.Section, strings.Replace(e.Section, "technology", "tech_ai", 1)} {
 			var page FrontPage
 			raw = query("publications/front?section=" + section)
-			if err := json.Unmarshal([]byte(raw), &page); err != nil || page.EditionID != d.VersionID || len(page.Stories) != 2 || page.Stories[0].PublicationID != e.Entries[0].PublicationID || len(page.Sections) < 10 {
+			if err := json.Unmarshal([]byte(raw), &page); err != nil || page.EditionID != d.VersionID || page.EditionPublishedAt == nil || d.PublishedAt == nil || !page.EditionPublishedAt.Equal(*d.PublishedAt) || len(page.Stories) != 2 || page.Stories[0].PublicationID != e.Entries[0].PublicationID || len(page.Sections) < 10 {
 				t.Fatal(err, raw)
 			}
 			for _, sec := range page.Sections {

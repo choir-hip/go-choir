@@ -22,6 +22,7 @@ type NavFrontStory = {
   sections?: string[] | null;
   entities?: { id: string; label: string }[] | null;
   latest_revision: number;
+  updated_at?: string | null;
   image_url?: string | null;
   image_alt?: string | null;
   image_provenance?: unknown;
@@ -29,6 +30,8 @@ type NavFrontStory = {
 };
 
 type NavFrontFeed = {
+  edition_id?: string | null;
+  edition_published_at?: string | null;
   sections?: { id: string; label: string }[] | null;
   stories: NavFrontStory[];
 };
@@ -147,6 +150,12 @@ export type StoryNav = {
   sectionLabel: string;
   dek: string;
   publishedLabel: string;
+  publishedAge: string;
+};
+
+export type PaperFreshness = {
+  editionLabel: string;
+  storyMeta: string[];
 };
 
 export type RelatedStory = {
@@ -199,6 +208,79 @@ export function formatPublishedDate(iso: string): string {
   const day = Number(m[3]);
   if (month < 1 || month > 12 || day < 1 || day > 31) return '';
   return `${MONTHS.at(month - 1) ?? ''} ${day}, ${year}`;
+}
+
+function parseIsoMs(iso: string | null | undefined): number | null {
+  const s = (iso ?? '').trim();
+  if (!s) return null;
+  const normalized = s.replace(/\.(\d+)(?=(Z|[+-]\d{2}:\d{2})$)/i, (_m, frac: string) => '.' + frac.slice(0, 3).padEnd(3, '0'));
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Compact relative age ("just now", "18m ago", "5h ago", "3d ago", "2mo ago") without Intl. */
+export function formatRelativeAge(iso: string | null | undefined, nowMs = Date.now()): string {
+  const ms = parseIsoMs(iso);
+  if (ms === null || !Number.isFinite(nowMs)) return '';
+  const diffSec = Math.floor((nowMs - ms) / 1000);
+  if (diffSec < 90) return 'just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  const days = Math.floor(diffSec / 86400);
+  if (days < 30) return `${days}d ago`;
+  return `${Math.floor(days / 30)}mo ago`;
+}
+
+/** Extracts a short edition version badge ("v30") from an edition_id ending in `-v<N>`. */
+export function editionVersionLabel(editionId: string | null | undefined): string {
+  const m = /-v([1-9]\d*)$/.exec((editionId ?? '').trim());
+  return m ? `v${m[1]}` : '';
+}
+
+/** Builds version + relative age captions for the Paper front/category header and story cards. */
+export function paperFreshness(
+  feed: NavFrontFeed | null | undefined,
+  rows: NavStoryItem[],
+  sectionId: string,
+  sectionLabel: string,
+  mineOpen: boolean,
+  nowMs = Date.now(),
+): PaperFreshness {
+  const visibleRoutes = mineOpen
+    ? new Set((rows ?? []).map((r) => canonicalStoryRoute(r.route)).filter(Boolean))
+    : null;
+  const updatedByRoute = new Map<string, string>();
+  let newestMs: number | null = null;
+  let newestIso = '';
+  for (const s of feed?.stories ?? []) {
+    const bare = canonicalStoryRoute(s.route?.bare ?? '');
+    const u = (s.updated_at ?? '').trim();
+    if (bare && u && !updatedByRoute.has(bare)) updatedByRoute.set(bare, u);
+    if (visibleRoutes && (!bare || !visibleRoutes.has(bare))) continue;
+    const ms = parseIsoMs(u);
+    if (ms !== null && (newestMs === null || ms > newestMs)) {
+      newestMs = ms;
+      newestIso = u;
+    }
+  }
+
+  const versionPart = !mineOpen ? editionVersionLabel(feed?.edition_id) : '';
+  const editionIso = !mineOpen && parseIsoMs(feed?.edition_published_at) !== null
+    ? (feed?.edition_published_at ?? '').trim()
+    : newestIso;
+  const agePart = formatRelativeAge(editionIso, nowMs);
+  const scopeLabel = mineOpen ? 'My edition' : (sectionId ? (sectionLabel.trim() || sectionId) : 'Front page');
+  const editionParts = [scopeLabel, versionPart, agePart].filter(Boolean);
+  const editionLabel = versionPart || agePart ? editionParts.join(' · ') : '';
+
+  const storyMeta = (rows ?? []).map((row) => {
+    const bare = canonicalStoryRoute(row.route);
+    const rev = Number.isSafeInteger(row.articleRevision) && row.articleRevision > 0 ? `v${row.articleRevision}` : '';
+    const age = bare ? formatRelativeAge(updatedByRoute.get(bare), nowMs) : '';
+    return [rev, age].filter(Boolean).join(' · ');
+  });
+
+  return { editionLabel, storyMeta };
 }
 
 /** Pure swipe gesture math (shared with app.contract Story Viewer axis). */
@@ -259,6 +341,7 @@ export function storyNavigation(
   front?: NavFrontFeed | null,
   category?: NavFrontFeed | null,
   publishedAt = '',
+  nowMs = Date.now(),
 ): StoryNav {
   const current = canonicalStoryRoute(currentPage);
   const labels = sectionLabelMap(front, category);
@@ -314,6 +397,12 @@ export function storyNavigation(
   const prev = idx > 0 ? seq.at(idx - 1) : undefined;
   const next = idx >= 0 && idx < seq.length - 1 ? seq.at(idx + 1) : undefined;
 
+  const pinnedRevMatch = /\/v([1-9]\d*)$/.exec((currentPage ?? '').trim());
+  const pinnedRev = pinnedRevMatch ? Number(pinnedRevMatch[1]) : 0;
+  const latestFeedRev = metaStory?.latest_revision ?? 0;
+  const allowFeedFallback = pinnedRev === 0 || latestFeedRev === 0 || pinnedRev >= latestFeedRev;
+  const effectivePublishedAt = publishedAt || (allowFeedFallback ? (metaStory?.updated_at ?? '') : '');
+
   return {
     index: idx,
     count: idx >= 0 ? seq.length : 0,
@@ -327,7 +416,8 @@ export function storyNavigation(
     nextLabel: next ? clipAxisTitle(next.title, 'Next story') : '',
     sectionLabel,
     dek,
-    publishedLabel: formatPublishedDate(publishedAt),
+    publishedLabel: formatPublishedDate(effectivePublishedAt),
+    publishedAge: formatRelativeAge(effectivePublishedAt, nowMs),
   };
 }
 

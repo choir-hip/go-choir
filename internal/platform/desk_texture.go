@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yusefmosiah/go-choir/internal/texturedoc"
 	"github.com/yusefmosiah/go-choir/internal/types"
@@ -49,6 +50,7 @@ type DeskTexture struct {
 	*DeskMetadata
 	Version        int             `json:"version"`
 	VersionID      string          `json:"publication_version_id"`
+	PublishedAt    *time.Time      `json:"published_at,omitempty"`
 	RoutePath      string          `json:"route_path"`
 	BodyDoc        json.RawMessage `json:"body_doc"`
 	SourceEntities json.RawMessage `json:"source_entities"`
@@ -397,7 +399,12 @@ func (s *Service) readDeskVersion(ctx context.Context, slug string, after *front
 				bodyDoc, sourceEntities = rebuiltDoc, rebuiltEntities
 			}
 		}
-		return &DeskTexture{DeskMetadata: filtered, Version: h.Version, VersionID: pin.vm.PublicationVersionID, RoutePath: h.RoutePath, BodyDoc: bodyDoc, SourceEntities: sourceEntities}, stories, heads, nil
+		var publishedAt *time.Time
+		if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(pin.vm.PublishedAt)); err == nil && !ts.IsZero() {
+			u := ts.UTC()
+			publishedAt = &u
+		}
+		return &DeskTexture{DeskMetadata: filtered, Version: h.Version, VersionID: pin.vm.PublicationVersionID, PublishedAt: publishedAt, RoutePath: h.RoutePath, BodyDoc: bodyDoc, SourceEntities: sourceEntities}, stories, heads, nil
 	}
 	return nil, nil, heads, nil
 }
@@ -407,7 +414,7 @@ func (s *Service) deskPage(ctx context.Context, section string, limit int, after
 	if err != nil || d == nil {
 		return nil, err
 	}
-	page := &FrontPage{EditionID: d.VersionID, Stories: []FrontStory{}}
+	page := &FrontPage{EditionID: d.VersionID, EditionPublishedAt: d.PublishedAt, Stories: []FrontStory{}}
 	for _, slug := range types.CanonicalSections() {
 		page.Sections = append(page.Sections, FrontSectionInfo{ID: slug, Label: deskLabel(slug)})
 	}

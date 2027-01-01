@@ -357,8 +357,29 @@ type ReaderSource = { excerpt: string; numbers: string; url: string; host: strin
 
 import {publicationRoute,verifiedRevision,previousRevision,revisionLink} from './publication-route.ts'
 export {revisionLink} from './publication-route.ts'
-import {relatedStories as pureRelatedStories,storyHearIt as pureStoryHearIt} from './reader-nav.ts'
-export {storyNavigation,storyRefs,storyVersions} from './reader-nav.ts'
+import {relatedStories as pureRelatedStories,storyHearIt as pureStoryHearIt,storyNavigation as pureStoryNavigation,paperFreshness as purePaperFreshness} from './reader-nav.ts'
+export {storyRefs,storyVersions} from './reader-nav.ts'
+export function storyNavigation(
+  currentPage: string,
+  listings: Track[],
+  tracks: Track[],
+  front?: FrontFeed | null,
+  category?: FrontFeed | null,
+  publishedAt = '',
+  _freshTick = 0,
+) {
+  return pureStoryNavigation(currentPage, listings, tracks, front, category, publishedAt, Date.now());
+}
+export function paperTimestamps(
+  feed: FrontFeed | null | undefined,
+  rows: Track[],
+  sectionId: string,
+  sectionLabel: string,
+  mineOpen: boolean,
+  _freshTick = 0,
+) {
+  return purePaperFreshness(feed, rows, sectionId, sectionLabel, mineOpen, Date.now());
+}
 import {fetchPublicClips,getCachedStoryView,getPublicClipsFeed,getPublicClipsForRoute,prefetchAdjacent,resolveStoryCached,type ClipFeedSummary,type ResolvedStoryData} from './story-cache.ts'
 
 export async function loadPublicClips(tick: number): Promise<ClipFeedSummary> {

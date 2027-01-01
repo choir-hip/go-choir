@@ -99,9 +99,10 @@ type FrontRoute struct {
 // FrontPage is one page of the front list. NextCursor is empty on the last
 // page.
 type FrontPage struct {
-	EditionID  string       `json:"edition_id,omitempty"`
-	Stories    []FrontStory `json:"stories"`
-	NextCursor string       `json:"next_cursor,omitempty"`
+	EditionID          string       `json:"edition_id,omitempty"`
+	EditionPublishedAt *time.Time   `json:"edition_published_at,omitempty"`
+	Stories            []FrontStory `json:"stories"`
+	NextCursor         string       `json:"next_cursor,omitempty"`
 	// Sections is the paper's section list, from the scorer's published
 	// list; absent when the scorer has published none.
 	Sections []FrontSectionInfo `json:"sections,omitempty"`
@@ -835,6 +836,10 @@ func (s *Service) listFrontEdition(ctx context.Context, og *ObjectGraphStore, li
 		excluded[om.PublicationID] = true
 	}
 	page := &FrontPage{EditionID: id, Stories: []FrontStory{}, Sections: s.frontSectionInfos()}
+	if !e.PublishedAt.IsZero() {
+		ts := e.PublishedAt.UTC()
+		page.EditionPublishedAt = &ts
+	}
 	var tailAfter *frontCursor
 	if after != nil && after.CanonicalID != "" {
 		tailAfter = after

@@ -13,6 +13,7 @@
 //  U2 Unified refs balanced preview: places up to 4 cited items then at least 2 related stories in the first 6 collapsed rows, followed by remaining cited then remaining related.
 //  V1 Versions ordering & gap preservation: orders latest-first, marks latest with `Version N · Latest`, marks current as `Viewing`, never fabricates missing intermediate revisions, and still shows single-version stories cleanly.
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import {
   axisCommitDirection,
   axisLocks,
@@ -25,6 +26,9 @@ import {
   storyNavigation,
   storyRefs,
   storyVersions,
+  formatRelativeAge,
+  editionVersionLabel,
+  paperFreshness,
 } from './reader-nav.ts';
 
 const mkStory = (
@@ -545,4 +549,88 @@ test('V1: storyVersions orders latest-first, preserves gaps, and handles single-
   expect(single).toEqual([
     { number: 1, route: '', label: 'Version 1 · Latest', subline: 'Dec 30, 2026', current: true },
   ]);
+});
+
+test('T2-T4: formatRelativeAge, editionVersionLabel, storyNavigation publishedAge, and paperFreshness', () => {
+  const now = Date.parse('2026-12-31T22:00:00Z');
+
+  expect(formatRelativeAge('', now)).toBe('');
+  expect(formatRelativeAge('not-a-date', now)).toBe('');
+  expect(formatRelativeAge('2026-12-31T22:01:00Z', now)).toBe('just now'); // slight clock skew
+  expect(formatRelativeAge('2026-12-31T21:59:10Z', now)).toBe('just now');
+  expect(formatRelativeAge('2026-12-31T21:42:00Z', now)).toBe('18m ago');
+  expect(formatRelativeAge('2026-12-31T21:41:59.5Z', now)).toBe('18m ago');
+  expect(formatRelativeAge('2026-12-31T23:41:59.12+02:00', now)).toBe('18m ago');
+  expect(formatRelativeAge('2026-12-31T16:48:11.523208243Z', now)).toBe('5h ago');
+  expect(formatRelativeAge('2026-12-28T22:00:00Z', now)).toBe('3d ago');
+  expect(formatRelativeAge('2026-10-15T22:00:00Z', now)).toBe('2mo ago');
+
+  expect(editionVersionLabel('pub-bfbaf3187149df5c9fcd964b96f6c25d-v30')).toBe('v30');
+  expect(editionVersionLabel('pub-aa383d132e5421de6e91c6f3b4cf5542-v14')).toBe('v14');
+  expect(editionVersionLabel('beat-world-0123456789abcdef01234567')).toBe('');
+  expect(editionVersionLabel('plain-id')).toBe('');
+  expect(editionVersionLabel('')).toBe('');
+
+  const feed = {
+    edition_id: 'pub-bfbaf3187149df5c9fcd964b96f6c25d-v30',
+    edition_published_at: '2026-12-31T21:42:00Z',
+    sections: [{ id: 'world', label: 'World' }],
+    stories: [
+      {
+        title: 'Alpha',
+        dek: 'Dek A',
+        section: 'world',
+        latest_revision: 4,
+        updated_at: '2026-12-31T16:48:11.523208243Z',
+        route: { bare: '/pub/texture/alpha', permalink: '/pub/texture/alpha/v4' },
+      },
+      {
+        title: 'Beta',
+        dek: 'Dek B',
+        section: 'world',
+        latest_revision: 2,
+        updated_at: '2026-12-31T21:30:00Z',
+        route: { bare: '/pub/texture/beta', permalink: '/pub/texture/beta/v2' },
+      },
+    ],
+  };
+  const rows = [
+    { route: '/pub/texture/alpha', title: 'Alpha', dek: 'Dek A', articleRevision: 4 },
+    { route: '/pub/texture/beta', title: 'Beta', dek: 'Dek B', articleRevision: 2 },
+  ];
+
+  // Front page uses edition_id version + edition_published_at
+  const frontFresh = paperFreshness(feed, rows, '', '', false, now);
+  expect(frontFresh.editionLabel).toBe('Front page · v30 · 18m ago');
+  expect(frontFresh.storyMeta).toEqual(['v4 · 5h ago', 'v2 · 30m ago']);
+
+  // Category edition with -v14 falls back to newest story updated_at when edition_published_at is absent
+  const catFeed = { ...feed, edition_id: 'pub-aa383d13-v14', edition_published_at: null };
+  const catFresh = paperFreshness(catFeed, rows, 'world', 'World', false, now);
+  expect(catFresh.editionLabel).toBe('World · v14 · 30m ago');
+
+  // Legacy/unversioned beat edition ID omits vN cleanly while still showing relative age
+  const legacyCatFeed = { ...feed, edition_id: 'beat-world-0123456789abcdef01234567', edition_published_at: '2026-12-31T21:15:00Z' };
+  const legacyCatFresh = paperFreshness(legacyCatFeed, rows, 'world', 'World', false, now);
+  expect(legacyCatFresh.editionLabel).toBe('World · 45m ago');
+
+  // My edition uses ONLY the visible My-edition rows' newest updated_at (ignoring Beta which is excluded here)
+  const mineFresh = paperFreshness(feed, [rows[0]], '', '', true, now);
+  expect(mineFresh.editionLabel).toBe('My edition · 5h ago');
+
+  // Story Viewer nav carries relative publishedAge alongside date label
+  const nav = storyNavigation('/pub/texture/alpha/v4', rows, [], feed, null, '2026-12-31T16:48:11.523208243Z', now);
+  expect(nav.publishedAge).toBe('5h ago');
+  expect(nav.publishedLabel).toBe('Dec 31, 2026');
+
+  // Older pinned revision without published_at does NOT borrow latest revision's updated_at
+  const oldRevNav = storyNavigation('/pub/texture/alpha/v1', rows, [], feed, null, '', now);
+  expect(oldRevNav.publishedAge).toBe('');
+  expect(oldRevNav.publishedLabel).toBe('');
+
+  // Contract wiring guards: passes listingFeed (not displayedFront) and avoids paper-story- testId collision
+  const contract = readFileSync(new URL('./app.contract', import.meta.url), 'utf8');
+  expect(contract).toContain('paperTimestamps(listingFeed, listings, sectionId, activeSectionLabel, mineOpen, freshMinute)');
+  expect(contract).toContain('testId=`paper-meta-${n}`');
+  expect(contract).not.toContain('paper-story-meta-');
 });
